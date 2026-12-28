@@ -7,7 +7,7 @@ import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { visitorActKind } from "./play-time.js";
 
-/** The commands whose acts can be ordered. None carries words of a player's own (`readSealed`). */
+/** The commands whose acts can be ordered. */
 const ORDERED: ReadonlySet<string> = new Set([
   "visitor.bar",
   "visitor.brace",
@@ -17,9 +17,12 @@ const ORDERED: ReadonlySet<string> = new Set([
   "visitor.force",
   "visitor.mobility",
   "visitor.move",
+  "visitor.say",
   "visitor.sense",
   "visitor.unfasten",
   "visitor.use",
+  "visitor.wait",
+  "visitor.whisper",
 ]);
 
 /** The name among `kinds` a phase gives an act, as a game's `turns.acts` names it. */
@@ -51,6 +54,7 @@ const known = (
 ) => {
   const { type, payload } = order;
   if (!ORDERED.has(type) || isHarmChoice(order)) return false;
+  if (type === "visitor.wait" && Object.keys(payload).length !== 1) return false;
   try {
     return familiesOf(type).some((family) =>
       family.decode({ type, payload, installed, personaId: act.personaId }),
@@ -99,7 +103,8 @@ export function roundGate(act: VisitorAct, action: unknown, wallTime: (() => big
         code: "orders-invalid",
         reason: `Order ${index + 1} is no act this round takes. It takes: ${kinds.join(", ")}.`,
       };
-    length += visitorActLength(act.policy, visitorActKind(order.type, order.payload));
+    if (order.type !== "visitor.wait")
+      length += visitorActLength(act.policy, visitorActKind(order.type, order.payload));
   }
   return length > phase.lengthMs
     ? { code: "turn-too-short", reason: "Those orders would take longer than the round lasts." }

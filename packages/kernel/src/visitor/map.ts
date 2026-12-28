@@ -20,6 +20,7 @@ export interface VisitorExit {
     readonly bears?: number;
     readonly gapMm?: number;
     readonly covers?: readonly string[];
+    readonly emptyHanded?: true;
     readonly climb?: true;
     /** Out of one person's reach: it takes a leg up (together.md). */
     readonly high?: true;

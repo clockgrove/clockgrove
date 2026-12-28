@@ -74,12 +74,17 @@ it("requires personal discovery before help or payment and falls back for ambigu
   await act(ada.token, { kind: "game-invite", gameId, personaId: bo.personaId });
   await act(bo.token, { kind: "game-join", gameId });
   expect((await ask(ada.token, gameId, "nudge")).text).toBe("Think again.");
-  expect(await ask(ada.token, gameId)).toEqual({
+  const withheld = {
     gameId,
     game: "Tools",
     level: "answer",
     text: "Think again.",
-  });
+  };
+  expect(await ask(ada.token, gameId)).toEqual(withheld);
+  expect(
+    (await call("play_hint", { token: ada.token, gameId, level: "answer", preview: true })).value
+      .hint,
+  ).toEqual(withheld);
   const buy = { kind: "game-hint", gameId, quote: "hint 1 answer for 2" };
   await act(ada.token, buy, "refused");
   await act(ada.token, { kind: "game-start", game: "fetch" });

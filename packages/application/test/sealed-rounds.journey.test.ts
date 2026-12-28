@@ -287,6 +287,15 @@ it("settles competing loose bars by either the board or the target", async () =>
     expect(results.toSorted()).toEqual(
       conflicts === "none" ? ["clashed", "clashed"] : ["clashed", "done"],
     );
+    for (const who of ["ada", "bo"] as const) {
+      const outcome = view(who).lastRound!.outcomes[0]!;
+      expect(outcome.clash).toEqual({
+        rule: conflicts,
+        things: [conflicts === "none" ? chair : chest],
+      });
+      const hidden = conflicts === "none" ? { ada: desk, bo: chest } : { ada: HAMMER, bo: chair };
+      expect(JSON.stringify(outcome)).not.toContain(hidden[who]);
+    }
     expect(world.state().fastenings?.bars ?? []).toHaveLength(conflicts === "none" ? 0 : 1);
   }
 });
@@ -784,4 +793,133 @@ it("takes every kind of order a pack may name, and tells only its players how a 
     code: "unknown-game",
     reason: "There is no such game being played.",
   });
+});
+
+it("explains order clashes to both players using only their own operands", async () => {
+  for (const named of [false, true]) {
+    const { world, clock, give, view, holder } = await table(
+      {
+        ...night,
+        conflicts: "first",
+        orders: { ...night.orders, ...(named && { clashOn: "named" }) },
+      },
+      never,
+      ["ada", "bo"],
+    );
+    // Bo cannot drop the unheld axe. Naming it still contests Ada's second pickup when opted in.
+    await give("bo", [take(HAMMER), drop(AXE)]);
+    await give("ada", [take(HAMMER), take(AXE)]);
+    await world.alarm(clock, NOW);
+    const ada = view("ada").lastRound!.outcomes;
+    const bo = view("bo").lastRound!.outcomes;
+    const clash = { rule: "first", things: [HAMMER] };
+    expect(ada[0]).toEqual({
+      kind: "take",
+      result: "done",
+      clash,
+      says: "Your take clashed over beacon.hammer. Earlier joiners take priority. It was carried out.",
+    });
+    expect(bo[0]).toEqual({
+      kind: "take",
+      result: "clashed",
+      clash,
+      says: "Your take clashed over beacon.hammer. Earlier joiners take priority. It was stopped.",
+    });
+    expect(holder(AXE)).toBe(PLAYERS.ada);
+    if (named) {
+      const clash = { rule: "first", things: [AXE] };
+      expect(ada[1]).toMatchObject({ result: "done", clash });
+      expect(bo[1]).toMatchObject({ result: "clashed", clash });
+      expect(JSON.stringify(ada)).not.toContain("drop");
+    } else {
+      expect(ada[1]).not.toHaveProperty("clash");
+      expect(bo[1]?.result).toBe("refused");
+    }
+  }
+});
+
+it("plays authored orders for speech, whispers, waits and senses alongside named clashes", async () => {
+  const kinds = ["take", "drop", "say", "whisper", "wait", "listen", "touch"];
+  const { world, clock, give, view } = await table(
+    { ...night, orders: { most: 6, kinds, clashOn: "named" } },
+    never,
+    ["ada", "bo"],
+    {
+      turns: { acts: kinds },
+      policy: {
+        standingSounds: [
+          {
+            id: "hum",
+            spaceId: "beacon.hall",
+            radius: 0,
+            silentWhenBurningIn: ["beacon.gallery"],
+            description: "A low hum.",
+            stopped: "The hum stops.",
+            returned: "The hum returns.",
+          },
+        ],
+      },
+    },
+  );
+  const whisper = {
+    type: "visitor.whisper",
+    payload: { text: "Only Bo.", recipient: { kind: "persona", personaId: PLAYERS.bo } },
+  };
+  expect((await give("ada", [{ type: "visitor.wait", payload: { minutes: 20 } }])).code).toBe(
+    "orders-invalid",
+  );
+  expect((await give("ada", [{ type: "visitor.say", payload: { text: "" } }])).code).toBe(
+    "orders-invalid",
+  );
+  const sent = await give("ada", [
+    take(HAMMER),
+    { type: "visitor.say", payload: { text: "Over here!" } },
+    whisper,
+    { type: "visitor.wait", payload: {} },
+    { type: "visitor.sense", payload: { action: { kind: "listen" } } },
+    { type: "visitor.sense", payload: { action: { kind: "touch" } } },
+  ]);
+  expect(sent.refusal).toBeUndefined();
+  expect(sent.types).not.toContain("VisitorSpeech");
+  expect((await give("bo", [drop(HAMMER)])).refusal).toBeUndefined();
+  const before = world.now();
+  const settled = await world.alarm(clock, NOW);
+  expect(world.now()).toEqual(before);
+  expect(view("ada").lastRound?.outcomes).toMatchObject([
+    { kind: "take", result: "clashed", clash: { rule: "none", things: [HAMMER] } },
+    ...["say", "whisper", "wait", "listen", "touch"].map((kind) => ({ kind, result: "done" })),
+  ]);
+  expect(view("ada").lastRound?.outcomes[4]?.says).toContain("A low hum.");
+  expect(JSON.stringify(view("bo").lastRound)).not.toContain("A low hum.");
+  expect(
+    settled.events.filter((event) => event.type === "VisitorSpeech").map((event) => event.payload),
+  ).toMatchObject([
+    { kind: "say", text: "Over here!" },
+    { kind: "whisper", text: "Only Bo.", recipientPersonaId: PLAYERS.bo, witnesses: [] },
+    { kind: "emote", text: "stops to listen." },
+    { kind: "emote", text: "feels around with their hands." },
+  ]);
+});
+
+it("reports participation to players who pass, miss the deadline or have no seat", async () => {
+  const { world, clock, give, view } = await table({ ...night, from: "leader" });
+  await give("ada", []);
+  await world.alarm(clock, NOW);
+  expect(view("ada").lastRound).toMatchObject({
+    participation: "empty",
+    outcomes: [{ says: "You gave nothing for it. You chose to submit no orders." }],
+  });
+  await world.alarm(clock, CLOSES);
+  expect(view("ada").lastRound).toMatchObject({
+    round: 2,
+    participation: "missed",
+    outcomes: [{ says: "You missed the deadline." }],
+  });
+  for (const who of ["bo", "cal"] as const)
+    expect(view(who).lastRound).toMatchObject({
+      round: 2,
+      private: true,
+      participation: "unasked",
+      outcomes: [{ says: "You were not asked to order." }],
+    });
 });

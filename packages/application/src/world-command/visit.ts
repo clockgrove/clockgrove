@@ -39,6 +39,7 @@ import type {
   VisitorPayload,
 } from "../visitor/family.js";
 import { isHarmChoice } from "../visitor/harm-choice.js";
+import { keptDenial, spendsHeld } from "../visitor/holding-for.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
@@ -315,6 +316,7 @@ export function runVisit(
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record = {}) => {
+        if (record.changed && spendsHeld(state, record.changed)) return refused(keptDenial);
         if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
           const denial = missingPiece(act, doneBy({ type, payload, record }));
           if (denial) return denial;
@@ -347,7 +349,10 @@ export function runVisit(
             ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              agreementChanged ||= lapses.length > 0 || state.waySupport !== after.waySupport;
+              agreementChanged ||=
+                lapses.length > 0 ||
+                state.waySupport !== after.waySupport ||
+                state.holdsFor !== after.holdsFor;
               return lapses;
             },
             ...(returning && { returning: true }),
@@ -376,7 +381,17 @@ export function runVisit(
     : act;
   if (!standing && isHarmChoice(request.command)) return family.run(sent, decision);
   const run = () => {
-    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decision));
+    // A sealed wait spends this step. Only the phase can advance the world's clock.
+    const judged = (): WorldCommandAppend =>
+      standing?.settling && timed.type === "visitor.wait"
+        ? {
+            outcome: "committed",
+            events: [],
+            after: locked.document,
+            projectionDelta: null,
+            stableResult: null,
+          }
+        : plainTry(sent, timed.type, (actor) => family.run(actor, decision));
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;

@@ -322,9 +322,19 @@ export function visitorsJudged(
   lifts: readonly Lift[] = [],
   { using }: Pick<WorldVisitors, "using">,
   gifts: WorldState["gifts"] = [],
+  holds: WorldState["holdsFor"] = [],
 ): readonly VisitorBody[] {
-  const action = (command.payload as { action?: { kind?: unknown; giftId?: unknown } } | null)
-    ?.action;
+  const action = (
+    command.payload as { action?: { kind?: unknown; giftId?: unknown; holdId?: unknown } } | null
+  )?.action;
+  if (action?.kind === "accept-hold") {
+    const hold = holds.find((h) => h.id === action.holdId);
+    return hold
+      ? using(hold.asker.personaId).filter(
+          (b) => b.worldMembershipId === hold.asker.worldMembershipId,
+        )
+      : [];
+  }
   if (action?.kind === "accept-gift") {
     const gift = gifts.find((g) => g.id === action.giftId);
     return gift

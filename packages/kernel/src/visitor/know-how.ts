@@ -15,6 +15,7 @@ import { canonicalBytes } from "../canonical.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { ownStart } from "./game-starts.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
+import { visitorItemById } from "./things.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
 type PeopleMap = Pick<CarryingMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses" | "facts">;
@@ -257,7 +258,7 @@ export function decideTeaching(
 
 /** Reading a thing at hand for what it teaches. Nothing in it that is new is an answer, not an act. */
 export function decideReading(
-  policy: PeopleMap,
+  policy: PeopleMap & Partial<Pick<CarryingMap, "entities">>,
   state: People & Pick<WorldState, "elements">,
   person: Holder,
   objectId: ObjectId,
@@ -275,7 +276,9 @@ export function decideReading(
       readIn?.includes(objectId) || (writingIn === objectId && writing?.words !== undefined),
   );
   if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
-  const learned = newlyRead(policy, state, person, objectId, kinds);
+  const single =
+    policy.entities && visitorItemById({ entities: policy.entities }, objectId)?.oneLessonPerRead;
+  const learned = newlyRead(policy, state, person, objectId, kinds, single);
   if (!learned.events.length) return refuse("already-known", "You already know what it says.");
   return { ok: true, ...learned } as const;
 }
@@ -299,9 +302,11 @@ function newlyRead(
   person: Holder,
   objectId: ObjectId,
   kinds: readonly Skill[],
+  single = false,
 ) {
   const known = knowledge(policy, state, person);
-  const learned = kinds.filter(({ id }) => !known.includes(id));
+  const unknown = kinds.filter(({ id }) => !known.includes(id));
+  const learned = single ? unknown.slice(0, 1) : unknown;
   return {
     learned: learned.map(({ id, name }) => ({ id, name })),
     events: learned.map(

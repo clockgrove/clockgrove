@@ -6,6 +6,7 @@ import {
   goesWhole,
   type Holder,
   handedOver,
+  heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
   offererStore,
@@ -244,6 +245,8 @@ export function settleByHand(
       reason,
       side: name,
     });
+    if (heldForSomeone(state, side.objectId))
+      return refuse("short", "That is being held for someone. End the holding first.");
     const mine = from === self;
     const thing = tradeGoods(policy, state, from, side);
     if (thing === undefined)

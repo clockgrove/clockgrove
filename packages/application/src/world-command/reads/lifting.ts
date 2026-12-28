@@ -2,6 +2,15 @@ import { liftingPersonas } from "@clockgrove/kernel";
 import type { VisitRead } from "../visit-rule.js";
 
 const lifting: VisitRead = ({ world, anchor }, { receivers, personas, referenced }) => {
+  for (const { asker, helper, objectId } of world.holdsFor ?? []) {
+    referenced.add(objectId);
+    personas.push(asker.personaId);
+    receivers.add(asker.personaId);
+    if (helper.kind === "persona") {
+      personas.push(helper.personaId);
+      receivers.add(helper.personaId);
+    } else referenced.add(helper.objectId);
+  }
   // Whoever lifts with others bears a share of it beside what they hold.
   for (const persona of liftingPersonas(world)) {
     receivers.add(persona);

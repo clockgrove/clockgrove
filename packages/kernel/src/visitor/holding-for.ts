@@ -8,6 +8,7 @@ import {
   handsOnWays,
   personaHolder,
   sameHolder,
+  withContents,
 } from "@clockgrove/domain";
 import { helperDenial } from "../together.js";
 import { busyWith, characterHere, mannerOf, promisedDenial } from "./characters.js";
@@ -15,6 +16,7 @@ import { bodyKind, bodyOf, peopleToLift, VISITOR_BODY_KIND, visitorFact } from "
 import { decideVisitorMobility } from "./mobility.js";
 import { sharedBy } from "./possession-acts.js";
 import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
+import { resolve } from "./possessions.js";
 
 function needsOthers(policy: InstalledMap, { state }: MobilityState, id: ObjectId) {
   return !state.elements?.things[id]?.ash && (visitorFact(policy, id, "people") ?? 1) !== 1;
@@ -133,4 +135,26 @@ export function endHoldFor(
     state: fitPart(state, objectId, true),
     possessions: possessions.filter((p) => p !== root),
   } as const;
+}
+
+/** A room may forbid the handoff even though the helper may walk in carrying the thing. */
+export function forbiddenHolds(
+  policy: InstalledMap,
+  state: MobilityState["state"],
+  visitor: Pick<Visitor, "spaceId" | "roles" | "personaId">,
+) {
+  return (state.holdsFor ?? []).flatMap(({ id, objectId, agreed, helper }) => {
+    if (!agreed || helper.kind !== "persona" || helper.personaId !== visitor.personaId) return [];
+    const objects = [...withContents(state.entities, [objectId])].flatMap(
+      (key) => findEntity(state.entities, key) ?? [],
+    );
+    return resolve(
+      policy,
+      visitor,
+      { kind: "give", objectId, recipient: helper, hold: true },
+      objects,
+    ).denial
+      ? [id]
+      : [];
+  });
 }

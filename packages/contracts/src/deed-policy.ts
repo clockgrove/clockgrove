@@ -18,6 +18,8 @@ export const DEED_POLICY_TYPE = "clockgrove.deed-policy";
 
 /** What believing one deed of a person surely does to regard for them, in signed basis points. */
 export interface DeedRegard extends Readonly<Record<RelationshipType, number>> {
+  /** Set by the decoder for a weight supplied by the pack, even if equal to the default. */
+  readonly authored?: true;
   /** Simulation milliseconds over which it fades evenly to nothing; `null` holds for good. */
   readonly fadesOverMs: number | null;
 }
@@ -84,7 +86,7 @@ function decodeRegard(value: unknown, path: string): DeedRegard {
   for (const type of RELATIONSHIP_TYPES)
     weights[type] =
       optional(input, type, (weight, at) => points(weight, at, -10000), path) ?? weights[type];
-  return freeze({ ...weights, fadesOverMs: fades as number | null });
+  return freeze({ ...weights, authored: true, fadesOverMs: fades as number | null });
 }
 
 /**

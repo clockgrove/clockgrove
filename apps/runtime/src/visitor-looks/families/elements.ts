@@ -1,7 +1,10 @@
 import type { ThingElements } from "@clockgrove/domain";
 import {
+  type ExaminedFact,
   elementImpressions,
+  placeElementFacts,
   playerCondition,
+  sensedElements,
   visitorBodySenses,
   visitorDark,
   visitorHandle,
@@ -22,6 +25,7 @@ declare module "../family.js" {
     elements: true;
   }
   interface LookFields {
+    readonly elementFacts: readonly (ExaminedFact & { subject: string })[];
     readonly waterLevels: readonly import("@clockgrove/contracts").WaterReading[];
     readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
     readonly self: { wetness: number; warm: boolean; cold: boolean };
@@ -42,7 +46,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           authorization,
           resources,
           visitor,
-          sight: { policy, possessions, observer },
+          sight: { policy, possessions, observer, facts },
         } = look;
         const senses = visitorBodySenses(policy);
         const touch = senses.includes("touch");
@@ -54,9 +58,21 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           needs && condition
             ? { self: { wetness: needs.wetness, warm: condition.warm, cold: condition.cold } }
             : {};
-        if (!state.elements) return self;
+
+        if (!state.elements && !facts) return self;
         const dark = visitorDark(policy, view.spaceId, state, observer.senses);
 
+        const available = senses.filter((sense) => sense !== "sight" || !dark);
+        const elementFacts = placeElementFacts(
+          facts ? { ...policy, facts } : policy,
+          state,
+          view.spaceId,
+          available,
+        )
+          .filter(({ fact, value }) => fact === "water" || value === "rain")
+          .map((fact) => ({ subject: "here", ...fact }));
+        const readings = () => (elementFacts.length ? { elementFacts } : {});
+        if (!state.elements) return { ...self, ...readings() };
         const observerId = `scene:${visitor.personaId}`;
         const impression = elementImpressions(state, installedPerceptionPolicy(resources), [], {
           map: policy,
@@ -73,8 +89,9 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const visible = !dark && senses.includes("sight");
         const held = new Set<string>(visitorInventory(possessions, observer.personaId));
         const elements: Reading[] = [];
+        const fuels = new Map(state.elements.fuels?.map((fuel) => [fuel.id, fuel]));
         for (const [id, thing] of livingLook(look).shown) {
-          if (!visible && !(touch && held.has(id))) continue;
+          if (!visible && !held.has(id) && !available.includes("smell")) continue;
           const reading = state.elements.things[id];
           const item = visitorItemById(policy, id);
           if (
@@ -83,6 +100,15 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             policy.secretElements?.has(id) ||
             thing.id !== visitorHandle(policy, item)
           )
+            continue;
+          const sensed = sensedElements(
+            reading,
+            fuels.get(id),
+            visible || held.has(id) ? available : available.filter((sense) => sense === "smell"),
+          );
+          for (const fact of sensed) elementFacts.push({ subject: thing.id, ...fact });
+          // The compact client row requires both readings.
+          if (!sensed.some((f) => f.fact === "heat") || !sensed.some((f) => f.fact === "wetness"))
             continue;
           const { heat, wetness, ash, holds, amount } = reading;
           elements.push({
@@ -93,7 +119,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             ...(visible && holds && { holds, amount: amount! }),
           });
         }
-        return elements.length ? { ...ambient, elements } : ambient;
+        return { ...ambient, ...readings(), ...(elements.length && { elements }) };
       },
     },
   ],

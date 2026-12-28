@@ -32,15 +32,13 @@ import {
 import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
+import {
+  declaredFacts,
+  type ExaminedFact,
+  placeElementFacts,
+  sensedElements,
+} from "../sensed-facts.js";
 import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
-
-/** One fact a player learned by the senses that told it. */
-export interface ExaminedFact {
-  readonly fact: string;
-  readonly senses: readonly FactSense[];
-  readonly value: FactValue;
-  readonly words: string;
-}
 
 /** What looking closely or lifting told one player. Nothing in it says that more was left untold. */
 export interface Examined {
@@ -149,25 +147,7 @@ const PLACE = {
   grip: ["sight", "touch"],
   passages: ["sight", "hearing"],
   footing: ["sight", "touch"],
-  sky: ["sight", "hearing"],
-  water: ["sight", "touch"],
 } as const;
-
-function declaredFacts(
-  policy: CarryingMap,
-  subject: string,
-  channels: Readonly<Record<string, readonly FactSense[]>>,
-  available: readonly FactSense[],
-  water?: string,
-): ExaminedFact[] {
-  return Object.entries(channels).flatMap(([fact, by]) => {
-    const record = visitorFactRecord(policy, subject, fact);
-    const senses = available.filter((sense) => by.includes(sense));
-    const value = fact === "water" && water !== undefined ? water : record?.value;
-    if (!senses.length || record?.secret || value === undefined) return [];
-    return [{ fact, senses, ...factInWords(fact, value as FactValue) }];
-  });
-}
 
 /** Only the current room and bodies visible here can be named alongside things. */
 function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here, target: string) {
@@ -187,15 +167,10 @@ function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
-    const { elements } = current.state;
-    const water = elements?.waters?.some((body) => body.spaceId === spaceId)
-      ? (elements.water.find(([id]) => id === spaceId)?.[1] ?? "none")
-      : undefined;
-    return answer(
-      spaceId,
-      lit ? room.name : "Darkness",
-      declaredFacts(policy, spaceId, PLACE, available, water),
-    );
+    return answer(spaceId, lit ? room.name : "Darkness", [
+      ...declaredFacts(policy, spaceId, PLACE, available),
+      ...placeElementFacts(policy, current.state, spaceId, available),
+    ]);
   }
   if (target === personaId || !available.includes("sight")) return unknown;
   const body = current.state.visitors?.find(
@@ -320,13 +295,19 @@ export function examineThing(
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
   const senses = sensesReaching(policy, thing, lit);
-  const facts = factsOf(policy, current.state, thing, inHand).flatMap(
+  const facts: ExaminedFact[] = factsOf(policy, current.state, thing, inHand).flatMap(
     ({ by, fact, value, words }) => {
       const told = senses.filter((sense) => by.includes(sense));
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
-  const seen = senses.includes("sight") && !current.state.elements?.things[objectId]?.ash;
+  const elements = current.state.elements;
+  const reading = elements?.things[objectId];
+  if (reading && !policy.secretElements?.has(objectId)) {
+    const fuel = elements?.fuels.find((f) => f.id === objectId);
+    facts.push(...sensedElements(reading, fuel, senses));
+  }
+  const seen = senses.includes("sight") && !reading?.ash;
   const writing = seen
     ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
     : undefined;

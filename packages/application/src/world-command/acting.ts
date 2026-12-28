@@ -89,6 +89,13 @@ export function actFor(
     const here = visitors.body(v)?.spaceId;
     return here ? [{ ...v, spaceId: here }] : [];
   });
+  // The addressee may have moved since submission or during an earlier step.
+  const to = type === "visitor.whisper" ? payload.recipient : undefined;
+  const local =
+    to && typeof to === "object" && "personaId" in to
+      ? listeners.filter((one) => one.personaId === to.personaId && one.spaceId === body.spaceId)
+      : [];
+  const recipient = local.length === 1 ? local[0] : undefined;
   return runVisit(
     { admitted, installed, ...(wallTime && { wallTime }), referee: undefined },
     {
@@ -105,7 +112,17 @@ export function actFor(
       document: after,
       visitorAnchor: body.spaceId,
       visitorListeners: listeners,
-      holdings: { possessions: visitors.held(), presentPersonas: [] },
+      holdings: {
+        possessions: visitors.held(),
+        presentPersonas: [],
+        ...(recipient && {
+          presentRecipient: {
+            recipientPersonaId: recipient.personaId,
+            recipientPrincipalId: recipient.principalId,
+            recipientWorldMembershipId: recipient.worldMembershipId,
+          },
+        }),
+      },
     },
     {
       ...attributed.command.attribution,

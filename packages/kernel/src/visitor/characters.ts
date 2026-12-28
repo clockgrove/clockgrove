@@ -5,6 +5,7 @@ import {
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
+  waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
 import { passageHeld } from "./fastenings.js";
@@ -75,6 +76,8 @@ export function promisedDenial(
   /** What to call them, when the visitor has not found them. */
   who = personName(policy, id),
 ) {
+  if (waitingToReturn(state, id))
+    return `${who} is holding something for someone. Ask again when they are free.`;
   if (orderCarriedBy(state, id))
     return `${who} is on an errand for someone, and will do nothing else first.`;
   const promise = pendingTaskOf(state, id);
@@ -226,6 +229,7 @@ export function goingAlong(
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;
+      if (exit.way?.emptyHanded && cargo.length) return false;
       if (!policy.carrying) return true;
       // They bear it already, so only the way is judged, with all that crosses it at once.
       const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };

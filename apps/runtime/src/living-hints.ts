@@ -1,7 +1,7 @@
 import type { GameHintLevel } from "@clockgrove/domain";
 import { type gameHint, sha256Hex } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
-import { claimHint, type HintClaim, recordHint } from "@clockgrove/persistence";
+import { claimHint, type HintClaim, type HintProgress, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import { modelPlayers } from "./model-players.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -55,9 +55,9 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
 async function checkWords(
   read: SightedRead,
   text: string,
-  model?: () => WordsModel | undefined,
+  model: (() => WordsModel | undefined) | undefined,
+  knowledge = hintKnowledge(read),
 ): Promise<{ ruling: string; claim?: HintClaim }> {
-  const knowledge = hintKnowledge(read);
   if (!knowledge) return { ruling: "no-view" };
   const words = model?.();
   const plan = planScreen(read, text, knowledge, words);
@@ -77,8 +77,13 @@ async function checkWords(
   return { claim, ruling: await plan.judge().catch(() => "failed") };
 }
 
-async function screen(read: SightedRead, text: string, model?: () => WordsModel | undefined) {
-  const result = await checkWords(read, text, model).catch(() => ({
+async function screen(
+  read: SightedRead,
+  text: string,
+  model?: () => WordsModel | undefined,
+  knowledge?: Knowledge,
+) {
+  const result = await checkWords(read, text, model, knowledge).catch(() => ({
     ruling: "failed",
     claim: undefined,
   }));
@@ -92,6 +97,8 @@ export async function recordedHint(
   level: GameHintLevel,
   gameId?: string,
   model?: () => WordsModel | undefined,
+  current?: { progress: HintProgress; knowledge: Knowledge | undefined },
+  preview = false,
 ) {
   if (!candidate.ok) {
     const { code, reason } = candidate;
@@ -103,7 +110,13 @@ export async function recordedHint(
     await recordHint(read, { level, gameId, text, cost: 0, outcome: "refused", ruling }, claim);
     return { ok: false as const, code, reason: text };
   }
-  const { reply, ruling, claim, cost, outcome } = await screenedHint(read, candidate, model);
+  const { reply, ruling, claim, cost, outcome } = await screenedHint(
+    read,
+    candidate,
+    model,
+    preview,
+    current?.knowledge,
+  );
   await recordHint(
     read,
     {
@@ -113,6 +126,7 @@ export async function recordedHint(
       cost,
       outcome,
       ruling,
+      ...(outcome === "given" && current && { progress: current.progress }),
     },
     claim,
   );
@@ -123,26 +137,31 @@ export async function screenedHint(
   read: SightedRead,
   candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
   model?: () => WordsModel | undefined,
+  preview = false,
+  knowledge?: Knowledge,
 ) {
   const { hint, fallback, payment } = candidate;
   const { ruling, claim, cleared } = candidate.incomplete
     ? { ruling: candidate.reason ?? "incomplete", claim: undefined, cleared: false }
-    : await screen(read, hint.text, model);
+    : await screen(read, hint.text, model, knowledge);
   const quote = cleared && payment;
-  const reply = quote
-    ? {
-        ...hint,
-        ...quote,
-        text: `This hint costs ${quote.cost} point${quote.cost === 1 ? "" : "s"}. Take it?`,
-      }
-    : cleared
-      ? hint
-      : { ...hint, text: fallback };
+  const reply =
+    preview && cleared && !quote
+      ? { ...hint, cost: 0, text: "This hint is free." }
+      : quote
+        ? {
+            ...hint,
+            ...quote,
+            text: `This hint costs ${quote.cost} point${quote.cost === 1 ? "" : "s"}. Take it?`,
+          }
+        : cleared
+          ? hint
+          : { ...hint, text: fallback };
   return {
     reply,
     ruling,
     claim,
-    cost: quote ? quote.cost : cleared ? (candidate.charged ?? 0) : 0,
-    outcome: quote ? "quoted" : cleared ? "given" : "withheld",
+    cost: quote ? quote.cost : cleared && !preview ? (candidate.charged ?? 0) : 0,
+    outcome: !cleared ? "withheld" : quote || preview ? "quoted" : "given",
   } as const;
 }
