@@ -8,6 +8,7 @@ import {
   type Holder,
   holderKey,
   placedMaterials,
+  rememberedPlaces,
   sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
@@ -114,6 +115,7 @@ export function sensesOf(
   const shown = body?.discoveries;
   return {
     ...(shown?.length && { shown }),
+    ...(body?.places && { places: body.places }),
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
       kind: "discovered",
@@ -207,7 +209,7 @@ function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
 export function placeBody(
   state: WorldState,
   visitor: VisitorIdentity,
-  transition: VisitorTransition,
+  transition: VisitorTransition & Pick<VisitorBody, "places">,
   placedBy: EventId,
   policy?: Pick<VisitorMap, "playerNeeds">,
   /** How they were when they left the world from another of its places. */
@@ -304,6 +306,7 @@ export function placeBody(
       ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
+      ...rememberedPlaces(body, transition.places),
       crossings: gone ? crossings : [...crossings, way],
     },
   );

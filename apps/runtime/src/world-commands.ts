@@ -128,8 +128,6 @@ import {
   sha256Hex,
   standingIn,
   type VisitorMap,
-  visitorDark,
-  visitorRoute,
   visitorsOf,
   withAmounts,
   worldContinuousAt,
@@ -1200,13 +1198,20 @@ export class PostgreSqlCommandOwner {
     await requireVisitor(this.client, authorization, visitor);
     const { principalId } = authorization;
     const visitors = visitorsOf(state.document.state);
-    const route = visitorRoute(visitors.body({ ...visitor, principalId }));
+    const body = visitors.body({ ...visitor, principalId });
     const { commons, simulationTime } = state.document.state;
-    const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
-    const senses = sensesOf(visitors, { ...visitor, principalId });
-    const places = visitorPlaces(policy, route, (spaceId) =>
-      visitorDark(policy, spaceId, state.document.state, senses),
+    const policy = commonsVisitorMap(
+      installed.policy,
+      commons,
+      visitor.personaId,
+      simulationTime,
+      body?.spaceId ?? undefined,
     );
+    const senses = sensesOf(visitors, { ...visitor, principalId });
+    const places = visitorPlaces(policy, state.document.state, body, {
+      personaId: visitor.personaId,
+      senses,
+    });
     return { version: 1, ...scope, places };
   }
 

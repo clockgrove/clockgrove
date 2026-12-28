@@ -200,6 +200,7 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
       {
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
+        light: "daylight",
         exits: [
           { name: "north", taken: true, to: "beacon.gallery" },
           { name: "east", taken: false },
@@ -208,6 +209,7 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
       {
         spaceId: "beacon.gallery",
         name: "Chart gallery",
+        light: "daylight",
         exits: [
           { name: "south", taken: false, to: "beacon.hall" },
           { name: "up", taken: true, to: "beacon.tower" },
@@ -216,6 +218,7 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
       {
         spaceId: "beacon.tower",
         name: "Lantern room",
+        light: "daylight",
         exits: [{ name: "down", taken: false, to: "beacon.gallery" }],
       },
     ]);

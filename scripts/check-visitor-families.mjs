@@ -730,10 +730,10 @@ function assertFixturesAreRejected(files) {
         ),
         `the visitor family check must refuse ${why} in ${file}`,
       );
-  const intoOwner = (before, code) =>
+  const intoOwner = (before, code, imports = "") =>
     change(owner, (text) => {
       assert(text.includes(before), `${owner} must hold ${before}`);
-      return text.replace(before, () => `${code}\n${before}`);
+      return imports + text.replace(before, () => `${code}\n${before}`);
     });
   const project = "    const fields = await lookFields({";
   for (const [why, planted, file, problem] of [
@@ -754,7 +754,11 @@ function assertFixturesAreRejected(files) {
     ],
     [
       "a family's rule in the look",
-      intoOwner(project, "    const made = visitorDark(sight.policy, view.spaceId, world);"),
+      intoOwner(
+        project,
+        "    const made = visitorDark(sight.policy, view.spaceId, world);",
+        'import { visitorDark } from "@clockgrove/kernel";\n',
+      ),
       owner,
       "projectLook takes visitorDark",
     ],
