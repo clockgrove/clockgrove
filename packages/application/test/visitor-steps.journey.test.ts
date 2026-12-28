@@ -527,15 +527,15 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
       ...thing(`extra-${i}`, "away"), pose: initial.entities[0]!.pose,
     }));
     const document = {
-      state: createWorldState({...initial, visitors: VISITORS, entities:[...initial.entities,...extras]} as never),
+      state: createWorldState({...initial, place: {placeId: "village", first:true}, visitors: VISITORS, entities:[...initial.entities,...extras]} as never),
       schedules: base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };
     expect(document.state.entities).toHaveLength(size);
     const live = new LivePartition(document);
     const weather = {...base.pack.pack, archetypes:[...base.pack.pack.archetypes, "loose.thing@1"]};
-    live.begin(weather);
-    live.settle(false);
+    await step("open", ACTS[2]!, document, live, weather);
+    live.settle(true);
     const before = live.steps()!;
     const result = await step("picture", bring, live.document, live, weather);
     expect(result.outcome).toBe("committed");
