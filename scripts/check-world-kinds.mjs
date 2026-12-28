@@ -279,6 +279,7 @@ export const WORLD_KINDS = [
       "db/schema/34_world_lifecycle.sql:change_kept_world",
       "db/schema/34_world_lifecycle.sql:kept_worlds",
       "db/schema/34_world_lifecycle.sql:my_kept_worlds",
+      "db/schema/39_media_retention.sql:media_expires_with_world",
     ],
   ],
 ];

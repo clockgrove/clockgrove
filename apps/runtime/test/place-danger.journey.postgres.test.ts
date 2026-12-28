@@ -101,7 +101,14 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(await look(mine)).toMatchObject({ moves: 1, light: "dark", place: { id: gallery } });
   const recovered = await rows();
   expect(recovered).toMatchObject({
-    body: { spaceId: gallery, needs: { health: 8300 } },
+    body: {
+      spaceId: gallery,
+      needs: { health: 8300 },
+      places: [
+        { spaceId: hall, name: "Lighthouse hall", light: "daylight" },
+        { spaceId: gallery, name: "Darkness", light: "dark" },
+      ],
+    },
     hammer: { spaceId: hall },
   });
   expect(recovered.hammer).not.toHaveProperty("heldBy");

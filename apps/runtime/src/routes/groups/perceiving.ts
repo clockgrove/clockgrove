@@ -79,11 +79,14 @@ function splitPerceptions(body: unknown): {
   const {
     eventIds: ids,
     latest,
+    at,
     before,
     changedThings,
     entering,
     ...scope
   } = body as Record<string, unknown>;
+  if (at !== undefined && (before !== undefined || latest === undefined || typeof at !== "string"))
+    throw new ContractDecodeError("at", "expected a recap event or last with latest");
   if (
     before !== undefined &&
     (latest === undefined ||
@@ -126,5 +129,12 @@ function splitPerceptions(body: unknown): {
   if (latest === undefined) return { scope, query: undefined };
   if (typeof latest !== "number" || !Number.isInteger(latest) || latest < 1 || latest > MAX_LATEST)
     throw new ContractDecodeError("latest", `expected 1 to ${MAX_LATEST}`);
-  return { scope, query: { latest, ...(before !== undefined && { before: Number(before) }) } };
+  return {
+    scope,
+    query: {
+      latest,
+      ...(at !== undefined && { at: at === "last" ? at : decodeOpaqueId(at, "EventId", "at") }),
+      ...(before !== undefined && { before: Number(before) }),
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { VisitedPlace } from "@clockgrove/domain";
 import { op, visit } from "./steps.js";
 
 /** Which half of a way between two places this one records; `returns` when the other turned them away. */
@@ -75,6 +76,7 @@ export type VisitorSenseFact =
 
 // package-export
 export interface VisitorSenses {
+  readonly places?: readonly VisitedPlace[];
   readonly burning: readonly ObjectId[];
   readonly discoveries: readonly Discovery[];
   readonly crossings: readonly Crossing[];
