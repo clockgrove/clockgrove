@@ -16,6 +16,7 @@ declare module "../visitor-policy.js" {
 }
 
 type Step =
+  | { readonly kind: "inspect" }
   | { readonly kind: "go"; readonly exit: string }
   | { readonly kind: "take" | "drop"; readonly objectId: string }
   | { readonly kind: "strike"; readonly objectId: string; readonly targetId?: string }
@@ -27,17 +28,22 @@ interface ResidentRound {
   readonly startSpaceId: string;
   readonly intervalMs: number;
   readonly repeat?: boolean;
+  readonly learnFromDrops?: boolean;
   readonly steps: readonly Step[];
 }
 
 function readStep(value: unknown, at: string, actorId: string, reading: PolicyReading): Step {
   const kind = isRecord(value) ? value.kind : undefined;
+  if (kind === "inspect") {
+    exact(value, ["kind"], [], at, "INVALID_POLICY");
+    return { kind };
+  }
   if (kind === "go") {
     const raw = exact(value, ["kind", "exit"], [], at, "INVALID_POLICY");
     return { kind, exit: text(raw.exit, at + ".exit", "INVALID_POLICY") };
   }
   if (kind !== "strike" && kind !== "take" && kind !== "drop" && kind !== "give" && kind !== "swap")
-    fail("INVALID_POLICY", at + ".kind", "expected go, take, drop, strike, give or swap");
+    fail("INVALID_POLICY", at + ".kind", "expected inspect, go, take, drop, strike, give or swap");
   const fields = ["kind", "objectId"];
   if (kind === "give") fields.push("recipientId");
   if (kind === "swap") fields.push("leaveId");
@@ -94,7 +100,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     const raw = exact(
       entry,
       ["actorId", "startSpaceId", "intervalMs", "steps"],
-      ["repeat"],
+      ["repeat", "learnFromDrops"],
       at,
       "INVALID_POLICY",
     );
@@ -107,6 +113,10 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     const intervalMs = nonNegativeInteger(raw.intervalMs, at + ".intervalMs", "INVALID_POLICY");
     if (!intervalMs) fail("INVALID_POLICY", at + ".intervalMs", "expected a positive interval");
     const repeat = Object.hasOwn(raw, "repeat") ? flag(raw.repeat, at + ".repeat") : undefined;
+    const learnFromDrops =
+      Object.hasOwn(raw, "learnFromDrops") && flag(raw.learnFromDrops, at + ".learnFromDrops");
+    if (learnFromDrops && !repeat)
+      fail("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
     let room = startSpaceId;
     const steps = list(raw.steps, at + ".steps").map((item, j) => {
       const here = at + ".steps[" + j + "]";
@@ -124,6 +134,8 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       return step;
     });
     if (!steps.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
+    if (learnFromDrops && steps[0]?.kind !== "inspect")
+      fail("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
     if (repeat && room !== startSpaceId)
       fail("INVALID_POLICY", at + ".repeat", "a repeating round must return to its start");
     return {
@@ -131,6 +143,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       startSpaceId,
       intervalMs,
       ...(repeat === undefined ? {} : { repeat }),
+      ...(learnFromDrops && { learnFromDrops }),
       steps,
     };
   });

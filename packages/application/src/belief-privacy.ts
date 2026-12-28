@@ -116,8 +116,12 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   // An authored drop list can name undiscovered objects. Only replay needs the rule and frame.
-  if (event.type === "visitor.care" && isRecord(event.payload) && "setback" in event.payload) {
-    const { setback: _rule, wakeFrameId: _frame, ...payload } = event.payload;
+  if (
+    event.type === "visitor.care" &&
+    isRecord(event.payload) &&
+    ("setback" in event.payload || "fall" in event.payload)
+  ) {
+    const { setback: _rule, wakeFrameId: _frame, fall: _fall, ...payload } = event.payload;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   // An undo can retain another speaker's claim and identity for replay.

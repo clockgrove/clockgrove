@@ -663,7 +663,10 @@ describe("acting on a belief", () => {
     const belongings = [{ objectId: thing, owner: TELLERS as never }];
     const declared = await village({ want: "take" }, "shed", undefined, { belongings });
     expect(takes(owned(declared, {}))).toBe(false);
-    // With one player in it the world goes as it always did.
+    // Even before another player arrives, the seeker needs a player's leave.
+    const solo = { kind: "persona", personaId: "persona-0" };
+    expect(takes(owned(shed, { [thing]: { owner: solo } }, 1))).toBe(false);
+    expect(takes(owned(shed, { [thing]: { owner: solo, allows: [its] } }, 1))).toBe(true);
     expect(takes(owned(shed, { [thing]: { owner: TELLERS } }, 1))).toBe(true);
   });
 

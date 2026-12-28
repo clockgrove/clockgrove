@@ -5,7 +5,7 @@
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
+import { screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
   claimGuestOpening,
@@ -433,7 +433,11 @@ export async function readVisitorPage(
           { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId },
           visitorsOf(stored.document.state)
             .standing(look.spaceId)
-            .filter((body) => body.personaId !== personaId),
+            .filter(
+              (body) =>
+                body.personaId !== personaId &&
+                !screenedByCover(stored.document.state, look.spaceId, body.coverId),
+            ),
         )
       : [];
     const people = [...visitors, ...room.inhabitants.map((person) => person.id)].sort();

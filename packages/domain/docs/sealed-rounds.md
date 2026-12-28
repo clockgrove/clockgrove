@@ -46,7 +46,11 @@ round that has closed are refused `round-closed`, with what became of the player
 Only those asked at opening may order. New players and replacement leaders wait until the next round.
 The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
 neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
-nothing until it resumes. A waiting round writes nothing, and its world
+nothing until it resumes. The first visitor read wakes overdue rounds, including their reminders,
+in deadline order. If more than one read’s catch-up budget is due, the runtime returns
+`world_catching_up` while the alarm or next read continues. Settlement uses the scheduled time
+even when the alarm is late.
+A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
 [word-budget]: # (125)
