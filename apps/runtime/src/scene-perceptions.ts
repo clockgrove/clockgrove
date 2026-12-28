@@ -1816,6 +1816,8 @@ export async function readScenePerceptions(
       event.attribution.worldMembershipId === worldMembershipId;
     if (visitors && !media && (boundary || (element && !ownContact))) {
       const outcomes = elementOutcomes(before, at, element, boundary);
+      const light = outcomes.length ? illumination() : undefined;
+      let canSee: boolean | undefined;
       for (const result of outcomes) {
         if (result.touchOnly) continue;
         const id = result.subject;
@@ -1836,7 +1838,8 @@ export async function readScenePerceptions(
             senseSubject(world, policy, anchor, thing, event.eventId, mode),
             observerId,
           );
-        const visible = (await seesChange(illumination())) && reaches("sight");
+        canSee ??= await seesChange(light);
+        const visible = canSee && reaches("sight");
         const item = visible && identifiableItem(visitors, visitor, id, true);
         const who = element && actingPersona && item ? publicVisitor(at, actingPersona) : undefined;
         const description = item

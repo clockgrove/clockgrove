@@ -1,4 +1,9 @@
-import type { ElementChange, VisitorElementFact, WorldState } from "@clockgrove/domain";
+import {
+  type ElementChange,
+  findEntity,
+  type VisitorElementFact,
+  type WorldState,
+} from "@clockgrove/domain";
 
 type Result = {
   subject: string;
@@ -38,6 +43,7 @@ export function elementOutcomes(
       subject,
       flame: burning,
       words: (name) => (burning ? `${name} caught fire.` : `${name} went out.`),
+      touch: (name) => (burning ? `${name} caught fire.` : `${name} went out.`),
     });
   const softened = (subject: string) => {
     if (prior.things[subject]?.heat === "hot" || now.things[subject]?.heat !== "hot") return;
@@ -75,7 +81,7 @@ export function elementOutcomes(
         });
       }
       if (source.amount > moved) {
-        const condition = before.entities.find((e) => e.objectId === target)?.useCondition;
+        const condition = target ? findEntity(before.entities, target)?.useCondition : undefined;
         const ground =
           !target || (!!capacity && !is?.ash && !condition?.broken && !condition?.consumed);
         spill(ground ? contact.objectId : target, source.amount - moved, substance, ground);

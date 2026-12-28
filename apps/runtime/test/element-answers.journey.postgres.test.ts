@@ -20,7 +20,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
     decisionAndTideIntervalMs: 60_000n,
     policy: ({ entities }) => ({
       game: { fire: true },
-      actLengths: { pickup: 0, light: 0, hold: 0, pour: 0, move: 0 },
+      actLengths: { pickup: 0, light: 0, hold: 0, pour: 60_000, move: 0 },
       entities: entities.map((item) =>
         item.id === hammer
           ? { ...item, light: true }
@@ -109,7 +109,11 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
   await play({ kind: "carry", act: "pickup", thingId: hammer }, solo);
   await play({ kind: "light", target: hammer }, solo);
   await play(heat(paper), solo);
-  expect((await play({ kind: "sleep", minutes: 1 }, solo)).perceived).toContain(
-    "Desk burned to ash.",
-  );
+  // The pour crosses an exposure. Its answer carries both the immediate
+  // spill and what the player saw burn during the time the action took.
+  const elapsed = await play({ kind: "pour", objectId: hammer }, solo);
+  expect(elapsed.outcome.elementOutcomes).toEqual([
+    "2 measures of water spilled from Hammer onto the ground.",
+  ]);
+  expect(elapsed.perceived).toContain("Desk burned to ash.");
 });
