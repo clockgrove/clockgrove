@@ -84,6 +84,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         ],
       },
     ]);
+    expect((await look()).body).toHaveProperty("exits", [{ name: "north" }, { name: "east" }]);
     expect(
       (await client.readVisitorLook(owner.token, scope, new AbortController().signal)).exits,
     ).toEqual([{ name: "north" }, { name: "east" }]);

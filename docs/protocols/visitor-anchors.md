@@ -292,6 +292,8 @@ request `{version: 1, tenantId, worldId, timelineId, spaceId}`. Like movement th
 an active person with `runtime:world-command` and `public_scene`. The response is JSON.
 On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exits` with
 `name`, and local `entities` with `id`, `name` and `description`.
+The local `name` identifies the way for movement even when its destination is unknown.
+Use the direction or words on the way itself, never an ID derived from the destination.
 An exit includes `to`, `destination` and any article or proper-name metadata only for a
 place the visitor has entered, an exit marked `showsDestination: true`, or a visitor who
 knows the exit's `destinationLesson` (a declared know-how ID). A built room is shown
