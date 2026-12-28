@@ -25,8 +25,7 @@ export function sharedGamesOf(policy: VisitorMap, state: WorldState, who: Observ
   );
 }
 
-// Keep the evidence from before a pickup. Once it is in another's hands the
-// ordinary view deliberately stops naming it.
+// Take evidence before movement. Each enclosed item needs its own line of sight.
 // package-export
 export function recallWitnesses(
   policy: VisitorMap,
@@ -38,11 +37,7 @@ export function recallWitnesses(
 ) {
   const { objectId } = action;
   const { state } = current;
-  if (
-    action.kind === "drop" ||
-    action.kind === "placeInContainer" ||
-    (action.kind === "give" && action.recipient.kind === "character")
-  )
+  if (action.kind === "drop" || (action.kind === "give" && action.recipient.kind === "character"))
     return;
   const games = sharedGamesOf(policy, state, who);
   if (!games.length && !mayStartSharedGame) return;

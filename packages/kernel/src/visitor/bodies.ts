@@ -497,6 +497,15 @@ export function recordHolder(
     // A loose thing can go straight into a container. Its new parent is already in state.
     const carried = withContents(state.entities, [objectId]);
     const seenInside = new Map(move?.seenInside);
+    let carrier = holder;
+    if (move?.put) {
+      let parent = findEntity(state.entities, objectId)?.containment?.containerId;
+      while (parent) {
+        const box = findEntity(state.entities, parent);
+        if (box?.heldBy?.kind === "persona") carrier = box.heldBy;
+        parent = box?.containment?.containerId;
+      }
+    }
     const by = holder ?? move?.by;
     if (by) state = placedMaterials(state, carried, holderKey(by));
     state = {
@@ -509,15 +518,15 @@ export function recordHolder(
           thing.objectId === objectId ? move?.witnesses : seenInside.get(thing.objectId);
         const home = carriedFrom(
           thing,
-          thing.objectId === objectId || holder?.kind === "persona"
-            ? (holder ?? undefined)
+          thing.objectId === objectId || carrier?.kind === "persona"
+            ? (carrier ?? undefined)
             : undefined,
           containerId,
         );
         return {
           ...thing,
           carriage:
-            holder?.kind === "persona"
+            carrier?.kind === "persona"
               ? {
                   ...home,
                   ...(witnesses && { witnesses }),

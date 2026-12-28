@@ -720,9 +720,12 @@ it("calls a brought photograph and a bag's contents back independently", async (
   await move(bob, { kind: "recall", objectId: "Print" });
   await move(ada, { kind: "placeInContainer", objectId: "hammer", containerId: "bag" });
   await move(ada, { kind: "pickup", objectId: "bag" });
+  await move(ada, { kind: "placeInContainer", objectId: "stone", containerId: "bag" });
   expect((await place.act("visitor.move", { exit: "north" }, ada)).outcome).toBe("committed");
   await move(bob, { kind: "recall", objectId: "hammer" });
+  await move(bob, { kind: "recall", objectId: "stone" });
   for (const state of [place.state, (await place.replay()).state]) {
+    expect(state.entities.find((t) => t.objectId === "stone")?.spaceId).toBe(den.spaceId);
     expect(state.entities.find((t) => t.objectId === "hammer")).toMatchObject({
       spaceId: den.spaceId,
       containment: { capacity: 4 },
