@@ -43,6 +43,24 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
         },
         {
           ...game,
+          id: "shine",
+          name: "Shine",
+          walkthroughHints: {},
+          endings: [
+            {
+              ...ending,
+              when: {
+                is: "all",
+                of: [
+                  { is: "thing-state", thing: "beacon.hammer", state: "burning" },
+                  { is: "player-holds", thing: "beacon.axe-01" },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          ...game,
           id: "fetch",
           name: "Fetch",
           walkthroughHints: {},
@@ -109,6 +127,15 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   };
   await carry("beacon.hammer");
   expect((await ask({ ...fetch, preview: true })).level).toBe("answer");
+  await act({ kind: "game-start", game: "shine" });
+  const shine = {
+    gameId: (await games()).find((g: { id: string }) => g.id !== gameId && g.id !== fetch.gameId)
+      .id,
+  };
+  expect((await ask({ ...shine, level: "answer" })).text).toBe("Light Hammer.");
+  await act({ kind: "light", target: "beacon.hammer" });
+  expect((await ask(shine)).level).toBe("nudge");
+  await act({ kind: "extinguish", target: "beacon.hammer" });
   await carry("visitor-object-9");
   expect(await ask(fetch)).toMatchObject({ level: "nudge", text: "Look for a way out." });
   await act({ kind: "go", exit: "stairs" });
@@ -116,4 +143,10 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   expect((await ask({ gameId, preview: true })).level).toBe("pointer");
   await act({ kind: "light", target: "beacon.hammer" });
   expect((await ask({ gameId })).level).toBe("nudge");
+  await act({ kind: "go", exit: "back" });
+  expect((await ask({ gameId })).level).toBe("nudge");
+  await act({ kind: "go", exit: "stairs" });
+  expect((await ask({ gameId })).level).toBe("pointer");
+  await act({ kind: "go", exit: "back" });
+  expect((await ask({ gameId })).level).toBe("answer");
 });

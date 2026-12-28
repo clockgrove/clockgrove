@@ -274,7 +274,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
           ways: [...route].flatMap(([from, exits]) => [...exits].map((exit) => ({ from, exit }))),
         },
       };
-      const level = requested ?? (await nextHintLevel(read, id, progress, state.simulationTime));
+      const next = await nextHintLevel(read, id, progress, state.simulationTime);
+      const level = requested ?? next;
       return recordedHint(
         read,
         select(level, progress),

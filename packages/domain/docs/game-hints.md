@@ -13,10 +13,10 @@ at answer. An explicit level sets the starting point for the next increase.
 Each player progresses separately in each game. New discoveries, visible
 things, newly visible or traveled passages, earned points or following a walkthrough step restart at
 nudge. Steps match the committed act by object identity, including public
-handles. Written hints have no machine-readable step.
+handles. Revisiting familiar rooms preserves progress. The player remembers things and ways seen at earlier hints and when leaving a room. Written hints have no machine-readable step.
 
 Pass `preview: true` to see the level and current cost without the words,
-even when free. Preview uses the usual screen. Quotes, withheld replies and
+even when free. Preview uses the usual screen. Withheld previews give the fallback without a quote. Quotes, withheld replies and
 refusals stay in history without advancing the level.
 
 Before offering words or a price for a point, the engine checks its condition against

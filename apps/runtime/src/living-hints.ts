@@ -145,7 +145,7 @@ export async function screenedHint(
     : await screen(read, hint.text, model, knowledge);
   const quote = cleared && payment;
   const reply =
-    preview && !quote
+    preview && cleared && !quote
       ? { ...hint, cost: 0, text: "This hint is free." }
       : quote
         ? {

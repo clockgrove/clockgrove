@@ -80,6 +80,10 @@ it("requires personal discovery before help or payment and falls back for ambigu
     level: "answer",
     text: "Think again.",
   });
+  expect(
+    (await call("play_hint", { token: ada.token, gameId, level: "answer", preview: true })).value
+      .hint,
+  ).toEqual(await ask(ada.token, gameId));
   const buy = { kind: "game-hint", gameId, quote: "hint 1 answer for 2" };
   await act(ada.token, buy, "refused");
   await act(ada.token, { kind: "game-start", game: "fetch" });

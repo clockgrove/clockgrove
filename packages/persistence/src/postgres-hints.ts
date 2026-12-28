@@ -7,6 +7,8 @@ import type { GameHintLevel } from "@clockgrove/domain";
 import type { RefereeVisitor } from "./postgres-referee.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
+import { withVisitorEvidence } from "./postgres-visitors.js";
+
 interface HintRead {
   client: PostgreSqlClient;
   authorization: RuntimeAuthorizationContext;
@@ -133,7 +135,34 @@ export interface HintProgress {
   step?: { event: string; payload: object; until?: string };
 }
 
-/** Check only this player's committed facts, through the same head as the hint. */
+type Observations = HintProgress["observations"];
+type Departure = { from: string; handles: string[]; exits: string[] };
+
+/** Keep the cumulative view separate from the current scene used for screening. */
+function remember(
+  current: Observations,
+  previous: Observations | undefined,
+  departures: Departure[],
+) {
+  const handles = new Set(previous?.visible);
+  const ways = new Map<string, Observations["visibleWays"][number]>();
+  function rememberWay(way: Observations["visibleWays"][number]) {
+    ways.set(JSON.stringify([way.from, way.exit]), way);
+  }
+  for (const way of previous?.visibleWays ?? []) rememberWay(way);
+  const before = handles.size + ways.size;
+  for (const { from, handles: seen, exits } of departures) {
+    for (const handle of seen) handles.add(handle);
+    for (const exit of exits) rememberWay({ from, exit });
+  }
+  for (const handle of current.visible) handles.add(handle);
+  for (const way of current.visibleWays) rememberWay(way);
+  current.visible = [...handles];
+  current.visibleWays = [...ways.values()];
+  return handles.size + ways.size > before;
+}
+
+/** Fill the progress snapshot even for explicit levels, through the same head as the hint. */
 export function nextHintLevel(
   read: HintRead,
   gameId: string,
@@ -142,23 +171,38 @@ export function nextHintLevel(
 ) {
   const { client, authorization } = read;
   return withClientTransaction(client, { authorization }, async (): Promise<GameHintLevel> => {
-    const { rows } = await client.query(
-      `SELECT strength FROM clockgrove.previous_hint($1,$2,$3,$4,$5,$6,$7,$8) h
-       WHERE h.progress->'observations' @> $9::jsonb
-         AND h.progress->>'partition'=$4
-         AND NOT EXISTS (
-           SELECT FROM clockgrove.events e
-           WHERE h.progress ? 'step' AND (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
-             AND principal_id=clockgrove.runtime_principal_id()
-             AND attribution->>'personaId'=$7
-             AND partition_sequence>(h.progress->>'head')::bigint AND partition_sequence<=$10
-             AND event_type=h.progress#>>'{step,event}'
-             AND payload @> (h.progress#>'{step,payload}')
-             AND coalesce((h.progress#>>'{step,until}')::numeric,0)<=$11
-         )`,
-      [...identity(read), gameId, progress.observations, progress.head, time.toString()],
+    const { rows } = await withVisitorEvidence(client, authorization, () =>
+      client.query(
+        `WITH prior AS (
+         SELECT strength,progress FROM clockgrove.previous_hint($1,$2,$3,$4,$5,$6,$7,$8)
+         WHERE progress->>'partition'=$4
+       )
+       SELECT h.progress->'observations' AS previous,
+         CASE WHEN h.progress->'observations' @> $9::jsonb AND NOT facts.followed THEN h.strength END AS last,
+         facts.departures
+       FROM (VALUES (1)) AS seed(n) LEFT JOIN prior h ON true
+       CROSS JOIN LATERAL (
+         SELECT coalesce(bool_or(event_type=h.progress#>>'{step,event}'
+           AND payload @> (h.progress#>'{step,payload}')
+           AND coalesce((h.progress#>>'{step,until}')::numeric,0)<=$11),false) AS followed,
+           coalesce(jsonb_agg(DISTINCT payload) FILTER (WHERE event_type='visitor.sense'
+             AND payload->>'kind'='departure-view'),'[]') AS departures
+         FROM clockgrove.events
+         WHERE (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
+           AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'personaId'=$7
+           AND partition_sequence>coalesce((h.progress->>'head')::bigint,0) AND partition_sequence<=$10
+           AND (event_type='visitor.sense' OR event_type=h.progress#>>'{step,event}')
+       ) facts`,
+        [...identity(read), gameId, progress.observations, progress.head, time.toString()],
+      ),
     );
-    const last = (rows[0] as { strength: GameHintLevel } | undefined)?.strength;
-    return last === undefined ? "nudge" : last === "nudge" ? "pointer" : "answer";
+    const { last, previous, departures } = rows[0] as {
+      last: GameHintLevel | null;
+      previous: Observations | null;
+      departures: Departure[];
+    };
+    const discovered = remember(progress.observations, previous ?? undefined, departures);
+    return discovered || !last ? "nudge" : last === "nudge" ? "pointer" : "answer";
   });
 }
