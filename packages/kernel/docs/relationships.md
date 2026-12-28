@@ -171,3 +171,10 @@ most one revision per existing outgoing edge, retained with its existing private
 new tombstone collection. A death with no outgoing edge creates none.
 
 [word-budget]: # (185)
+
+## Prior trust
+
+A resident's `manner.trusts` sets directed trust before the first revision,
+bounded by the trust cap. The first perception adjusts this starting amount.
+Thereafter the recorded magnitude governs, including decay to zero. No synthetic
+perception or relationship event is created. Opted-out holders ignore prior trust.

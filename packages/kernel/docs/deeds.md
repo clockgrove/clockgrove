@@ -241,3 +241,9 @@ fresh trail suggests height, even as the resident's own steps replace it.
 Neither clue identifies a person.
 
 [word-budget]: # (65)
+
+## Forced doors
+
+Breaking an exit fastening whose declared space is a resident's `manner.home`
+counts as forcing their door, from either side. Witnesses perceive the act
+where the breaker stood. No object ownership or remote notice follows from home.
