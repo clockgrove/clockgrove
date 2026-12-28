@@ -38,6 +38,13 @@ npm install --save-dev "wrangler@$(node -p "require('clockgrove/package.json').p
 npx clockgrove world dev --pack pack --port 0
 ```
 
+For local turn pictures and sound, install the CLI's optional media peers alongside Wrangler.
+Run this once in the world directory before setting `WORLD_MEDIA`.
+
+```sh
+npm install --save-dev $(node -p "Object.entries(require('clockgrove/package.json').peerDependencies).map(([name,v]) => name+'@'+v).join(' ')")
+```
+
 The `clockgrove.world.ready` JSON line contains the origin, scope and player credential
 for your client. Keep it private. Press Ctrl-C to stop. Run the same command again
 to resume from `saveDirectory`. Keep that folder private. To try pack changes without
