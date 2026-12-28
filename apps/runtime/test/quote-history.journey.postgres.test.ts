@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { journalOf } from "./guest-shared-world.js";
+import { packWith } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
 
 it("refuses restored prices and stock before moving either payment leg", async ({
@@ -16,14 +17,21 @@ it("refuses restored prices and stock before moving either payment leg", async (
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-history-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  // Let a visitor split and rejoin the posted pile as well as the cooper's supplies.
+  const pack = await packWith(
+    path.resolve(import.meta.dirname, "../../../worlds/tallowmere"),
+    directory,
+    {
+      visitors: ({ mobility }) => {
+        mobility.bindings = mobility.bindings.filter(
+          ({ scopeId }: { scopeId: string }) => scopeId !== "tallowmere.barrels",
+        );
+      },
+    },
+  );
   const worker = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(
-      fixture,
-      worker,
-      path.resolve(import.meta.dirname, "../../../worlds/tallowmere"),
-      path.join(directory, "games"),
-    );
+    const serve = serving(fixture, worker, pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
       const { token } = (await call("shared_join")).value;
       await call("shared_go", { token, exit: "yard" });
@@ -68,7 +76,7 @@ it("refuses restored prices and stock before moving either payment leg", async (
         const split = (
           await call("shared_commons", { token, kind: "amount-divide", objectId, quantity })
         ).value.outcome;
-        expect(split).toMatchObject({ status: "committed" });
+        expect(split, split.reason).toMatchObject({ status: "committed" });
         await attempt(stale, price);
         const joined = (
           await call("shared_commons", {
@@ -78,7 +86,7 @@ it("refuses restored prices and stock before moving either payment leg", async (
             withObjectId: objectId,
           })
         ).value.outcome;
-        expect(joined).toMatchObject({ status: "committed" });
+        expect(joined, joined.reason).toMatchObject({ status: "committed" });
         await attempt(stale, 6);
         const fresh = await offer();
         expect(fresh.unitPrice).toBe(6);
