@@ -311,18 +311,16 @@ export function decideRestore(
       ...(links?.length && { links }),
       ...(loss.claim && !expired && { claim: { ...loss.claim, id: objectId } }),
     };
-  } else if (hasCharacter(live) || live.containment?.kind === "persona-inventory") {
+  } else if (
+    hasCharacter(live) ||
+    live.containment?.kind === "persona-inventory" ||
+    bankPlacement(policy, objectId, live.containment?.containerId)
+  ) {
     return unavailable;
   } else if (state.elements?.things[objectId]?.ash) {
     // Restoring ash spills the container's entire contents.
-    if (
-      live.containment?.containerId &&
-      bankPlacement(policy, objectId, live.containment.containerId)
-    )
-      return unavailable;
     for (const id of entitiesInside(state.entities, objectId))
-      if (bankPlacement(policy, id, findEntity(state.entities, id)?.containment?.containerId))
-        return unavailable;
+      if (bankPlacement(policy, id, objectId)) return unavailable;
     const { burning: _, useCondition, damage, ...rest } = live;
     const thing = {
       ...rest,
@@ -332,7 +330,6 @@ export function decideRestore(
     };
     effect = { cause, personaId, from: "ash", thing, removed: [] };
   } else if (live.damage?.fallen) {
-    if (bankPlacement(policy, objectId, live.containment?.containerId)) return unavailable;
     const site = state.structure?.find((p) => p.id === objectId)?.standingAt;
     if (!site) return no("missing-site", "The standing place is missing.");
     const { heldBy: _, containment, ...rest } = live;

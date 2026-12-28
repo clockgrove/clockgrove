@@ -67,16 +67,12 @@ function placeInContainer(
   } = act;
   const object = entities.get(action.objectId)!;
   const { containerId: parent, ...base } = object.containment!;
-  if (
-    parent ||
-    (!inventory.includes(object.objectId) &&
-      // A tied thing cannot first be picked up. Its destination was checked for movement.
-      !(
-        !bankPlacement(policy, action.objectId, action.containerId) &&
-        (policy.carrying || act.tied) &&
-        !held.has(object.objectId)
-      ))
-  )
+  // A tied thing can normally be put down without first being picked up.
+  const fromGround =
+    (policy.carrying || act.tied) &&
+    !held.has(object.objectId) &&
+    !bankPlacement(policy, action.objectId, action.containerId);
+  if (parent || (!inventory.includes(object.objectId) && !fromGround))
     return refuse("not-held", "You are not carrying that object.");
   const denied = inaccessible(act);
   if (denied) return denied;

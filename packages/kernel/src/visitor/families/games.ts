@@ -751,19 +751,28 @@ export function settleGames(
     };
     for (const { id, worth, when, says, repeat, group, bank } of game.score?.points ?? []) {
       if (group && current().groupAwards?.includes(id)) continue;
-      for (const player of holding(when)) {
-        if (group && (!actor || !samePerson(player, actor))) continue;
+      const eligible = holding(when);
+      let earner = actor;
+      // Combined commands retain each act's performer in order, even when the sender differs.
+      if (group && (bank || when.is === "acted")) {
         if (
           bank &&
           (when.is !== "thing-inside" ||
-            world.thing(when.thing)?.containment?.containerId !== when.container ||
-            !matchingActs(
-              { is: "acted", act: "placeInContainer", thing: when.thing },
-              world,
-              player,
-            ))
+            world.thing(when.thing)?.containment?.containerId !== when.container)
         )
           continue;
+        const act = when.is === "acted" ? when.act : "placeInContainer";
+        const thing = when.is === "acted" || when.is === "thing-inside" ? when.thing : undefined;
+        earner = world.evidence?.find(
+          (fact) =>
+            fact.is === "acted" &&
+            fact.act === act &&
+            (thing === undefined || fact.thing === thing) &&
+            eligible.some((player) => samePerson(player, fact)),
+        );
+      }
+      for (const player of eligible) {
+        if (group && (!earner || !samePerson(player, earner))) continue;
         if (repeat || !player.awarded.includes(id))
           record({
             ...(group && { group }),

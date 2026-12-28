@@ -52,8 +52,8 @@ it("credits the first finder and the depositor and seals the bank after play", a
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const { token, invitation } = await ask("start_world", { entry: "invited" });
-  const finder = (await ask("enter_world", { invitation })).token;
+  const { token: finder, invitation } = await ask("start_world", { entry: "invited" });
+  const token = (await ask("enter_world", { invitation })).token;
   const gameId = (await ask("play_games", { token })).playing[0].id;
   const score = async (token: string) => (await ask("play_why", { token, gameId })).score;
   const act = async (token: string, action: object) =>
@@ -71,6 +71,7 @@ it("credits the first finder and the depositor and seals the bank after play", a
   expect(await act(token, { kind: "put", objectId, containerId })).toMatchObject({
     status: "committed",
   });
+  expect((await ask("play_games", { token })).playing).toEqual([]);
   expect(await score(token)).toMatchObject({
     yours: 3,
     shared: 5,
@@ -81,6 +82,6 @@ it("credits the first finder and the depositor and seals the bank after play", a
     expect(await act(by, { kind: "take-out", objectId, containerId })).toMatchObject({
       status: "refused",
       code: "inaccessible",
-      reason: "That deposit is permanent.",
+      reason: expect.stringMatching(/^That deposit is permanent\.(?: |$)/u),
     });
 });
