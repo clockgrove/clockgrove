@@ -19,7 +19,11 @@ The check uses the caller's command grant and current persona. It runs no clock,
 external text judge or referee, records no receipt and grants no confirmation.
 Submission checks again and may face a different world or further text screening.
 
-[word-budget]: # (120)
+Preview and submission append the perceived cause to a refusal reason when the act
+became impossible since the visitor last looked. Checking does not advance the look
+or acknowledge unread events. A new look starts the comparison again.
+
+[word-budget]: # (165)
 
 ## Request
 

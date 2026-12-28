@@ -1,7 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GameDeclaration } from "../../domain/src/index.js";
+import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Step } from "./play-actions.js";
+import { diagnoses, hazards, type Scene, snapshot } from "./play-diagnostics.js";
+import { ordinaryWin, passed, paths } from "./play-routes.js";
+import type { Position } from "./play-world.js";
 
-interface Edge {
+export interface Edge {
   from: number;
   to: number;
   step: Step;
@@ -13,7 +18,7 @@ interface Edge {
   death?: "final" | "setback";
 }
 
-interface Visit {
+export interface Visit {
   awarded: string[];
   elapsedMs: string;
   ending?: string;
@@ -23,11 +28,32 @@ interface Visit {
 }
 
 /** Position zero precedes a variable opening, otherwise it follows seating. First incoming edges form a shortest-path tree. */
-export function playReport(points: string[], goals: string[], initialAwards: string[]) {
+export function playReport(
+  game: GameDeclaration,
+  policy: VisitorPolicy,
+  limit: number,
+  goals: string[],
+  initialAwards: string[],
+) {
+  const points = game.score?.points.map((p) => p.id) ?? [];
+  const methods = new Map<Edge, ReturnType<typeof passed>>();
+  const scenes: (Scene | undefined)[] = [];
+  function observe(index: number, position: Position) {
+    scenes[index] = snapshot(policy, position, game);
+  }
   const visits: Visit[] = [];
   const edges: Edge[] = [];
   const blocked: { from: number; step: Step; reason: string }[] = [];
-  function connect(edge: Edge) {
+  function connect(
+    edge: Edge,
+    before?: Position,
+    trial?: { position: Position; deedHappened: boolean },
+  ) {
+    // A missed trial can earn points without getting past an obstacle.
+    if (before && trial?.deedHappened) {
+      const ways = passed(policy, before.document.state, trial.position.document.state, edge);
+      if (ways.length) methods.set(edge, ways);
+    }
     edges.push(edge);
     visits[edge.to]!.incoming.push(edge);
   }
@@ -42,6 +68,10 @@ export function playReport(points: string[], goals: string[], initialAwards: str
   }
 
   function finish(complete: boolean, forced: (index: number) => boolean | null) {
+    const outgoing = visits.map(() => [] as Edge[]);
+    for (const edge of edges) outgoing[edge.from]!.push(edge);
+    const labels = paths(visits, outgoing, methods, initialAwards, limit);
+    const fair = game.tests?.length ? ordinaryWin(visits, outgoing) : undefined;
     const wins = new Set<number>();
     const reached = new Set<string>();
     for (const [index, visit] of visits.entries()) {
@@ -112,6 +142,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         kind,
         goal,
         start,
+        routes: labels.routes(kind, goal),
         targets,
         attainable: start || target ? true : complete ? false : null,
         walkthrough: start ? [] : target ? [...route(target.from), target.step] : null,
@@ -156,13 +187,36 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     return {
       reached: [...reached],
       deaths,
+      ...hazards(edges),
+      ...(fair !== undefined && {
+        ordinary: { walkthrough: fair, canWin: fair ? true : complete ? false : null },
+      }),
+      ...(complete &&
+        diagnoses(
+          game,
+          scenes,
+          edges,
+          outgoing,
+          traps,
+          closed,
+          route,
+          destinations.flatMap((g) => (g.kind === "point" && !g.attainable ? [g.goal] : [])),
+        )),
       walkthrough: win ? [...route(win.from), win.step] : first === 0 ? [] : null,
       elapsedMs: first === undefined ? null : visits[win?.to ?? first]!.elapsedMs,
       loss: lost < 0 ? null : route(lost),
       lostEnding: lost < 0 ? null : (visits[lost]!.ending ?? null),
-      routes: { complete, goals: destinations, edges, blocked, ...(complete && { closed }) },
+      routes: {
+        complete: complete && labels.complete,
+        checked: labels.checked,
+        win: labels.win,
+        goals: destinations,
+        edges,
+        blocked,
+        ...(complete && { closed }),
+      },
       ...(complete && { traps, unreachable: goals.filter((id) => !reached.has(id)) }),
     };
   }
-  return { visits, connect, blocked, finish };
+  return { visits, observe, connect, blocked, finish };
 }

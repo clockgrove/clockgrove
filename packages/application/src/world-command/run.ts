@@ -549,6 +549,7 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
+                  visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,
                   ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),

@@ -1,6 +1,7 @@
 declare module "../map.js" {
   interface VisitorMap {
     readonly playerNeeds?: {
+      readonly finalDeath?: boolean;
       readonly harmSteps?: {
         readonly blow?: number;
         readonly fall?: number;
