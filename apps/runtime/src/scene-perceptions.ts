@@ -1144,7 +1144,7 @@ export async function readScenePerceptions(
     const known = visitorItemById(visitors, objectId);
     if (known) return show(visitors, known);
     // The thing is named only as this listener's own senses show it.
-    let map = visitors;
+    let map: VisitorMap = visitors;
     const thing = findEntity(at.entities, objectId);
     // Amounts and broken pieces get their names from the world at the event.
     if (thing?.made || thing?.damage?.piece)
