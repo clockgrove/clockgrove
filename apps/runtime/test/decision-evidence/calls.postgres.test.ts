@@ -61,14 +61,20 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
         await post("actor-documents/change", {
           actorId,
           changeSetId: "cs-1",
-          operations: [{ op: "create", path: "identity.md", content: documentText }],
+          operations: [
+            {
+              op: "create",
+              path: "identity.md",
+              content: `${documentText} Seen by principal-runtime.`,
+            },
+          ],
         })
       ).status,
     ).toBe(200);
     const { sessionId } = decodeConversationSession(
       (await post("conversations/create", { actorId })).body,
     );
-    const text = "How many squirrels visited today?";
+    const text = "How many squirrels visited persona-runtime today?";
     expect((await post("talk", { sessionId, messageId: "visit", text })).status).toBe(200);
 
     // The scripted owner captures inputs before the gateway adapter constructs its questions.
@@ -80,6 +86,10 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     const triage = await captured("triage-requests");
     const inbound = await captured("moderation-requests");
     expect(triage.state).toContain(documentText);
+    expect(triage.state).not.toMatch(/(?:principal|persona)-runtime/u);
+    const visitor = /visited (Player_[a-f0-9]{32}) today/u.exec(triage.state)?.[1];
+    expect(visitor).toBeDefined();
+    expect(triage.state).toContain(`Seen by ${visitor}.`);
     expect(inbound.state).toBe(JSON.stringify({ message: text }));
     const calls = [
       [triage, "wake.triage", "private_cognition", wake, {}, "wake-triage@1"],
