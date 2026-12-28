@@ -99,7 +99,9 @@ export function placeElementFacts(
   const water =
     elements?.water.find(([id]) => id === spaceId)?.[1] ??
     (elements?.waters?.some((body) => body.spaceId === spaceId) ? "none" : undefined);
-  return declaredFacts(policy, spaceId, EXPOSURE, available, {
+  // Authored rain cannot supply a sky reading when live weather is dry.
+  const channels = sky === "rain" && !raining ? { water: EXPOSURE.water } : EXPOSURE;
+  return declaredFacts(policy, spaceId, channels, available, {
     sky: raining ? "rain" : undefined,
     water,
   });
