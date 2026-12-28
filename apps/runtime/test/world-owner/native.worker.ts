@@ -976,13 +976,13 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       ? super.replyJudgeDecider(...args)
       : scriptedJudge();
   }
-  protected override triageDecider(
+  protected override createTriageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
     const source = this.triageScript;
-    if (source === undefined) return super.triageDecider(policy, fiber, recordDecision);
+    if (source === undefined) return super.createTriageDecider(policy, fiber, recordDecision);
     return {
       pick: async (request) => {
         const steps = JSON.parse(source) as ScriptedDecisionStep[];

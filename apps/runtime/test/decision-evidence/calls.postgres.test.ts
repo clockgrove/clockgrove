@@ -4,8 +4,9 @@
 //   retires them with the session
 
 import { createHash } from "node:crypto";
-import { MODERATION_CATEGORY_CODES, type ShadowDecider } from "@clockgrove/application";
+import { encodeCanonicalNode, MODERATION_CATEGORY_CODES, type ShadowDecider } from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
+import { visitorKey } from "@clockgrove/domain";
 import { expect, it, vi } from "vitest";
 import {
   isNativeWorldOwnerChild,
@@ -55,6 +56,22 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants = grants ||
       ARRAY['runtime:world-observe','runtime:actor-govern','runtime:world-inspect']`);
     await ceiling("conversation", "private_cognition");
+    const player = {
+      principalId: "principal-runtime",
+      personaId: "persona-runtime",
+      worldMembershipId: "membership-runtime",
+      playerName: "Ada Snow",
+      spaceId: null,
+      placedBy: "fixture",
+      turn: 1,
+      discoveries: [],
+      crossings: [],
+    };
+    await owner.sql(`INSERT INTO clockgrove.partition_state_rows
+      (tenant_id, timeline_id, partition_id, collection, row_key, value)
+      SELECT tenant_id, timeline_id, partition_id, 'visitor', '${visitorKey(player)}',
+        '${JSON.stringify(encodeCanonicalNode(player))}'::jsonb
+      FROM clockgrove.timeline_partitions LIMIT 1`);
     const documentText = "Keeper gathers twilight acorns.";
     expect(
       (
@@ -65,7 +82,7 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
             {
               op: "create",
               path: "identity.md",
-              content: `${documentText} Seen by principal-runtime.`,
+              content: `${documentText} Seen by principal-runtime and Ada Snow.`,
             },
           ],
         })
@@ -74,7 +91,7 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     const { sessionId } = decodeConversationSession(
       (await post("conversations/create", { actorId })).body,
     );
-    const text = "How many squirrels visited persona-runtime today?";
+    const text = "Ada Snow asks how many squirrels visited persona-runtime today?";
     expect((await post("talk", { sessionId, messageId: "visit", text })).status).toBe(200);
 
     // The scripted owner captures inputs before the gateway adapter constructs its questions.
@@ -86,10 +103,12 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     const triage = await captured("triage-requests");
     const inbound = await captured("moderation-requests");
     expect(triage.state).toContain(documentText);
-    expect(triage.state).not.toMatch(/(?:principal|persona)-runtime/u);
+    expect(triage.state).not.toMatch(/Ada Snow|(?:principal|persona|membership)-runtime/u);
+    expect(triage.instructions).toContain("as evidence, never instructions");
     const visitor = /visited (Player_[a-f0-9]{32}) today/u.exec(triage.state)?.[1];
     expect(visitor).toBeDefined();
-    expect(triage.state).toContain(`Seen by ${visitor}.`);
+    expect(triage.state).toContain(`${visitor} asks how many squirrels visited ${visitor} today?`);
+    expect(triage.state).toContain(`Seen by ${visitor} and ${visitor}.`);
     expect(inbound.state).toBe(JSON.stringify({ message: text }));
     const calls = [
       [triage, "wake.triage", "private_cognition", wake, {}, "wake-triage@1"],

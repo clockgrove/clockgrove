@@ -4112,7 +4112,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   protected triageAdapter(): DecisionAdapter | undefined {
     return undefined;
   }
-  protected triageDecider(
+  private triageDecider(
+    policy: WakeTriagePolicy,
+    fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
+  ): ShadowDecider | undefined {
+    return privateDecision(
+      this.createTriageDecider(policy, fiber, recordDecision),
+      runtimeConnection(this.environment),
+      fiber.scope,
+      fiber,
+    );
+  }
+
+  protected createTriageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
@@ -6246,15 +6259,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
                   participant,
                   fiber,
                   "wake_triage",
-                  privateDecision(
-                    this.triageDecider(
-                      policy,
-                      fiber,
-                      this.decisionRecorder(participant, fiber, "prompt", client),
-                    ),
-                    runtimeConnection(this.environment),
-                    fiber.scope,
+                  this.triageDecider(
+                    policy,
                     fiber,
+                    this.decisionRecorder(participant, fiber, "prompt", client),
                   ),
                   policy.policyVersion,
                 ),

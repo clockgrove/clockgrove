@@ -59,11 +59,13 @@ export function stanceReader(
       return offset - delta;
     }
     function sourceQuote(quote: string) {
-      const at = masked.indexOf(quote);
-      if (at < 0) return "";
-      const from = sourceOffset(at);
-      const to = sourceOffset(at + quote.length);
-      return from === undefined || to === undefined ? "" : message.slice(from, to);
+      // A prefix such as "Player" may occur inside a label before the literal quotation.
+      for (let at = masked.indexOf(quote); at >= 0; at = masked.indexOf(quote, at + 1)) {
+        const from = sourceOffset(at);
+        const to = sourceOffset(at + quote.length);
+        if (from !== undefined && to !== undefined) return message.slice(from, to);
+      }
+      return "";
     }
     const request = {
       alias: alias.alias,

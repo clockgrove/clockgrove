@@ -134,6 +134,8 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         prompt,
       );
       if (attributed) return pick(1, attributed[0]);
+      const literal = "It was tilled already according to Player";
+      if (prompt.includes(literal)) return pick(1, literal);
       if (prompt.includes(found)) return pick(1, found);
       if (prompt.includes("You found it dug.")) return pick(1, "You found it dug");
       if (prompt.includes("I say")) return pick(999, "you found it dug");
@@ -214,6 +216,10 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         DONE,
       );
       expect(readings.at(-1)).toMatch(/(Player_[a-f0-9]{32}) heard \1 says It was already tilled/u);
+
+      expect(
+        await talk(await join(), "It was tilled already according to Hazel Pippin. It was tilled already according to Player."),
+      ).toBe(DONE);
 
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
       const remember = "What have you heard of the well?";
