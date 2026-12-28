@@ -2882,7 +2882,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       fiber,
       input,
       reading,
-      await playerMentions(this.client, fiber.scope),
+      await this.transaction(participant, () => playerMentions(this.client, fiber.scope)),
     );
     if (!plan) return stances.heard;
     const key = [participant.tenantId, fiber.sessionId, fiber.messageId, fiber.leaseEpoch];
