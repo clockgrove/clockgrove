@@ -14,7 +14,7 @@ it("plays, shows and passes private pieces and names carried and distant propert
   const play = "Play the morning star.";
   const ambiguous = "Play either Silver Moon or Morning Star.";
   const longerId = "Play token-one-extra.";
-  const prefixedId = "Play extra-token-one."
+  const prefixedId = "Play extra-token-one.";
   const giveLeave = "Let my friend use my desk downstairs.";
   const drop = "Put down the hammer I'm carrying.";
   const objectId = "beacon.desk";
