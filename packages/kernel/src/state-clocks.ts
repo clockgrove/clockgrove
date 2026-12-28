@@ -58,6 +58,8 @@ export function canMergePlayState(state: Partial<WorldState>, reasons: Set<strin
       "placedBy",
       "turn",
       "moves",
+      // Last-seen names, light and exits have no deadline or clock reading.
+      "places",
       "discoveries",
       "crossings",
       "knowHow",
