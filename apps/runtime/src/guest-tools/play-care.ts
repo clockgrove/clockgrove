@@ -28,7 +28,7 @@ export function defineCare() {
     properties: { minutes: { type: "integer", minimum: 1, maximum: dayMinutes } },
     optional: ["minutes"],
     run: (shared, { token, minutes }) =>
-      shared.act(String(token), "wait", { ...(minutes !== undefined && { minutes }) }),
+      shared.act(String(token), "wait", { rest: true, ...(minutes !== undefined && { minutes }) }),
   });
   definePlayedAct("fatal", {
     description:
@@ -50,7 +50,7 @@ export async function unavailableCare(
   token: string,
   action: Fields & { kind: string },
 ) {
-  if (!targeted.includes(action.kind) && action.kind !== "rest") return;
+  if (!targeted.includes(action.kind)) return;
   const scope = await shared.scopeOf(token);
   const look = await shared.lookAt(token, scope);
   const held =
@@ -99,13 +99,13 @@ export async function careWords(
     )
   )
     return;
-  const look = await shared.lookAt(token, await shared.scopeOf(token));
+  if (lower === "rest") return { kind: "rest" };
   const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
+  if (rest && Number(rest[1]) <= dayMinutes) return { kind: "rest", minutes: Number(rest[1]) };
+  const look = await shared.lookAt(token, await shared.scopeOf(token));
   const matches = list(look.care).flatMap(({ act, says }) => {
     const choice = message(act);
     if (!choice || typeof says !== "string") return [];
-    if (choice.kind === "rest" && rest && Number(rest[1]) <= dayMinutes)
-      return [{ ...choice, minutes: Number(rest[1]) }];
     const label = says.toLowerCase();
     return lower === label ||
       lower === label.replace(/^(eat|drink) from /u, "$1 ") ||

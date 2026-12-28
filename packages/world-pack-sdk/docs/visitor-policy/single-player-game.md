@@ -353,6 +353,12 @@ Add `"warm": ["beacon.hall"]` to clear outstanding work on an approved
 play-clock wait there. Add `"easeOnEat": true` to subtract one `restMs` per
 food serving. Drinking gives no such relief.
 
+On a play clock, explicit `rest` reports “Nothing here tires you.” without
+`tiredness` or “You are not tired.” at zero. Neither advances time unless
+the player requests a timed break with `playerNeeds` enabled. That break
+still passes time for care and returns the explanation in `restReason`.
+Ordinary waits and sleep remain available regardless of fatigue.
+
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where
 rest is warm. See [private games](../../../simulator/docs/private-game.md#know-how-and-tiredness)
