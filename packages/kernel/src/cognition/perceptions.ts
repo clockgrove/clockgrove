@@ -653,6 +653,30 @@ function ordinaryObservations(
       policy,
     );
   }
+  if (
+    lapsed?.type === "wellbeing.integrated" &&
+    lapsed.payload.dangerWarning &&
+    lapsed.payload.danger
+  ) {
+    const { objectId: observerId, danger, dangerWarning } = lapsed.payload;
+    if (!declared.has(observerId)) return { perceptions: [], episodes: [] };
+    const draft = perceptionDraft({
+      source: { eventId: source.eventId, type: lapsed.type, simulationTime: lapsed.simulationTime },
+      reason: { observerId, code: "direct-target", detailLevel: "full" },
+      modality: "system",
+      resolverVersion: "place-danger@1",
+      revision: state.revision,
+      policyVersion: policy.policyVersion,
+      perceived: {
+        spaceId: danger.spaceId,
+        regionIds: [],
+        actorId: null,
+        targetId: null,
+        dangerWarning,
+      },
+    });
+    return { perceptions: [{ commandId: source.commandId, draft }], episodes: [] };
+  }
   if (lapsed?.type === "trade.lapsed") {
     // Nothing is seen of it: each resident who was party to the offer is told, wherever they are.
     const { from, to } = lapsed.payload;
@@ -1187,6 +1211,7 @@ function perceptionDraft(input: {
     readonly lightAction?: PerceivedEvent["lightAction"];
     readonly injury?: PerceivedEvent["injury"];
     readonly releasedWays?: PerceivedEvent["releasedWays"];
+    readonly dangerWarning?: string;
     readonly wayHelp?: PerceivedEvent["wayHelp"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
@@ -1203,6 +1228,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(perceived.dangerWarning && { dangerWarning: perceived.dangerWarning }),
           ...(reason.detailLevel === "full" && perceived.injury && { injury: perceived.injury }),
           ...(reason.detailLevel === "full" &&
             perceived.lightAction && {

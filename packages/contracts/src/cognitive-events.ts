@@ -226,6 +226,7 @@ export interface PerceivedEvent {
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
+  readonly dangerWarning?: string;
   readonly elementCues?: readonly ElementCue[];
   readonly simulationTime: number;
   readonly spaceId: string;
@@ -461,6 +462,7 @@ function decodePerceived(
           "passage",
           "lightAction",
           "lightActor",
+          "dangerWarning",
           "elementCues",
           "waterLevels",
           "sound",
@@ -539,6 +541,9 @@ function decodePerceived(
     ...(actorIds === undefined ? {} : { actorIds }),
     ...(targetId === undefined ? {} : { targetId }),
     ...(waterLevels && { waterLevels }),
+    ...(input.dangerWarning !== undefined && {
+      dangerWarning: string(input.dangerWarning, path + ".dangerWarning"),
+    }),
     ...(elementCues && { elementCues }),
     ...(recognizedId === undefined ? {} : { recognizedId }),
   });

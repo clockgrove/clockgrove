@@ -140,7 +140,8 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap =
     placementPolicy &&
-    (placementPolicy.playerNeeds?.harmSteps?.deepWater ||
+    (placementPolicy.playerNeeds?.dangers?.some((d) => d.residents) ||
+      placementPolicy.playerNeeds?.harmSteps?.deepWater ||
       placementPolicy.playerNeeds?.harmSteps?.collapse ||
       placementPolicy.workActs?.length ||
       pursuers ||

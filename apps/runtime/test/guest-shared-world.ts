@@ -140,11 +140,15 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
-    const source = extra.dog ? await (await import("./characters-fixture.js")).charactersSource() : await buildVisitorWorldSource(extra.tellDeeds);
+    const source = extra.dog
+      ? await (await import("./characters-fixture.js")).charactersSource()
+      : await buildVisitorWorldSource(extra.tellDeeds);
     if (extra.dog) {
       const senses = await buildVisitorWorldSource(true);
       const path = "policies/perception.json";
-      source.manifest.policies.push(senses.manifest.policies.find((p: {path:string})=>p.path===path)!);
+      source.manifest.policies.push(
+        senses.manifest.policies.find((p: { path: string }) => p.path === path)!,
+      );
       source.resources[path] = senses.resources[path]!;
     }
     const { manifest, resources } = source;

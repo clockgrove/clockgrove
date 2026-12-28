@@ -155,6 +155,7 @@ import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
+import { type ExposureChange, residentDangers } from "./resident-danger.js";
 import { nextRound, roundStep } from "./resident-rounds.js";
 import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
@@ -202,6 +203,7 @@ export function runWorld(
       ? undefined
       : (context.payload as { readonly objectId?: string }).objectId;
   const actors = livingActorsOf(startState);
+  const dangerDue = residentDangers(input.search?.map.playerNeeds?.dangers);
   let schedules = createScheduleQueue(input.schedules);
   const scheduleMutations: WorldScheduleMutation[] = [];
   const decisionDrafts: DecisionDraft<DecisionTrace | ConceptionDecision | PlanningRequest>[] = [];
@@ -1699,9 +1701,32 @@ export function runWorld(
   }
   let lifecycleChanged = false;
   /** Emits one environment time group; returns false, emitting nothing, when it does not fit. */
-  function emitGroup(group: EnvironmentGroup, lifeTime: bigint | undefined): boolean {
+  function emitGroup(
+    group: EnvironmentGroup,
+    lifeTime: bigint | undefined,
+    exposure: readonly ExposureChange[],
+  ): boolean {
     if (environment === undefined) return true;
     const at = group.time;
+    // The fatal instant belongs to this same atomic group, including lifecycle deaths.
+    const fatal = exposure.filter((change) => change.danger?.next === null);
+    if (fatal.length && wellbeingPolicy) {
+      const health = new Map(group.health.map((h) => [h.objectId, h.direction]));
+      const deaths = new Set(group.deaths);
+      for (const { objectId } of fatal) {
+        const entry = current().wellbeing!.entries.find((e) => e.objectId === objectId)!;
+        if (entry.health >= wellbeingPolicy.criticalHealth) health.set(objectId, "entered");
+        else health.delete(objectId);
+        if (kindOfActor(objectId)) deaths.add(objectId);
+      }
+      group = {
+        ...group,
+        health: [...health.keys()]
+          .sort()
+          .map((objectId) => ({ objectId, direction: health.get(objectId)! })),
+        deaths: [...deaths].sort(),
+      };
+    }
     const derived = deriveEnvironmentState(environment, at);
     // Lifecycle (RW-0109): everything due at exactly this time, planned before anything is emitted.
     const lifecycleNow = current().lifecycle;
@@ -1725,6 +1750,7 @@ export function runWorld(
           );
     const dying = new Set<string>(plan?.dying ?? []);
     const involved = new Set<string>([
+      ...exposure.map((change) => change.objectId),
       ...group.needs.map((entry) => entry.objectId),
       ...group.comforts.map((entry) => entry.objectId),
       ...group.health.map((entry) => entry.objectId),
@@ -1938,6 +1964,7 @@ export function runWorld(
       (group.phase ? 1 : 0) +
       (group.weather ? 1 : 0) +
       pending +
+      exposure.length +
       group.needs.length +
       group.comforts.length +
       group.health.length +
@@ -2084,6 +2111,22 @@ export function runWorld(
           throw new RangeError("wellbeing crossing for an unknown actor");
         return { entry, needs: actor.needs };
       };
+      for (const change of exposure) {
+        const { entry } = entryOf(change.objectId);
+        const fatal = change.danger?.next === null;
+        emit(
+          event("wellbeing.integrated", at, {
+            ...change,
+            integratedAt: at,
+            thirst: entry.thirst,
+            thirstRemainder: entry.thirstRemainder,
+            health: fatal ? 0 : entry.health,
+            healthRemainder: fatal ? 0n : entry.healthRemainder,
+          }),
+        );
+        // Discard predicted health crossings after an injury.
+        if (fatal) shelterChanged = true;
+      }
       for (const crossing of group.needs) {
         const { entry, needs } = entryOf(crossing.objectId);
         const value = crossing.need === "hunger" ? needs.hunger : entry.thirst;
@@ -2404,10 +2447,15 @@ export function runWorld(
         deadlineTime !== undefined && (orderTime === undefined || deadlineTime <= orderTime)
           ? deadlineTime
           : orderTime;
-      const heldTime =
+      const ordinaryTime =
         goingTime !== undefined && (physicalHeldTime === undefined || goingTime < physicalHeldTime)
           ? goingTime
           : physicalHeldTime;
+      const danger = dangerDue?.(current(), target);
+      const heldTime =
+        danger && (ordinaryTime === undefined || danger.time < ordinaryTime)
+          ? danger.time
+          : ordinaryTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
           ? heldTime
@@ -2490,7 +2538,7 @@ export function runWorld(
         arrivedActors = [];
         cropSpoiled = false;
         unserved.clear();
-        if (!emitGroup(group, lifeTime)) {
+        if (!emitGroup(group, lifeTime, danger?.time === group.time ? danger.changes : [])) {
           fits = false;
           break;
         }
@@ -3205,6 +3253,7 @@ export function runWorld(
       declared.orders ||
       declared.promises ||
       declared.pursuits ||
+      dangerDue ||
       declared.residentRounds ||
       input.search?.map.residentRounds ||
       declared.trades ||

@@ -5,33 +5,73 @@
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
-it("warns residents and animals in their own rooms and harms those who stay", async ({onTestFinished})=>{
- const start=await guestWorlds(onTestFinished);
- for(const residents of [true,false]){
- const running=await start(String(residents),true,undefined,{
- dog:true,modelsOff:true,steadyWeather:true,
- policy:{
- livingOnly:true,game:{harm:true,visitors:{maximum:4}},
- playerNeeds:{dangers:["beacon.hall","beacon.gallery"].map((spaceId,i)=>({
- spaceId,...(residents && {residents}),warnings:[{afterMs:0,text:i?"Smoke.":"Fog."},{afterMs:2000,text:"Leave!"}],fatalAfterMs:4000
- }))}
- }
- });
- const {world}=running;
- const journal=journalOf(running);
- async function advance(throughMs:number){
- const response=await fetch(world.clock.advance,{method:"POST",headers:{authorization:`Bearer ${world.owner.credential}`,"content-type":"application/json"},body:JSON.stringify({...world.scope,throughMs})});
- expect(await response.json()).toMatchObject({complete:true});
- }
- const warnings=()=>journal.read(`SELECT actor_id, payload#>>'{perceived,dangerWarning}' AS warning
+it("warns residents and animals in their own rooms and harms those who stay", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  for (const residents of [true, false]) {
+    const running = await start(String(residents), true, undefined, {
+      dog: true,
+      modelsOff: true,
+      steadyWeather: true,
+      policy: {
+        livingOnly: true,
+        game: { harm: true, visitors: { maximum: 4 } },
+        playerNeeds: {
+          dangers: ["beacon.hall", "beacon.gallery"].map((spaceId, i) => ({
+            spaceId,
+            ...(residents && { residents }),
+            warnings: [
+              { afterMs: 0, text: i ? "Smoke." : "Fog." },
+              { afterMs: 2000, text: "Leave!" },
+            ],
+            fatalAfterMs: 4000,
+          })),
+        },
+      },
+    });
+    const { world } = running;
+    const journal = journalOf(running);
+    async function advance(throughMs: number) {
+      const response = await fetch(world.clock.advance, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${world.owner.credential}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...world.scope, throughMs }),
+      });
+      expect(await response.json()).toMatchObject({ complete: true });
+    }
+    const warnings = () =>
+      journal.read(`SELECT actor_id, payload#>>'{perceived,dangerWarning}' AS warning
  FROM clockgrove.cognitive_events WHERE payload#>'{perceived,dangerWarning}' IS NOT NULL ORDER BY actor_id, actor_sequence`);
- const harm=async()=> (await journal.events()).filter(e=>e.type==="wellbeing.integrated" && e.payload.payload.health===0).map(e=>e.payload.payload.objectId);
- await advance(1000);
- expect(await warnings()).toEqual(residents?[{actor_id:"beacon.master",warning:"Fog."},{actor_id:"beacon.pilot",warning:"Smoke."}]:[]);
- expect(await harm()).toEqual([]);
- await advance(4000);
- expect(await warnings()).toEqual(residents?[{actor_id:"beacon.master",warning:"Fog."},{actor_id:"beacon.master",warning:"Leave!"},{actor_id:"beacon.pilot",warning:"Smoke."},{actor_id:"beacon.pilot",warning:"Leave!"}]:[]);
- expect(await harm()).toEqual(residents?["beacon.master","beacon.pilot"]:[]);
- await journal.replays();
- }
+    const harm = async () =>
+      (await journal.events())
+        .filter((e) => e.type === "wellbeing.integrated" && e.payload.payload.health === 0)
+        .map((e) => e.payload.payload.objectId);
+    await advance(1000);
+    expect(await warnings()).toEqual(
+      residents
+        ? [
+            { actor_id: "beacon.master", warning: "Fog." },
+            { actor_id: "beacon.pilot", warning: "Smoke." },
+          ]
+        : [],
+    );
+    expect(await harm()).toEqual([]);
+    await advance(4000);
+    expect(await warnings()).toEqual(
+      residents
+        ? [
+            { actor_id: "beacon.master", warning: "Fog." },
+            { actor_id: "beacon.master", warning: "Leave!" },
+            { actor_id: "beacon.pilot", warning: "Smoke." },
+            { actor_id: "beacon.pilot", warning: "Leave!" },
+          ]
+        : [],
+    );
+    expect(await harm()).toEqual(residents ? ["beacon.master", "beacon.pilot"] : []);
+    await journal.replays();
+  }
 });
