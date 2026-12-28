@@ -31,12 +31,12 @@ it("explains living paths and their consequences",async()=>{
    const source=await privateLighthouseSource();
    for(const {path} of source.manifest.cognitiveSeeds) delete source.resources[path];
    source.manifest.cognitiveSeeds=[];
-   for(const path of ["policies/behavior.json","archetypes/keeper.json"]){
+   for(const path of danger?[]:["policies/behavior.json","archetypes/keeper.json"]){
      const data=decodeResource(source.resources[path]!,path) as Json;
      if(data.policy){
        delete data.policy.environment;
        delete data.policy.utility;
-       if(!danger) delete data.policy.wellbeing;
+       delete data.policy.wellbeing;
        data.policy.hungerPerInterval=0;
      }else data.traits=[];
      source.resources[path]=encodeResource(data);

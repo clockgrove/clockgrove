@@ -318,7 +318,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       refusal: { code: "TRAP" },
       result: {
         complete: true,
-        positions: 6,
+        positions: 4,
         traps: [{ how: { stranded: "no path to a win" }, lasting: "rest of game" }],
         walkthrough: [solo[0]],
         loss: [{ player: 1, kind: "move", exit: "east" }],

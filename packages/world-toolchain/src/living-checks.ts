@@ -463,7 +463,7 @@ async function check(
   const sealedRoutes=[];
   if(!comparison && !plan && seals.size && !incomplete){
     let lifted:typeof summary.routes|undefined;
-    await check(options,world.unsealed(),undefined, routes=>{lifted=routes});
+    await check(options,seededPlayWorld(world.genesis.source,world.genesis.seed,true),undefined, routes=>{lifted=routes});
     if(!lifted?.complete) incomplete="unsealed routes";
     for(const {kind,goal,routes} of lifted?.goals??[]) for(const route of routes){
       const sealedBy=[...new Set(route.ways.flatMap(w=>seals.has(w.past)&&w.by!=="key"?[w.past]:[]))];

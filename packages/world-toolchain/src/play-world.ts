@@ -449,7 +449,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     ok: true,
     initial,
     hasWords:words.size>0,
-    unsealed:():ReturnType<typeof seededPlayWorld>=>seededPlayWorld(source,seed,true),
+    genesis: {source,seed},
     act,
     menu,
     policy,
