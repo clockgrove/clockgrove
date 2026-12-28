@@ -40,7 +40,7 @@ it("Remembers a visit after undo only for the walker", async ({ onTestFinished }
   }
 });
 
-it("Recalls the reverse of an undone crossing in darkness only for its walker", async ({
+it("Reports darkness on an undone passage only to its walker", async ({
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
@@ -81,9 +81,13 @@ it("Recalls the reverse of an undone crossing in darkness only for its walker", 
     expect((await call("play_look", { token: who })).value.look.light).toBe("dark");
   }
   expect((await call("play_hint", { token: other, backTo })).value.outcome.code).toBe("no-route");
-  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
-    backTo,
-    exits: ["south"],
-    text: "south",
+  const hint = (await call("play_hint", { token, backTo })).value.hint;
+  const action = { kind: "go", exit: "south" };
+  const { outcome } = (await call("play_act", { token, action })).value;
+  expect(outcome).toMatchObject({
+    status: "refused",
+    code: "too-dark",
+    reason: "It is too dark to find that way.",
   });
+  expect(hint).toEqual({ backTo, exits: ["south"], text: `south (${outcome.reason})` });
 });
