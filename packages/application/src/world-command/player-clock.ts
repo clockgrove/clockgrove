@@ -9,8 +9,9 @@ import { settlePlayerNeeds, type VisitorMap, type WorldSemanticEvent } from "@cl
 import type { JournalExecuteRequest } from "../journal.js";
 import { controlEventId } from "./record.js";
 
-function isRoundEvent(event: WorldSemanticEvent) {
+function carriesDamage(event: WorldSemanticEvent) {
   return (
+    event.type === "structure.damaged" ||
     event.type === "resident.stepped" ||
     event.type === "resident.dropped" ||
     event.type === "resident.took"
@@ -19,26 +20,33 @@ function isRoundEvent(event: WorldSemanticEvent) {
 
 /** Kernel IDs are local to simulation. Bind every contact before sealing or
  * applying it, even when no player clock needs to advance. */
-export function bindResidentContacts(
+export function bindPhysicalContacts(
   batch: readonly WorldSemanticEvent[],
   request: JournalExecuteRequest,
   offset: number,
 ) {
   let recorded: WorldSemanticEvent[] | undefined;
   for (const [index, event] of batch.entries()) {
-    if (!isRoundEvent(event)) continue;
-    const damage = event.payload.damage;
-    if (!damage?.harm) continue;
+    const contact =
+      event.waterHarm ?? (carriesDamage(event) ? event.payload.damage?.harm : undefined);
+    if (!contact) continue;
     const cause = controlEventId(request, offset + index);
-    const changes = damage.harm.changes.map((change) => ({ ...change, cause }));
-    const harm = { ...damage.harm, changes };
+    const changes = contact.changes.map((change) => ({ ...change, cause }));
     recorded ??= [...batch];
-    recorded[index] = {
-      ...event,
-      payload: { ...event.payload, damage: { ...damage, harm } },
-    } as WorldSemanticEvent;
+    recorded[index] = withContact(event, { ...contact, changes });
   }
   return recorded;
+}
+
+function withContact(
+  event: WorldSemanticEvent,
+  harm: NonNullable<WorldSemanticEvent["waterHarm"]>,
+): WorldSemanticEvent {
+  if (event.waterHarm) return { ...event, waterHarm: harm };
+  if (!carriesDamage(event) || !event.payload.damage?.harm)
+    throw new Error("Missing physical contact");
+  const damage = { ...event.payload.damage, harm };
+  return { ...event, payload: { ...event.payload, damage } } as WorldSemanticEvent;
 }
 
 /** A command can cross weather and fire changes. Settle each interval under the
@@ -58,9 +66,9 @@ export function settlePlayerClock(
 
     // The kernel decided contact before the application integrated the interval.
     // Charge the same approved steps against health at impact, in journal order.
-    if (isRoundEvent(event) && event.payload.damage?.harm) {
-      const damage = event.payload.damage;
-      const contact = event.payload.damage.harm;
+    const damage = carriesDamage(event) ? event.payload.damage : undefined;
+    const contact = event.waterHarm ?? damage?.harm;
+    if (contact) {
       const cause = controlEventId(request, offset + index);
       const at = settlePlayerNeeds(
         previous,
@@ -73,26 +81,21 @@ export function settlePlayerClock(
       const changes = contact.changes.map((change) => {
         if ("objectId" in change.target) return change;
         const key = visitorKey(change.target);
-        const from = health.get(key);
-        const loss =
-          change.kind === "blow" || change.kind === "fall" || change.kind === "collapse"
-            ? rules.harmSteps?.[change.kind]
-            : undefined;
+        // The incoming party spent the interval in transit. Its approved contact
+        // already carries cargo health under the destination identities.
+        const from = event.type === "place.arrived" ? change.from : health.get(key);
+        const loss = change.kind !== "battle" ? rules.harmSteps?.[change.kind] : undefined;
         if (loss === undefined || from === undefined)
-          throw new Error("Missing resident contact terms");
+          throw new Error("Missing physical contact terms");
         const to = Math.max(0, from - loss);
         health.set(key, to);
         return { ...change, from, to };
       });
-      const harm = { ...contact, changes };
-
-      const recorded = {
-        ...event,
-        payload: { ...event.payload, damage: { ...damage, harm } },
-        ...(previous.simulationTime !== event.simulationTime && {
-          playerVitals: elapsedVitals(at.visitors!),
-        }),
-      } as WorldSemanticEvent;
+      const impact = withContact(event, { ...contact, changes });
+      const recorded: WorldSemanticEvent =
+        previous.simulationTime === event.simulationTime
+          ? impact
+          : { ...impact, playerVitals: elapsedVitals(at.visitors!) };
       state = reduceWorldEvent(previous, recorded);
       return recorded;
     }

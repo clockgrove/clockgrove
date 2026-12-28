@@ -460,6 +460,8 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  /** The party was already exposed when it left the source partition. */
+  readonly fromDeepWater?: true;
   readonly tracks?: readonly import("./footprints.js").Track[];
   /** The traveller; the rest of the cargo is inside it or goes along with it. */
   readonly objectId?: ObjectId;

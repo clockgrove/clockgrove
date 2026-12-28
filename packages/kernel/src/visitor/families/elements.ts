@@ -63,19 +63,34 @@ export function decideVisitorElement(
     return unknown;
   const denial = consentDenial(policy, state, visitor, [objectId], undefined, "damage");
   if (denial) return denial;
-  let protectedLoad: ReturnType<typeof fireDenial>;
+  let protectedLoad:
+    | ReturnType<typeof fireDenial>
+    | { readonly ok: false; readonly code: string; readonly reason: string };
   const scene = elementScene(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
-    (id) => {
+    (id, _, alight) => {
+      const collapse = policy.playerNeeds?.harmSteps?.collapse;
+      if (!state.structure || (!policy.consent && !collapse)) return false;
+      const map = { ...policy, spaceDefinitions: [] };
+      const criticalHealth = collapse ? behavior.wellbeing?.criticalHealth : undefined;
+      // Body safety applies even in worlds without property consent.
+      if (collapse) {
+        const plan = endangered(map, current, id, alight, criticalHealth);
+        if (plan && !plan.ok && plan.code === "no-harm") {
+          protectedLoad = plan;
+          return true;
+        }
+      }
       protectedLoad = fireDenial(
         policy,
         state,
         visitor,
-        (alight) => ({
-          affected: endangered({ ...policy, spaceDefinitions: [] }, current, id, alight),
-        }),
+        (burning) => {
+          const plan = endangered(map, current, id, burning, criticalHealth);
+          return { affected: plan?.ok ? [...plan.affected] : [] };
+        },
         true,
       );
       return !!protectedLoad;

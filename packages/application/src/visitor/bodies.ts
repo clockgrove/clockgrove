@@ -18,6 +18,7 @@ import {
   type OwnershipPass,
   sealedFactOf,
   type VisitorIdentity,
+  type WorldEvent,
   type WorldState,
   withPrivateHoldings,
 } from "@clockgrove/domain";
@@ -30,6 +31,7 @@ import {
   recordDiscovery,
   recordFlame,
   recordHolder,
+  replayHarm,
   sensesOf,
   standingIn,
   visitorsOf,
@@ -68,7 +70,7 @@ function recorded(apply: () => WorldState): WorldState {
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
-    return placeBody(
+    const placed = placeBody(
       leaveTracks(state, transition.tracks),
       visitorOf(event.attribution),
       transition,
@@ -76,6 +78,8 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
       transition.playerNeeds ? { playerNeeds: {} } : undefined,
       transition.from,
     );
+    const { waterHarm } = event.payload as Pick<WorldEvent, "waterHarm">;
+    return waterHarm ? replayHarm(placed, waterHarm.changes, waterHarm.criticalHealth) : placed;
   });
 
 /** `visitor.sense`: the visitor found a thing, took cover or changed a light. */

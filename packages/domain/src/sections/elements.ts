@@ -24,6 +24,7 @@ declare module "../section.js" {
       events: {
         readonly type: "elements.changed";
         readonly payload: Elements & {
+          readonly refusal?: string;
           readonly levels?: readonly number[];
           readonly changes: readonly ElementChange[];
         };
