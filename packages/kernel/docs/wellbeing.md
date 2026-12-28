@@ -33,8 +33,8 @@ actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainde
 ## Events
 
 Version 1, one reducer each. Only the exposed actor perceives an authored `dangerWarning`.
-Place dangers with `residents` set use the same clock barriers as other timed effects.
-On entry, each warning and the fatal instant, record exposure on `wellbeing.integrated`.
+Resident dangers use clock barriers. Settle overdue steps after rule edits at the current time.
+Record entry, warnings and fatal exposure on `wellbeing.integrated`. Leaving ends the stay.
 The last step takes health to zero once per stay and triggers health death under lifecycle rules.
 `resource.event-authority.<world command>@1`
 allows all four.

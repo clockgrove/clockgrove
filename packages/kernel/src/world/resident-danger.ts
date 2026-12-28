@@ -29,7 +29,9 @@ export function residentDangers(rules: Dangers) {
       const next = stay?.next ?? 0;
       const warning = rule?.warnings[next];
       const after = stay && rule ? (warning?.afterMs ?? rule.fatalAfterMs) : 0;
-      const time = (since + BigInt(after)) as SimTimeMs;
+      // A rule edit can bring the next boundary into the already integrated past.
+      const deadline = (since + BigInt(after)) as SimTimeMs;
+      const time = deadline < state.simulationTime ? state.simulationTime : deadline;
       if (time > through || (due && time > due.time)) continue;
       if (!due || time < due.time) due = { time, changes: [] };
       const warns = warning && warning.afterMs === after;

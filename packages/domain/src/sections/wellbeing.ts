@@ -44,6 +44,8 @@ export function wellbeingAfterMovement(
   if (
     next.wellbeing &&
     (event.type === "character.arrived" ||
+      event.type === "confrontation.resolved" ||
+      event.type === "entity.relocated" ||
       event.type === "lift.carried" ||
       event.type === "order.moved" ||
       event.type === "social.promise-kept" ||
