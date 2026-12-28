@@ -48,7 +48,7 @@ Run `clockgrove pack winnability --pack . --game race` for a game in a visitor p
 with behavior and a play or either clock, without an opening run. The check seats the required
 players as guests with both `world-member` and `world-guest` and explores optional arrivals,
 invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)
-it checks a member with the first listed role. Read `scope.guests`, `scope.roles` (the roles used)
+it checks each listed membership. Read `scope.guests`, `scope.roles` (the roles used)
 and `scope.eligible` (the alternatives when restricted).
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
 The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
@@ -75,8 +75,15 @@ since it can light a passage without the lamp. Omit `--search shortest` for full
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
-joint lifts and fastenings. In shared games with handling or seat dependencies it also tries
-leaving and rejoining. At entry a player can try to call back an item they saw picked up
+joint lifts and fastenings. Shared checks explore departures while another player remains, and rejoining.
+Each mobility-bound persona and one representative of interchangeable guests can
+start. The check also tries signed-in players with eligible combinations of
+mobility roles, including roles outside the admission list. A guest keeps both
+guest roles. Setup outcomes identify the seating and any draws for replay. The first
+membership is the default in scope. Each group must be able to win without
+arrivals or further departures. A failure in `stranded` shows the position,
+players, spaces, held items and walk. Shared offers and carrying moves include
+author-readable `says` on the route edges. At entry a player can try to call back an item they saw picked up
 or carried. The command checks that a fellow player holds it or left it behind
 on departure. The menu alone does not reveal a distant drop or gift.
 The recall offer returns it with its contents to its first placement, using the floor if its original container is unavailable.
@@ -86,12 +93,18 @@ if the visitor menu is unavailable or a required operand cannot be settled. A qu
 choice explores at most the position limit, even when the count is hidden.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
-must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
+must match what that player can do there on replay. For a lift the helper cannot identify,
+a flat reply uses `pending-lift` for the current request from that asker. A step with `result` submits a skill claim. The same act without
 a claim remains a separate choice and takes fair when covered. A default fair win alone cannot prove a forced win.
 When the same final act wins the same ending both ways, the walkthrough prefers an explicit winning claim.
 `forcedWin` means the players can force some win
 in finitely many acts against every skill result, resident reply and draw. It is null when exploration stops before
 settling that question. A winning walkthrough alone shows what is possible.
+
+Run `pack winnability-worst-case --pack . --game race` to require a forced win
+from every position. Both checks report the first such failure in `unforced`
+with its walk when exploration completes. A resident who can prolong a cycle
+forever can prevent a forced win.
 
 The check counts human seats after reserving the residents' seats. It tries each answer
 on a resident's own menu and the fallback, without calling a model. It explores seeded
