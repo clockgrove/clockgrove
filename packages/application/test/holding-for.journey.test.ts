@@ -88,23 +88,26 @@ it("keeps consent specific to the request, protects the thing and returns it to 
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
 });
 
-it.each(["remote", "leave", "drop", "holder leaves"])(
+it.each(["remote", "helper moved", "leave", "drop", "holder leaves"])(
   "sets down where the helper is on %s",
   async (end) => {
     const { world, ask, answer, move, holder } = await hall();
     const id = await ask();
     await answer("bo", "accept-hold", id);
     expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.bo });
-    if (end === "remote") {
-      await world.act("ada", "visitor.move", { exit: "north" });
-      expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+    if (end === "remote" || end === "helper moved") {
+      const walker = end === "remote" ? "ada" : "bo";
+      await world.act(walker, "visitor.move", { exit: "north" });
+      expect(world.body(walker)?.spaceId).toBe("beacon.gallery");
       expect(world.state().holdsFor?.[0]?.agreed).toBe(true);
       await answer("ada", "end-hold", id);
     } else if (end === "drop") await move("bo", "drop");
     else await world.act(end === "leave" ? "ada" : "bo", "visitor.leave", {});
     expect(world.state().holdsFor).toBeUndefined();
     expect(holder()).toBeUndefined();
-    expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
+    expect(world.thing(objectId)?.spaceId).toBe(
+      end === "helper moved" ? "beacon.gallery" : "beacon.hall",
+    );
   },
 );
 

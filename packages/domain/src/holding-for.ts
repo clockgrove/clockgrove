@@ -2,8 +2,11 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { placedMaterials } from "./elements.js";
 import { findEntity, withEntities } from "./entity-list.js";
+import { holderKey } from "./ownership.js";
 import { fitPart, personaHolder, sameHolder } from "./people.js";
+import { withContents } from "./relocation.js";
 import { type Holder, holderSchema, type VisitorIdentity, visitorKey } from "./visitor-body.js";
 import type { WorldState } from "./world.js";
 
@@ -99,10 +102,24 @@ export function remainingHolds(
     const here = player
       ? present(player, room)
       : resident
-        ? resident.spaceId === thing?.spaceId && !resident.useCondition?.consumed
+        ? (!thing || resident.spaceId === thing.spaceId) &&
+          (!resident.lifecycle || resident.lifecycle.status === "active") &&
+          !resident.useCondition?.consumed
         : helper.kind === "character" && !findEntity(before.entities, helper.objectId);
     if (here && present(asker, room) && !forbidden.includes(id)) return true;
     if (agreed && thing) {
+      if (next.elements)
+        next = placedMaterials(next, withContents(next.entities, [objectId]), holderKey(helper));
+      if (next.visitors?.some((b) => b.needs?.worn.includes(objectId))) {
+        next = {
+          ...next,
+          visitors: next.visitors.map((b) =>
+            b.needs?.worn.includes(objectId)
+              ? { ...b, needs: { ...b.needs, worn: b.needs.worn.filter((id) => id !== objectId) } }
+              : b,
+          ),
+        };
+      }
       const { heldBy: _, ...down } = thing;
       next = fitPart(
         { ...next, entities: withEntities(next.entities, [[objectId, down]]) },

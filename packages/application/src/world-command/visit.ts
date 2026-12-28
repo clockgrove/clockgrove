@@ -349,7 +349,10 @@ export function runVisit(
             ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              agreementChanged ||= lapses.length > 0 || state.waySupport !== after.waySupport;
+              agreementChanged ||=
+                lapses.length > 0 ||
+                state.waySupport !== after.waySupport ||
+                state.holdsFor !== after.holdsFor;
               return lapses;
             },
             ...(returning && { returning: true }),

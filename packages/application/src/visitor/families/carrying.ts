@@ -11,7 +11,6 @@ import { replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { answerGift, applyGift, offerGift, type Reply, replies } from "../gifts.js";
-import { keptDenial } from "../holding-for.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -129,17 +128,6 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
-    if (
-      action.kind === "give" &&
-      held.holdings.possessions.some(
-        (p) =>
-          p.objectId === found.first &&
-          p.holder.kind === "persona" &&
-          p.holder.personaId === act.personaId,
-      ) &&
-      heldForSomeone(act.state, found.first)
-    )
-      return refused(keptDenial);
     if (action.kind === "give" && action.recipient.kind === "persona")
       return offerGift(act, held, { ...action, objectId: found.first });
     const person = personaHolder(act.personaId);

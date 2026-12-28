@@ -15,6 +15,8 @@ import {
 import {
   decideHoldFor,
   endHoldFor,
+  mannerOf,
+  recordDiscovery,
   recordHolder,
   sensesOf,
   visitorDark,
@@ -60,8 +62,10 @@ function applyHold(state: WorldState, { action, hold }: HoldFact) {
   if (action === "asked" || action === "accepted") left.push(hold);
   const next = withHolds(state, left);
   switch (action) {
-    case "accepted":
-      return remainingGifts(state, recordHolder(next, objectId, helper));
+    case "accepted": {
+      const held = remainingGifts(state, recordHolder(next, objectId, helper));
+      return hold.player ? recordDiscovery(held, hold.player, objectId) : held;
+    }
     case "returned":
       return recordHolder(next, objectId, personaHolder(asker.personaId));
     case "set-down":
@@ -113,13 +117,13 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
     const found = findOperands(act, decodeOpaqueId(action.objectId, "ObjectId"));
     if (!found.ok) return refused(found);
     if (
+      state.holdsFor?.some((h) => h.objectId === found.first) &&
       current.possessions.some(
         (p) =>
           p.objectId === found.first &&
           p.holder.kind === "persona" &&
           p.holder.personaId === personaId,
-      ) &&
-      state.holdsFor?.some((h) => h.objectId === found.first)
+      )
     )
       return refused(keptDenial);
     hold = {
@@ -165,6 +169,7 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
     body.spaceId !== spaceId ||
     body.steppedOut ||
     body.needs?.diedBy ||
+    (!asking && locked.players && !locked.players.some((p) => same(p, asker))) ||
     (!roles && map.mobility?.bindings.some((b) => b.scopeType === "role"))
   )
     return stale();
@@ -187,6 +192,11 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
 export function holdOffers(scene: VisitorScene) {
   const { act, things, policy, state } = scene;
   const others = othersIn(scene);
+  const helpers = others.filter(({ person }) => {
+    if (person.kind === "persona") return true;
+    const manner = mannerOf(policy, person.objectId);
+    return manner?.heeds?.includes("hold") || manner?.declines?.help.includes("hold");
+  });
   const lit = !visitorDark(policy, act.spaceId, state, act.senses);
   const listed = (action: HoldAction, says: string) =>
     offer(action, says, VISITOR_COMMONS, { action });
@@ -194,7 +204,7 @@ export function holdOffers(scene: VisitorScene) {
     ...things.flatMap(({ held, id, name, objectId }) =>
       !held || state.holdsFor?.some((h) => h.objectId === objectId)
         ? []
-        : others.map((person) =>
+        : helpers.map((person) =>
             listed(
               { kind: "ask-hold", personId: person.id, objectId: id },
               `ask ${person.name} to hold ${name} for you`,
