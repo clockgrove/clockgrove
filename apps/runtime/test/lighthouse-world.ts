@@ -146,7 +146,9 @@ export async function lighthouseWorld(
     art = false,
     testOwner,
     factory,
+    uploads = !factory,
   }: {
+    uploads?: boolean;
     hum?: boolean;
     effects?: boolean;
     hearing?: boolean;
@@ -184,10 +186,12 @@ export async function lighthouseWorld(
           },
         }),
         ...factory,
-        mediaDesk: {
-          desk: settings,
-          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-        },
+        ...(uploads && {
+          mediaDesk: {
+            desk: settings,
+            signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
+          },
+        }),
       },
       ready.resolve,
       stop.promise,

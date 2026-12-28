@@ -77,6 +77,11 @@ it("serves a player's picture and sound only to that player", async () => {
       expect(await picture.text()).toBe("a photo");
       expect((await file(friend.token)).status).toBe(404);
     },
-    { factory, hum: true, testOwner: { issuer, subject, key: key.toString("base64url") } },
+    {
+      factory,
+      uploads: true,
+      hum: true,
+      testOwner: { issuer, subject, key: key.toString("base64url") },
+    },
   );
 });
