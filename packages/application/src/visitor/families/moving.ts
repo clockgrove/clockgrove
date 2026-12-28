@@ -282,7 +282,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       {},
     ),
   ],
-  reads({ type, payload }, { policy, anchor, personaId, world, behavior }) {
+  reads({ type, payload }, { policy, anchor, personaId, world, behavior, places }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.
     const { spaces } = commonsVisitorMap(
@@ -302,6 +302,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
 
           return (
             name === word ||
+            // Load a remembered destination even if its name changed since the last visit.
+            visitorMatches([{id:name,name:places?.find(place=>place.spaceId===to)?.name ?? name}],word).length > 0 ||
             visitorMatches(
               [{ id: name, name: spaces.find((room) => room.id === to)?.name ?? name }],
               word,

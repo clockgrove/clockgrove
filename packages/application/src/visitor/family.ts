@@ -90,6 +90,7 @@ export interface JudgedAct {
 export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
+  readonly places?: VisitorSenses["places"];
   readonly personaId: string;
   readonly world: CommandWorld;
   readonly behavior: WorldBehaviorPolicy;

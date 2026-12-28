@@ -75,6 +75,13 @@ function darkWays(
   );
 }
 
+/** A sightless body may still try a familiar way. These acts do not give the body sight. */
+export function waysToTry(policy: VisitorMap, view: Extract<Look,{ok:true}>, visitor: VisitorObserver, visible: boolean) {
+  if (visible || (!isSightless(policy) && visitor.senses.places)) return view.exits;
+  const room = visitorSpace(policy,view.spaceId);
+  return room ? darkWays(policy,room,visitor).map(({name})=>({name})) : [];
+}
+
 export function observedPlace(
   policy: VisitorMap,
   spaceId: SpaceId,
@@ -123,6 +130,7 @@ function look(
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   const sightless = isSightless(policy);
+  const memory = new Map(visitor?.senses.places?.map(place=>[place.spaceId,place]));
   if (!sightless && visitorDark(policy, anchor, state, visitor?.senses))
     return {
       ok: true,
@@ -130,8 +138,8 @@ function look(
       name: "Darkness",
       description: "It is too dark to see.",
       exits: !visitor?.senses.places ? [] : darkWays(policy, current, visitor).map((exit) => {
-        const destination = visitor?.senses.places?.find((place) => place.spaceId === exit.to);
-        if (!destination || !visitor || !remembersVisitorExit(policy, visitor, current, exit))
+        const destination = memory.get(exit.to);
+        if (!destination || !remembersVisitorExit(policy, visitor, current, exit))
           return { name: exit.name };
         return {
           name: exit.name,
@@ -189,11 +197,11 @@ function look(
       : current.exits.map(({ name, to, showsDestination, destinationLesson }) => {
           if (
             !showsDestination &&
-            !visited.has(to) &&
+            !memory.has(to) && !visited.has(to) &&
             !(destinationLesson && lessons?.has(destinationLesson))
           )
             return { name };
-          const remembered = visitor?.senses.places?.find((place) => place.spaceId === to);
+          const remembered = memory.get(to);
           const destination =
             remembered && !showsDestination && to !== anchor
               ? remembered

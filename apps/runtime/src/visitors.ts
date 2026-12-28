@@ -9,7 +9,6 @@ import {
   type VisitorMap,
   type VisitorObserver,
   visitorBodySenses,
-  visitorRoute,
 } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
@@ -146,14 +145,14 @@ export function visitorPlaces(
     const here = observedPlace(policy, body.spaceId, state, observer);
     if (here) places.set(here.spaceId, here);
   }
-  const route = visitorRoute(body);
+  const taken = new Set(body?.crossings.map(({fromSpaceId,exit,spaceId})=>JSON.stringify([fromSpaceId,exit,spaceId])));
   return [...places.values()].map(({ spaceId, name, light, exits }) => ({
     spaceId,
     name,
     light,
     exits: exits.map(({ name, to }) => ({
       name,
-      taken: route.get(spaceId)?.has(name) ?? false,
+      taken: taken.has(JSON.stringify([spaceId,name,to])),
       ...(places.has(to) && { to }),
     })),
   }));

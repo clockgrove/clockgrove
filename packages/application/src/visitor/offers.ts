@@ -5,12 +5,11 @@ import {
   commonsVisitorMap,
   identifiableItem,
   lookAsVisitor,
-  remembersVisitorExit,
   type VisitorMap,
   visitorBodySenses,
   visitorDark,
   visitorInView,
-  visitorSpace,
+  waysToTry,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -161,13 +160,7 @@ export function visitorScene(
     },
   );
   // A known way is still a target when it is held shut.
-  const room = visitorSpace(policy, spaceId);
-  const ways: typeof look.exits =
-    !lit && (!sight || !senses.places) && room
-      ? room.exits
-          .filter((exit) => (sight && exit.lit) || remembersVisitorExit(policy, act, room, exit))
-          .map(({ name }) => ({ name }))
-      : look.exits;
+  const ways: typeof look.exits = waysToTry(policy,look,act,lit);
   const exits = ways.map(({ name, destination }) => ({
     name,
     description:
