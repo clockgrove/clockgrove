@@ -139,6 +139,12 @@ it("hands over only a free load and weighs the contents again on return", async 
     code: "fastened",
     reason: "A chain holds it to beam. Release the fastening first.",
   });
+  const alone = { ...policy, carrying: false };
+  expect(ask({ ...alone, facts: [{ subject: bag, fact: "people", value: 2 }] })).toMatchObject({
+    ok: false,
+    code: "too-much",
+    reason: "It takes 2 to lift. Ask for a lift together instead.",
+  });
   const resident = ask(policy);
   if (!resident.ok) throw Error(resident.reason);
   expect(resident.possessions).toEqual([{ objectId: bag, holder: jo }]);
@@ -149,9 +155,34 @@ it("hands over only a free load and weighs the contents again on return", async 
   expect(
     endHoldFor(policy, resident, bag, jo, { ...visitor, spaceId: "yard" as SpaceId }),
   ).toMatchObject({ outcome: "set-down", possessions: [] });
+  expect(endHoldFor(policy, resident, bag, jo)).toMatchObject({
+    outcome: "set-down",
+    possessions: [],
+  });
+  expect(endHoldFor(policy, held, bag, jo, visitor)).toMatchObject({
+    outcome: "lost",
+    possessions: [{ objectId: bag, holder: ada }],
+  });
   const friend = decideHoldFor(policy, held, visitor, bag, bo);
   if (!friend.ok) throw Error(friend.reason);
   expect(friend.possessions).toEqual([{ objectId: bag, holder: bo }]);
+  const handsFull = {
+    ...policy,
+    facts: [...policy.facts, { subject: jug, fact: "size", value: "armful" }],
+  };
+  const occupied = decideVisitorMobility(
+    handsFull,
+    held,
+    { ...visitor, personaId: bo.personaId },
+    { kind: "pickup", objectId: jug },
+  );
+  if (!occupied.ok) throw Error(occupied.reason);
+  expect(decideHoldFor(handsFull, occupied, visitor, bag, bo)).toMatchObject({
+    ok: false,
+    code: "too-much",
+    reason:
+      "The helper has no hands free for it. Try freeing their hands, lightening the load or asking someone else.",
+  });
   const laden = decideVisitorMobility(policy, friend, visitor, { kind: "pickup", objectId: jug });
   if (!laden.ok) throw Error(laden.reason);
   expect(endHoldFor(policy, laden, bag, bo, visitor).outcome).toBe("returned");
