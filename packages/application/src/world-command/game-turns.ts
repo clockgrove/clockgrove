@@ -10,7 +10,13 @@ import {
   samePerson,
   turnRefusal,
 } from "@clockgrove/domain";
-import { type GameMove, gameActRefusal, piecesAsked, visitorActLength } from "@clockgrove/kernel";
+import {
+  characterSeat,
+  type GameMove,
+  gameActRefusal,
+  piecesAsked,
+  visitorActLength,
+} from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../visitor/act.js";
 import { isRecord } from "../visitor/reading.js";
 import { visitorActKind } from "./play-time.js";
@@ -38,8 +44,10 @@ export function checkActRules(
       visitors: act.locked.visitorListeners ?? [],
       thing,
       ...(state.privateHoldings && { holdings: state.privateHoldings }),
-      holds: (persona, id) => {
+      holds: (persona, id, who) => {
         const holder = thing(id)?.heldBy;
+        if (samePerson(who, characterSeat(who.personaId)))
+          return holder?.kind === "character" && holder.objectId === who.personaId;
         return holder?.kind === "persona" && holder.personaId === persona;
       },
     },

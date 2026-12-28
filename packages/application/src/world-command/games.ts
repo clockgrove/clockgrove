@@ -13,6 +13,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  characterSeat,
   isPlaced,
   piecesAsked,
   settleGames,
@@ -284,8 +285,10 @@ export function withGames(
     events,
     live ? live.visitors : visitorsOf(after!.state),
   );
-  const holds = (personaId: string, id: string) => {
+  const holds = (personaId: string, id: string, who: GamePerson) => {
     const holder = thing(id)?.heldBy;
+    if (samePerson(who, characterSeat(who.personaId)))
+      return holder?.kind === "character" && holder.objectId === who.personaId;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
   const { holdings } = policy;

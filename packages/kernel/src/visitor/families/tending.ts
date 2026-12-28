@@ -38,20 +38,23 @@ export type FedEvent = {
 }[FedType];
 
 /** The eater's needs brought to now, then the food's relief, as an arrival at food records it. */
-function fed(
+// package-export
+export function fed(
   state: WorldState,
   behavior: WorldBehaviorPolicy,
   eater: WorldEntity,
   foodId: ObjectId,
   feeds: number,
+  need: "hunger" | "thirst" = "hunger",
 ): FedEvent[] | undefined {
   if (!eater.needs) return [];
   const { objectId } = eater;
   const at = state.simulationTime;
   const now = worldContinuousAt(state, behavior, at, new Set([objectId]));
   const needs = now.needs[0]!.needs;
-  if (needs.hunger === 0) return undefined;
-  const value = Math.max(0, needs.hunger - feeds);
+  const level = need === "hunger" ? needs.hunger : now.wellbeing[0]?.thirst;
+  if (!level) return undefined;
+  const value = Math.max(0, level - feeds);
   const events: FedEvent[] = [{ type: "needs.changed", payload: { objectId, ...needs } }];
   const entry = state.wellbeing?.entries.find((each) => each.objectId === objectId);
   const well = now.wellbeing[0];
@@ -60,7 +63,7 @@ function fed(
     type: "needs.relieved",
     payload: {
       objectId,
-      need: "hunger",
+      need,
       sourceObjectId: foodId,
       quantity: 1,
       value,
@@ -69,8 +72,8 @@ function fed(
   });
   if (well && entry && behavior.environment && behavior.wellbeing) {
     const { comfort, causes } = deriveComfort(behavior.environment, behavior.wellbeing, {
-      hunger: value,
-      thirst: well.thirst,
+      hunger: need === "hunger" ? value : needs.hunger,
+      thirst: need === "thirst" ? value : well.thirst,
       wetness: needs.wetness,
     });
     if (comfort !== entry.comfort)

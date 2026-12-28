@@ -1,5 +1,5 @@
 import type { VisitorBody, VisitorIdentity, WorldBehaviorPack } from "@clockgrove/domain";
-import { sensesOf, visitorsOf } from "@clockgrove/kernel";
+import { actingAs, actingHolder, sensesOf, visitorsOf } from "@clockgrove/kernel";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
 import type { ActPerception, VisitorAct } from "../visitor/act.js";
@@ -85,6 +85,21 @@ export function actFor(
   const admitted = admittedOrder({ type, payload }, installed, body.personaId);
   if (!admitted) throw new TypeError(`no visitor act ${type} to do for a player`);
   const visitors = visitorsOf(after.state);
+  const person = actingHolder(body);
+  const possessions = visitors.held();
+  // Adapt only the hand projection. The entity and the journal retain character holders.
+  const hands =
+    person.kind === "character"
+      ? actingAs(
+          {
+            state: after.state,
+            possessions: possessions.filter(
+              ({ holder }) => holder.kind !== "persona" || holder.personaId !== body.personaId,
+            ),
+          },
+          person.objectId,
+        ).theirs.possessions
+      : possessions;
   const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
     const here = visitors.body(v)?.spaceId;
     return here ? [{ ...v, spaceId: here }] : [];
@@ -113,7 +128,7 @@ export function actFor(
       visitorAnchor: body.spaceId,
       visitorListeners: listeners,
       holdings: {
-        possessions: visitors.held(),
+        possessions: hands,
         presentPersonas: [],
         ...(recipient && {
           presentRecipient: {

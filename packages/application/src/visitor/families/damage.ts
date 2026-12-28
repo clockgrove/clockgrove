@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, personaHolder } from "@clockgrove/domain";
 import {
+  actingHolder,
   type DamageAct,
   decideDamage,
   perceiveDamage,
@@ -182,7 +183,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     }
     const confirm = confirming(act, damage, confirmCommandId !== undefined);
 
-    const person = personaHolder(act.personaId);
+    const person = actingHolder(act);
     const tired = tooTired(act, person);
     if (tired) return tired;
     const map = handsMap(act.installed);

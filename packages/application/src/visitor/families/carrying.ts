@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, giftFact, heldForSomeone, personaHolder } from "@clockgrove/domain";
-import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
+import { actingHolder, afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
@@ -130,7 +130,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     if (!found.ok) return refused(found);
     if (action.kind === "give" && action.recipient.kind === "persona")
       return offerGift(act, held, { ...action, objectId: found.first });
-    const person = personaHolder(act.personaId);
+    const person = actingHolder(act);
     const lifts = action.kind === "pickup";
     const tired = lifts && tooTired(act, person);
     if (tired) return tired;

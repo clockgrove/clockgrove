@@ -1,6 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
-import { type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
+import { actingHolder, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
@@ -92,7 +92,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     if (!held.ok) return held.refusal;
     const found = findOperands(act, action.objectId, action.containerId);
     if (!found.ok) return refused(found);
-    const person = personaHolder(act.personaId);
+    const person = actingHolder(act);
     const tired = tooTired(act, person);
     if (tired) return tired;
     return moveThing(worked(act, person), held, {

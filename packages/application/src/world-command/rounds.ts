@@ -19,6 +19,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   afterMoves,
   characterSeat,
   clashed,
@@ -252,7 +253,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         return { why: "you were not in the world." };
       if (!roles) return { why: "you may no longer act here." };
       const { spaceId } = body;
-      if (borneBy(after.state, personaHolder(body.personaId), spaceId))
+      if (borneBy(after.state, actingHolder(body), spaceId))
         return { why: "you were being carried." };
       const done = actFor(acting, after, events.length, {
         body: { ...body, spaceId },

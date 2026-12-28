@@ -45,6 +45,7 @@ export function busyWith({ movement, selectedAction }: WorldEntity): string | un
 }
 
 /** A character as a persona of its own that holds what it holds, for the rules of visitors' hands. */
+// package-export
 export function actingAs({ state, possessions }: MobilityState, characterId: ObjectId) {
   const self = characterId as string as WorldPersonaId;
   const theirs: MobilityState = {

@@ -1,11 +1,13 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { heldForSomeone } from "@clockgrove/domain";
+import { findEntity, heldForSomeone } from "@clockgrove/domain";
 import {
+  actingHolder,
   type BodyAction,
   canDressPlayer,
   chooseHarm,
   consentDenial,
   decideBodyAction,
+  fed,
   type HarmChoice,
   localPlayer,
   observePlayer,
@@ -25,6 +27,7 @@ import {
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
+import { causedEvents, followed } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import type { VisitorFamily } from "../family.js";
@@ -153,6 +156,32 @@ export function careOffers({
   >[];
 }): VisitorOffer[] {
   if (!policy.playerNeeds) return [];
+  const person = actingHolder(act);
+  if (person.kind === "character") {
+    return things.flatMap(({ held, entity, id, name, objectId }) => {
+      if (
+        !held ||
+        !entity.resource?.quantity ||
+        entity.useCondition?.consumed ||
+        heldForSomeone(state, objectId) ||
+        consentDenial(policy, state, act, [objectId])
+      )
+        return [];
+      const kind =
+        entity.resource.kind === "food"
+          ? "eat"
+          : entity.resource.kind === "water"
+            ? "drink"
+            : undefined;
+      return kind
+        ? [
+            offer({ kind, objectId: id }, kind + " from " + name, CARE, {
+              action: { kind, objectId },
+            }),
+          ]
+        : [];
+    });
+  }
   const body = visitorsOf(state).body(act);
   const needs = body?.needs;
   if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
@@ -265,6 +294,54 @@ export const careFamily: VisitorFamily<"care"> = {
             urgent: care.kind === "eat" ? wellbeing.urgentHunger : wellbeing.urgentThirst,
           }
         : undefined;
+    const person = actingHolder(act);
+    if (person.kind === "character") {
+      const eater = findEntity(state.entities, person.objectId);
+      if (!policy.playerNeeds || !eater?.needs) return unavailable("unreachable");
+      if (care.kind === "condition") return act.append(CARE, { action: care });
+      if (!meal || !serving) return unavailable("unreachable");
+      const food = findEntity(state.entities, care.objectId);
+      const eating = care.kind === "eat";
+      if (
+        !food?.resource?.quantity ||
+        food.resource.kind !== (eating ? "food" : "water") ||
+        food.useCondition?.consumed ||
+        food.heldBy?.kind !== "character" ||
+        food.heldBy.objectId !== person.objectId ||
+        consentDenial(policy, state, act, [care.objectId])
+      )
+        return unavailable("unreachable");
+      const events = fed(
+        state,
+        act.behavior.policy,
+        eater,
+        care.objectId,
+        serving.relief,
+        eating ? "hunger" : "thirst",
+      );
+      if (!events?.length) return unavailable("unreachable");
+      const lifecycle = causedEvents(act, state, [
+        {
+          type: "resource.consumed",
+          payload: {
+            objectId: care.objectId,
+            kind: food.resource.kind,
+            quantity: 1,
+            consumerId: person.objectId,
+          },
+        },
+        ...events,
+      ]);
+      return act.append(
+        CARE,
+        { action: care, serving },
+        {
+          lifecycle,
+          changed: followed(state, lifecycle),
+          remaining: act.locked.document.schedules,
+        },
+      );
+    }
     if (care.kind === "treat" && care.personaId !== act.personaId) {
       const target = localPlayer(state, act, care.personaId);
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
@@ -422,6 +499,12 @@ export const careFamily: VisitorFamily<"care"> = {
         if (!result.ok) throw new PartitionStateIntegrityError("malformed-document");
         return result.state;
       }
+      // A resident's meal is folded from the stock and needs events that follow it.
+      if (
+        (action.kind === "eat" || action.kind === "drink") &&
+        actingHolder(visitorOf(event.attribution)).kind === "character"
+      )
+        return state;
       const recovery = recordedRecovery(payload, action);
       // Replay uses the choices accepted at this event, independent of later pack edits.
       const decide = (confirmed?: string) =>

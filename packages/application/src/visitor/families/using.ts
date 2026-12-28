@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideVisitorShove,
   decideVisitorUse,
   type RecordedUse,
@@ -214,10 +215,16 @@ export const usingFamily: VisitorFamily<"using"> = {
     });
     if (protectedTarget) return protectedTarget;
     const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
-    const settled = decideVisitorUse(policy, current, act, action, act.eventId);
+    const settled = decideVisitorUse(
+      policy,
+      current,
+      { ...act, person: actingHolder(act) },
+      action,
+      act.eventId,
+    );
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
-    const person = personaHolder(act.personaId);
+    const person = actingHolder(act);
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
 

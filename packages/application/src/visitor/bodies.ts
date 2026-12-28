@@ -24,6 +24,7 @@ import {
   withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   applyPlayerStart,
   emptyVisitorSenses,
   type Possession,
@@ -73,6 +74,15 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
     const { forbiddenHolds } = event.payload as { forbiddenHolds?: string[] };
+    // Character crossings move the entity with its cargo in the paired mobility event.
+    if (
+      transition.kind === "moved" &&
+      actingHolder(visitorOf(event.attribution)).kind === "character"
+    ) {
+      const { waterHarm } = event.payload as Pick<WorldEvent, "waterHarm">;
+      const crossed = leaveTracks(state, transition.tracks);
+      return waterHarm ? replayHarm(crossed, waterHarm.changes, waterHarm.criticalHealth) : crossed;
+    }
     const placed = placeBody(
       leaveTracks(
         forbiddenHolds ? remainingHolds(state, state, forbiddenHolds) : state,

@@ -27,6 +27,8 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
+  bodyKind,
   bodyOf,
   carriedLoad,
   containerOpen,
@@ -90,7 +92,8 @@ type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;
 
 /** The visitor a recorded act names, as the holder of the thing it moved. */
 export function actorHolding(payload: unknown): Holder {
-  const { personaId } = payload as { readonly personaId?: unknown };
+  const { personaId, resident } = payload as MobilityPayload;
+  if (resident) return { kind: "character", objectId: decodeOpaqueId(personaId, "ObjectId") };
   return { kind: "persona", personaId: decodeOpaqueId(personaId, "WorldPersonaId") };
 }
 
@@ -155,6 +158,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  readonly resident?: true;
   /** Only this visitor learns what came into their hands. Kept out of receipts. */
   readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
@@ -246,6 +250,8 @@ export function movePossessions(
           ...(exit !== undefined && { exit }),
         }
       : action;
+  const giver = actingHolder(act);
+  const resident = giver.kind === "character" && findEntity(state.entities, giver.objectId);
   // A heavily laden crossing is loud: its transition says so to those who witness it.
   const laden =
     resolved.kind === "crossSpace" &&
@@ -253,11 +259,12 @@ export function movePossessions(
     carriedLoad(
       policy,
       state,
-      bodyOf(policy, VISITOR_BODY_KIND),
+      bodyOf(policy, resident ? bodyKind(resident) : VISITOR_BODY_KIND),
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
   const visitor = {
     ...damageContact(act),
+    ...(resident && { resident: true, asked: { by: personaId, body: bodyKind(resident) } }),
     spaceId,
     personaId,
     senses,
@@ -282,14 +289,14 @@ export function movePossessions(
   const broken =
     resolved.kind === "drop" &&
     notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
-  const giver = { kind: "persona", personaId } as const;
+
   const passes = giftPasses(state, behavior.policy, giver, resolved);
   // Taking an exposed find or selecting a member in darkness identifies it in hand.
   const taken =
     (resolved.kind === "pickup" || resolved.kind === "removeFromContainer") &&
     visitorItemById(policy, resolved.objectId);
   const learning =
-    taken && (taken.discoverBy || taken.group)
+    !resident && taken && (taken.discoverBy || taken.group)
       ? {
           learnedBy: {
             personaId,
@@ -312,6 +319,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...(resident && { resident: true }),
       ...learning,
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
