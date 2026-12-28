@@ -67,6 +67,7 @@ const look = lenient(
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
+    lightLeft: fields({ id: string, name: string, left: integer, capacity: integer }),
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),

@@ -10,6 +10,7 @@ declare module "../family.js" {
     readonly you?: unknown;
     readonly leader?: unknown;
     readonly light?: unknown;
+    readonly lightLeft?: unknown;
     readonly burning?: unknown;
     readonly place: {
       readonly id: unknown;
@@ -74,6 +75,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       });
     },
     fields: {
+      lightLeft: { order: 13, value: (seen) => seen.lightLeft },
       burning: { order: 12, value: (seen) => seen.burning },
       light: { order: 11, value: (seen) => seen.light },
       place: {
