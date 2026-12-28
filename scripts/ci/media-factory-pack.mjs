@@ -39,6 +39,8 @@ try {
     format: "esm",
     target: "node24",
     bundle: true,
+    // A turn waits for a cold command. Keep upload and provider adapters off the draw path.
+    splitting: true,
     minify: true,
     metafile: true,
     banner: {

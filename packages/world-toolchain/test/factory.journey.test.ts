@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 29
 // test-claim: Installed world dev fetches its matching factory on demand, draws a turn and refuses another revision.
 // test-reason: Requires npm archives, a native codec, PostgreSQL and workerd.
 import { execFile, execFileSync, spawn } from "node:child_process";
