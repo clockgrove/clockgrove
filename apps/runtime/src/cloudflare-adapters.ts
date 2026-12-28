@@ -6246,10 +6246,15 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
                   participant,
                   fiber,
                   "wake_triage",
-                  this.triageDecider(
-                    policy,
+                  privateDecision(
+                    this.triageDecider(
+                      policy,
+                      fiber,
+                      this.decisionRecorder(participant, fiber, "prompt", client),
+                    ),
+                    runtimeConnection(this.environment),
+                    fiber.scope,
                     fiber,
-                    this.decisionRecorder(participant, fiber, "prompt", client),
                   ),
                   policy.policyVersion,
                 ),

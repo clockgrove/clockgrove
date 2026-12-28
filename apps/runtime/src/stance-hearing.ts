@@ -39,7 +39,32 @@ export function stanceReader(
     const route = alias?.routes[0];
     if (!route || !alias) return undefined;
     const { scope, sessionId, actorId, principalId, personaId } = fiber;
-    const { mask, restore } = modelPlayers([participant, ...players]);
+    const { mask } = modelPlayers([participant, ...players]);
+    // One label may stand for both a name and an id. Only the source span tells them apart.
+    const spans: { start: number; end: number; shift: number }[] = [];
+    let shift = 0;
+    const masked = mask(message, (from, to, label) => {
+      const start = from + shift;
+      const end = start + label.length;
+      shift = end - to;
+      spans.push({ start, end, shift });
+    });
+    function sourceOffset(offset: number) {
+      let delta = 0;
+      for (const span of spans) {
+        if (offset <= span.start) break;
+        if (offset < span.end) return undefined;
+        delta = span.shift;
+      }
+      return offset - delta;
+    }
+    function sourceQuote(quote: string) {
+      const at = masked.indexOf(quote);
+      if (at < 0) return "";
+      const from = sourceOffset(at);
+      const to = sourceOffset(at + quote.length);
+      return from === undefined || to === undefined ? "" : message.slice(from, to);
+    }
     const request = {
       alias: alias.alias,
       callId: crypto.randomUUID(),
@@ -56,7 +81,7 @@ export function stanceReader(
       messages: [
         {
           role: "user" as const,
-          text: JSON.stringify({ menu: reading.menu, message: mask(message) }),
+          text: JSON.stringify({ menu: reading.menu, message: masked }),
         },
       ],
       schema: stanceSelection,
@@ -77,7 +102,7 @@ export function stanceReader(
                 ...result.value,
                 claims: result.value.claims.map((claim) => ({
                   ...claim,
-                  quote: restore(claim.quote),
+                  quote: sourceQuote(claim.quote),
                 })),
               })
             : undefined;
