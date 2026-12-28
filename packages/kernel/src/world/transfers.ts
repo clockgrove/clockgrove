@@ -7,7 +7,8 @@ export function transferReferencePath(
 ): string | undefined {
   for (const key of ["fromObjectId", "toObjectId"] as const) {
     const entity = state.entities.find((entry) => entry.objectId === payload[key]);
-    if (entity === undefined || !active(entity)) return `payload.${key}`;
+    if (entity === undefined || state.elements?.things[entity.objectId]?.ash || !active(entity))
+      return `payload.${key}`;
   }
   return undefined;
 }

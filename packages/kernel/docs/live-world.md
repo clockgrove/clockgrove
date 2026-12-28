@@ -243,6 +243,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   world itself (its entities, portals, spaces, rules and assets). A change of weather names no thing,
   and the surface zones it settles are in the header. Those others, or one the place cannot take, run
   on the whole state.
+- A place reads the other end of a tie touching a selected thing, without its room or contents.
+  Acts and looks supply policy fastenings. Without a policy the material ties supply the ends.
 - `live.within(objectIds)` lists those things and everything inside them, through the container index.
 - `lookAsVisitorOnLiveWorld(policy, anchor, live, holders)` answers a look from the anchor's place:
   the anchor and, when the pack makes it dark, the spaces whose flames light it (`lookSpaces`). It

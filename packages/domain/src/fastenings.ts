@@ -77,13 +77,24 @@ export function pairedExit(
   return undefined;
 }
 
+/** A destroyed or removed end no longer anchors a fastening. */
+export function solidEnd(state: WorldState, id: string) {
+  const thing = findEntity(state.entities, id);
+  return (
+    !!thing &&
+    entityIsActive(thing) &&
+    !thing.useCondition?.broken &&
+    !thing.useCondition?.consumed &&
+    !state.elements?.things[id]?.ash
+  );
+}
+
 /** A brace must still stand free at the passage after the act settles. */
 export function canBraceAt(state: WorldState, objectId: string, spaceId: string) {
   const thing = findEntity(state.entities, objectId);
   return (
     !!thing &&
-    entityIsActive(thing) &&
-    !thing.useCondition?.broken &&
+    solidEnd(state, objectId) &&
     thing.spaceId === spaceId &&
     thing.heldBy === undefined &&
     thing.containment?.containerId === undefined &&
@@ -91,15 +102,38 @@ export function canBraceAt(state: WorldState, objectId: string, spaceId: string)
   );
 }
 
+/** A lost anchor breaks the tie even if the anchor is later put back. */
+export function severTies(state: WorldState, ids: readonly string[]): WorldState {
+  const { latches, ...holds } = state.fastenings ?? { latches: {}, braces: [] };
+  return {
+    ...state,
+    fastenings: {
+      ...holds,
+      latches: { ...latches, ...Object.fromEntries(ids.map((id) => [id, "broken" as const])) },
+    },
+  };
+}
+
 /** Displacing a brace ends it permanently, even if the thing returns to the same room. */
 export function bracesAfter(before: WorldState, next: WorldState): WorldState {
-  const facts = next.fastenings;
   if (
-    !facts ||
-    (!facts.braces.length && !facts.bars?.length) ||
-    (before.entities === next.entities && before.lifts === next.lifts)
+    before.entities === next.entities &&
+    before.lifts === next.lifts &&
+    before.elements === next.elements
   )
     return next;
+  // Remember severed ties, so restoring the fuel does not fasten it again.
+  const lost = (id: string) => !!findEntity(before.entities, id) && !solidEnd(next, id);
+  const severed = next.elements?.ties?.filter(
+    (tie) => (lost(tie.objectId) || lost(tie.to)) && next.fastenings?.latches[tie.id] !== "broken",
+  );
+  if (severed?.length)
+    next = severTies(
+      next,
+      severed.map((tie) => tie.id),
+    );
+  const facts = next.fastenings;
+  if (!facts || (!facts.braces.length && !facts.bars?.length)) return next;
   // Place reductions see all holds but only the entities loaded for this event.
   const stays = (id: string, spaceId: string) =>
     canBraceAt(next, id, spaceId) ||

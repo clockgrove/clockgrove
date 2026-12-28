@@ -25,7 +25,10 @@ it("answers, explains and shows a private world by the town's own routes", async
       expect(heard.turn).toMatchObject({ model: "scripted-fixture-v1", state: "completed" });
       expect(heard.reply.text).toContain("episode visitor.media beacon.chest in beacon.gallery");
       expect(heard.reply.text).toContain(JSON.stringify(RECORDING));
-      expect((await talk("beacon.pilot", question, PERSON)).reply.text).toBe("I don't know.");
+      const unheard = (await talk("beacon.pilot", question, PERSON)).reply.text;
+      expect(unheard).toContain("I saw a visitor arrive.");
+      expect(unheard).not.toContain("visitor.media");
+      expect(unheard).not.toContain(JSON.stringify(RECORDING));
 
       const why = decodeRecordedWhy((await post("why", { commandId: played }, PERSON)).body);
       expect(why).toMatchObject({ ...scope, receiptStatus: "committed" });

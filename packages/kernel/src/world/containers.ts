@@ -81,7 +81,12 @@ export const containerActs: WorldActs = {
               const parent = state.entities.find(
                 (entity) => entity.objectId === value.containment!.containerId,
               );
-              if (parent === undefined || !active(parent) || parent.containment === undefined)
+              if (
+                parent === undefined ||
+                state.elements?.things[parent.objectId]?.ash ||
+                !active(parent) ||
+                parent.containment === undefined
+              )
                 return "payload.object.containment.containerId";
               if (parent.spaceId !== value.spatial.spaceId) return "payload.object.spatial.spaceId";
               if (children(state, parent.objectId).length >= parent.containment.capacity)
@@ -123,7 +128,11 @@ export const containerActs: WorldActs = {
           if (command.type === "containment.remove") return undefined;
           const key = command.type === "containment.put" ? "containerId" : "toContainerId";
           const destination = state.entities.find((entity) => entity.objectId === p[key])!;
-          if (destination.containment === undefined) return `payload.${key}`;
+          if (
+            state.elements?.things[destination.objectId]?.ash ||
+            destination.containment === undefined
+          )
+            return `payload.${key}`;
           if (destination.spaceId !== object!.spaceId) return `payload.${key}`;
           if (children(state, destination.objectId).length >= destination.containment.capacity)
             return `payload.${key}`;

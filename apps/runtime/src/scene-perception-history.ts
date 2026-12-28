@@ -267,7 +267,8 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === CLOCK_POLICY_CHANGED &&
     [SET_PLACE_SPEED, VISITOR_WAIT].includes((payload as { reason: string }).reason)) ||
   (type === VISITOR_COMMONS &&
-    (recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
+    ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
+      recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||

@@ -1,11 +1,11 @@
 // package-export: *
 
 import {
-  entityIsActive,
   type Fastening,
   findEntity,
   returnExit,
   type PassageMap as Spaces,
+  solidEnd,
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
@@ -339,7 +339,13 @@ export function spokenFastenings(
     const { on } = item;
     if ("entityId" in on) {
       const thing = findEntity(state.entities, on.entityId);
-      if (!thing || !entityIsActive(thing) || thing.spaceId !== spaceId) continue;
+      if (
+        !thing ||
+        !solidEnd(state, on.entityId) ||
+        (item.to && !solidEnd(state, item.to)) ||
+        thing.spaceId !== spaceId
+      )
+        continue;
     } else if (on.spaceId !== spaceId) {
       const destination = policy.spaces
         .find((room) => room.id === on.spaceId)
@@ -374,9 +380,14 @@ export function thingFasteningHold(
   fastenings: readonly Fastening[],
   state: FasteningState,
   entityId: string,
+  world?: WorldState,
 ) {
   const fastening = fasteningOn(fastenings, [], { entityId });
-  if (!fastening) return undefined;
+  if (
+    !fastening ||
+    (world && (!solidEnd(world, entityId) || (fastening.to && !solidEnd(world, fastening.to))))
+  )
+    return undefined;
   return {
     fastening,
     condition: fasteningCondition(state, fastening),
@@ -482,7 +493,8 @@ export function withFastenings<Map extends VisitorMap>(policy: Map, state: World
     const objectId = item.on.entityId;
     const open = fasteningCondition(state.fastenings ?? {}, item) !== "fastened";
     if (item.to === undefined) lids.set(objectId, open);
-    else if (!open) ties.push({ objectId, to: item.to });
+    else if (!open && solidEnd(state, objectId) && solidEnd(state, item.to))
+      ties.push({ objectId, to: item.to });
   }
   for (const bar of bars ?? []) lids.set(bar.targetId, false);
   return {

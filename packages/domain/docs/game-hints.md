@@ -22,9 +22,13 @@ orders or future world events. Exhausting the possibilities gives the screened `
 (default “You can no longer win from here.”). Reaching the search limit or needing
 unsupported conditions gives the plain fallback without charge.
 
-Only a referee decision that the words reveal nothing unknown releases the hint.
 The referee compares the hint with the player's view and discoveries under the usual
-model budget. A spoiler, an uncertain answer or no model gives the game's plain
+model budget. With models off, the runtime instead checks for
+unseen place, exit, group and thing names, including private identifiers.
+Players can use public handles shown to them. A single unfamiliar word of an unseen
+name can give it away, even with a common English plural ending.
+This checks declared names only. Authors should avoid indirect spoilers.
+A spoiler, an uncertain answer or a failed referee call gives the game's plain
 `hintFallback` or “Take another look around.” The author must keep both replies
 safe for everyone. They are shown verbatim.
 

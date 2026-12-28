@@ -401,7 +401,12 @@ export async function* choices(
   for (let player = 1; player <= players; player++) {
     if (!spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
   }
-  for (let player = 1; player <= players; player++) {
+  // Try recipients first so a pending transfer can complete before unrelated floor positions.
+  const turnOrder = Array.from({ length: players }, (_, i) => i + 1);
+  const offered = (player: number) =>
+    Number(state.gifts?.some((g) => g.to.personaId === person(player).personaId) ?? false);
+  if (state.gifts) turnOrder.sort((a, b) => offered(b) - offered(a));
+  for (const player of turnOrder) {
     const { personaId } = person(player);
     const space = spaceOf(player);
     if (!space) continue;
@@ -415,7 +420,7 @@ export async function* choices(
     }
     function* menuActions(transfers: boolean): Generator<Ordinary | string> {
       for (const offer of offers ?? []) {
-        if ((offer.act.kind === "give") !== transfers) continue;
+        if ((offer.act.kind === "give" || offer.act.kind === "accept-gift") !== transfers) continue;
         if (!scope.relevant(offer)) continue;
         if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {

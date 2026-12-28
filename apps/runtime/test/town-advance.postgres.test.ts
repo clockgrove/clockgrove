@@ -75,9 +75,16 @@ it.each(cases)(
         const played = await partitionOf(fixture, world, born);
         const { scopeOf } = placeOwners(client, played, sql);
         const scopes = Array.from({ length: places }, (_, i) => scopeOf(room(i)));
+        const forkBytes = async () =>
+          Number(
+            await sql(`SELECT
+          pg_total_relation_size('clockgrove.fork_points') +
+          pg_total_relation_size('clockgrove.fork_row_changes')`),
+          );
         for (const mode of quiet ? ["live", "sleep"] : [load]) {
           const owner = new PostgreSqlCommandOwner(client);
           const chunks: number[] = [];
+          const initialBytes = await forkBytes();
           const first = performance.now();
           for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
             for (const scope of scopes) {
@@ -133,6 +140,8 @@ it.each(cases)(
                 quiet,
                 chunks: chunks.length,
                 elapsed,
+                initialBytes,
+                forkGrowthBytes: (await forkBytes()) - initialBytes,
                 max,
                 events: events.length,
                 perResident: events.length / size,

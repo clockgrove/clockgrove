@@ -79,7 +79,6 @@ import {
   isBroughtArchetype,
   knownVisitorItem,
   lookAsVisitor,
-  type MobilityAction,
   mediaModality,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
@@ -143,6 +142,8 @@ import {
   claimedThing,
   contactOf,
   describeHandling,
+  giftChanges,
+  handlingName,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
@@ -711,18 +712,14 @@ function noteHandling(
     if (fact.kind === "light-changed") handled(fact.objectId, fact.burning ? "lit" : "put out");
   }
   if (event.type === VISITOR_MOBILITY) {
-    const { action, asked, fitPart } = event.payload as {
-      action: MobilityAction;
-      asked?: string;
-      fitPart?: true;
-    };
+    const { action, asked, fitPart, acceptedGiftId } = event.payload as MobilityPayload;
     if (!asked && !fitPart && action.kind !== "crossSpace")
       handled(
         action.objectId,
         {
           pickup: "picked up",
           drop: "put down",
-          give: "gave away",
+          give: acceptedGiftId ? "accepted" : "gave away",
           placeInContainer: "put away",
           removeFromContainer: "took out",
         }[action.kind],
@@ -1497,6 +1494,40 @@ export async function readScenePerceptions(
       (await sees()) &&
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
+    if (!media && visitors && entry.before.gifts !== at.gifts) {
+      for (const { gift, describe } of giftChanges(event, entry.before, at)) {
+        const { from, to, objectId } = gift;
+        const involved = [from, to].some((p) => visitorKey(p) === visitorKey(identity));
+        if (!involved && (spaceId !== gift.spaceId || !(await seesChange(undefined)))) continue;
+        const giver = publicVisitor(entry.before, from.personaId).name;
+        const recipient = publicVisitor(entry.before, to.personaId).name;
+        const shown = await shownThing(
+          entry.before,
+          observerIn(entry.before, heard !== undefined),
+          objectId,
+        );
+        const description = describe(giver, recipient, handlingName(shown));
+        await emit(
+          event.partitionSequence,
+          event,
+          "handling",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-gift@1",
+            reasonCode: involved ? "direct-target" : "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(description),
+            ...(shown && { targetId: shown.id }),
+          },
+          { personId: from.personaId, placeId: gift.spaceId },
+        );
+      }
+    }
     const tellChange = (description: string, modality: "sight" | "sound", personId?: string) =>
       emit(
         event.partitionSequence,

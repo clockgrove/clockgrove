@@ -24,7 +24,6 @@ it("Identifies recipients, divided gifts and things taken from containers", {
     const out = (await call("play_act", { token: p.token, action })).value.outcome;
     expect(out, JSON.stringify([action, out?.reason])).toMatchObject({ status: "committed" });
   };
-  const seen = async () => (await call("shared_look", { token: b.token })).value.perceived;
   const objectId = "beacon.axe-01";
   await act({ kind: "carry", act: "pickup", thingId: hammer });
   await act({ kind: "put", objectId: hammer, containerId: chest });
@@ -41,15 +40,28 @@ it("Identifies recipients, divided gifts and things taken from containers", {
   ).toBe("committed");
   await act({ kind: "carry", act: "pickup", thingId: objectId });
   await act({ kind: "amount-give", objectId, quantity: 3, to: b.personaId });
-  expect(await seen()).toEqual(
+  const pending = (await call("shared_look", { token: b.token })).value;
+  expect(pending.inventory).toBeUndefined();
+  expect(pending.perceived).toEqual(
     expect.arrayContaining([
       `${who} takes Hammer from Chest.`,
       `${who} gives Hammer to Keeper.`,
-      `${who} gives a few logs to ${name(b)}.`,
+      `${who} offers a few logs to ${name(b)}.`,
     ]),
   );
 
-  const received = (await call("shared_look", { token: b.token })).value.inventory[0];
+  const accepted = (
+    await call("shared_carry", {
+      token: b.token,
+      act: "accept",
+      thingId: pending.gifts[0].id,
+    })
+  ).value;
+  expect(accepted.outcome.status).toBe("committed");
+  expect(accepted.perceived).toContain(
+    `${name(b)} accepts a few logs from ${who}. ${who} gives a few logs to ${name(b)}.`,
+  );
+  const received = accepted.look.inventory[0];
   for (let i = 0; i < 4; i++) {
     const { value } = await call("play_act", {
       token: a.token,

@@ -357,6 +357,14 @@ the visitor policy for `visitor.mobility`. Its payload has `schemaVersion: 1` an
 an `action` with `kind` and `objectId`. Use `pickup` or `drop`, add `containerId`
 for `placeInContainer` or `removeFromContainer`, or add a `recipient` for `give`
 (`kind: persona` with `personaId` or `kind: character` with `objectId`).
+A gift to a visitor opens an offer. The giver keeps the thing. The two visitors'
+looks list `gifts` with an opaque `id`, `incoming`, the other person's `personId` and
+`personName`, and the thing's `name` when known. Send `visitor.mobility` with action
+`{kind, giftId}` using that id. The recipient can `accept-gift` or `decline-gift`
+and the giver can `withdraw-gift`. Replacement, departure or loss of the thing
+ends the offer. Acceptance rechecks the giver's permissions and the recipient's
+load. A character still answers immediately.
+
 Only `visitor.move` can initiate a crossing. It checks all carried objects
 before appending the anchor change and physical effects together.
 Supply `expected.partitionRevision` for every `visitor.mobility` and for

@@ -8,6 +8,7 @@ import {
   hasCharacter,
   isBorne,
   type OutstandingBreak,
+  severTies,
   trackBreaks,
   type VisitorIdentity,
   visitorKey,
@@ -110,6 +111,7 @@ export interface RestoreEffect extends Attachments {
   readonly personaId: WorldPersonaId;
   readonly from: "broken" | "ash" | "fallen";
   readonly lostAt?: string;
+  readonly severedTies?: readonly string[];
   readonly thing: WorldEntity;
   readonly removed: readonly ObjectId[];
   readonly claim?: WorldClaim;
@@ -125,6 +127,7 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
   const { thing, removed, claim, from } = effect;
   const { objectId, spaceId, pose } = thing;
   let state = clearPieces(before, removed);
+  if (effect.severedTies) state = severTies(state, effect.severedTies);
   if (claim) {
     // Reinsert in canonical order, without starting the clock again.
     state = withClaims(state, dividedClaims([...(state.claims ?? []), claim], claim.id, claim.id));
@@ -319,6 +322,18 @@ export function decideRestore(
     effect = { cause, personaId, from: "fallen", lostAt: fallen, thing, removed: [] };
   } else return unavailable;
 
+  // Worlds without material integration have no compiled ties at the time of removal.
+  if (effect.from !== "fallen") {
+    const severedTies = policy.fastenings?.flatMap(({ id, on, to }) =>
+      to &&
+      "entityId" in on &&
+      (on.entityId === objectId || to === objectId) &&
+      state.fastenings?.latches[id] !== "broken"
+        ? [id]
+        : [],
+    );
+    if (severedTies?.length) effect = { ...effect, severedTies };
+  }
   const after = replayRestore(state, effect);
   const gone = new Set(effect.removed);
   if (effect.from === "fallen") gone.add(objectId);

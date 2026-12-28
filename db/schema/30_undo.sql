@@ -831,6 +831,12 @@ BEGIN
     INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
       VALUES (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', firing.firing_id), was),
              (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', 'rule-firing:' || anew), NULL);
+    -- Restoration skips fork triggers, but renewal creates a key absent at earlier points.
+    INSERT INTO clockgrove.fork_row_changes (tenant_id, timeline_id, partition_id, collection, store, row_key, was)
+      VALUES (t, tl, '', '', 'rule_firings', jsonb_build_array(firing.firing_id)::text,
+                jsonb_build_object('firing_id', firing.firing_id, 'partition_id', firing.partition_id,
+                                   'disposition', firing.disposition)),
+             (t, tl, '', '', 'rule_firings', jsonb_build_array('rule-firing:' || anew)::text, NULL);
     firing.firing_id := 'rule-firing:' || anew;
     firing.command_id := 'trusted:rule:' || anew;
     INSERT INTO clockgrove.rule_firings SELECT firing.*;
