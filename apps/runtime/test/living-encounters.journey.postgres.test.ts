@@ -15,19 +15,14 @@ const game = {
 const ending = { id: "won", name: "Won", how: "Win.", says: "Won.", result: "win", others: "loss" };
 const begin = { kind: "game-start", game: game.id };
 it("cites the first arrival after the flood", async (ctx) => {
+  const gauge = { deepAt: 1, level: 0, every: 1, driver: "rise" };
   const { act, see, ada, replays } = await journey(ctx, {
     policy: {
       livingOnly: true,
       notebook: true,
       waters: [
-        {
-          spaceId: hall,
-          levels: ["Dry.", "Flooded."],
-          deepAt: 1,
-          level: 0,
-          every: 1,
-          driver: "rise",
-        },
+        { ...gauge, spaceId: hall, levels: ["Dry.", "Flooded."] },
+        { ...gauge, spaceId: "beacon.tower", levels: ["Dust.", "Rain."] },
       ],
       games: [
         {

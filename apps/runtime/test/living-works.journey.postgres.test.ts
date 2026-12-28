@@ -109,8 +109,8 @@ it("loses the pursuing pilot behind a desk", async (ctx) => {
   await act({ kind: "sound", sound: "call" });
   await act({ kind: "hide", target: desk });
   await act({ kind: "sleep", minutes: 1 });
-  expect((await events()).map((e) => e.type)).toEqual(
-    expect.arrayContaining(["pursuit.tracked", "pursuit.lost"]),
-  );
+  const trail = (await events()).map((e) => e.type).filter((type) => type.startsWith("pursuit."));
+  expect(trail[0]).toBe("pursuit.tracked");
+  expect(trail.at(-1)).toBe("pursuit.lost");
   await replays();
 });
