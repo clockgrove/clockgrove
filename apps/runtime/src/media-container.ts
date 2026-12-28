@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { now } from "./clock.js";
 import { mediaBill, type PaidJob, type WorldMedia } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
 
@@ -76,8 +77,8 @@ export function mediaSlot(
       await container.setInactivityTimeout(300_000);
       const port = container.getTcpPort(8080);
       // Same 30 s readiness allowance as the upload container. Probe only, never replay POST.
-      const deadline = Date.now() + 30_000;
-      for (let attempt = 0; attempt < 60 && Date.now() < deadline; attempt++) {
+      const deadline = now() + 30_000;
+      for (let attempt = 0; attempt < 60 && now() < deadline; attempt++) {
         const ready = await port
           .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
           .catch(() => undefined);
