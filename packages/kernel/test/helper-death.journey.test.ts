@@ -39,5 +39,8 @@ it("resumes the survivor's decisions when a bearer dies within an advance", asyn
   expect(routineTracesOf(split)).toMatchObject([
     { objectId: "b-resident", simulationTime: 11000n },
   ]);
-  expect(routineTracesOf(whole)).toEqual(routineTracesOf(split));
+  // Ending an advance journals extra integration events, changing its input revision.
+  const decisions = (run: typeof whole) =>
+    routineTracesOf(run).map(({ inputRevision: _revision, ...decision }) => decision);
+  expect(decisions(whole)).toEqual(decisions(split));
 });
