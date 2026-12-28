@@ -115,6 +115,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
           : {
               fromContainer: action.containerId,
               witnesses: (payload as MobilityPayload).recallWitnesses,
+              seenInside: (payload as MobilityPayload).seenInside,
             },
       );
       const { learnedBy } = payload as MobilityPayload;

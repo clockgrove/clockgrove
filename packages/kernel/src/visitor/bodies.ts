@@ -457,6 +457,7 @@ export function recordHolder(
     heldFor?: WorldPersonaId;
     gift?: boolean;
     witnesses?: readonly string[] | undefined;
+    seenInside?: readonly (readonly [string, readonly string[]])[] | undefined;
   },
 ): WorldState {
   const facts = state.fastenings;
@@ -495,6 +496,7 @@ export function recordHolder(
   if (holder || move?.put) {
     // A loose thing can go straight into a container. Its new parent is already in state.
     const carried = withContents(state.entities, [objectId]);
+    const seenInside = new Map(move?.seenInside);
     const by = holder ?? move?.by;
     if (by) state = placedMaterials(state, carried, holderKey(by));
     state = {
@@ -503,6 +505,8 @@ export function recordHolder(
         if (!carried.has(thing.objectId)) return thing;
         const containerId =
           thing.objectId === objectId ? move?.fromContainer : thing.containment?.containerId;
+        const witnesses =
+          thing.objectId === objectId ? move?.witnesses : seenInside.get(thing.objectId);
         const home = carriedFrom(
           thing,
           thing.objectId === objectId || holder?.kind === "persona"
@@ -516,9 +520,7 @@ export function recordHolder(
             holder?.kind === "persona"
               ? {
                   ...home,
-                  last: holder.personaId,
-                  ...(move?.witnesses &&
-                    thing.objectId === objectId && { witnesses: move.witnesses }),
+                  ...(witnesses && { witnesses }),
                   ...(move?.gift && thing.objectId === objectId && { gift: true as const }),
                 }
               : home,

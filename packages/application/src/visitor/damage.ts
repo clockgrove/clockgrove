@@ -42,14 +42,26 @@ export function damageReceipt<
     handling?: unknown;
     work?: unknown;
     learnedBy?: unknown;
+    seenInside?: unknown;
+    recallWitnesses?: unknown;
     offered?: unknown;
   };
   if (!record.restoration && !record.damage && !record.notice && !record.barTarget) {
-    if (!record.work && !record.handling && !record.learnedBy && !record.offered) return event;
+    if (
+      !record.work &&
+      !record.handling &&
+      !record.learnedBy &&
+      !record.recallWitnesses &&
+      !record.seenInside &&
+      !record.offered
+    )
+      return event;
     const {
       work: _work,
       handling: _handling,
       learnedBy: _,
+      seenInside: _inside,
+      recallWitnesses: _recall,
       offered: _offered,
       ...payload
     } = record;

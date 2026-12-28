@@ -34,6 +34,7 @@ export function recallWitnesses(
   who: Observer,
   action: Exclude<MobilityAction, { kind: "crossSpace" }>,
   mayStartSharedGame = false,
+  inside = false,
 ) {
   const { objectId } = action;
   const { state } = current;
@@ -66,8 +67,8 @@ export function recallWitnesses(
     const key = visitorKey(body);
     if (
       thing.carriage?.witnesses?.includes(key) ||
-      samePerson(who, body) ||
-      (recipient === body.personaId && body.spaceId === who.spaceId)
+      (!inside &&
+        (samePerson(who, body) || (recipient === body.personaId && body.spaceId === who.spaceId)))
     )
       seen.add(key);
     else if (body.spaceId === who.spaceId) {
@@ -76,7 +77,7 @@ export function recallWitnesses(
       if (
         (lit || item.discoverBy) &&
         visitorItem(policy, { ...body, senses }, item, lit)?.id === visitorHandle(policy, item) &&
-        visitorInView(policy, current, body, body.spaceId)?.has(objectId)
+        visitorInView(policy, current, { ...body, senses }, body.spaceId)?.has(objectId)
       )
         seen.add(key);
     }

@@ -1112,17 +1112,28 @@ it("lets the keeper use a hidden tool received by trade or gift without borrowin
             : e,
     ),
   };
+  const physical = createWorldState({
+    ...world,
+    entities: world.entities.map((e) =>
+      ["glass", "stone"].includes(e.objectId)
+        ? {
+            ...e,
+            physics: { mass: 100, movable: true, material: "oak", shape: "box", breakable: false },
+          }
+        : e,
+    ),
+  });
   const objectId = "glass" as ObjectId;
   const to = { kind: "character", objectId: "keeper" } as const;
   const given = await live(
     "visitor.mobility",
     { action: { kind: "give", objectId: "glass", recipient: to } },
-    recordDiscovery(world, world.visitors![0]!, objectId),
+    recordDiscovery(physical, physical.visitors![0]!, objectId),
     ["glass"],
     { map },
   );
   expect(given.refusal).toBeUndefined();
-  const traded = applyTradeMoves(world, {
+  const traded = applyTradeMoves(physical, {
     changes: [],
     hands: [
       { objectId, to: { ...to, objectId: "keeper" as ObjectId } },
