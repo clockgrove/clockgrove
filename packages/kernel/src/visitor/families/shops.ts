@@ -369,7 +369,8 @@ export function payForService(
     );
     if (typeof fact === "string") continue;
     const payment = settlePayment(policy, map, current, personaId, fact);
-    if (payment.ok) return { ok: true, state: payment.state, wage: payment.fact } as const;
+    if (payment.ok && payment.fact.action === "shop-service")
+      return { ok: true, state: payment.state, wage: payment.fact } as const;
   }
   return refuse("The wage cannot be paid. Check the till and hold a purse with room.");
 }

@@ -8,6 +8,7 @@ import {
   parseVisitorElementFact,
   parseVisitorTradeFact,
   parseWayFact,
+  type StallFact,
   undoneFactOf,
   type WorldState,
 } from "@clockgrove/domain";
@@ -35,7 +36,7 @@ export function recordFact(
         readonly ok: true;
         readonly state: WorldState;
         readonly fact: object;
-        readonly wage?: object;
+        readonly wage?: Extract<StallFact, { action: "shop-service" }>;
       },
   {
     perceive = false,

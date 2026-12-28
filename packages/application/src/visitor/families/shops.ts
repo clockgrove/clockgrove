@@ -276,6 +276,14 @@ export const shopsFamily: VisitorFamily<"shops"> = {
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, parseStallFact, applyStallFact),
+      replayFact(
+        state,
+        payload,
+        (record) => {
+          const fact = parseStallFact(record);
+          return fact?.action === "shop-service" ? undefined : fact;
+        },
+        applyStallFact,
+      ),
   },
 };

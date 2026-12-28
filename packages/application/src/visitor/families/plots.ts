@@ -313,7 +313,12 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         state,
         payload,
         (record) => plotFact(record) ?? helperFact(record),
-        (at, fact) => replayWage(applyVisitorPlotFact(at, fact), payload),
+        (at, fact) =>
+          replayWage(
+            applyVisitorPlotFact(at, fact),
+            payload,
+            fact.action === "plot-water" ? fact.personaId : undefined,
+          ),
       ),
   },
 };

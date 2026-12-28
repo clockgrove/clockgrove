@@ -29,13 +29,12 @@ import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { applyRestoration, restore } from "../restore.js";
+import { completedService, replayWage } from "../service.js";
 import { tooTired, worked } from "../working.js";
 
 export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
 
 type Strike = Extract<DamageAct, { toolId: ObjectId }>;
-
-import { completedService, replayWage } from "../service.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -45,6 +44,8 @@ declare module "../family.js" {
   }
 }
 interface Recorded {
+  readonly personaId?: string;
+  readonly use?: string;
   readonly restoration?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly notice?: DamageNotice;
@@ -258,7 +259,8 @@ export const damageFamily: VisitorFamily<"damage"> = {
   },
   replay: {
     [VISITOR_USE](state, payload) {
-      const { restoration, damage, notice, revision, simulationTime } = payload as Recorded;
+      const { restoration, damage, notice, revision, simulationTime, use, personaId } =
+        payload as Recorded;
       if (notice)
         return notice.cascade ? createWorldState(applyDamage(state, state, notice.cascade)) : state;
       if (!damage && !restoration) return;
@@ -272,7 +274,11 @@ export const damageFamily: VisitorFamily<"damage"> = {
       return createWorldState({
         ...(restoration
           ? applyRestoration(at, restoration)
-          : replayWage(applyDamage(at, at, damage!), payload)),
+          : replayWage(
+              applyDamage(at, at, damage!),
+              payload,
+              use === "mend" ? personaId : undefined,
+            )),
         revision: state.revision + 1n,
       });
     },

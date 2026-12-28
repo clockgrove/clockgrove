@@ -20,9 +20,10 @@ export function completedService(
   );
 }
 
-export function replayWage(state: WorldState, payload: unknown) {
+export function replayWage(state: WorldState, payload: unknown, worker: string | undefined) {
   if (!payload || typeof payload !== "object" || !("wage" in payload)) return state;
   const wage = parseStallFact(payload.wage);
-  if (wage?.action !== "shop-service") throw new PartitionStateIntegrityError("malformed-document");
+  if (wage?.action !== "shop-service" || wage.personaId !== worker)
+    throw new PartitionStateIntegrityError("malformed-document");
   return applyStallFact(state, wage);
 }
