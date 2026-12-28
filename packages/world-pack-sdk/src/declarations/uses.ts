@@ -5,13 +5,20 @@ import { actionList, flag } from "../validation/policy-fields.js";
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     uses: {
-      entity: "targetUses" | "toolUses" | "irreversible" | "irreversibleUses" | "visitorUses";
+      entity:
+        | "heldToolUses"
+        | "targetUses"
+        | "toolUses"
+        | "irreversible"
+        | "irreversibleUses"
+        | "visitorUses";
     };
   }
 }
 declare module "../visitor-policy.js" {
   interface VisitorEntity {
     readonly toolUses?: readonly ObjectUse[];
+    readonly heldToolUses?: readonly ObjectUse[];
     readonly targetUses?: readonly ObjectUse[];
     readonly visitorUses?: readonly ObjectUse[];
     readonly irreversible?: boolean;
@@ -31,6 +38,7 @@ export const usesDeclaration: VisitorDeclaration<"uses"> = {
     toolUses: { order: 40, read: (value, at) => actionList(value, at, uses) },
     irreversible: { order: 50, read: flag },
     irreversibleUses: { order: 60, read: ofTarget },
+    heldToolUses: { read: ofTarget },
     visitorUses: { order: 70, read: ofTarget },
   },
 };

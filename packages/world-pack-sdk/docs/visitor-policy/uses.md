@@ -11,6 +11,10 @@ For example, a hammer with `"toolUses": ["strike", "pry"]` can match a desk with
 `"targetUses": ["strike", "pry"]` and `"visitorUses": ["strike"]` for a visitor
 strike. The desk still denies prying.
 
+A living target may list a subset of `targetUses` in `heldToolUses`. For those
+uses the actor must hold the tool. Any tool with the matching `toolUses` can
+serve. Other uses still allow a loose tool within reach.
+
 Set `"irreversible": true` on a target to require confirmation for all its
 uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
 `["consume"]`). Neither grants a use. The referee treats a mark as a strike.
