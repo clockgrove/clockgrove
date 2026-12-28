@@ -23,7 +23,7 @@ function narrator(look: Fields) {
       names.set(id, name);
   }
   return (text: string, hearing = false) => {
-    // Even a truncated hearing ends with the cause note. Keep any earlier question.
+    // Even a truncated actor caption ends with the cause note. Keep any earlier question.
     const note = hearing ? text.lastIndexOf(" Why? ") : -1;
     const words = note < 0 ? text : text.slice(0, note);
     const clean = words
@@ -66,7 +66,10 @@ function radioTurn(result: Fields) {
             : { text, speaker: { name: name || "Someone", kind: speaker.kind } },
         );
     } else if (typeof item.text === "string") {
-      const text = spoken(item.text, item.category === "hearing");
+      // A listener's caption is entirely authored, including any "Why?" in it.
+      const listener =
+        Array.isArray(item.eventIds) && item.eventIds.some((id) => /^hearing:\d+$/u.test(id));
+      const text = spoken(item.text, item.category === "hearing" && !listener);
       if (text || item.change) lines.push({ text, change: item.change });
     }
   }

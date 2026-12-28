@@ -65,7 +65,7 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
   ]);
   const notes = (await call("play_notebook", { token })).value.entries;
   expect(notes.filter((entry: { eventId: string }) => entry.eventId === eventIds[0])).toMatchObject(
-    [{ kind: "perceived", heard: true, text }],
+    [{ kind: "perceived", heard: true, text, about: [{ kind: "place", id: "beacon.hall" }] }],
   );
   expect((await call("play_recap", { token })).value.latest.filter(hearing)).toEqual(answer);
   expect((await call("play_look", { token: actor })).value.items.filter(hearing)).toMatchObject([

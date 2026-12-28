@@ -691,7 +691,7 @@ it("a sound change keeps the exit it was heard through after its silent source i
     const stop = {
       kind: "sound-stopped",
       text: "The hum stops.",
-      cause: "ignite",
+      eventId: expect.stringMatching(/^hearing:\d+$/),
       sound: "A low hum.",
       exit: "south",
     };
@@ -709,7 +709,15 @@ it("a sound change keeps the exit it was heard through after its silent source i
     await submit("snuff", snuff, null, alice, "visitor.sense");
     expect(await look()).toMatchObject({
       ...from("south"),
-      soundChanges: [stop, { kind: "sound-returned", cause: "snuff", exit: "south" }],
+      soundChanges: [
+        stop,
+        {
+          kind: "sound-returned",
+          text: "The hum returns.",
+          eventId: expect.stringMatching(/^hearing:\d+$/),
+          exit: "south",
+        },
+      ],
     });
   });
 });

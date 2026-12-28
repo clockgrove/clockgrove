@@ -119,7 +119,8 @@ const look = lenient(
     ),
     /**
      * Every sound change the visitor ever heard, oldest first; `sound` is its description and
-     * `exit` the exit it was heard through, as `heard` gives them. Only the visitor’s own act has a cause and act.
+     * `exit` the exit it was heard through, as `heard` gives them. Only changes the visitor caused
+     * include `act` and `cause`.
      */
     soundChanges: list(
       lenient(
