@@ -139,7 +139,7 @@ it("hands over only a free load and weighs the contents again on return", async 
     code: "fastened",
     reason: "A chain holds it to beam. Release the fastening first.",
   });
-  const alone = { ...policy, carrying: false };
+  const { carrying: _carrying, ...alone } = policy;
   expect(ask({ ...alone, facts: [{ subject: bag, fact: "people", value: 2 }] })).toMatchObject({
     ok: false,
     code: "too-much",
