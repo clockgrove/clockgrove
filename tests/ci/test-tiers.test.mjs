@@ -288,7 +288,7 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
 it("runs every tier 1 runtime file in exactly one of tier1.yml's shares, evenly by seconds", async () => {
   const workflow = readFileSync(path.join(root, ".github/workflows/tier1.yml"), "utf8");
   const shares = JSON.parse(/^ +share: (\[.+\])$/mu.exec(workflow)[1]);
-  expect(shares).toEqual([1, 2, 3, 4]);
+  expect(shares).toEqual([1, 2, 3, 4, 5]);
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
   const runtime = path.join(root, "apps/runtime");
