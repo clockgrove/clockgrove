@@ -16,7 +16,7 @@ it("speaks a place, refusal, turn notice and emote without their ids", async () 
     ok: true,
     spaceId: "cave.hall",
     name: "Dry hall",
-    description: "Welcome to cave.hall.",
+    description: "Welcome to cave.hall. Meet me at 6 p.m.",
     exits: [],
     entities: [{ id: "gate", name: "Gate", description: "Heavy." }],
     inventory: [id],
@@ -29,7 +29,7 @@ it("speaks a place, refusal, turn notice and emote without their ids", async () 
       { category: "act", text: `${speaker.id} opens gate.` },
       {
         category: "say",
-        speech: { speaker, kind: "say", text: `Take ${id} (${crypto.randomUUID()}).` },
+        speech: { speaker, kind: "say", text: `Bring supplies, e.g. rope. Take ${id} (${crypto.randomUUID()}).` },
       },
     ],
   });
@@ -40,12 +40,12 @@ it("speaks a place, refusal, turn notice and emote without their ids", async () 
   });
   expect(await play).toMatchObject({ madeBy: "ai" });
   expect(mixes[0]?.parts.flatMap((part) => ("words" in part ? [part.words] : []))).toEqual([
-    "Welcome to Dry hall.",
+    "Welcome to Dry hall. Meet me at 6 p.m.",
     "Here: Gate.",
     "You cannot drop Key.",
     "It is your turn.",
     "Ada points at Key.",
     "Ada opens Gate.",
-    "Take Key.",
+    "Bring supplies, e.g. rope. Take Key.",
   ]);
 });
