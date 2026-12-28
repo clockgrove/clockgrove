@@ -20,4 +20,5 @@ registerHooks({
     return { format: "module", source: result.outputFiles[0].contents, shortCircuit: true };
   },
 });
-await import("./src/command.ts");
+const { main } = await import("./src/command.ts");
+await main();

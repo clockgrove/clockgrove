@@ -1,6 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
+import { onTestFinished } from "vitest";
 import { RADIO, tone } from "../../media-desk/test/radio-desk.js";
+// @ts-expect-error -- repository-local Node runner has no declarations.
+import { watchReady } from "../../media-factory/runner.mjs";
 // @ts-expect-error -- repository-local command fixtures have no declarations.
 import { files, ink } from "../../media-factory/test/fixture.mjs";
 import type { LocalWorldOptions } from "../local/world.js";
@@ -28,17 +34,40 @@ export function recordedFactory({
     speech: { maxMicrousd: 5000 },
     check: { maxMicrousd: 544 },
   };
+  // One slot per world. Keep the encoder warm across the recorded radio turns in this test.
+  let worker: Worker | undefined;
+  onTestFinished(async () => {
+    await worker?.terminate();
+  });
+  function record(output: Buffer) {
+    results.push(JSON.parse(output.toString("utf8", 0, output.indexOf(10))));
+    return output;
+  }
   const mediaCommand: NonNullable<LocalWorldOptions["mediaCommand"]> = async (
     verb,
     input,
     options,
   ) => {
-    inputs.push(JSON.parse(input.toString()));
-    const { stdout, stderr, status } = spawnSync(
+    const body = JSON.parse(input.toString());
+    inputs.push(body);
+    if (verb === "sound" && body.kind === "play") {
+      worker ??= new Worker(new URL("test/recorded-radio.mjs", base), {
+        execArgv: [],
+        env: { RECORDING: "lighthouse", AI_GATEWAY_API_KEY: options.gatewayKey },
+        stderr: true,
+      });
+      const reply = once(worker, "message", { signal: options.signal });
+      worker.postMessage(input);
+      const [result] = await reply;
+      mixes.push(...result.mixes);
+      return record(Buffer.from(result.frame));
+    }
+    const result = promisify(execFile)(
       process.execPath,
       [fileURLToPath(new URL("clockgrove-media", base)), verb],
       {
         env: {
+          ...(options.ready && { CLOCKGROVE_MEDIA_READY: "1" }),
           NODE_OPTIONS: "--import=" + new URL("test/preload.mjs", base).href,
           RECORDING: "lighthouse",
           AI_GATEWAY_API_KEY: options.gatewayKey,
@@ -49,15 +78,16 @@ export function recordedFactory({
               ),
             }),
         },
-        input,
+        encoding: "buffer",
+        signal: options.signal,
+        killSignal: "SIGKILL",
         maxBuffer: 32 * 1024 * 1024,
       },
     );
-    for (const line of stderr.toString().split("\n"))
-      if (line.startsWith("MIX ")) mixes.push(...JSON.parse(line.slice(4)));
-    if (status !== 0) throw new Error(stderr.toString());
-    results.push(JSON.parse(stdout.toString("utf8", 0, stdout.indexOf(10))));
-    return stdout;
+    watchReady(result.child, options.ready);
+    result.child.stdin!.on("error", () => result.child.kill("SIGKILL")).end(input);
+    const { stdout } = await result;
+    return record(stdout);
   };
   const sounds = Object.fromEntries(
     ["dark", "daylight", "lantern"].map((light) => ["light." + light, "place.wav"]),

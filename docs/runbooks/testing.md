@@ -106,10 +106,12 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` and `pnpm test` run package tasks through Turborepo, which replays results when all input hashes match. Incorrect reuse hides failures, so `turbo.json` declares reads broadly.
+`pnpm check` runs package checks and then Turbo root tasks in `scripts/repository-checks.mjs`. Their separate configuration keeps package globals out of repository hashes. Push and merge-group CI force these tasks. When adding a rule, declare its inputs and plant a violation in `node scripts/test-repository-checks.mjs`.
+
+Package tasks in `turbo.json` follow these rules.
 
 - A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
-- A package whose files read another package outside its dependencies adds that package's `transit` to its `check`'s `dependsOn`. This covers packages named by a root script its files run or import (followed through every such script), and packages read by the non-test code of its dependencies.
+- Extra package reads, including through root scripts and dependencies’ production code, add the other package’s `transit` to `check.dependsOn`.
 - The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
 - `globalDependencies` holds only inputs of every result. Root directories package code reads are `check` and `test` inputs; paths no task reads (workflows, skills, wave plans) are unhashed.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.

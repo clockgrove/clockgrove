@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const command = fileURLToPath(new URL("./clockgrove-media", import.meta.url));
@@ -8,19 +9,31 @@ export const frameLimit = 32 * 1024 * 1024;
 export const jobTimeout = 190_000;
 export const isJob = (job) => job === "draw" || job === "paint" || job === "sound";
 
+export function watchReady(child, ready) {
+  if (!ready) return;
+  const lines = createInterface({ input: child.stderr });
+  function onLine(line) {
+    if (line !== "READY") return;
+    lines.off("line", onLine);
+    ready();
+  }
+  lines.on("line", onLine);
+}
+
 /**
  * Trusted world input only. Return the complete command frame, never a partial bill.
  * @param {string} job
  * @param {Buffer} frame
- * @param {{signal?: AbortSignal, gatewayKey?: string}} [options]
+ * @param {{signal?: AbortSignal, gatewayKey?: string, ready?: () => void}} [options]
  * @returns {Promise<Buffer>}
  */
-export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
+export async function runMedia(job, frame, { signal, gatewayKey, ready } = {}) {
   if (!isJob(job) || !Buffer.isBuffer(frame) || frame.length > frameLimit)
     throw new Error("Invalid media job");
   signal?.throwIfAborted();
   /** @type {NodeJS.ProcessEnv} */
   const env = {};
+  if (ready) env.CLOCKGROVE_MEDIA_READY = "1";
   if (job !== "draw" && gatewayKey) env.AI_GATEWAY_API_KEY = gatewayKey;
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -40,6 +53,7 @@ export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
         else resolve(stdout);
       },
     );
+    watchReady(child, ready);
     if (!child.stdin) {
       child.kill("SIGKILL");
       reject(new Error("Media command input unavailable"));

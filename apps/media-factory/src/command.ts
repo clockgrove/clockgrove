@@ -2,14 +2,12 @@ import { run } from "./jobs.js";
 import { MAX_BYTES } from "./ports.js";
 import { ConfigError } from "./settings.js";
 
-async function main() {
-  const job = process.argv[2];
-  if (process.argv.length !== 3 || !job) throw new ConfigError("job");
+export async function command(job: string, input: AsyncIterable<Buffer> | Iterable<Buffer>) {
   const chunks: Buffer[] = [];
   let header: Record<string, unknown> | undefined;
   let length = 0;
   // Drain stdin even after the upload limit, keeping one extra byte to report too-large.
-  for await (const chunk of process.stdin) {
+  for await (const chunk of input) {
     let rest: Buffer = chunk;
     if (!header) {
       const end = rest.indexOf(10);
@@ -38,13 +36,20 @@ async function main() {
   }
   if (!header) throw new ConfigError("header");
   const file = Buffer.concat(chunks);
-  const { bytes, ...answer } = await run(job, header, file);
+  // Private host signal after imports and input. Keep stdout exclusively for the frame.
+  const { bytes, ...answer } = await run(job, header, file, () => {
+    if (process.env.CLOCKGROVE_MEDIA_READY) process.stderr.write("READY\n");
+  });
   const line = Buffer.from(JSON.stringify(answer) + "\n");
-  process.stdout.write(bytes ? Buffer.concat([line, bytes]) : line);
+  return bytes ? Buffer.concat([line, bytes]) : line;
 }
-try {
-  await main();
-} catch (error) {
-  console.error(error instanceof ConfigError ? error.message : "clockgrove-media failed");
-  process.exitCode = 1;
+export async function main() {
+  try {
+    const job = process.argv[2];
+    if (process.argv.length !== 3 || !job) throw new ConfigError("job");
+    process.stdout.write(await command(job, process.stdin));
+  } catch (error) {
+    console.error(error instanceof ConfigError ? error.message : "clockgrove-media failed");
+    process.exitCode = 1;
+  }
 }

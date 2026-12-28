@@ -4,6 +4,7 @@
 //  by the media factory from their own turn alone, and the words whatever becomes of them.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
 
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -14,7 +15,27 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const { inputs, factory } = recordedFactory({ clips: true });
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
+  const started: string[] = [];
+  let stall = false;
+  let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
+    if (stall) {
+      stalledSignal = args[2].signal;
+      args[2].ready?.();
+      return new Promise<Buffer>(() => {});
+    }
+    // Both programs in the first turn start after the old two-second deadline.
+    if (inputs.length < 2) {
+      await delay(2100);
+      const [verb, frame, options] = args;
+      return command(verb, frame, {
+        ...options,
+        ready() {
+          started.push(verb);
+          options.ready?.();
+        },
+      });
+    }
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
     return command(...args);
@@ -40,6 +61,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(inputs).toEqual([]);
 
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      expect(started).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);
@@ -150,6 +172,17 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       await tool("play_act", { ...go, turnMedia: "radio", presents: "sound" });
       expect(turn()).toEqual([words, audio]);
       expect(inputs).toHaveLength(count);
+
+      stall = true;
+      const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
+      expect(stalledSignal?.aborted).toBe(true);
+      expect(stalled.look.place).toEqual(plain.look.place);
+      expect(turn()).toEqual([
+        {
+          type: "text",
+          text: "Sound clip unavailable. The world took too long. Nothing was kept.",
+        },
+      ]);
     },
     { hum: true, factory },
   );
