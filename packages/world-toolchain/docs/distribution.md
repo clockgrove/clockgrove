@@ -562,8 +562,8 @@ calls `play_look` and stops the golden at the first outcome or state difference.
 Replay starts a private play-time world with `play_start`. Friends enter with `play_join`
 at their recorded positions. Each has a fresh token and separate observations. Replay sends
 moves as `go`, pickups, drops and deposits as `carry`, and other acts directly through
-`play_act`. Retries and confirmations use fresh receipts. Replay checks each recorded turn score
-through `play_games`.
+`play_act`. Retries and confirmations use fresh receipts. Replay checks each turn's score,
+using `play_games` for a separate observer.
 
 A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.

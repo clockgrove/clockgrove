@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { caveFixture } from "../../simulator/test/cave-fixture.js";
+import { lighthouseGameSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -16,15 +16,7 @@ const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.m
   "@modelcontextprotocol/client",
 );
 const guess = { kind: "carry", act: "pickup", thingId: "never-seen" };
-const actions = [
-  guess,
-  { kind: "go", exit: "nowhere" },
-  { kind: "carry", act: "pickup", thingId: "cave.key" },
-  { kind: "go", exit: "mouth" },
-  { kind: "carry", act: "pickup", thingId: "cave.stone" },
-  { kind: "go", exit: "hut" },
-  { kind: "carry", act: "drop", thingId: "cave.stone" },
-];
+const actions = [guess, { kind: "go", exit: "nowhere" }, { kind: "go", exit: "north" }];
 
 // Only the player is scripted. In particular it skips play_games between acts.
 const player = `#!/usr/bin/env node
@@ -53,12 +45,12 @@ it("records scores and refusals through a restart and compares the best scores",
   const cwd = await mkdtemp(join(tmpdir(), "score-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const options = await installRuntime(cwd);
-  const cave = await caveFixture();
-  await editVisitorPolicy(cave, (policy) => ({
+  const tower = await lighthouseGameSource("gallery");
+  await editVisitorPolicy(tower, (policy) => ({
     ...policy,
     games: policy.games?.map((game) => ({ ...game, score: { ...game.score!, maximum: 7 } })),
   }));
-  await writePack(join(cwd, "cave"), cave);
+  await writePack(join(cwd, "tower"), tower);
   await writeFile(join(cwd, "claude"), player, { mode: 0o755 });
   const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
   const run = (...args: string[]) =>
@@ -74,9 +66,9 @@ it("records scores and refusals through a restart and compares the best scores",
         },
       },
     );
-  await expect(run("--pack", "cave", "--app", "claude-code")).rejects.toMatchObject({
+  await expect(run("--pack", "tower", "--app", "claude-code")).rejects.toMatchObject({
     code: 1,
-    stdout: expect.stringContaining("score 1/7, 7 action calls"),
+    stdout: expect.stringContaining("score 1/7, 3 action calls"),
   });
   const folder = join(cwd, "playtests");
   const record = JSON.parse(await readFile(join(folder, (await readdir(folder))[0]!), "utf8"));
@@ -84,30 +76,30 @@ it("records scores and refusals through a restart and compares the best scores",
   const calls = record.calls;
   expect(
     calls
-      .slice(1, 8)
+      .slice(1, 4)
       .map((c: { answer: { gameScore: { score: number } } }) => c.answer.gameScore.score),
-  ).toEqual([0, 0, 0, 0, 0, 0, 1]);
+  ).toEqual([0, 0, 1]);
   expect(calls[1].input.action).toEqual(guess);
-  const save = () => run("save", "--pack", "cave", "--record", "win.json");
+  const save = () => run("save", "--pack", "tower", "--record", "win.json");
   await writeFile(join(cwd, "win.json"), JSON.stringify({ ...record, won: true }));
   await expect(save()).rejects.toMatchObject({
     stderr: expect.stringContaining("did not end in a win"),
   });
   await writeFile(
     join(cwd, "win.json"),
-    JSON.stringify({ ...record, won: true, calls: calls.slice(0, 8) }),
+    JSON.stringify({ ...record, won: true, calls: calls.slice(0, 4) }),
   );
   await save();
-  const { steps } = JSON.parse(await readFile(join(cwd, "cave/playtest-goldens/win.json"), "utf8"));
+  const { steps } = JSON.parse(
+    await readFile(join(cwd, "tower/playtest-goldens/win.json"), "utf8"),
+  );
   expect(steps[0]).toMatchObject({
     action: guess,
     status: "refused",
     outcome: calls[1].answer.outcome.code,
   });
   expect(steps[1]).toMatchObject({ status: "refused", outcome: "no-exit" });
-  expect(steps.map((s: { state: { score: number } }) => s.state.score)).toEqual([
-    0, 0, 0, 0, 0, 0, 1,
-  ]);
+  expect(steps.map((s: { state: { score: number } }) => s.state.score)).toEqual([0, 0, 1]);
   expect(steps.at(-1)).toMatchObject({ won: true, outcome: "won" });
   for (const side of ["before", "after"]) {
     await mkdir(join(cwd, side));
@@ -120,5 +112,5 @@ it("records scores and refusals through a restart and compares the best scores",
   const { stdout } = await run("compare", "before", "after");
   expect(stdout).toContain("scores reached before: 0: 2, 1: 1, 2-7: 0");
   expect(stdout).toContain("scores reached after: 0: 1, 1-7: 0");
-  expect((await run("replay", "--pack", "cave")).stdout).toContain("win: passed, 7 steps");
+  expect((await run("replay", "--pack", "tower")).stdout).toContain("win: passed, 3 steps");
 });

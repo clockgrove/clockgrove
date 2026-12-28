@@ -584,7 +584,16 @@ export async function play(client, steps, route) {
       if (problem) return fail(index, problem);
     }
     let player;
-    if (!step.player || step.observer || (route && !step.state)) {
+    const snapshot = acted.value.gameScore;
+    if (
+      !route &&
+      step.observer === step.player &&
+      step.observer &&
+      snapshot &&
+      snapshot.game === step.game
+    ) {
+      player = snapshot;
+    } else if (!step.player || step.observer || (route && !step.state)) {
       const observer = step.observer ? visitors[step.observer - 1] : visitor;
       if (!observer) return fail(index, `expected player ${step.observer}, got no observer`);
       const read = await tool(client, "play_games", { token: observer.token });
@@ -600,10 +609,10 @@ export async function play(client, steps, route) {
       player = games.at(-1)?.players.find((/** @type {any} */ p) => p.you);
       if (!player && !route)
         return fail(index, `expected player ${step.observer ?? 1}, got no player result`);
-      if (step.won && player?.result !== "win")
-        return fail(index, `outcome expected won, got ${player?.result ?? "playing"}`);
       ending = ended.find((/** @type {any} */ game) => game.game?.id === selected);
     }
+    if (step.won && player?.result !== "win")
+      return fail(index, `outcome expected won, got ${player?.result ?? "playing"}`);
     if (step.state) {
       const found = difference(
         step,

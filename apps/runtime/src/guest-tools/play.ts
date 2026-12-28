@@ -138,7 +138,7 @@ async function tell(
       ...(seen && {
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
-      ...(world.gameScore && { gameScore: world.gameScore }),
+      ...(world.gameScore !== undefined && { gameScore: world.gameScore }),
       time: world.time,
       may: {
         act,
