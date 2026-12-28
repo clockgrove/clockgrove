@@ -487,24 +487,35 @@ export function forceFastening(
   } as const;
 }
 
-/** The map as this world's lids and ties leave it for sight, reach and handling. */
-export function withFastenings<Map extends Pick<VisitorMap, "fastenings" | "mobility">>(
-  policy: Map,
-  state: WorldState,
-): Map {
-  const bars = state.fastenings?.bars;
-  if ((!policy.fastenings && !bars?.length) || !policy.mobility) return policy;
+/** Light and handling both need the current lids, including bars laid over them. */
+export function lidStates(
+  policy: Pick<VisitorMap, "fastenings">,
+  state: Pick<WorldState, "fastenings">,
+) {
   const lids = new Map<string, boolean>();
+  for (const item of policy.fastenings ?? []) {
+    if ("entityId" in item.on && item.to === undefined)
+      lids.set(item.on.entityId, fasteningCondition(state.fastenings ?? {}, item) !== "fastened");
+  }
+  for (const bar of state.fastenings?.bars ?? []) lids.set(bar.targetId, false);
+  return lids;
+}
+
+/** The map as this world's lids and ties leave it for sight, reach and handling. */
+export function withFastenings<Map extends VisitorMap>(policy: Map, state: WorldState): Map {
+  if ((!policy.fastenings && !state.fastenings?.bars?.length) || !policy.mobility) return policy;
+  const lids = lidStates(policy, state);
   const ties = [];
   for (const item of policy.fastenings ?? []) {
-    if (!("entityId" in item.on)) continue;
+    if (!("entityId" in item.on) || item.to === undefined) continue;
     const objectId = item.on.entityId;
-    const open = fasteningCondition(state.fastenings ?? {}, item) !== "fastened";
-    if (item.to === undefined) lids.set(objectId, open);
-    else if (!open && solidEnd(state, objectId) && solidEnd(state, item.to))
+    if (
+      fasteningCondition(state.fastenings ?? {}, item) === "fastened" &&
+      solidEnd(state, objectId) &&
+      solidEnd(state, item.to)
+    )
       ties.push({ objectId, to: item.to });
   }
-  for (const bar of bars ?? []) lids.set(bar.targetId, false);
   return {
     ...policy,
     mobility: {

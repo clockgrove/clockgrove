@@ -10,6 +10,7 @@
 import { decodeCanonicalNode, type PrincipalId, type WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent, type WorldEvent } from "@clockgrove/domain";
 import {
+  burningSpaces,
   createDeterministicIdSource,
   createWorldSchedules,
   emptyVisitorSenses,
@@ -350,6 +351,12 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
     play.pack = {
       ...policy,
       entities: [...policy.entities, label("box")],
+      mobility: {
+        ...policy.mobility,
+        archetypes: policy.mobility.archetypes.map((kind) =>
+          kind.id === "anvil-kind" ? { ...kind, container: { open: false } } : kind,
+        ),
+      },
       fastenings: [{ id: "lid", kind: "lock", on: { entityId: "box" }, withstands: 5, fastened }],
     };
     play.state = createWorldState({
@@ -364,6 +371,10 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
       ],
     } as never);
     play.burning = ["lamp"];
+    const senses = { ...emptyVisitorSenses, burning: play.burning } as never;
+    const lookup = (id: string) => play.state.entities.find((thing) => thing.objectId === id);
+    for (const state of [play.state, lookup])
+      expect(burningSpaces(state, senses, play.pack as never)).toEqual(fastened ? [] : ["cellar"]);
     await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
     await play.until(200);
     return play.words();
