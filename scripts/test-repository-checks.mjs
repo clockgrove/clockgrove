@@ -132,7 +132,9 @@ function run(selected, misses, problem) {
     [...log.matchAll(new RegExp("repo:([a-z]+): cache " + kind, "g"))]
       .map((match) => match[1])
       .sort();
-  assert.equal(result.status, problem ? 1 : 0, log.slice(-5000));
+  // Dependency-cruiser exits with its violation count. A signal is never a rejection.
+  if (problem) assert(result.status > 0, log.slice(-5000));
+  else assert.equal(result.status, 0, log.slice(-5000));
   assert.deepEqual(found("miss"), misses, log.slice(-5000));
   assert.deepEqual(
     found("hit"),
