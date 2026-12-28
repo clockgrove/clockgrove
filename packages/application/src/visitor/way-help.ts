@@ -80,7 +80,7 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
   if (replying && !pending) return refused(staleReply(act, other));
   if (pending && action.kind === "decline")
     return record(act, { action: "way-answer", support: pending });
-  const exit = pending?.exit ?? action.exit;
+  const exit = pending ? pending.exit : action.exit;
   const guided = pending && pending.reply === action.exit;
   const move = decideVisitorAction(
     policy,
