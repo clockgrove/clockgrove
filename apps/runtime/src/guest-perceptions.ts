@@ -14,6 +14,7 @@ import {
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   presentVisitors,
+  recordGuestVisit,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
@@ -264,6 +265,7 @@ export async function readGuestPerceptions(
     (consumed < head || (consumed === head && !isWorldWatcher(context)))
   )
     await advanceGuestScenePosition(client, authorization, place, head);
+  if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
   let opening = page && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
   if (

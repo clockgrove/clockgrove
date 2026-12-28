@@ -249,3 +249,22 @@ export async function advanceGuestScenePosition(
     );
   });
 }
+
+/** Record a page read without acknowledging any unread perceptions. */
+export async function recordGuestVisit(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<GuestSceneScope, "worldId" | "timelineId">,
+): Promise<void> {
+  await withClientTransaction(client, { authorization }, async () => {
+    await client.query(
+      `INSERT INTO clockgrove.member_feed_cursors
+         (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,guest_seen_at)
+       VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),statement_timestamp())
+       ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
+       SET guest_seen_at=greatest(member_feed_cursors.guest_seen_at,excluded.guest_seen_at)`,
+      [scope.worldId, scope.timelineId],
+    );
+  });
+}
