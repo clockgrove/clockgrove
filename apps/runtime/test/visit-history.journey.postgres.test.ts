@@ -134,7 +134,9 @@ it("pages back through the hall, upper room and hall after undo and changing app
       expect(notebook.value.entries).toContainEqual(
         expect.objectContaining({
           text: expect.stringMatching(/^You come into Darkness\./u),
-          about: expect.arrayContaining([{ kind: "place", id: "beacon.hall", name: "Lighthouse hall" }]),
+          about: expect.arrayContaining([
+            { kind: "place", id: "beacon.hall", name: "Lighthouse hall" },
+          ]),
         }),
       );
     });

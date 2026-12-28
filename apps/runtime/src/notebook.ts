@@ -568,6 +568,14 @@ export async function readNotebook(
   };
 
   const start = since - 1n;
+  // A page stops at arrival, but the player can remember earlier stays in this partition.
+  const firstStay = stays.find(
+    (visit) =>
+      visit.spaceId === spaceId &&
+      visit.worldMembershipId === worldMembershipId &&
+      visit.personaId === personaId,
+  );
+  const evidenceStart = (firstStay?.from ?? since) - 1n;
   /** What an earlier stretch showed them, looked up once a page; nothing once `glances` is spent. */
   const glances: ReplayBudget = { left: REPLAYED };
   /** Whether something of this page was not found because an earlier stretch could not be replayed. */
@@ -587,7 +595,13 @@ export async function readNotebook(
       .filter((id) => !heard.has(id));
     const all = new Set(heard);
     if (elsewhere.length > 0)
-      for (const [id, sequence] of await eventPlaces(client, caller, place, elsewhere, start))
+      for (const [id, sequence] of await eventPlaces(
+        client,
+        caller,
+        place,
+        elsewhere,
+        evidenceStart,
+      ))
         if (sequence <= after) {
           const { heard, gap } = await glance(sequence);
           if (heard.has(id)) all.add(id);
@@ -617,7 +631,7 @@ export async function readNotebook(
         caller,
         place,
         id,
-        start,
+        evidenceStart,
         after,
       )) {
         // Mostly they saw it on coming in; otherwise it may have been lit while they stood there.
