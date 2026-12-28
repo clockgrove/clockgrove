@@ -58,6 +58,10 @@ function configure(mode: string) {
       const visitors = read("policies/visitors.json");
       visitors.carrying = true;
       visitors.livingOnly = true;
+      visitors.mobility.archetypes.push(
+        { id: "beacon.keeper-kind", mobility: "world" },
+        { id: "beacon.pilot-kind", mobility: "world" },
+      );
       for (const id of [mate, porter]) {
         const path = "actors/" + id + ".json";
         manifest.actors.push({ id, path, version: 1 });
