@@ -22,14 +22,16 @@ it.for(["visible", "covered", "remote"])(
         time: "play",
         steadyWeather: true,
         modelsOff: true,
-        tellDeeds: true,
-        decisionAndTideIntervalMs: 600000n,
-        behavior: {
-          places: [
-            { placeId: "beacon.below", spaces: ["beacon.gallery", hall, "beacon.store"] },
-            { placeId: "beacon.above", spaces: [tower] },
-          ],
-        },
+        tellDeeds: scenario !== "remote",
+        behavior:
+          scenario !== "remote"
+            ? {}
+            : {
+                places: [
+                  { placeId: "beacon.below", spaces: ["beacon.gallery", hall, "beacon.store"] },
+                  { placeId: "beacon.above", spaces: [tower] },
+                ],
+              },
         policy: ({ entities }) => ({
           livingOnly: true,
           entities: entities.map((e) => (e.id === desk ? { ...e, cover: "behind" } : e)),
@@ -58,8 +60,8 @@ it.for(["visible", "covered", "remote"])(
         (await call("play_act", { token, action: { kind: "hide", target: desk } })).value.outcome
           .status,
       ).toBe("committed");
-    let reply = (await call("shared_sleep", { token, minutes: 2, key: "nap" })).value;
-    while (reply.outcome.status === "pending")
+    let reply = (await call("shared_sleep", { token, minutes: 1, key: "nap" })).value;
+    if (reply.outcome.status === "pending")
       reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
     const friend = (await call("enter_world", { invitation: mine.invitation })).value;
     await look(friend);
