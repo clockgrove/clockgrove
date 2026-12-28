@@ -27,3 +27,32 @@ The request's optional `forms` lists the other forms the caller's app does well,
 Bringing is present only when the installed pack's visitor policy declares `bringing`, so a pack that says nothing reads as before. It has level (off, words or full), search (room or world), photograph `{ becomes, needsLight, perVisitor, worldTotal }` and recording `{ becomes, needsPlayer, perVisitor, worldTotal }` (both absent at off), filters `{ violence, hate, badLanguage }` (badLanguage a word list, or null when off) and checks: the fixed sexual_minors and personal_details, then each filter that is on. Level and limits are the lower of the pack's and the deployment's cap: the world owner's optional `"bringing": { "level": "words", "photograph": { "perVisitor": 2 } }` in `deploy/environments/<name>.json` (`level`, and `perVisitor` and `worldTotal` per kind; no search or filters), published as `BRING_MEDIA`; a cap never raises them, and an unreadable cap reports level off. Search and filters come from the pack alone, and no request field changes them. Each read computes bringing from the installed pack and the cap; nothing is stored.
 
 The SDK exports decodeSettingsView, decodeDeliveryConsentView and decodeActorMuteReadView, with WorldClient.readSettings (whose scope may carry `presents` and `forms`), readDeliveryConsent and readActorMute. Text commands: settings; settings consent <actorId> <sessionId>; settings mute <actorId> [sessionId]. Identifiers may be JSON strings to preserve whitespace and escapes. Refusals print without ending input.
+
+## Turn media
+
+Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](media-desk.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private games have [the same choices](private-games/media.md).
+
+For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. Install optional npm dependencies for the packaged CLI.
+
+For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `ai-gateway/provider`. Locally use the same JSON without `maxInstances` in `WORLD_MEDIA`, set the key and pass `--spend-cap` in dollars for the session.
+
+```json
+{
+  "maxInstances": 2,
+  "paid": {
+    "allowanceMicrousd": 2000000,
+    "limitMicrousd": 100000,
+    "making": {
+      "painter": {"model": "openai/gpt-image-2.6-sunburst", "maxMicrousd": 60000},
+      "reader": {"maxMicrousd": 5000},
+      "sound": {"model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 20000},
+      "speech": {"maxMicrousd": 5000},
+      "check": {"maxMicrousd": 544}
+    }
+  }
+}
+```
+
+Add the contents of the author's `picture/look.json` as `look` and map its relative paths to base64 in `files` beside `paid`. Clips use `look.sounds` and cost nothing. Radio uses `look.radio` and the speech and check limits together. See the [factory examples](../../apps/media-factory/README.md). The world reserves the job limit against its allowance, settles the bill and keeps the verified result. A lost bill costs the full limit. Ask again for the same moment to collect a finished result.
+
+On Cloudflare the deploy token needs Containers Edit. Check the cap with `pnpm world:deploy --world <dir> --environment <name> --plan`. The world Worker starts a private container on demand and stops it after five quiet minutes. The world's assets bucket holds the look and files by digest so a rollback can use the same inputs. Player uploads have [separate consent and settings](media-desk.md#sending-a-file).

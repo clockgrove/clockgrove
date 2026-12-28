@@ -1,50 +1,20 @@
-# Running a world's media desk
+# Running player uploads
 
-This guide is for a world's owner. It covers turning the [media desk](../../apps/media-desk/docs/media-desk.md) on in the world's own settings, what each part asks for, and how the world's normal deploy runs the desk. It also says where the desk lands, how to check, and how to turn it off. The desk is an optional part of Clockgrove: the world's deploy builds it from the Clockgrove commit the world pins, so the world copies no Clockgrove code and runs no second release. A world that doesn't turn the desk on deploys exactly what it did before.
+For drawings, paintings, comics, sound clips and radio, use [the world’s media factory](../protocols/settings.md#turn-media). This guide covers only the existing [upload service](../../apps/media-desk/docs/media-desk.md).
 
 ## Turning it on
 
-Turn the desk on in the world's environment, `deploy/environments/<environment>.json`, with a `mediaDesk` block naming the parts that are on:
+In `deploy/environments/<environment>.json` set `mediaDesk.parts` to `["uploads"]`. Supply a positive `mediaDesk.budgetMicrousd` for upload checks, in millionths of a US dollar. Declare `MEDIA_DESK_OWNER_TOKEN`, `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY`, `MEDIA_DESK_AI_GATEWAY_API_KEY`, `MEDIA_DESK_AWS_ACCESS_KEY_ID`, `MEDIA_DESK_AWS_SECRET_ACCESS_KEY`, `MEDIA_DESK_ANTHROPIC_API_KEY` and `MEDIA_DESK_OPENAI_API_KEY`.
 
-```json
-"mediaDesk": {
-  "parts": ["pictures", "making"],
-  "budgetMicrousd": 2000000,
-  "making": {
-    "painter": { "model": "openai/gpt-image-2.6-sunburst", "maxMicrousd": 50000 },
-    "sound": { "model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 50000 },
-    "reader": { "maxMicrousd": 5000 }
-  }
-}
-```
-
-The three parts are turned on separately:
-
-| Part | What it does | Settings | Deploy secrets | Bucket |
-| --- | --- | --- | --- | --- |
-| `pictures` | Draws pictures and mixes sounds from the world's answers. Costs nothing. | none | `MEDIA_DESK_OWNER_TOKEN` | no |
-| `making` | Paints pictures, makes sounds and speaks radio plays through Vercel AI Gateway. | `budgetMicrousd`, `making` | `MEDIA_DESK_OWNER_TOKEN`, `MEDIA_DESK_STORE_ACCESS_KEY_ID`, `MEDIA_DESK_STORE_SECRET_ACCESS_KEY`, `MEDIA_DESK_AI_GATEWAY_API_KEY` | yes |
-| `uploads` | Takes players' photos and recordings, and checks each one. | `budgetMicrousd`, `uploads` | as `making`, and `MEDIA_DESK_AWS_ACCESS_KEY_ID`, `MEDIA_DESK_AWS_SECRET_ACCESS_KEY`, `MEDIA_DESK_ANTHROPIC_API_KEY`, `MEDIA_DESK_OPENAI_API_KEY` | yes |
-
-Drawn pictures alone need no AI provider, no image check, no bucket and no budget. A part that is off answers `503 { "error": "media-part-off", "part" }` on its routes and loads none of its providers.
-
-- **The budget.** `budgetMicrousd` is what `making` and `uploads` may spend, in millionths of a US dollar. There is no default: a world with either part on and no budget doesn't deploy. With only `pictures` on, a budget is refused, because pictures spend nothing. Once the budget is spent, the desk answers `402 media-budget-spent` and the world plays on in words.
-- **`making`** takes the painter's and the sound maker's models and the most each may spend on one item. All three are required, with a `maxMicrousd` each. Only the reader's `model` may be left out: it is then `google/gemini-3-flash`. The reader can never be the painter's model, so a world that paints with `google/gemini-3-flash` names another reader. For radio plays, add `speech` and `check` together, each with the `maxMicrousd` it may spend on one line (`check` at least 544, `speech` enough for the dearest voice the look file names); they use the same gateway key, and need the `radio` block of the world's look file (below). The keys are in [the desk's settings](../../apps/media-desk/docs/media-desk.md#running-the-desk).
 - **`uploads`** takes every one of its checks: `rekognitionRegion` (the AWS region of the image check: choose the database's, `us-west-2`), `describeModel` and `describePrice` (`{ "inputMicrousdPerToken", "outputMicrousdPerToken" }`), `transcribeModel` and `transcribeBilling` (`{ "kind": "duration", "microusdPerMinute" }` or `{ "kind": "tokens", "inputMicrousdPerToken", "outputMicrousdPerToken" }`), and `judgeModel` and `judgePriceUsdPerMtok` (`{ "input", "output" }`). No check can be left out by leaving out its key: uploads don't deploy, and the desk doesn't start, without all of them. The desk ships without a matcher, so photos are off by default. Only for a world you run yourself, set `mediaDesk.uploads.allowUnmatchedPhotos` to `true` (`MEDIA_DESK_ALLOW_UNMATCHED_PHOTOS=true` locally) to accept photos without one. Known illegal images are not matched. If you learn of one, you must report it. In the US, use [NCMEC’s CyberTipline](https://report.cybertip.org/). All other checks still run. A connected matcher always runs first.
-- **The world's look file and sounds.** The deploy gives the desk the world repository's `picture/` directory when it holds a `look.json`, and with `making` on its `sounds/` directory when it holds a `set.json`, the owner's own [sound set](../../apps/media-desk/docs/media-desk.md#the-ready-made-set). Neither is a setting: a world without them gets the plain map and the ready-made sounds. The voices of its radio plays are the look file's [`radio`](../../apps/media-desk/docs/media-desk.md#the-look-files-radio), so `speech` without it is refused. Every file there goes into the image, so the deploy refuses a symbolic link in them.
 - **The author's photos, recordings and films.** The deploy gives the desk the files the pack's things name in `media/` ([found media](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)), whichever parts are on, and no other file there. They need no setting, bucket or budget. A file that is missing, of the wrong kind or behind a symbolic link stops the deploy, naming the thing and the file. Store large ones with Git LFS if you like: the world's deploy workflow checks them out.
-- **The bucket.** `making` and `uploads` keep files in the desk's bucket, named in `resources.buckets.mediaDesk` with the environment's prefix (`clockgrove-<world>--<environment>--media`, for example). The deploy keeps finished items under `kept/`, and holds uploads under `hold/`, where the bucket deletes them after a day even if the desk never runs again.
+- **The bucket.** Uploads keep files in the desk's bucket, named in `resources.buckets.mediaDesk` with the environment's prefix (`clockgrove-<world>--<environment>--media`, for example). The deploy keeps finished items under `kept/`, and holds uploads under `hold/`, where the bucket deletes them after a day even if the desk never runs again.
 
 Each deploy secret is declared in `<environment>.secrets.json` with consumer `media-desk`, and stored as a secret of the world repository's GitHub environment under the same name. Only those its parts use are declared or read. `MEDIA_DESK_OWNER_TOKEN` is the owner's own bearer token for the desk's `/owner/` routes, at least 16 characters. The store key is an R2 API token's access key, scoped to the desk's bucket, with Object Read & Write.
 
 ## The deploy's check
 
 Before anything is applied, the deploy, and `pnpm world:deploy --world <dir> --environment <name> --plan` with no account, check the desk's settings and secrets, and read the world's look file and sound set as the desk will and the pack's media files as its build does. They stop with one line naming each missing or wrong one and the part that needs it, never its value, for example:
-
-```text
-deployment refused: mediaDesk.budgetMicrousd: missing: a media budget in µUSD, for the making part; there is no default
-media desk not ready: MEDIA_DESK_STORE_ACCESS_KEY_ID: missing from the deploy's environment (making); MEDIA_DESK_AI_GATEWAY_API_KEY: not declared in production.secrets.json (making)
-```
 
 The deploy then asks Cloudflare for a five-minute credential to push an image, which it doesn't use, to learn whether its token may publish to Containers. A token that may only read Containers fails this too. If it can't, it stops before anything changes, with `CLOUDFLARE_API_TOKEN cannot reach Cloudflare Containers (HTTP 403): the media desk needs the permission Account › Containers: Edit`.
 

@@ -64,6 +64,7 @@ import {
   removesMediaDesk,
   withMediaDeskFiles,
 } from "./media-desk-deploy.mjs";
+import { bindFactory, factoryDeployment, publishFactoryAssets } from "./media-factory-deploy.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
 import { assertQualifiedCandidate, deploymentRecord } from "./world-release.mjs";
@@ -1120,13 +1121,14 @@ export async function runDeployment() {
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const search = mediaSearchBindings(config, declarations, env, pack.world);
+    const factory = factoryDeployment(config, declarations, env, root);
     const gateway = modelGatewaySecrets(config, declarations, env);
     // Every missing desk setting or secret, and a look file or sound set the desk would refuse, is
     // named before anything is applied, and the token's reach to Cloudflare Containers is checked.
     assertMediaDeskReady(config, declarations, env);
     const deskFiles = await mediaDeskWorldFiles(config, world.directory);
     const apps = await readMcpApps(config, world.directory, wrangler);
-    if (config.mediaDesk) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
+    if (config.mediaDesk || factory) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -1286,6 +1288,14 @@ export async function runDeployment() {
       );
       wrangler.account_id = config.safeIds.cloudflareAccountId;
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+      bindFactory(wrangler, factory);
+      await publishFactoryAssets(
+        factory,
+        phase,
+        wranglerBin,
+        config.resources.buckets.assets,
+        work,
+      );
       const definition = await publishPrivateGameDefinition(
         phase,
         wranglerBin,
@@ -1340,6 +1350,7 @@ export async function runDeployment() {
           demoGatewayKey(config, env),
         ),
         ...gateway.secrets,
+        ...factory?.secrets,
         ...search.secrets,
         ...desk?.world.secrets,
         ...telemetry,

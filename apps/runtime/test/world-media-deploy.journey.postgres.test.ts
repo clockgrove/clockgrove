@@ -1,0 +1,150 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
+// @ts-expect-error -- the deploy runs directly in Node.
+import { bindFactory, factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
+import { containerFactory, type FactoryState, mediaSlot } from "../src/media-container.js";
+import type { RuntimeScope } from "../src/types.js";
+import { worldMediaStore } from "../src/world-media-store.js";
+import { recordedFactory } from "./recorded-factory.js";
+import { withClient } from "./world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("plans private slots and settles a painting after the caller disconnects", async () => {
+  const { factory } = recordedFactory({ readings: ["board", "cave"] });
+  const { paid } = factory.mediaFactory;
+  const key = randomUUID();
+  const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid }) };
+  expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
+  expect(localFactory("{}", undefined)).toEqual({});
+  expect(() => localFactory(JSON.stringify({ paid }), undefined)).toThrow(/VERCEL/);
+  expect(() => factoryDeployment(config, { secrets: [] }, {}, "/repo")).toThrow(/VERCEL/);
+  const deployment = factoryDeployment(
+    config,
+    { secrets: [{ name: "VERCEL_AI_GATEWAY_API_KEY", consumer: "ai-gateway/provider" }] },
+    { VERCEL_AI_GATEWAY_API_KEY: key },
+    "/repo",
+  );
+  const worker = { migrations: [], durable_objects: { bindings: [] }, vars: { WORLD_MEDIA: "" } };
+  bindFactory(worker, deployment);
+  expect(deployment.plan).toMatchObject({ maxInstances: 3, paid: true });
+  expect(JSON.stringify(worker)).not.toContain(key);
+  expect(worker).toMatchObject({
+    migrations: [{ tag: "world-media", new_sqlite_classes: ["MediaFactoryDO"] }],
+    durable_objects: { bindings: [{ name: "MEDIA_CONTAINERS", class_name: "MediaFactoryDO" }] },
+    containers: [
+      {
+        max_instances: 3,
+        image: "/repo/apps/media-factory/Dockerfile",
+        image_build_context: "/repo",
+        class_name: "MediaFactoryDO",
+      },
+    ],
+  });
+  expect(JSON.parse(worker.vars.WORLD_MEDIA)).toEqual({ maxInstances: 3, paid });
+  await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const retained: Promise<unknown>[] = [];
+    const events: unknown[] = [];
+    const state: FactoryState = {
+      waitUntil: (work) => retained.push(work),
+      container: {
+        running: false,
+        start(options) {
+          events.push(options);
+          this.running = true;
+        },
+        async destroy() {
+          this.running = false;
+        },
+        async setInactivityTimeout(ms) {
+          events.push(ms);
+        },
+        getTcpPort(port) {
+          events.push(port);
+          return {
+            async fetch(url, init) {
+              events.push(url);
+              if (url.endsWith("/ready")) return new Response(null, { status: 204 });
+              started.resolve();
+              await release.promise;
+              const bytes = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
+                gatewayKey: key,
+                signal: new AbortController().signal,
+              });
+              return new Response(new Uint8Array(bytes));
+            },
+          };
+        },
+      },
+    };
+    const fetch = mediaSlot(state, key, (scope) =>
+      worldMediaStore(
+        (run) => withClient(owner.fixture.environment, run),
+        scope,
+        paid.allowanceMicrousd,
+      ),
+    );
+    expect(events).toEqual([]);
+    const answer = JSON.parse(
+      readFileSync(
+        new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
+        "utf8",
+      ),
+    ).cave[0];
+    const job = {
+      scope: owner.scope as RuntimeScope,
+      request: {
+        holder: "alice",
+        medium: "picture",
+        moment: "cave",
+        limitMicrousd: paid.limitMicrousd,
+        automatic: true,
+      },
+      input:
+        JSON.stringify({ answer, making: paid.making, limitMicrousd: paid.limitMicrousd }) + "\n",
+    } as const;
+    const charge = () =>
+      owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
+    const caller = containerFactory(() => ({
+      async fetch(request) {
+        void fetch(request);
+        await started.promise;
+        throw new Error("disconnected");
+      },
+    }));
+    try {
+      await expect(caller.dispatch(job)).rejects.toThrow("disconnected");
+      expect(await charge()).toBe("100000");
+      expect(retained).toHaveLength(1);
+    } finally {
+      release.resolve();
+    }
+    await Promise.all(retained);
+    expect(await charge()).toBe("44000");
+    const collected = await containerFactory(() => ({ fetch })).dispatch(job);
+    expect(collected.result.status).toBe("kept");
+    if (!("frame" in collected.result)) throw new Error("missing painting");
+    const frame = Buffer.from(collected.result.frame);
+    expect(JSON.parse(frame.subarray(0, frame.indexOf(10)).toString())).toMatchObject({
+      painted: true,
+      spentMicrousd: 44000,
+    });
+    expect(events).toEqual([
+      {
+        entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs"],
+        enableInternet: true,
+        env: { AI_GATEWAY_API_KEY: key },
+      },
+      300000,
+      8080,
+      "http://factory/ready",
+      "http://factory/paint",
+    ]);
+  });
+});

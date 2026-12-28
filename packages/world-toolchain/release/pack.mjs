@@ -37,7 +37,7 @@ try {
     encoding: "utf8",
   }).trim();
   const inputs = new Set();
-  await stageLocalWorld(root, scratch, stage, inputs);
+  const optionalDependencies = await stageLocalWorld(root, scratch, stage, inputs);
   const built = await build({
     entryPoints: [path.join(directory, "src/clockgrove.mjs")],
     outfile: path.join(stage, "bin/clockgrove.mjs"),
@@ -137,6 +137,7 @@ try {
   );
   const { devDependencies } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   Object.assign(published, {
+    optionalDependencies,
     peerDependencies: { wrangler: devDependencies.wrangler },
     peerDependenciesMeta: { wrangler: { optional: true } },
     bin: { clockgrove: "./bin/clockgrove.mjs", "clockgrove-web": "./bin/web.mjs" },
