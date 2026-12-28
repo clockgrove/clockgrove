@@ -219,10 +219,10 @@ export function runVisit(
     request = { ...request, command: { ...request.command, attribution } };
     senses = sensesOf(visitorsOf(state), player);
   }
-  if (visit.visitorHistory && !standing && !departing) {
+  if (visit.visitorHistory && request.route && !standing && !departing) {
     const { live: _live, ...snapshot } = locked;
     const trial = { admitted, installed, referee: undefined };
-    visit.visitorHistory(snapshot.coveredHeadSequence, (prior) => {
+    visit.visitorHistory(request.route.partitionId, snapshot.coveredHeadSequence, (prior) => {
       const bodies = visitorsOf(prior);
       const body = bodies.body(player);
       if (!body) return false;

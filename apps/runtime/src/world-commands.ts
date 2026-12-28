@@ -995,6 +995,7 @@ export class PostgreSqlCommandOwner {
     readonly reader = new PostgreSqlWorldOwnerReader(client),
     private readonly model?: ReturnType<typeof refereeModel>,
     private readonly utility?: UtilityDriver,
+    private readonly historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
   ) {
     Object.assign(
       this,
@@ -1247,7 +1248,13 @@ export class PostgreSqlCommandOwner {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
     const { read, sight } = glanced ?? (await this.fullLook(scope, context, kept));
     const answer = await this.projectLook(read, context, sight, play);
-    if (answer.ok && remember && !read.watching)
+    if (
+      answer.ok &&
+      remember &&
+      !read.watching &&
+      context.grants.some((grant) => grant === "runtime:world-observe") &&
+      context.privacyCeiling.allowedCategories.includes("public_scene")
+    )
       await rememberVisitorLook(
         this.client,
         read.authorization,
@@ -2367,10 +2374,20 @@ export class PostgreSqlCommandOwner {
 
   /** Judge a fresh act at stored time. No catch-up, model ports, queue, notifications or append.
    * Even begin_command and any early journal refusal must leave no receipt. */
-  async previewVisitor(input: WorldCommandInput, context: TrustedExecutionContext) {
+  async previewVisitor(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    historyArtifacts = this.historyArtifacts,
+  ) {
     if (!isVisitorCommand(input.command.type))
       throw new ContractDecodeError("command.type", "expected visitor act");
-    const history = refusalHistory(this.client, this.reader, input.scope, context);
+    const history = refusalHistory(
+      this.client,
+      this.reader,
+      input.scope,
+      context,
+      historyArtifacts,
+    );
     try {
       return await withAtomicWorldCommands(
         this.client,
@@ -2499,7 +2516,7 @@ export class PostgreSqlCommandOwner {
     const history =
       input.history ??
       (isVisitorCommand(command.type) && !input.previewStep
-        ? refusalHistory(this.client, this.reader, input.scope, context)
+        ? refusalHistory(this.client, this.reader, input.scope, context, this.historyArtifacts)
         : undefined);
     const result = await executeWorldCommand(
       {

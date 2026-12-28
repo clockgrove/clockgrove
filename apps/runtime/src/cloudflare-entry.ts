@@ -435,6 +435,7 @@ export function withCommandOwner<T>(
   activation?: OwnerActivation,
   model?: ReturnType<typeof refereeModel>,
   utility?: UtilityDriver,
+  historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(
@@ -445,6 +446,7 @@ export function withCommandOwner<T>(
         undefined,
         model,
         utility,
+        historyArtifacts,
       ),
     ),
   );
@@ -4709,7 +4711,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               await privateWorlds.arrive(scope, context);
               return (await lookFromOwner(env, scope, context, remember)).look;
             } catch (error) {
-              // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
+              // Repeating a look is safe. Its cursor only advances.
               if (!(error instanceof WorldOwnerUnavailableError)) throw error;
             }
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
@@ -4916,6 +4918,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 ...(home.scope.spaceId !== scope.spaceId && { room: scope.spaceId }),
               },
               home.context,
+              (client) => composeArtifactStore(env, client),
             ),
           );
         },

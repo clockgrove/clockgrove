@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 20
 // test-claim: A refusal and a preview explain the perceived change that blocked the visitor since their look.
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -28,6 +28,13 @@ it("explains a newly blocked way until the next look", async ({ onTestFinished }
   const client = new WorldClient(world.origin);
   const look = () => client.readVisitorLook(access.credential, scope, new AbortController().signal);
   const preview = () => client.previewVisitor(access, { kind: "move", exit: "north" });
+  const cy = (await call("play_join", { name: "Cy" })).value.token;
+  const away = { scope, credential: async () => cy };
+  expect(await client.moveVisitor(away, "north")).toMatchObject({ status: "committed" });
+  expect(await client.moveVisitor(away, "up")).toMatchObject({ status: "committed" });
+  const far = () => client.previewVisitor(away, { kind: "move", exit: "north" });
+  const before = await far();
+  expect(before.status).toBe("refused");
   await look();
   expect(await preview()).toEqual({ status: "accepted" });
   for (const action of [
@@ -38,6 +45,7 @@ it("explains a newly blocked way until the next look", async ({ onTestFinished }
       status: "committed",
     });
   }
+  expect(await far()).toEqual(before);
   const blocked = await preview();
   expect(blocked).toMatchObject({
     status: "refused",

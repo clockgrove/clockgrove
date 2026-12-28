@@ -1,4 +1,5 @@
 import {
+  type ArtifactStore,
   type StoredEvent,
   VISITOR_MOBILITY,
   type WorldCommandPorts,
@@ -20,6 +21,7 @@ export function refusalHistory(
   reader: PostgreSqlWorldOwnerReader,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
+  artifacts?: (client: PostgreSqlClient) => ArtifactStore,
 ) {
   let trial: Parameters<NonNullable<WorldCommandPorts["visitorHistory"]>> | undefined;
   const capture: NonNullable<WorldCommandPorts["visitorHistory"]> = (...args) => {
@@ -28,17 +30,19 @@ export function refusalHistory(
   async function explanation() {
     const { personaId, worldMembershipId, principalId } = context;
     if (!trial || !personaId || !worldMembershipId || context.callerKind !== "person") return;
-    const [through, possible] = trial;
+    const [partitionId, through, possible] = trial;
     const authorization = worldAuthorization(context);
-    const stored = await reader.hydrate(authorization, scope);
     const { looked, consumed } = await guestScenePosition(client, authorization, {
       ...scope,
-      partitionId: stored.partitionId,
+      partitionId,
       personaId,
       worldMembershipId,
     });
     const after = looked !== null && (consumed === null || looked > consumed) ? looked : consumed;
-    if (after === null || after >= through || through > stored.coveredHeadSequence) return;
+    if (after === null || after >= through) return;
+    const stored = await reader.hydrate(authorization, scope);
+    if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
+    let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;
     let cause: StoredEvent | undefined;
     let current: StoredEvent | undefined;
     let moved: string | undefined;
@@ -55,6 +59,7 @@ export function refusalHistory(
       },
       {
         stored,
+        ...(artifacts && { artifacts: artifacts(client) }),
         after,
         describe: false,
         cues: [],
@@ -65,7 +70,9 @@ export function refusalHistory(
             current = event;
             if (before === state) return;
             const remainsPossible = possible(state);
-            if (remainsPossible || possible(before)) {
+            const wasPossible = last?.state === before ? last.allowed : possible(before);
+            last = { state, allowed: remainsPossible };
+            if (remainsPossible || wasPossible) {
               words = undefined;
               moved = undefined;
               cause =

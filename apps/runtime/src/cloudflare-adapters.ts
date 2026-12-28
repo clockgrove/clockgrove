@@ -2393,6 +2393,7 @@ export class SpaceDO extends OwnerAdapter {
         this.utilityAdapter(),
         this.lateChoices,
       ),
+      (client) => composeArtifactStore(this.environment, client),
     );
   }
   /**
