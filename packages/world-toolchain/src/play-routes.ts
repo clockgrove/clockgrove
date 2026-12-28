@@ -24,11 +24,12 @@ export function latch(state: State, item: NonNullable<VisitorPolicy["fastenings"
 }
 
 // Describe effects only after the world accepted the act. Offers include unsuccessful attempts.
-export function passed(policy: VisitorPolicy, before: State, after: State, edge: Edge): Way[] {
+export function passed(policy: VisitorPolicy, position: Position, after: State, edge: Edge): Way[] {
   const { step, spaceId } = edge;
   const act = step.kind === "offer" ? step.act : step;
   const ways: Way[] = [];
-  const { personaId } = person(step.player);
+  const before = position.document.state;
+  const { personaId } = person(step.player, position);
   const thing = (id: string) =>
     policy.entities.find((e) => e.id === id || visitorHandle(policy, e) === id)?.name ?? id;
   const room = (id: string) => policy.spaces.find((s) => s.id === id)?.name ?? id;

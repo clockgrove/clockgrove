@@ -188,7 +188,12 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   }
 }
 
-export function command(step: Step, gameId: string | undefined, offers: readonly VisitorOffer[]) {
+export function command(
+  position: Position,
+  step: Step,
+  gameId: string | undefined,
+  offers: readonly VisitorOffer[],
+) {
   const { player: _, outcomes: _outcomes, ...action } = step;
   switch (action.kind) {
     case "setup":
@@ -206,7 +211,11 @@ export function command(step: Step, gameId: string | undefined, offers: readonly
       return {
         type: "visitor.commons",
         payload: {
-          action: { kind: action.kind, gameId, personaId: person(action.guest).personaId },
+          action: {
+            kind: action.kind,
+            gameId,
+            personaId: person(action.guest, position).personaId,
+          },
         },
       };
     case "game-pass":
@@ -240,7 +249,7 @@ function* handling(
   scope: ReturnType<typeof actionScope>,
 ): Generator<Ordinary> {
   const { state } = position.document;
-  const identity = person(player);
+  const identity = person(player, position);
   const senses = sensesOf(visitorsOf(state), identity);
   const lit = !visitorDark(policy, space, state, senses);
   const current = {
@@ -329,9 +338,18 @@ export function actionScope(
   const assistance = exits.some((e) => e.way?.high || e.way?.steady);
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
-  const departure =
-    players > 1 &&
-    !!(rules || handling || game.turns || event || game.space || game.abandonAfterMs);
+  const departure = players > 1;
+  // Returning to entry can only repeat the independent walk in a game
+  // with no shared handling, event, rules or seat dependencies.
+  const reentry = !!(
+    rules ||
+    handling ||
+    game.turns ||
+    event ||
+    game.space ||
+    game.abandonAfterMs ||
+    policy.playerNeeds
+  );
   const needed =
     assistance ||
     policy.playerNeeds ||
@@ -385,6 +403,7 @@ export function actionScope(
   return {
     needed: rules || !!needed,
     departure,
+    reentry,
     relevant,
     use: allActs || use || event === "visitor.use",
     contents: rules || contents || policy.carrying || event === "visitor.mobility",
@@ -405,18 +424,21 @@ export async function* choices(
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
   const bodyOf = (player: number) =>
-    state.visitors?.find((v) => v.personaId === person(player).personaId);
+    state.visitors?.find((v) => v.personaId === person(player, position).personaId);
   const spaceOf = (player: number) => bodyOf(player)?.spaceId;
   for (let player = 1; player <= players; player++) {
-    if (!spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
+    if ((!bodyOf(player) || scope.reentry) && !spaceOf(player) && !bodyOf(player)?.needs?.diedBy)
+      yield [{ player, kind: "join" }];
   }
   // Try recipients first so a pending transfer can complete before unrelated floor positions.
   const turnOrder = Array.from({ length: players }, (_, i) => i + 1);
   const offered = (player: number) =>
-    Number(state.gifts?.some((g) => g.to.personaId === person(player).personaId) ?? false);
+    Number(
+      state.gifts?.some((g) => g.to.personaId === person(player, position).personaId) ?? false,
+    );
   if (state.gifts) turnOrder.sort((a, b) => offered(b) - offered(a));
   for (const player of turnOrder) {
-    const { personaId } = person(player);
+    const { personaId } = person(player, position);
     const space = spaceOf(player);
     if (!space) continue;
     const needs = bodyOf(player)?.needs;
@@ -495,7 +517,7 @@ export async function* choices(
     if (open.invited.some((p) => p.personaId === personaId)) yield [{ player, kind: "game-join" }];
     if (open.players.some((p) => p.personaId === personaId))
       for (let guest = 1; guest <= players; guest++) {
-        const id = person(guest).personaId;
+        const id = person(guest, position).personaId;
         if (
           state.visitors?.some((v) => v.personaId === id && v.spaceId === space) &&
           ![...open.players, ...open.invited].some((p) => p.personaId === id)
@@ -503,7 +525,10 @@ export async function* choices(
           yield [{ player, kind: "game-invite", guest }];
       }
   }
-  if (scope.departure)
+  if (
+    scope.departure &&
+    turnOrder.filter((n) => spaceOf(n) && !bodyOf(n)?.needs?.diedBy).length > 1
+  )
     for (let player = 1; player <= players; player++)
       if (spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "leave" }];
 }

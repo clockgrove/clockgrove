@@ -178,7 +178,16 @@ export function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked?: 
 export function forcedEntry(act: SettledAct, latchId: string) {
   if (!act.perception?.policy.deeds) return;
   const on = act.policy.fastenings?.find((item) => item.id === latchId)?.on;
-  if (!on || !("entityId" in on)) return;
+  if (!on) return;
+  if ("exit" in on) {
+    const ownerId = act.policy.entities.find((item) => item.manner?.home === on.spaceId)?.id;
+    if (!ownerId || ownerId === act.personaId) return;
+    return {
+      spaceId: act.spaceId,
+      targetId: `scene:${act.personaId}`,
+      deed: recorded(act, { kind: "forced", ownerId }),
+    };
+  }
   const targetId = on.entityId;
   const { ownerId, ...leave } = ownerIn(act, targetId);
   if (ownerId === undefined || ownerId === act.personaId) return;

@@ -13,7 +13,8 @@ import { retrieval } from "./play-goals.js";
 import { hintExport, ordinaryRoute } from "./play-hints.js";
 import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
-import { playReport } from "./play-report.js";
+import { playerState, playReport } from "./play-report.js";
+import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
@@ -40,6 +41,7 @@ async function check(
   options: Options,
   made?: ReturnType<typeof seededPlayWorld>,
   playSteps?: PlaySteps,
+  worstCase = false,
   comparison?: (routes: ReturnType<ReturnType<typeof playReport>["finish"]>["routes"]) => void,
 ): Promise<Outcome> {
   const shortest = options["--search"] !== undefined;
@@ -169,7 +171,7 @@ async function check(
     return undefined;
   }
   const seat = async () => {
-    initial = world.initial;
+    initial = { ...world.initial, seating: seating(policy, players, game.players, opening) };
     initialAwards.clear();
     for (let player = 1; player <= seated; player++) {
       const failed = await enter(player);
@@ -186,8 +188,11 @@ async function check(
         )?.gameId;
         if (!gameId) return failure("JOIN_FAILED", "The game did not open.");
         const refused =
-          (await enter(1, { kind: "game-invite", gameId, personaId: person(player).personaId })) ??
-          (await enter(player, { kind: "game-join", gameId }));
+          (await enter(1, {
+            kind: "game-invite",
+            gameId,
+            personaId: person(player, initial).personaId,
+          })) ?? (await enter(player, { kind: "game-join", gameId }));
         if (refused) return refused;
       }
     }
@@ -205,7 +210,7 @@ async function check(
       for (let player = 1; player <= players; player++) {
         if (
           position.document.state.visitors?.some(
-            (v) => v.personaId === person(player).personaId && v.spaceId,
+            (v) => v.personaId === person(player, position).personaId && v.spaceId,
           )
         )
           await menu(position, player, roles);
@@ -214,6 +219,7 @@ async function check(
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     const cmd = command(
+      position,
       step,
       gameId,
       step.kind === "offer" ? ((await world.menu(position, step.player, roles)) ?? []) : [],
@@ -225,7 +231,13 @@ async function check(
   };
   const won = (p: Position) =>
     ending(p)?.players.some(
-      (player) => player.result === "win" && player.principalId !== "game-character",
+      (player) =>
+        player.result === "win" &&
+        player.principalId !== "game-character" &&
+        (players === 1 ||
+          p.document.state.visitors?.some(
+            (v) => v.personaId === player.personaId && v.spaceId !== null,
+          )),
     ) ?? false;
   if (replay) {
     let position = initial;
@@ -294,6 +306,7 @@ async function check(
     const open = position.document.state.games?.open.find((g) => g.game === game?.id);
     started ||= !!open || !!end;
     visits.push({
+      players: playerState(position),
       awarded: open?.players.flatMap((player) => player.awarded) ?? [],
       elapsedMs: elapsed(position),
       won: won(position),
@@ -322,6 +335,8 @@ async function check(
         to,
         step: { kind: "setup", player: 1, outcomes: opening.answers },
         spaceId: null,
+        seating: initial.seating,
+        says: `Start as ${initial.seating[0]!.persona} (${initial.seating[0]!.roles.join(", ")})`,
         sources: opening.sources,
         durationMs: elapsed(initial),
         awards: [...initialAwards],
@@ -414,7 +429,7 @@ async function check(
           }
           const spaceId =
             position.document.state.visitors?.find(
-              (v) => v.personaId === person(step.player).personaId,
+              (v) => v.personaId === person(step.player, position).personaId,
             )?.spaceId ?? null;
           const fatalFor = next.position.document.state.visitors?.flatMap((v) => {
             if (
@@ -424,11 +439,36 @@ async function check(
                 ?.needs?.health === 0
             )
               return [];
-            for (let n = 1; n <= players; n++) if (v.personaId === person(n).personaId) return [n];
+            for (let n = 1; n <= players; n++)
+              if (v.personaId === person(n, position).personaId) return [n];
             return [];
           });
+          const says =
+            step.kind === "offer"
+              ? (await world.menu(position, step.player, roles))?.find(
+                  (offer) => offer.act === step.act,
+                )?.says
+              : undefined;
           report.connect(
             {
+              ...(says && { says: `Player ${step.player}: ${says}` }),
+              ...(players > 1 &&
+                step.kind === "move" && { says: `Player ${step.player}: go ${step.exit}` }),
+              ...(players > 1 &&
+                (step.kind === "pickup" || step.kind === "drop") && {
+                  says: `Player ${step.player}: ${step.kind === "pickup" ? "pick up" : "drop"} ${step.objectId}`,
+                }),
+              ...(step.kind === "leave" && { says: `Player ${step.player} leaves` }),
+              ...(step.kind === "move" &&
+                position.document.state.lifts?.some(
+                  (l) =>
+                    l.up &&
+                    l.bearers.some(
+                      (b) =>
+                        b.kind === "persona" &&
+                        b.personaId === person(step.player, position).personaId,
+                    ),
+                ) && { says: `Player ${step.player}: carry together ${step.exit}` }),
               from,
               to,
               step: branches.answers.length ? { ...step, outcomes: branches.answers } : step,
@@ -456,7 +496,8 @@ async function check(
       }
       // A default fair result is replayable, but only the full set of skill
       // outcomes can prove that this act forces a win.
-      if (!defaulted) outcomes.choice(from, successors);
+      if (!defaulted && group[0]?.kind !== "leave" && group[0]?.kind !== "join")
+        outcomes.choice(from, successors);
       if (plan) break;
     }
     if (plan && !advanced) {
@@ -486,6 +527,7 @@ async function check(
       options,
       seededPlayWorld(world.genesis.source, world.genesis.seed, true),
       undefined,
+      worstCase,
       (routes) => {
         lifted = routes;
       },
@@ -543,6 +585,8 @@ async function check(
       result,
     );
   }
+  if (worstCase && result.unforced)
+    return failure("NOT_FORCED", "The players cannot guarantee a win against every reply.", result);
   if (!result.loss && result.missingPoints?.length)
     return failure(
       "UNREACHABLE",
@@ -573,6 +617,15 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
       options["--game"] || options["--steps"] !== undefined || options["--search"] !== undefined
         ? run(options)
         : legacy.run(options),
+  });
+  const worst = commands.get("pack winnability-worst-case")!;
+  commands.set("pack winnability-worst-case", {
+    ...worst,
+    optional: [...(worst.optional ?? []), "--game"],
+    run: (options) =>
+      options["--game"]
+        ? readingOption("--pack", () => check(options, undefined, playSteps, true))
+        : worst.run(options),
   });
   commands.set("pack walkthrough", {
     options: ["--pack", "--game", "--steps"],

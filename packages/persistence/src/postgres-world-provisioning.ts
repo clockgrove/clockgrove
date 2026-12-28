@@ -534,7 +534,8 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
                 pack_version, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
                 -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
-                to_jsonb(world_birth_states)->>'birth_key' AS birth_key
+                to_jsonb(world_birth_states)->>'birth_key' AS birth_key,
+                to_jsonb(world_birth_states)->'deal_streams' AS deal_streams
            FROM clockgrove_birth.world_birth_states WHERE ${where}`,
         scope,
       );
@@ -695,6 +696,9 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     return {
       birth: {
         ...birth,
+        ...(Array.isArray(header.deal_streams) && {
+          randomStreams: header.deal_streams as BirthState["randomStreams"],
+        }),
         // The starter's choice of clock is the world's own, not its pack's.
         clockPolicy: node(header, "clock_policy"),
         seedProjectionHash: text(header, "seed_projection_hash"),

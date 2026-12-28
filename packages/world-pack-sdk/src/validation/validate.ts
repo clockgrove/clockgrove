@@ -1521,7 +1521,20 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     }),
   );
   const [clockPolicy] = clocks;
-  const deciding = new Map<string, string>();
+  const characterPaths = new Map<string, string[]>();
+  function requireCharacter(id: string, path: string) {
+    const paths = characterPaths.get(id);
+    if (paths) paths.push(path);
+    else characterPaths.set(id, [path]);
+  }
+  forEachEntry(visitorPolicy?.entities, ({ id, manner }, i) => {
+    if (!manner?.home && !manner?.knew && !manner?.trusts) return;
+    const at = `${visitorPolicyLoc}.entities[${i}].manner`;
+    requireCharacter(id, at);
+    manner.trusts?.forEach(({ resident }, j) =>
+      requireCharacter(resident, `${at}.trusts[${j}].resident`),
+    );
+  });
   visitorPolicy?.residentDecisions?.forEach((point, i) => {
     const at = visitorPolicyLoc + ".residentDecisions[" + i + "]";
     if (clockPolicy && clockPolicy.time !== "play")
@@ -1532,7 +1545,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       );
     if (!actorIds.has(point.actorId))
       conflicts.report("INVALID_POLICY", at + ".actorId", "expected an actor");
-    deciding.set(point.actorId, at);
+    requireCharacter(point.actorId, at + ".actorId");
     point.choices.forEach(({ effect }, j) => {
       if (effect.kind === "go" && leavesPlace(point.spaceId, effect.exit))
         conflicts.report(
@@ -2014,22 +2027,21 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     );
     // Only this actor’s component checks depend on a successful resolution.
     if (!resolved) continue;
-    const point = deciding.get(item.located.entry.id);
+    const actorId = item.located.entry.id;
+    const components = resolved.state.components;
     if (
-      point &&
-      (!item.placement ||
-        (!resolved.state.components["clockgrove.needs"] &&
-          !resolved.state.components["clockgrove.conversation-mode"]))
+      !item.placement ||
+      (!components["clockgrove.needs"] && !components["clockgrove.conversation-mode"])
     )
-      conflicts.report(
-        "INVALID_POLICY",
-        point + ".actorId",
-        "expected a placed character with needs or conversation",
-      );
-    const assigned = rounds.get(item.located.entry.id);
+      for (const path of characterPaths.get(actorId) ?? [])
+        conflicts.report(
+          "INVALID_POLICY",
+          path,
+          "expected a placed character with needs or conversation",
+        );
+    const assigned = rounds.get(actorId);
     if (assigned) {
       const at = `${visitorPolicyLoc}.residentRounds[${assigned.i}]`;
-      const components = resolved.state.components;
       if (!components["clockgrove.needs"] && !components["clockgrove.conversation-mode"])
         conflicts.report(
           "INVALID_POLICY",
@@ -2045,11 +2057,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     }
     if (
       inputs.has(item.located.entry.id) &&
-      !resourceSchema.safeParse(resolved.state.components["clockgrove.resource"]?.state).success
+      !resourceSchema.safeParse(components["clockgrove.resource"]?.state).success
     )
       conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
-    const actorId = item.located.entry.id;
-    const components = resolved.state.components;
     if (visitorPolicy)
       roleActors.set(actorId, {
         kind: item.archetypeRef.id,

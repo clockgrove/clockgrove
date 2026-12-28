@@ -99,6 +99,6 @@ Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player ga
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two
   tests cover the same act.
-- The game must start `{on: "players"}`, and its score has no `carry`.
+- The game must start `{on: "players"}`, and its score has no `carry`. With `ranks`, a client claim is refused. Do the act directly for the automatic fair result.
 - `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
   player whose client runs no test can finish.

@@ -54,7 +54,13 @@ const deny = (reason: string) => ({ ok: false, code: "no-harm", reason }) as con
 
 function terms(map: Rules, steps: Steps) {
   const setback = map.playerNeeds?.setback;
-  return sha256Hex(canonicalBytes({ steps, ...(setback && { setback }) }));
+  return sha256Hex(
+    canonicalBytes({
+      steps,
+      ...(map.playerNeeds?.finalDeath && { finalDeath: true }),
+      ...(setback && { setback }),
+    }),
+  );
 }
 
 /** The command supplies its authenticated actor. There is no target parameter. */

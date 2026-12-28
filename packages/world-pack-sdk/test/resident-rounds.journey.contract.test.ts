@@ -601,7 +601,16 @@ it("reports together the conflicting fields in a game, round and placed cast", a
           hints: game.hints,
         },
       ],
-      entities: describeEntity("port.courier", { light: true }),
+      entities: describeEntity("port.courier", {
+        light: true,
+        manner: {
+          home: "port.missing",
+          trusts: [
+            { resident: "port.courier", amount: 1 },
+            { resident: "port.keeper", amount: 1 },
+          ],
+        },
+      }),
       spaces: [
         policy.spaces[0],
         { ...policy.spaces[1], exits: [{ name: "inside", to: "port.pier" }] },
@@ -623,9 +632,13 @@ it("reports together the conflicting fields in a game, round and placed cast", a
       "games[1].hints[0].point",
       "residentRounds[0].steps[3].exit",
       "residentRounds[0].repeat",
+      "entities[0].manner.home",
+      "entities[0].manner.trusts[0].resident",
       "workActs[0]",
       "workActs[1]",
+      "entities[0].manner.trusts[1].resident",
       "residentRounds[0].actorId",
+      "entities[0].manner",
       "residentRounds[0].steps[6].recipientId",
     ].map((field) => "manifest.policies[1]." + field),
   );
