@@ -1,5 +1,6 @@
 import { isCharacter } from "@clockgrove/domain";
 import {
+  describeUseCondition,
   remembersVisitorExit,
   UNSEEN,
   visitorBodySenses,
@@ -55,17 +56,25 @@ export function livingLook(read: Read): LivingScene {
   // hides its entire subtree, even if the child has no discovery rule.
   for (const [id, seen] of inView) {
     const parent = seen.entity.containment?.containerId;
-    if (parent && (!visible || !shown.has(parent))) continue;
-    if (dark && !seen.held) continue;
     const item = visitorItemById(policy, id);
     if (!item) continue;
-    const view = visitorItem(policy, observer, item, visible);
+    const lamp =
+      sight && dark && parent && item.light && !item.group && !policy.secretElements?.has(id);
+    if (parent && !lamp && (!visible || !shown.has(parent))) continue;
+    if (sight && dark && !seen.held && !lamp) continue;
+    const view = visitorItem(policy, observer, item, visible, seen.entity);
     if (!view || (seen.loose && !seen.held && !loose.has(view.id))) continue;
     const individual = view.id === visitorHandle(policy, item);
-    const thing: Thing = visible ? view : { id: view.id, name: view.name, description: UNSEEN };
+    const thing: Thing = visible
+      ? {
+          ...view,
+          description:
+            view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
+        }
+      : { id: view.id, name: view.name, description: UNSEEN };
     if (!policy.secretElements?.has(id)) {
       const fire = state.elements?.things[id]?.heat === "burning";
-      if (visible && (item.light || fire)) thing.lit = fire || burning.has(id);
+      if (lamp || (visible && (item.light || fire))) thing.lit = fire || burning.has(id);
       else if (sight && dark && seen.held && item.light && !fire && !burning.has(id)) {
         thing.lit = false;
       }
@@ -79,7 +88,7 @@ export function livingLook(read: Read): LivingScene {
     const seen = inView.get(item.id)!;
     if (seen.held) continue;
     const parent = seen.entity.containment?.containerId;
-    const holder = parent && shown.get(parent);
+    const holder = visible && parent ? shown.get(parent) : undefined;
     const key = JSON.stringify([thing.id, holder?.id]);
     const existing = placements.get(key);
     if (existing) {
@@ -98,7 +107,7 @@ export function livingLook(read: Read): LivingScene {
   const carried = visitorInventory(possessions, observer.personaId).flatMap(
     (id) => shown.get(id) ?? [],
   );
-  // Inventory itself lists handles only. Include visible carried lights alongside room fires.
+  // Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   const room = visitorSpace(policy, base.spaceId);

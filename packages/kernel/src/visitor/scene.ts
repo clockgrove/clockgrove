@@ -4,6 +4,7 @@ import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contrac
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
+import { canCount } from "./body-senses.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
@@ -81,7 +82,8 @@ function look(
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
-  if (visitorDark(policy, anchor, state, visitor?.senses))
+  const sightless = isSightless(policy);
+  if (!sightless && visitorDark(policy, anchor, state, visitor?.senses))
     return {
       ok: true,
       spaceId: anchor,
@@ -90,7 +92,6 @@ function look(
       exits: [],
       entities: [],
     };
-  const sightless = isSightless(policy);
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
   const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
@@ -132,12 +133,12 @@ function look(
     // Only the items describing the things here, in pack order.
     entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
       const entity = local.get(item.id)!;
-      const view = visitorItem(policy, visitor, item, !sightless);
+      const view = visitorItem(policy, visitor, item, !sightless, entity);
       if (!view) return [];
-      if (item.group && !sightless) {
+      if (item.group && view.id !== visitorHandle(policy, item)) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        if (view.id !== visitorHandle(policy, item)) return [view];
+        return [view];
       }
       if (!sightless && state.elements?.things[item.id]?.ash)
         return [{ ...view, description: ASH_DESCRIPTION }];
@@ -148,7 +149,8 @@ function look(
             id: view.id,
             name: view.name,
             ...("proper" in view && view.proper ? { proper: true as const } : {}),
-            description: UNSEEN,
+            description:
+              UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
         ];
       return [
