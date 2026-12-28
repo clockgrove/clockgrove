@@ -13,11 +13,9 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   const { call } = await start("door", true, undefined, {
     time: "play",
     modelsOff: true,
-    facts: [
-      ...facts(hammer, { mass: 3000, material: "iron" }),
-      ...facts(desk, { mass: 5000, material: "wood" }),
-      ...facts(board, { mass: 1000, material: "oak" }),
-    ],
+    ...facts(desk, { mass: 5000, material: "wood" }),
+    ...facts(hammer, { mass: 3000, material: "iron" }),
+    facts: [...facts(board, { mass: 1000, material: "oak" })],
     policy: {
       livingOnly: true,
       carrying: true,
