@@ -201,7 +201,7 @@ import type { JournalInput, JournalPage } from "./journal-inspector.js";
 import { MemoryRuntimeLocalStorage } from "./local-storage.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { McpRuntimePort } from "./mcp.js";
-import type { MediaDeskPort, Openable } from "./media-desk.js";
+import type { Openable } from "./media-desk.js";
 import type { ModelCallPage, ModelCallSearch } from "./model-calls.js";
 import type { ModelCostQuery } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
@@ -347,7 +347,6 @@ export interface RuntimeOwnerBindings extends RouteBindings {
   };
   /** Erases the file and words of a thing just torn up; what fails is tried again by the cron. */
   readonly eraseTorn?: (thing: string) => Promise<void>;
-  readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
     structuralRelationships?(
