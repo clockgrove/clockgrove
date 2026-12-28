@@ -169,7 +169,6 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
       eligible: ["warden", "world-guest"],
     });
   }
-  await verifyGuestWin("winnability", golden.steps);
   // The same acts in a private world require the same guest role.
   await writeFile(
     join(cwd, "private.json"),
@@ -197,7 +196,11 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     // Replay the identical private route once.
     await rm(path);
   }
-  await verifyGuestWin("walkthrough", privateWin.steps);
+  // Each command starts a world of its own, so the two run side by side.
+  await Promise.all([
+    verifyGuestWin("winnability", golden.steps),
+    verifyGuestWin("walkthrough", privateWin.steps),
+  ]);
   privateWin.steps[1].state.place = "harbor";
   await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(privateWin));
   await expect(replay()).rejects.toMatchObject({
