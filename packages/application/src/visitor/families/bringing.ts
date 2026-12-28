@@ -227,11 +227,7 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     );
   },
   recover: recoverActs,
-  receipt(event) {
-    if (event.type !== VISITOR_BROUGHT) return event;
-    const { handling, exchange, ...payload } = event.payload as BroughtPayload & RecordedActs;
-    return { ...event, payload, payloadHash: computePayloadHash(payload) };
-  },
+  receipt: broughtReceipt,
   replay: { [VISITOR_BROUGHT]: replayBrought, [VISITOR_WITHDRAWN]: replayWithdrawn },
   facts: {
     // A brought thing starts in its bringer's hands.
@@ -243,3 +239,9 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
       ),
   },
 };
+
+export function broughtReceipt(event: import("../../journal-reader.js").StoredEvent) {
+  if (event.type !== VISITOR_BROUGHT) return event;
+  const { handling, exchange, ...payload } = event.payload as BroughtPayload & RecordedActs;
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}

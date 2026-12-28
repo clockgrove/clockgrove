@@ -12,7 +12,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { checkActRules } from "../../world-command/game-turns.js";
 import { holdingFacts, visitorOf } from "../bodies.js";
 import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
-import { recordFact, replayFact } from "../facts.js";
+import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
@@ -191,6 +191,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     });
   },
   receipt(event) {
+    if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type !== VISITOR_HOLDING) return event;
     const payload = { action: (event.payload as { readonly action?: unknown }).action };
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
