@@ -184,17 +184,30 @@ export interface VisitorWordsMenu {
   readonly acts: readonly VisitorOffer[];
   readonly place: { readonly name: string; readonly description: string };
   readonly exits: readonly { readonly name: string; readonly description: string }[];
-  readonly things: readonly (Named & { readonly description: string })[];
+  readonly things: readonly (Named & {
+    readonly description: string;
+    readonly carried?: boolean;
+  })[];
+  readonly others?: readonly Named[];
   readonly people: readonly Named[];
 }
 
 function wordsMenu(scene: VisitorScene): VisitorWordsMenu {
   const { act, place, exits, things, people } = scene;
+  const acts = act.offers(scene);
+  const others = new Map<string, Named>();
+  for (const { elsewhere } of acts) if (elsewhere) others.set(elsewhere.id, elsewhere);
   return {
-    acts: act.offers(scene),
+    acts,
+    ...(others.size && { others: [...others.values()] }),
     place,
     exits,
-    things: things.map(({ id, name, description }) => ({ id, name, description })),
+    things: things.map(({ id, name, description, held }) => ({
+      id,
+      name,
+      description,
+      carried: held,
+    })),
     people,
   };
 }

@@ -1,9 +1,11 @@
 import type { SpaceId } from "@clockgrove/contracts";
+import { visitorNameKey } from "@clockgrove/domain";
 import {
   decideHolding,
   decideTable,
   type HoldingAction,
   holdingPiece,
+  holdingView,
   perceiveVisitorSpeech,
   type TableAction,
   witnessedSpeech,
@@ -15,6 +17,7 @@ import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
+import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -54,6 +57,16 @@ function publicActOf(fact: unknown): PublicAct | undefined {
     : undefined;
 }
 
+// Match whole words locally. Punctuation in a piece ID is significant.
+function mentions(words: string, label: string) {
+  const name = visitorNameKey(label);
+  if (!name) return false;
+  const boundary = (letter: string) => !/[\p{L}\p{M}\p{N}_]/u.test(letter);
+  for (let start = words.indexOf(name); start >= 0; start = words.indexOf(name, start + 1))
+    if (boundary(words[start - 1] ?? "") && boundary(words[start + name.length] ?? "")) return true;
+  return false;
+}
+
 export const holdingFamily: VisitorFamily<"holding"> = {
   id: "holding",
   commands: [VISITOR_COMMONS],
@@ -71,9 +84,33 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     );
     return commons && joined({ commons });
   },
-  // An offer goes to the model that reads a player's own words, and a hand is for its holder alone:
-  // only the named act shows, passes or plays a piece.
-  offers: () => [],
+  offers({ words, act, policy, state, people, personaId }) {
+    if (!words || !state.privateHoldings) return [];
+    const hand = holdingView(policy.holdings, state.privateHoldings, visitorOf(act), []);
+    const text = visitorNameKey(words);
+    const named = hand?.pieces.filter(({ id, name }) => mentions(text, id) || mentions(text, name));
+    if (named?.length !== 1) return [];
+    // The interpreter chooses the verb and recipient. Only the command gets the private operand.
+    const pieceId = named[0]!.id;
+    const piece = (
+      choice: { kind: "play" } | { kind: "show" | "pass"; personId: string },
+      says: string,
+    ) => ({
+      ...offer(choice, says, VISITOR_COMMONS, { action: { ...choice, pieceId } }),
+      unseen: true as const,
+    });
+    return [
+      piece({ kind: "play" }, "play the named piece for everyone here"),
+      ...people.flatMap(({ id, name }) =>
+        id === personaId
+          ? []
+          : [
+              piece({ kind: "show", personId: id }, `show the named piece to ${name}`),
+              piece({ kind: "pass", personId: id }, `pass the named piece to ${name}`),
+            ],
+      ),
+    ];
+  },
   reads({ payload }) {
     const recipient = isRecord(payload.action) ? payload.action.personId : undefined;
     return typeof recipient === "string" ? { personas: [recipient] } : {};
