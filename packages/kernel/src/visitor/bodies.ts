@@ -107,16 +107,8 @@ export function sensesOf(
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
   if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
-  // In the light a group looks alike, but its holder can still tell a known gift apart.
-  const held = body?.discoveries.length
-    ? new Set(
-        visitors
-          .heldBy?.([body.personaId])
-          .filter((p) => p.gift)
-          .map((p) => p.objectId),
-      )
-    : undefined;
-  const shown = held && body?.discoveries.filter((id) => held.has(id));
+  // Every personal discovery distinguishes its member, even after it leaves the hand.
+  const shown = body?.discoveries;
   return {
     ...(shown?.length && { shown }),
     burning: visitors.burning(),
@@ -278,7 +270,10 @@ export function placeBody(
       ...(tiredUntil !== undefined && { tiredUntil }),
       spaceId: placeAfter(transition),
       placedBy,
-      ...(body?.harmAgreement && stays && !crossing && { harmAgreement: body.harmAgreement }),
+      // A refusal restores the original membership. Only an accepted arrival changes it.
+      ...(body?.harmAgreement &&
+        stays &&
+        crossing !== "arrives" && { harmAgreement: body.harmAgreement }),
       ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
       ...(body?.standing && transition.kind !== "left" && stays && { standing: body.standing }),
       ...(crossing === "returns" && body?.coverId && { coverId: body.coverId }),

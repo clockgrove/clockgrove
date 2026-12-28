@@ -23,11 +23,12 @@ function loss(
   id: string,
   kind: "fire" | "water",
   absent: ReadonlySet<string>,
+  criticalHealth?: number,
 ) {
   const root = findEntity(current.state.entities, id);
   if (!root || !current.state.structure?.some((p) => p.id === id)) return;
   const cause = (kind + "-" + current.state.revision + "-" + id) as EventId;
-  return { cause, result: settleExposure(map, current, root, cause, kind, absent) };
+  return { cause, result: settleExposure(map, current, root, cause, kind, absent, criticalHealth) };
 }
 
 /** Charge a new flame only for the extra things it would bring down. */
@@ -36,14 +37,15 @@ export function endangered(
   current: MobilityState,
   id: string,
   alight: readonly string[],
+  criticalHealth?: number,
 ) {
   const parts = current.state.structure;
-  if (!parts?.some((p) => p.id === id)) return [];
+  if (!parts?.some((p) => p.id === id)) return;
   const others = new Set(alight.filter((key) => parts.some((p) => p.id === key)));
   const first = others.values().next().value;
   const prior = first && loss(map, current, first, "fire", others)?.result;
-  const result = loss(map, prior && prior.ok ? prior : current, id, "fire", others.add(id))?.result;
-  return result?.ok ? [...result.affected] : [];
+  return loss(map, prior && prior.ok ? prior : current, id, "fire", others.add(id), criticalHealth)
+    ?.result;
 }
 
 /** Reserve one cascade at a time. Never expose a partially accepted collapse to the clock. */
@@ -61,6 +63,7 @@ export function structuralExposure(
       !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
   )
     return { scene };
+  let refusal: string | undefined;
   const fires = new Map<string, { cause: EventId; setter?: string }>();
 
   const base = installed ?? { entrySpaceId: "", spaces: [], entities: [], spaceDefinitions: [] };
@@ -70,10 +73,14 @@ export function structuralExposure(
   const absent = new Set<string>();
   function accept(id: string, kind: "fire" | "water", setter?: string, carrier?: string) {
     const missing = kind === "fire" ? new Set(absent).add(id) : absent;
-    const plan = loss(map, current, id, kind, missing);
+    const plan = loss(map, current, id, kind, missing, policy.wellbeing?.criticalHealth);
     if (!plan) return true;
     const { cause, result } = plan;
-    if (!result.ok) return false;
+    if (!result.ok) {
+      if (result.code === "no-harm" && map.playerNeeds?.harmSteps?.collapse)
+        refusal = result.reason;
+      return false;
+    }
     const by = setter ?? carrier;
     if (
       kind === "fire" &&
@@ -124,11 +131,14 @@ export function structuralExposure(
     scene: {
       ...scene,
       soaked: (id: string) => soaked.add(id),
-      upholds: (id: string, by: string, alight: readonly string[]) =>
-        endangered(map, current, id, alight).some((key) => scene.spared(key, by)),
+      upholds: (id: string, by: string, alight: readonly string[]) => {
+        const plan = endangered(map, current, id, alight);
+        return !!plan?.ok && [...plan.affected].some((key) => scene.spared(key, by));
+      },
       burnThrough: (id: string, setter: string | undefined, carrier: string | undefined) =>
         accept(id, "fire", setter, carrier),
     },
+    refusal: () => refusal,
     changes(changes: readonly ElementChange[]) {
       return fires.size
         ? changes.map((change) =>

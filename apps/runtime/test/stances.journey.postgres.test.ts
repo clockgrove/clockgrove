@@ -174,7 +174,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         .poll(
           () =>
             sql(`SELECT count(*) FROM clockgrove.cognitive_events WHERE actor_id='${BETTANY}'
-              AND event_type='EpisodeRecorded'`),
+              AND event_type='EpisodeRecorded' AND payload #>> '{salience,reason}'='participant'`),
           { timeout: 30_000, interval: 200 },
         )
         .toBe("1");

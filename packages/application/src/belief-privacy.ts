@@ -13,12 +13,20 @@ export function namesActBelief(document: unknown): boolean {
 /** The journal needs exact vitals for replay. Public readers get the physical event alone. */
 export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) {
   const node = payload.kernelEvent;
-  if (!Array.isArray(node) || !/"(playerVitals|harm|refusal)"/u.test(JSON.stringify(node)))
+  if (
+    !Array.isArray(node) ||
+    !/"(playerVitals|waterHarm|harm|refusal)"/u.test(JSON.stringify(node))
+  )
     return payload;
-  const { playerVitals, ...event } = decodeCanonicalNode(node) as Record<string, unknown>;
+  const { playerVitals, waterHarm, ...event } = decodeCanonicalNode(node) as Record<
+    string,
+    unknown
+  >;
   if (
     typeof event.type === "string" &&
-    event.type.startsWith("resident.") &&
+    (event.type.startsWith("resident.") ||
+      event.type === "structure.damaged" ||
+      event.type === "elements.changed") &&
     isRecord(event.payload)
   ) {
     const { refusal, damage, ...rest } = event.payload;
@@ -31,7 +39,7 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
       return { ...payload, kernelEvent: encodeCanonicalNode(event) };
     }
   }
-  return playerVitals === undefined
+  return playerVitals === undefined && waterHarm === undefined
     ? payload
     : { ...payload, kernelEvent: encodeCanonicalNode(event) };
 }
@@ -69,11 +77,13 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
     readonly payload: {
       readonly cargo: Readonly<Record<string, unknown>>;
       readonly player?: object;
+      readonly fromDeepWater?: true;
     };
   };
-  const { player, ...told } = crossed.payload;
+  const { player, fromDeepWater, ...told } = crossed.payload;
   const { stances, visitor, companions, ...cargo } = told.cargo;
   if (
+    fromDeepWater === undefined &&
     stances === undefined &&
     visitor === undefined &&
     companions === undefined &&
@@ -87,8 +97,10 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
 
 /** A player's coming in without how they were when they left the world from another of its places. */
 function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
-  const { from, arrivalWay, ...payload } = event.payload as Readonly<Record<string, unknown>>;
-  return from === undefined && arrivalWay === undefined
+  const { from, arrivalWay, waterHarm, ...payload } = event.payload as Readonly<
+    Record<string, unknown>
+  >;
+  return from === undefined && arrivalWay === undefined && waterHarm === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
@@ -120,7 +132,7 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
     }
   }
-  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedMinds(event);
+  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedMinds(withoutActBelief(event));
   if (event.type === VISITOR_TRANSITION) return withoutFormerSelf(event);
   if (event.type !== "social.answered") return withoutActBelief(event);
   const recorded = event.payload as { readonly kernelEvent: CanonicalNode };

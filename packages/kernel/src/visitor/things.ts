@@ -1,4 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { WorldEntity } from "@clockgrove/domain";
 import { seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
@@ -268,15 +269,35 @@ export const groupDenial = (name: string) =>
     reason: `You cannot tell the ${name} apart in the light.`,
   }) as const;
 
+/** A previously carried hidden thing lying out in the light has no hiding place. */
+export function exposedFind(
+  policy: VisitorMap,
+  item: Item,
+  entity: WorldEntity | undefined,
+  lit: boolean,
+) {
+  return !!(
+    lit &&
+    (policy.bodySenses === undefined || policy.bodySenses.includes("sight")) &&
+    item.discoverBy &&
+    entity?.carriage?.last &&
+    !entity.heldBy &&
+    !entity.containment?.containerId
+  );
+}
+
 // package-export
 export function visitorItem(
   policy: VisitorMap,
   visitor: VisitorObserver | undefined,
   item: Item,
   lit: boolean,
+  entity?: WorldEntity,
 ) {
-  if (item.group && lit && !shownLit(visitor, item.id, lit)) return groupView(policy, item.group);
-  if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
+  if (!exposedFind(policy, item, entity, lit)) {
+    if (item.group && lit && !shownLit(visitor, item.id, lit)) return groupView(policy, item.group);
+    if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
+  }
   return {
     id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
     name: item.name,
@@ -304,9 +325,10 @@ export function identifiableItem(
   objectId: string,
   lit: boolean,
   held = false,
+  entity?: WorldEntity,
 ) {
   const item = visitorItemById(policy, objectId);
-  const view = item && visitorItem(policy, visitor, item, lit);
+  const view = item && visitorItem(policy, visitor, item, lit, entity);
   // In the light a group hides which of its things is which; in the dark only what is carried or
   // found by touch or ear can be named.
   return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)

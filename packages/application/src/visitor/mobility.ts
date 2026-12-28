@@ -22,6 +22,7 @@ import {
   passedAlong,
   reduceWorldEvent,
   type Track,
+  visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -40,6 +41,7 @@ import {
   neededUntilNow,
   type Possession,
   recallWitnesses,
+  replayVisitorSense,
   residentUses,
   settleSupports,
   spentDwells,
@@ -90,6 +92,27 @@ export function actorHolding(payload: unknown): Holder {
   return { kind: "persona", personaId: decodeOpaqueId(personaId, "WorldPersonaId") };
 }
 
+/** The journal folds this discovery later. Only its learner gets it in this receipt. */
+export function receiptObserver(
+  observer: VisitorAct,
+  action: MobilityAction,
+  learnedBy: MobilityPayload["learnedBy"],
+): VisitorObserver {
+  if (!learnedBy || action.kind === "crossSpace" || visitorKey(learnedBy) !== visitorKey(observer))
+    return observer;
+  const { personaId, senses } = observer;
+  const learned = replayVisitorSense(senses, {
+    kind: "discovered",
+    personaId,
+    objectId: action.objectId,
+  });
+  if (learned === senses) return observer;
+  return {
+    personaId,
+    senses: { ...learned, shown: [...(senses.shown ?? []), action.objectId] },
+  };
+}
+
 /** Use the same public handles and lit groups for look and the committed mobility receipt. */
 export function publicVisitorInventory(
   policy: VisitorMap,
@@ -127,7 +150,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
-  /** Only this recipient learns a hidden gift. Kept out of receipts. */
+  /** Only this visitor learns what came into their hands. Kept out of receipts. */
   readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
@@ -174,10 +197,11 @@ export function giftDiscovery(
     action.kind !== "give" ||
     action.recipient.kind !== "persona" ||
     !to ||
-    to.recipientPersonaId !== action.recipient.personaId ||
-    !visitorItemById(policy, action.objectId)?.discoverBy
+    to.recipientPersonaId !== action.recipient.personaId
   )
     return {};
+  const item = visitorItemById(policy, action.objectId);
+  if (!item?.discoverBy && !item?.group) return {};
   return {
     learnedBy: {
       personaId: to.recipientPersonaId,
@@ -255,6 +279,20 @@ export function movePossessions(
     notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
   const giver = { kind: "persona", personaId } as const;
   const passes = giftPasses(state, behavior.policy, giver, resolved);
+  // Taking an exposed find or selecting a member in darkness identifies it in hand.
+  const taken =
+    (resolved.kind === "pickup" || resolved.kind === "removeFromContainer") &&
+    visitorItemById(policy, resolved.objectId);
+  const learning =
+    taken && (taken.discoverBy || taken.group)
+      ? {
+          learnedBy: {
+            personaId,
+            principalId: act.principalId,
+            worldMembershipId: act.worldMembershipId,
+          },
+        }
+      : giftDiscovery(policy, holdings, resolved);
   return {
     ok: true as const,
     evidence,
@@ -265,11 +303,11 @@ export function movePossessions(
       installed.policy,
       { state: next, possessions: (settled ?? result).possessions },
       resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
-      receiving ?? { personaId, senses },
+      receiptObserver(receiving ?? act, resolved, learning.learnedBy),
     ),
     payload: {
       action: resolved,
-      ...giftDiscovery(policy, holdings, resolved),
+      ...learning,
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
