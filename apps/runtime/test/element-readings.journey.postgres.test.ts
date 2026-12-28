@@ -14,6 +14,21 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
     wood = "beacon.hammer";
   const { call } = await start("readings", true, undefined, {
     time: "play",
+    steadyWeather: true,
+    behavior: {
+      environment: {
+        schemaVersion: 1,
+        dayLengthMs: 86_400_000n,
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        wetThreshold: 3000,
+        discomfortThreshold: 6000,
+        // The lighthouse clock starts at 100 seconds. Rain starts at 120 and stops at 180.
+        weatherSegments: [
+          { durationMs: 120_000n, rainIntensity: 0, temperatureBand: "mild" },
+          { durationMs: 60_000n, rainIntensity: 5000, temperatureBand: "cool" },
+        ],
+      },
+    },
     elementClasses: [
       { material: "beeswax", class: "wax", status: "confirmed" },
       { material: "oak", class: "wood", status: "confirmed" },
@@ -63,15 +78,17 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       senses: ["sight", "hearing"],
       words: "Rain falls here.",
     };
-    expect(look.elementFacts).not.toContainEqual(expect.objectContaining({ value: "rain" }));
-    expect((await examine("here")).text).not.toContain(rain.words);
-    // The lighthouse tide rule brings rain after two minutes of play.
-    await call("play_act", { token, action: { kind: "wait", minutes: 2 } });
+    const sleep = () => call("play_act", { token, action: { kind: "sleep", minutes: 1 } });
+    await sleep();
     const wet = (await call("play_look", { token })).value.look;
     expect(wet.elementFacts).toContainEqual({ subject: "here", ...rain });
     const here = await examine("here");
     expect(here.facts).toContainEqual(rain);
     expect(here.text).toContain(rain.words);
+    await sleep();
+    const dry = (await call("play_look", { token })).value.look;
+    expect(dry.elementFacts).not.toContainEqual(expect.objectContaining({ value: "rain" }));
+    expect((await examine("here")).text).not.toContain(rain.words);
   }
   // A different pack gives the visitor touch alone. Reuse the Worker build.
   const touch = await start("touch", true, undefined, {
