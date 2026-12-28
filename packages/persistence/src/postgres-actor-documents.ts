@@ -1172,7 +1172,7 @@ export class PostgreSqlActorDocuments {
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
     type Ground = KnownFrom &
-      Pick<MemorySource, "recallOnly"> & {
+      Pick<MemorySource, "recallOnly" | "ownAnswer"> & {
         transfer?: {
           action: NonNullable<MemorySource["transfer"]>["action"];
           thingId: string;
@@ -1236,7 +1236,11 @@ export class PostgreSqlActorDocuments {
         const how = recalledEpisodeHow(row);
         const ownAnswer =
           row.source_event_type === "VisitorSpeech" &&
-          (row.source as { speakerActorId?: string } | null)?.speakerActorId === row.actor_id;
+          typeof row.actor_id === "string" &&
+          row.source !== null &&
+          typeof row.source === "object" &&
+          "speakerActorId" in row.source &&
+          row.source.speakerActorId === row.actor_id;
         const perception = row.perception as PerceptionRecordedPayload | null;
         const seen = perception?.perceived;
         const cue = seen?.sound;
@@ -1259,7 +1263,7 @@ export class PostgreSqlActorDocuments {
           `episode:${row.source_id}@1`,
           how && {
             how,
-            ...(ownAnswer && { recallOnly: true }),
+            ...(ownAnswer && { recallOnly: true, ownAnswer: true }),
             ...(transfer && { transfer }),
             ...(how.way === "heard" &&
               cue && { memory: { witness: String(row.actor_id), ...cue } }),

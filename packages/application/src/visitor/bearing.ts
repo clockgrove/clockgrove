@@ -1,9 +1,9 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import {
   carriedAlong,
-  type HoldFact,
   type PersonEventData,
   personaHolder,
+  type ResidentHoldFact,
   withContents,
 } from "@clockgrove/domain";
 import {
@@ -52,7 +52,7 @@ export function recordTold(
   act: VisitorAct,
   events: readonly (PersonEventData | Told)[],
   record: ControlRecord = {},
-  released?: Extract<HoldFact, { action: "release-holds" }>,
+  released?: Extract<ResidentHoldFact, { action: "release-holds" }>,
 ): WorldCommandAppend {
   let lifecycle = causedEvents(act, act.state, events);
   let after = followed(act.state, lifecycle);

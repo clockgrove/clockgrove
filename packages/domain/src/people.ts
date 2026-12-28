@@ -55,7 +55,7 @@ const supportSchema = z.strictObject({
   help: z.enum(["leg-up", "steady", "hold-open"]),
   agreed: z.boolean(),
 });
-export type HoldFact =
+export type ResidentHoldFact =
   | {
       readonly action: "hold-for";
       readonly by: WorldPersonaId;
@@ -79,7 +79,7 @@ const holdFactSchema = z.union([
   }),
 ]);
 
-export function parseHoldFact(value: unknown): HoldFact | undefined {
+export function parseHoldFact(value: unknown): ResidentHoldFact | undefined {
   if (
     !value ||
     typeof value !== "object" ||
@@ -88,7 +88,7 @@ export function parseHoldFact(value: unknown): HoldFact | undefined {
   )
     return;
   const parsed = holdFactSchema.safeParse(value);
-  return parsed.success ? (parsed.data as HoldFact) : undefined;
+  return parsed.success ? (parsed.data as ResidentHoldFact) : undefined;
 }
 
 /** Only accepted help occupies a resident. An invitation alone leaves them free. */
@@ -99,6 +99,8 @@ export function helpingResidents(state: WorldState) {
   for (const { agreed, helper, spaceId } of state.waySupport ?? [])
     if (agreed && helper.kind === "character" && standsIn(state, helper, spaceId))
       busy.add(helper.objectId);
+  for (const { agreed, helper } of state.holdsFor ?? [])
+    if (agreed && helper.kind === "character") busy.add(helper.objectId);
   for (const { heldBy, heldFor } of state.entities)
     if (heldFor && heldBy?.kind === "character") busy.add(heldBy.objectId);
   return busy;

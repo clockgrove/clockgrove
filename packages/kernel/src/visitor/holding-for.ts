@@ -7,11 +7,12 @@ import {
   findEntity,
   fitPart,
   type Holder,
-  type HoldFact,
   handsOnWays,
   personaHolder,
+  type ResidentHoldFact,
   sameHolder,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import { helperDenial } from "../together.js";
 import { recordHolder } from "./bodies.js";
@@ -20,9 +21,10 @@ import { bodyKind, bodyOf, peopleToLift, VISITOR_BODY_KIND, visitorFact } from "
 import { decideVisitorMobility } from "./mobility.js";
 import { sharedBy } from "./possession-acts.js";
 import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
+import { resolve } from "./possessions.js";
 
 /** Replay the decided handoff without rerunning policy or treating it as a gift. */
-export function applyHoldFact(state: WorldState, fact: HoldFact) {
+export function applyHoldFact(state: WorldState, fact: ResidentHoldFact) {
   if (fact.action === "hold-for")
     return recordHolder(state, fact.objectId, characterHolder(fact.helper), { heldFor: fact.by });
   state = applyWayFact(state, { action: "way-release", by: fact.by, spaceId: fact.spaceId });
@@ -150,4 +152,26 @@ export function endHoldFor(
     state: fitPart(state, objectId, true),
     possessions: possessions.filter((p) => p !== root),
   } as const;
+}
+
+/** A room may forbid the handoff even though the helper may walk in carrying the thing. */
+export function forbiddenHolds(
+  policy: InstalledMap,
+  state: MobilityState["state"],
+  visitor: Pick<Visitor, "spaceId" | "roles" | "personaId">,
+) {
+  return (state.holdsFor ?? []).flatMap(({ id, objectId, agreed, helper }) => {
+    if (!agreed || helper.kind !== "persona" || helper.personaId !== visitor.personaId) return [];
+    const objects = [...withContents(state.entities, [objectId])].flatMap(
+      (key) => findEntity(state.entities, key) ?? [],
+    );
+    return resolve(
+      policy,
+      visitor,
+      { kind: "give", objectId, recipient: helper, hold: true },
+      objects,
+    ).denial
+      ? [id]
+      : [];
+  });
 }

@@ -2,9 +2,9 @@ import type { ObjectId } from "@clockgrove/contracts";
 import {
   applyWayFact,
   createWorldState,
-  type HoldFact,
   type PersonEventData,
   parseHoldFact,
+  type ResidentHoldFact,
   type WorldState,
 } from "@clockgrove/domain";
 import { applyHoldFact, decideHoldFor, endHoldFor, mannerOf } from "@clockgrove/kernel";
@@ -20,7 +20,7 @@ import { offer, type VisitorScene } from "./offers.js";
 export const replayHold = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, parseHoldFact, applyHoldFact);
 
-function record(act: VisitorAct, fact: HoldFact) {
+function record(act: VisitorAct, fact: ResidentHoldFact) {
   return recordFact(act, { ok: true, state: applyHoldFact(act.state, fact), fact });
 }
 

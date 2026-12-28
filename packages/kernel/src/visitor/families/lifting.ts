@@ -18,5 +18,9 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     accept: 10_000,
     decline: 0,
     "let-go": 10_000,
+    "ask-hold": 10_000,
+    "accept-hold": 10_000,
+    "decline-hold": 0,
+    "end-hold": 10_000,
   },
 };

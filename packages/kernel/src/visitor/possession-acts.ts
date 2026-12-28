@@ -6,6 +6,7 @@ import {
   fitPart,
   type Holder,
   handsOnWays,
+  heldForSomeone,
   isBorne,
   personaHolder,
   type WorldEntity,
@@ -112,6 +113,18 @@ function begin(
       moving.add(child);
     }
   }
+  if (
+    (action.kind === "give" || action.kind === "placeInContainer") &&
+    inventory.includes(action.objectId) &&
+    heldForSomeone(state, action.objectId)
+  )
+    return {
+      ok: false,
+      code: "unavailable",
+      reason: "That is being held for someone. End the holding first.",
+      versions: [],
+      objectIds: [],
+    } as const;
   // What several bear is in no one's hands to move, nor is what is inside it.
   if (action.kind !== "crossSpace" && state.lifts !== undefined) {
     const operands: string[] = [action.objectId];

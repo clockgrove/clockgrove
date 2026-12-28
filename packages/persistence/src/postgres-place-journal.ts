@@ -680,6 +680,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           visitorPolicy?.mobility?.bindings.some((b) => b.scopeType === "role")
             ? memory.live.head.gifts
             : undefined,
+          memory.live.head.holdsFor,
         ).length > 0
       )
         return alone();

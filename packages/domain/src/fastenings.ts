@@ -22,6 +22,7 @@ export interface Fastening {
   readonly to?: string;
   /** The thing whose carrying opens and fastens it, from either side. */
   readonly keyId?: string;
+  readonly alternateKeys?: readonly string[];
   /** The word that opens and fastens it, from either side. */
   readonly word?: string;
   /** A living fastening also hears whispers when explicitly enabled. */

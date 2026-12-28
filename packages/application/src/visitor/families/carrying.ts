@@ -1,5 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { findEntity, giftFact, personaHolder } from "@clockgrove/domain";
+import { findEntity, giftFact, heldForSomeone, personaHolder } from "@clockgrove/domain";
 import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
@@ -82,6 +82,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
             action: { kind, objectId: id },
           });
+        if (held && heldForSomeone(act.state, entity.objectId)) return [carry("drop", "put down")];
         if (held)
           return [
             carry("drop", "put down"),

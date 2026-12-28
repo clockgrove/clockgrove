@@ -13,6 +13,7 @@ import {
   afterBar,
   type Bar,
   type Brace,
+  carriedKey,
   changeFastening,
   type FasteningCondition,
   forceFastening,
@@ -372,11 +373,12 @@ export function decideFastening(
     ]);
     if (denied) return denied;
   }
+  const toolId = result.by === "key" && hold.fastening && carriedKey(hold.fastening, carries);
   return {
     ok: true,
     change: {
       latch: { id: result.fasteningId, condition: result.condition },
-      ...(result.by === "key" && hold.fastening?.keyId && { toolId: hold.fastening.keyId }),
+      ...(toolId && { toolId }),
     },
     outcome: result.condition,
   } as const;

@@ -21,7 +21,13 @@ import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
 import { staleReply, suggestHelper } from "../help-requests.js";
-import { askHold, holdOffers, releaseHolds, replayHold } from "../hold-for.js";
+import {
+  askHold,
+  releaseHolds,
+  replayHold as replayResidentHold,
+  holdOffers as residentHoldOffers,
+} from "../hold-for.js";
+import { type HoldAction, holdingFor, holdOffers, readHold, replayHold } from "../holding-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
 import { movableKinds, namedApart, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -46,7 +52,7 @@ type LiftingAction =
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    lifting: { readonly lifting: LiftingAction | WayAction };
+    lifting: { readonly lifting: LiftingAction | WayAction | HoldAction };
   }
 }
 
@@ -71,7 +77,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
   replay: {
-    [VISITOR_COMMONS]: (state, payload) => replayHold(state, payload) ?? replayWay(state, payload),
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayHold(state, payload) ?? replayResidentHold(state, payload) ?? replayWay(state, payload),
   },
   perceived: true,
   checksGuards: true,
@@ -81,6 +88,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const way = readWayAction(action);
     if (way) return joined({ lifting: way });
     if (!installed.spaceDefinitions && action.kind !== "let-go") return undefined;
+    const hold = readHold(action);
+    if (hold) return joined({ lifting: hold });
     if (typeof action.kind !== "string" || !Object.hasOwn(FIELDS, action.kind)) return undefined;
     const lifting = decodeAction<LiftingAction>(FIELDS, action, (field, value) =>
       field === "help"
@@ -108,6 +117,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     return [
       ...ways,
       ...holdOffers(scene),
+      ...residentHoldOffers(scene),
       ...things.flatMap(({ id, name, objectId, held, entity }) =>
         held || !movable.has(entity.archetypeId.split("@")[0]!) || peopleToLift(map, objectId) < 2
           ? []
@@ -185,6 +195,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       if (released) return released;
       return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
     }
+    if ("holdId" in lifting || lifting.kind === "ask-hold") return holdingFor(act, lifting);
     if ("exit" in lifting) return helpAtWay(act, lifting);
 
     if (lifting.kind === "hold-for") return askHold(act, lifting.objectId, lifting.personId);

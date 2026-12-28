@@ -79,12 +79,17 @@ const sameWord = (left: string, right: string) =>
   left.trim().replace(/\s+/g, " ").toLowerCase() ===
   right.trim().replace(/\s+/g, " ").toLowerCase();
 
+export function carriedKey(fastening: Fastening, carries: OpeningTry["carries"]) {
+  if (fastening.keyId && carries(fastening.keyId)) return fastening.keyId;
+  return fastening.alternateKeys?.find(carries);
+}
+
 /**
  * What opens `fastening` for this try, or undefined: its key when carried, its word when spoken,
  * or a hand from its inside when it has neither. A sealed fastening opens only to its key.
  */
 export function opener(fastening: Fastening, attempt: OpeningTry): Opener | undefined {
-  if (fastening.keyId !== undefined && attempt.carries(fastening.keyId)) return "key";
+  if (carriedKey(fastening, attempt.carries)) return "key";
   if (fastening.sealed) return undefined;
   if (fastening.word !== undefined && attempt.word !== undefined)
     return sameWord(fastening.word, attempt.word) ? "word" : undefined;

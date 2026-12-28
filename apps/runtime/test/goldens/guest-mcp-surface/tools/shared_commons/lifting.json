@@ -1,14 +1,19 @@
 {
   "order": 80,
-  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
+  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. Use hold-for with objectId and personId to ask a resident to hold a carried item for you. See wayHelp for your part at a way. Use let-go to end help and take back held items when possible. Moving with a shared lift takes all bearers. Use ask-hold with objectId and personId to free your hands. Use holdId to accept-hold, decline-hold or end-hold",
   "kinds": [
     "lift",
+    "hold-for",
     "leg-up",
     "steady",
     "hold-open",
     "accept",
     "decline",
-    "let-go"
+    "let-go",
+    "ask-hold",
+    "accept-hold",
+    "decline-hold",
+    "end-hold"
   ],
   "needed": {
     "objectId": {
@@ -31,6 +36,10 @@
         "steady",
         "hold-open"
       ]
+    },
+    "holdId": {
+      "type": "string",
+      "minLength": 1
     }
   },
   "optional": {

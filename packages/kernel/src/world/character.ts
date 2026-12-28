@@ -15,6 +15,7 @@ import {
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
+  waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
 import { arrivalEvidence } from "../cognition/traces.js";
@@ -111,7 +112,7 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
     ],
     "character.teach": ["person.learned"],
     "character.lift": ["lift.asked", "lift.answered", "lift.raised", "person.worked"],
-    "character.let-go": ["lift.answered", "lift.set-down", "way.released"],
+    "character.let-go": ["lift.answered", "lift.set-down", "way.released", "resident.dropped"],
   });
 
 export function isCharacterCommand(type: string): type is CharacterCommandType {
@@ -236,6 +237,15 @@ function carryingTo(
 function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, command, input } = context;
   const actor = actingCharacter(state, input.attribution.effectiveActorId);
+  const holding = waitingToReturn(state, actor.objectId);
+  if (holding) {
+    if ((command.type as string) !== "character.let-go") return refuse("input.attribution");
+    physicalEmitter(context)({
+      type: "resident.dropped",
+      payload: { actorId: actor.objectId, spaceId: actor.spaceId, objectId: holding.objectId },
+    });
+    return immediateCommandResult(context);
+  }
   const { objectId } = actor;
   const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
   const payload = context.payload as Record<string, string>;

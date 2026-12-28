@@ -322,6 +322,15 @@ it("sends a character that walks on into another place out of this one", async (
   );
   expect(leaving({})).toBe(true);
   const refused = { path: "payload.objectId" };
+  const hold = {
+    id: "hold-beam",
+    objectId: "beam",
+    spaceId: "zone",
+    asker: { principalId: "p-player", worldMembershipId: "member", personaId: "player" },
+    helper: characterHolder(GOER),
+    agreed: true,
+  };
+  expect(leaving({ holdsFor: [hold] })).toMatchObject({ ...refused, check: "place.held-by-hold" });
   expect(leaving({ lifts })).toMatchObject(refused);
   expect(leaving({ stalls })).toMatchObject({ ...refused, check: "place.held-by-stall" });
   expect(leaving({ entities })).toMatchObject({ ...refused, check: "place.held-by-media" });

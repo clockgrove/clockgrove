@@ -62,14 +62,14 @@ async function rounds() {
   return world;
 }
 
-it.each(["lift", "steady", "hold-for"])(
+it.each(["lift", "steady", "hold-for", "ask-hold"])(
   "resumes an overdue round as soon as %s ends",
   async (kind) => {
     const world = await rounds();
     const act = (action: object) => world.act("ada", "visitor.commons", { action });
     const advance = (targetTime: bigint) =>
       world.act("ada", "world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
-    if (kind === "hold-for") {
+    if (kind === "hold-for" || kind === "ask-hold") {
       expect(
         (
           await world.act("ada", "visitor.mobility", {
@@ -99,10 +99,14 @@ it.each(["lift", "steady", "hold-for"])(
     if (kind === "lift") expect(world.lifts()).toMatchObject([{ up: true, objectId: chest }]);
     if (kind === "steady")
       expect(world.state().waySupport).toMatchObject([{ agreed: true, exit: "rope" }]);
-    if (kind === "hold-for")
+    if (kind === "hold-for" || kind === "ask-hold")
       expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: keeper });
-    expect((await act({ kind: "let-go" })).refusal).toBeUndefined();
-    if (kind === "hold-for")
+    const release =
+      kind === "ask-hold"
+        ? { kind: "end-hold", holdId: world.state().holdsFor![0]!.id }
+        : { kind: "let-go" };
+    expect((await act(release)).refusal).toBeUndefined();
+    if (kind === "hold-for" || kind === "ask-hold")
       expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
     expect((await advance(due + 1n)).types).toContain("resident.stepped");
     expect(world.thing(keeper)).toMatchObject({ spaceId: "beacon.gallery" });
