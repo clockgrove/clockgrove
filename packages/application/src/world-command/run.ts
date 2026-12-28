@@ -50,10 +50,10 @@ import {
 } from "./errors.js";
 import { CharactersPrepared } from "./game-character.js";
 import { type GameResponse, refusedAfterTheEnd, withGames } from "./games.js";
-import { watchQuotes } from "./quotes.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
+import { watchQuotes } from "./quotes.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { decideEncounter } from "./resident-decision.js";
 import { playResidents } from "./resident-play.js";
@@ -396,7 +396,7 @@ export async function runWorldCommand(
               !!residents || !!quotes,
             );
           const finish = (result: WorldCommandAppend) => {
-            const {after: _, ...done} = quotes ? quotes(journalRequest, result) : result;
+            const { after: _, ...done } = quotes ? quotes(journalRequest, result) : result;
             return done;
           };
           const first = settle(step);

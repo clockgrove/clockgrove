@@ -11,55 +11,81 @@ import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js"
 import { journalOf } from "./guest-shared-world.js";
 import { serving } from "./wickerfold-world.js";
 
-it("refuses restored prices and stock before moving either payment leg", async ({ onTestFinished }) => {
+it("refuses restored prices and stock before moving either payment leg", async ({
+  onTestFinished,
+}) => {
   const directory = await mkdtemp(path.join(tmpdir(), "quote-history-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const worker = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(
-      fixture, worker, path.resolve(import.meta.dirname, "../../../worlds/tallowmere"), path.join(directory, "games"),
+      fixture,
+      worker,
+      path.resolve(import.meta.dirname, "../../../worlds/tallowmere"),
+      path.join(directory, "games"),
     );
     await serve("provision", async (world, call) => {
-      const {token} = (await call("shared_join")).value;
-      await call("shared_go", {token,exit:"yard"});
-      const purseId="tallowmere.purse", goodsId="tallowmere.hamper";
-      const look = async () => (await call("play_look",{token})).value;
+      const { token } = (await call("shared_join")).value;
+      await call("shared_go", { token, exit: "yard" });
+      const purseId = "tallowmere.purse",
+        goodsId = "tallowmere.hamper";
+      const look = async () => (await call("play_look", { token })).value;
       const original = (await look()).look.quotes[0];
-      for (const thingId of [purseId,goodsId]) {
-        expect((await call("shared_carry",{token,act:"pickup",thingId})).value.outcome.status).toBe("committed");
+      for (const thingId of [purseId, goodsId]) {
+        expect(
+          (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome.status,
+        ).toBe("committed");
       }
       const offer = async () => {
-        const {look:scene,may} = await look();
-        const {stockId,stockTag,unitPrice}=scene.quotes[0];
-        const action={kind:"shop-buy",stockId,stockTag,unitPrice,purseId,goodsId};
+        const { look: scene, may } = await look();
+        const { stockId, stockTag, unitPrice } = scene.quotes[0];
+        const action = { kind: "shop-buy", stockId, stockTag, unitPrice, purseId, goodsId };
         expect(may.act).toContainEqual(action);
         return action;
       };
       const first = await offer();
-      expect(first).toMatchObject({stockTag:original.stockTag,unitPrice:6});
-      const attempt = async (action: typeof first,price?: number) => {
-        const {value} = await call("play_act",{token,action});
-        if(price) expect(value.outcome).toMatchObject({status:"refused",reason:`The stock or price changed. The posted price is now ${price} coin.`});
-        else expect(value.outcome).toMatchObject({status:"committed"});
-        expect(value.look.counted).toEqual(expect.arrayContaining([
-          expect.objectContaining({id:purseId,count:price?10:4}),
-          expect.objectContaining({id:goodsId,count:price?0:1}),
-        ]));
+      expect(first).toMatchObject({ stockTag: original.stockTag, unitPrice: 6 });
+      const attempt = async (action: typeof first, price?: number) => {
+        const { value } = await call("play_act", { token, action });
+        if (price)
+          expect(value.outcome).toMatchObject({
+            status: "refused",
+            reason: `The stock or price changed. The posted price is now ${price} coin.`,
+          });
+        else expect(value.outcome).toMatchObject({ status: "committed" });
+        expect(value.look.counted).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: purseId, count: price ? 10 : 4 }),
+            expect.objectContaining({ id: goodsId, count: price ? 0 : 1 }),
+          ]),
+        );
       };
-      for (const [objectId,quantity,price] of [["tallowmere.oak",2,9],["tallowmere.barrels",1,6]] as const) {
-        const stale=await offer();
-        const split=(await call("shared_commons",{token,kind:"amount-divide",objectId,quantity})).value.outcome;
-        expect(split).toMatchObject({status:"committed"});
-        await attempt(stale,price);
-        const joined=(await call("shared_commons",{token,kind:"amount-join",objectId:split.thingId,withObjectId:objectId})).value.outcome;
-        expect(joined).toMatchObject({status:"committed"});
-        await attempt(stale,6);
-        const fresh=await offer();
+      for (const [objectId, quantity, price] of [
+        ["tallowmere.oak", 2, 9],
+        ["tallowmere.barrels", 1, 6],
+      ] as const) {
+        const stale = await offer();
+        const split = (
+          await call("shared_commons", { token, kind: "amount-divide", objectId, quantity })
+        ).value.outcome;
+        expect(split).toMatchObject({ status: "committed" });
+        await attempt(stale, price);
+        const joined = (
+          await call("shared_commons", {
+            token,
+            kind: "amount-join",
+            objectId: split.thingId,
+            withObjectId: objectId,
+          })
+        ).value.outcome;
+        expect(joined).toMatchObject({ status: "committed" });
+        await attempt(stale, 6);
+        const fresh = await offer();
         expect(fresh.unitPrice).toBe(6);
         expect(fresh.stockTag).not.toBe(stale.stockTag);
       }
       await attempt(await offer());
-      await journalOf({world,fixture:undefined}).replays();
+      await journalOf({ world, fixture: undefined }).replays();
     });
   });
 });

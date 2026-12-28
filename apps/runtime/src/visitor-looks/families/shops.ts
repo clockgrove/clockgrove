@@ -121,7 +121,12 @@ export const shopsLookFamily: LookFamily<"shops"> = {
             {
               stockId,
               ...(shopQuoteSalt && {
-                stockTag: shopStockTag(shopQuoteSalt, listing.stockId, quote.available, state.quoteRevisions),
+                stockTag: shopStockTag(
+                  shopQuoteSalt,
+                  listing.stockId,
+                  quote.available,
+                  state.quoteRevisions,
+                ),
               }),
               money: shops.money,
               unitPrice: quote.unitPrice,

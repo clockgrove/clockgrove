@@ -1285,7 +1285,9 @@ export class LiveWorld implements LiveRows<WorldState> {
    * and beside it. Writes the header row alone.
    */
   amend(
-    fields: Partial<Pick<WorldState, "games" | "revision" | "simulationTime" | "quoteRevisions">> & {
+    fields: Partial<
+      Pick<WorldState, "games" | "revision" | "simulationTime" | "quoteRevisions">
+    > & {
       readonly privateHoldings?: WorldState["privateHoldings"] | undefined;
     },
   ): void {

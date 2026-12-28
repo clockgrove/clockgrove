@@ -39,19 +39,34 @@ const listing = z
 // The same bound on player and resident listings keeps both lookups small.
 // package-export
 export const MAX_STALLS = 64;
-const revisions = z.array(z.strictObject({
-  stockId: id,
-  revision: z.string().regex(/^(0|[1-9][0-9]*)$/),
-}).readonly()).min(1).max(MAX_STALLS)
-.refine(rows => new Set(rows.map(row => row.stockId)).size === rows.length).readonly();
+const revisions = z
+  .array(
+    z
+      .strictObject({
+        stockId: id,
+        revision: z.string().regex(/^(0|[1-9][0-9]*)$/),
+      })
+      .readonly(),
+  )
+  .min(1)
+  .max(MAX_STALLS)
+  .refine((rows) => new Set(rows.map((row) => row.stockId)).size === rows.length)
+  .readonly();
 
-const changed = z.strictObject({action: z.literal("quotes-changed"), revisions});
+const changed = z.strictObject({ action: z.literal("quotes-changed"), revisions });
 
 // package-export
 export function quoteChangesOf(payload: unknown) {
-  if (typeof payload !== "object" || !payload || !("action" in payload) || payload.action !== "quotes-changed") return;
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("action" in payload) ||
+    payload.action !== "quotes-changed"
+  )
+    return;
   const parsed = changed.safeParse(payload);
-  if (!parsed.success) throw new DomainValidationError("visitor.holding", "invalid quote revisions");
+  if (!parsed.success)
+    throw new DomainValidationError("visitor.holding", "invalid quote revisions");
   return parsed.data.revisions;
 }
 
@@ -195,7 +210,11 @@ export const shopsSection: WorldSection<"shops"> = {
     quoteRevisions: {
       order: 92,
       check({ quoteRevisions, revision }) {
-        if (quoteRevisions !== undefined && (!revisions.safeParse(quoteRevisions).success || quoteRevisions.some(row => BigInt(row.revision) > revision)))
+        if (
+          quoteRevisions !== undefined &&
+          (!revisions.safeParse(quoteRevisions).success ||
+            quoteRevisions.some((row) => BigInt(row.revision) > revision))
+        )
           throw new DomainValidationError("state.quoteRevisions", "invalid quote revisions");
       },
     },
