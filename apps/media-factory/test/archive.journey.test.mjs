@@ -1,0 +1,87 @@
+// test-tier: 1
+// test-seconds: 18
+// test-claim: The published factory installs alone, draws and mixes with licensed dependencies.
+// test-reason: Pack the real command and install npm's native image and sound dependencies outside the checkout.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { test } from "vitest";
+import wavefile from "wavefile";
+import { answer, files, ink } from "./fixture.mjs";
+
+test("installed factory draws and mixes with licensed dependencies", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "factory-install-"));
+  const run = (program, args, input) =>
+    execFileSync(program, args, { cwd, input, env: { ...process.env, NODE_PATH: "" } });
+  try {
+    const archive = run(process.execPath, [join(import.meta.dirname, "../release/pack.mjs"), cwd])
+      .toString()
+      .trim();
+    run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive]);
+    const dir = join(cwd, "node_modules/@clockgrove/media-factory");
+    const read = (name) => readFileSync(join(dir, name), "utf8");
+    const manifest = JSON.parse(read("package.json"));
+    assert.equal(
+      manifest.clockgroveRevision,
+      execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    );
+    const notices = read("THIRD_PARTY_NOTICES.txt");
+    for (const [name, version] of Object.entries(manifest.dependencies))
+      assert.ok(notices.includes(name + "@" + version + " ("), name);
+    assert.match(
+      notices,
+      /libheif-js@[^ ]+ \(LGPL-3.0-or-later\)\s+GNU LESSER GENERAL PUBLIC LICENSE/u,
+    );
+    assert.match(notices, /heic-decode@[^ ]+ \(ISC\)\s+The ISC License/u);
+    assert.match(notices, /GNU LIBRARY GENERAL PUBLIC LICENSE/iu);
+    function invoke(job, header) {
+      const output = run(
+        join(cwd, "node_modules/.bin/clockgrove-media"),
+        [job],
+        JSON.stringify(header) + "\n",
+      );
+      const end = output.indexOf(10);
+      return [JSON.parse(output.subarray(0, end)), output.subarray(end + 1)];
+    }
+    const [picture, png] = invoke("draw", { answer });
+    assert.equal(
+      picture.alt,
+      "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+    );
+    const wav = new wavefile.WaveFile();
+    wav.fromScratch(
+      1,
+      24000,
+      "16",
+      Int16Array.from({ length: 240000 }, (_, i) => Math.round(8000 * Math.sin(i / 10))),
+    );
+    const sounds = Object.fromEntries(
+      ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
+    );
+    const [clip, audio] = invoke("sound", {
+      kind: "clip",
+      answer,
+      look: { ...ink, sounds },
+      files: {
+        ...files,
+        ...Object.fromEntries(
+          Object.values(sounds).map((name) => [
+            name,
+            Buffer.from(wav.toBuffer()).toString("base64"),
+          ]),
+        ),
+      },
+    });
+    assert.equal(clip.transcript[0].words, "You are in Long cave, by lantern light.");
+    assert.ok(audio.length);
+    return sharp(png)
+      .metadata()
+      .then((meta) => assert.equal(meta.format, "png"));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

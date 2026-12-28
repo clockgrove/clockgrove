@@ -1,0 +1,70 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+import { notices } from "./notices.mjs";
+
+const directory = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(directory, "../..");
+const output = path.resolve(process.argv[2]);
+const scratch = await mkdtemp(path.join(tmpdir(), "media-pack-"));
+const stage = path.join(scratch, "package");
+try {
+  const {
+    private: _private,
+    exports: _exports,
+    scripts: _scripts,
+    devDependencies: _dev,
+    ...manifest
+  } = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
+  manifest.dependencies = Object.fromEntries(
+    Object.entries(manifest.dependencies).filter(
+      ([, version]) => !version.startsWith("workspace:"),
+    ),
+  );
+  manifest.bin = { "clockgrove-media": "./clockgrove-media.mjs" };
+  manifest.clockgroveRevision = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+  const { metafile } = await build({
+    absWorkingDir: directory,
+    entryPoints: { "clockgrove-media": "release/clockgrove-media.mjs" },
+    outdir: stage,
+    entryNames: "[name]",
+    outExtension: { ".js": ".mjs" },
+    external: Object.keys(manifest.dependencies),
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    bundle: true,
+    metafile: true,
+    banner: {
+      js: '#!/usr/bin/env node\nimport { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+    },
+  });
+  await chmod(path.join(stage, "clockgrove-media.mjs"), 0o755);
+  await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
+  await copyFile(path.join(root, "LICENSES/MIT.txt"), path.join(stage, "LICENSE"));
+  await writeFile(
+    path.join(stage, "THIRD_PARTY_NOTICES.txt"),
+    notices(directory, manifest.dependencies, metafile),
+  );
+  await writeFile(path.join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+  await mkdir(output, { recursive: true });
+  const archive = execFileSync(
+    "npm",
+    ["pack", stage, "--silent", "--ignore-scripts", "--pack-destination", output],
+    { cwd: scratch, encoding: "utf8" },
+  ).trim();
+  const file = path.join(output, archive);
+  const digest = createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex");
+  await writeFile(file + ".sha256", digest + "  " + archive + "\n");
+  console.log(file);
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}

@@ -1,0 +1,92 @@
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { checkLicense, componentLicenses } from "../../../scripts/supply-chain.mjs";
+
+const root = path.resolve(import.meta.dirname, "../../..");
+const read = (...parts) => readFileSync(path.join(...parts), "utf8");
+const licence = (name) => read(root, "LICENSES", name + ".txt");
+
+function supplemental(key, manifest) {
+  const notice = key.replace(/^@/u, "").replace("/", "-").replace("@", "-") + ".LICENSE";
+  const file = path.join(root, "packages/create-clockgrove/release/notices", notice);
+  if (existsSync(file)) return read(file);
+  if (key === "heic-decode@2.1.0") return read(import.meta.dirname, "heic-decode-2.1.0.LICENSE");
+  if (manifest.license === "Apache-2.0") return licence("Apache-2.0");
+  if (manifest.name.startsWith("@img/sharp-libvips-") && manifest.license === "LGPL-3.0-or-later")
+    return licence(manifest.license);
+  // These distributions give the author and licence in package.json only.
+  if (
+    [
+      "standardwebhooks@1.3.0",
+      "mpg123-decoder@1.0.3",
+      "@wasm-audio-decoders/common@9.0.7",
+      "@wasm-audio-decoders/ogg-vorbis@0.1.20",
+    ].includes(key)
+  )
+    return licence("MIT").replace("2026 Kirk Marple", manifest.author.name ?? manifest.author);
+  throw new Error(key + " has no licence text");
+}
+
+export function notices(directory, dependencies, metafile) {
+  const sections = new Map();
+  const visited = new Set();
+  function add(folder) {
+    const manifest = JSON.parse(read(folder, "package.json"));
+    const key = manifest.name + "@" + manifest.version;
+    const expression = componentLicenses(key, manifest)[0]?.expression;
+    checkLicense(expression, key);
+    if (!sections.has(key)) {
+      const texts = readdirSync(folder, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(entry.name),
+        )
+        .map((entry) => entry.name)
+        .sort()
+        .map((name) => read(folder, name).trim())
+        .filter(Boolean);
+      if (!texts.length) texts.push(supplemental(key, manifest));
+      if (manifest.name === "mpg123-decoder")
+        texts.push(read(root, "apps/media-desk/licenses/mpg123-LICENSE.txt"));
+      sections.set(key, key + " (" + expression + ")\n" + texts.join("\n"));
+    }
+    return manifest;
+  }
+  function walk(from, required, optional = {}) {
+    const resolve = createRequire(path.join(from, "package.json")).resolve;
+    for (const name of Object.keys({ ...required, ...optional })) {
+      const source = resolve
+        .paths(name)
+        .map((base) => path.join(base, name))
+        .find((folder) => existsSync(path.join(folder, "package.json")));
+      if (!source && Object.hasOwn(optional, name)) continue;
+      if (!source) throw new Error("Missing dependency " + name);
+      const folder = realpathSync(source);
+      if (visited.has(folder)) continue;
+      visited.add(folder);
+      const manifest = add(folder);
+      walk(folder, manifest.dependencies, manifest.optionalDependencies);
+    }
+  }
+  walk(directory, dependencies);
+  // Workspace imports can bring additional code into the executable.
+  for (const output of Object.values(metafile.outputs)) {
+    for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
+      if (!bytesInOutput || !input.includes("node_modules/")) continue;
+      let folder = path.dirname(path.resolve(directory, input));
+      while (
+        !existsSync(path.join(folder, "package.json")) ||
+        !JSON.parse(read(folder, "package.json")).name
+      ) {
+        if (folder === path.dirname(folder)) throw new Error("Unknown package " + input);
+        folder = path.dirname(folder);
+      }
+      add(folder);
+    }
+  }
+  return [...sections.keys()]
+    .sort()
+    .map((key) => sections.get(key))
+    .join("\n\n");
+}
