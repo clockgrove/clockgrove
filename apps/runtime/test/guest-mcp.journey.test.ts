@@ -244,6 +244,9 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     expect(appTools.map(({ name }) => name).sort()).toEqual([
       "game_media_send",
       "play_media_send",
+      "play_view_act",
+      "play_view_perceptions",
+      "play_view_state",
       "shared_media_send",
     ]);
     for (const tool of appTools) expect(tool._meta?.ui).toEqual({ visibility: ["app"] });

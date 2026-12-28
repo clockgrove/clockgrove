@@ -78,6 +78,7 @@ function splitPerceptions(body: unknown): {
   if (typeof body !== "object" || body === null) return { scope: body, query: undefined };
   const {
     eventIds: ids,
+    after,
     latest,
     before,
     changedThings,
@@ -92,6 +93,16 @@ function splitPerceptions(body: unknown): {
       !Number.isSafeInteger(Number(before)))
   )
     throw new ContractDecodeError("before", "expected an earlier position with latest");
+  if (after !== undefined) {
+    if (
+      typeof after !== "number" ||
+      !Number.isSafeInteger(after) ||
+      after < 0 ||
+      [entering, ids, latest, changedThings].some((value) => value !== undefined)
+    )
+      throw new ContractDecodeError("after", "expected a nonnegative position alone");
+    return { scope, query: { after } };
+  }
   if (entering !== undefined) {
     if (
       entering !== true ||

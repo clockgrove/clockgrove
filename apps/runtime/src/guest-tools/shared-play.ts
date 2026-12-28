@@ -832,12 +832,24 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
-/** A keyed action's identity: the tool and its arguments but the token, with sorted keys. */
+/** Compare JSON objects independently of field order, including inside arrays. */
+export function orderedJson(value: unknown) {
+  return JSON.stringify(value, (_, item: unknown) => {
+    const fields = message(item);
+    return fields
+      ? Object.fromEntries(
+          Object.keys(fields)
+            .sort()
+            .map((key) => [key, fields[key]]),
+        )
+      : item;
+  });
+}
+
+/** The token identifies the player separately. */
 function request(tool: string, args: Fields) {
   const { token: _token, ...rest } = args;
-  return JSON.stringify(
-    Object.fromEntries(Object.entries({ tool, ...rest }).sort(([a], [b]) => (a < b ? -1 : 1))),
-  );
+  return orderedJson({ tool, ...rest });
 }
 
 const retryable = new Set<string>();

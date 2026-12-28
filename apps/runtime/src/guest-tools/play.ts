@@ -83,7 +83,7 @@ export async function holdWords(shared: SharedPlay, token: string, words: string
  * While the world lives through the time an act took, it takes no other act, so nothing is open.
  * A repeat's look is as old as its first answer, so what is open now is read again.
  */
-async function tell(
+export async function tell(
   shared: SharedPlay,
   token: string,
   result: Fields,

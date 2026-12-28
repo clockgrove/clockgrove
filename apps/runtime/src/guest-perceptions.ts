@@ -92,6 +92,7 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
 /** Entry consumes unread perceptions. Other selectors only reread them. */
 export type GuestPerceptionQuery =
   | { readonly entering: true }
+  | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
   | { readonly latest: number; readonly before?: number };
@@ -106,6 +107,7 @@ export async function readGuestPerceptions(
   query?: GuestPerceptionQuery,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
+  const follow = again && "after" in again ? again : undefined;
   const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
@@ -181,9 +183,9 @@ export async function readGuestPerceptions(
         cues: [],
         ...(artifacts && { artifacts }),
         guestEvidence: {
-          ...(page && {
+          ...((page || follow) && {
             page: {
-              through: consumed,
+              through: follow ? head : consumed,
               complete,
             },
           }),
@@ -195,7 +197,9 @@ export async function readGuestPerceptions(
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;
-            if (!admitted || (again && sequence > consumed)) return;
+            if (!admitted || (again && !follow && sequence > consumed)) return;
+            // Count only what this player perceived. Activity elsewhere cannot move their cursor.
+            if (follow && ++count <= follow.after) return;
             if (complete()) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
@@ -283,6 +287,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(follow && { next: Math.max(count, follow.after) }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
     ...(change && { change }),
