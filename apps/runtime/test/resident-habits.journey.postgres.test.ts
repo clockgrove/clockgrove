@@ -43,7 +43,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
         {
           actorId: "beacon.master",
           startSpaceId: "beacon.hall",
-          intervalMs: 15000,
+          intervalMs: 10000,
           repeat: true,
           learnFromDrops: true,
           steps: [
@@ -51,6 +51,8 @@ it("learns from repeated drops and shows the reasons for a round only to witness
             { kind: "swap", objectId: chair, leaveId: hammer },
             { kind: "take", objectId: hammer },
             { kind: "swap", objectId: chair, leaveId: hammer },
+            { kind: "go", exit: "north" },
+            { kind: "go", exit: "south" },
           ],
         },
       ],
@@ -97,11 +99,13 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     site: { spaceId: "beacon.hall", learnedAt: "160000" },
     room: "beacon.hall",
     time: 220000n,
-    steps: "4",
+    steps: "6",
   });
   expect(seen).toContain("checks for loose things, pointing out where visitors keep leaving them.");
   expect(seen).toContain("passes something by, unable to leave the intended trade in return.");
-  expect(seen).toContain("points from one thing to the other to show they left one in exchange.");
+  expect(seen).toContain(
+    "shows they will only take something if they leave another thing in exchange.",
+  );
   expect(
     await sql(
       "SELECT string_agg(event_type || ' ' || clockgrove.order_told_field(payload,'objectId'), ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('resident.took','resident.dropped')",

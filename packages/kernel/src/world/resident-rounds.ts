@@ -21,6 +21,7 @@ import { bodyKind } from "../visitor/loads.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
 import { visitorInventory } from "../visitor/possessions.js";
+import { visitorTargetDenial } from "../visitor/reach.js";
 import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
 import { handlingAudience, residentUses } from "../visitor/witnesses.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
@@ -248,11 +249,7 @@ function attempt(
   }
   if (step.kind === "strike") {
     if (!visitor.contact || tiredDenial(policy, state, person)) return;
-    if (
-      !residentUses(policy, actor, "sight") ||
-      visitorDark(policy, visitor.spaceId, state, senses)
-    )
-      return;
+    if (!canSee()) return;
     const toolId = step.objectId as ObjectId;
     const targetId = step.targetId as ObjectId | undefined;
     if (
@@ -287,7 +284,8 @@ function attempt(
       thing?.spaceId === spaceId &&
       !thing.heldBy &&
       !thing.containment?.containerId &&
-      canSee()
+      canSee() &&
+      !visitorTargetDenial(policy, state, visitor.spaceId, thing.objectId, visitor)
     ) {
       const gesture =
         step.kind === "swap" && !actions.length

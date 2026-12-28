@@ -1648,11 +1648,13 @@ export async function readScenePerceptions(
       description: string,
       modality: "sight" | "sound" | "social",
       personId?: string,
+      category?: "handling",
     ) =>
       emit(
         event.partitionSequence,
         event,
-        modality === "sound" ? "footsteps" : modality === "social" ? "together" : "light",
+        category ??
+          (modality === "sound" ? "footsteps" : modality === "social" ? "together" : "light"),
         {
           protocolVersion: 1,
           type: "perception",
@@ -1678,16 +1680,21 @@ export async function readScenePerceptions(
     if (kernelEvent?.type === "resident.stepped" && kernelEvent.payload.gesture && visitors) {
       const { actorId, gesture } = kernelEvent.payload;
       if (seenPerson({ kind: "character", objectId: actorId }) && (await seesChange(undefined))) {
-        const who = identifiableItem(visitors, visitor, actorId, true)?.name ?? "Someone";
+        const who = identifiableItem(visitors, visitor, actorId, true);
         const why = {
           inspect: "looks around for loose things on their rounds.",
           habit: "checks for loose things, pointing out where visitors keep leaving them.",
           reserved: "passes something by, signalling that it is waiting for a visitor to return.",
           "no-offer": "passes something by, unable to leave the intended trade in return.",
           "cannot-lift": "passes something by after trying unsuccessfully to pick it up.",
-          swap: "points from one thing to the other to show they left one in exchange.",
+          swap: "shows they will only take something if they leave another thing in exchange.",
         };
-        await tellChange(clipped(who + " " + why[gesture]), "sight", actorId);
+        await tellChange(
+          clipped((who?.name ?? "Someone") + " " + why[gesture]),
+          "sight",
+          who?.id,
+          "handling",
+        );
       }
     }
     if (
