@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
 import { startDesk } from "../apps/media-desk/test/recorded.ts";
+import { gatewayTranscriber } from "../apps/media-factory/src/adapters/transcription.ts";
 
 const bin = process.env.PATH.split(path.delimiter)
   .map((p) => path.join(p, "gidx"))
@@ -43,17 +44,21 @@ export async function services() {
   const free = { maxCostMicrousd: () => 0 };
   const desk = await startDesk("clear", {
     describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    transcriber: {
-      ...free,
-      transcribe: async () => ({
-        text: "Red lantern. Yellow cat.",
-        times: [
-          [12, 1000, 2000],
-          [24, 6100, 8100],
-        ],
-        costMicrousd: 0,
-      }),
-    },
+    // Replay the gateway response before the desk screens and signs the transcript.
+    transcriber: gatewayTranscriber({
+      apiKey: "recorded",
+      model: "deepgram/nova-3",
+      billing: { kind: "duration", microusdPerMinute: 0 },
+      fetch: async () =>
+        Response.json({
+          text: "Red lantern. Yellow cat.",
+          durationInSeconds: 8.1,
+          segments: [
+            { text: "Red lantern.", startSecond: 1, endSecond: 2 },
+            { text: "Yellow cat.", startSecond: 6.1, endSecond: 8.1 },
+          ],
+        }),
+    }),
     tellWorld: async () => false,
   });
   onTestFinished(() => desk.close());
