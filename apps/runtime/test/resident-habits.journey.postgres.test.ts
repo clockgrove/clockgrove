@@ -4,6 +4,7 @@
 // test-reason: Guest commands, scheduled rounds and each player's scene history cross the runtime and PostgreSQL.
 import { expect, it } from "vitest";
 import { guestWorlds, pair } from "./guest-shared-world.js";
+import { decodeStored, storedState } from "./stored-state.js";
 import { truthOf } from "./world-fixture.js";
 
 it("learns from repeated drops and shows the reasons for a round only to witnesses", async ({
@@ -66,6 +67,19 @@ it("learns from repeated drops and shows the reasons for a round only to witness
   expect(await steps()).toBe("0");
   await leave();
   const seen = await play(rest);
+  const { state } = decodeStored(
+    JSON.parse(await sql(`SELECT ${storedState()} FROM clockgrove.partition_states`)),
+  );
+  const keeper = state.entities.find((actor) => actor.objectId === "beacon.master");
+  expect({
+    site: keeper?.dropSite,
+    room: keeper?.spaceId,
+    time: state.simulationTime,
+    steps: await steps(),
+    history: await sql(
+      "SELECT string_agg(event_type || ' ' || simulation_time, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('visitor.mobility','resident.stepped','resident.took','resident.dropped')",
+    ),
+  }).toMatchObject({ site: { spaceId: "beacon.hall", learnedAt: expect.any(String) }, steps: "4" });
   expect(seen).toContain("checks for loose things, pointing out where visitors keep leaving them.");
   expect(seen).toContain("passes something by, unable to leave the intended trade in return.");
   expect(seen).toContain("points from one thing to the other to show they left one in exchange.");
