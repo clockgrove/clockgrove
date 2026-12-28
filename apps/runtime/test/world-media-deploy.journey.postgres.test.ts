@@ -3,6 +3,8 @@
 // test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
+// @ts-expect-error -- the deployment catalog is a Node module.
+import { declaredSecrets } from "../../../infra/check-configuration.mjs";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { bindFactory, factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
@@ -27,9 +29,13 @@ it("plans private slots and settles a painting after the caller disconnects", as
   expect(localFactory("{}", undefined)).toEqual({});
   expect(() => localFactory(JSON.stringify({ paid }), undefined)).toThrow(/VERCEL/);
   expect(() => factoryDeployment(config, { secrets: [] }, {}, "/repo")).toThrow(/VERCEL/);
+  expect(declaredSecrets(config).VERCEL_AI_GATEWAY_API_KEY).toBe("runtime/model-gateway");
+  expect(declaredSecrets({ mediaFactory: { maxInstances: 1 } })).not.toHaveProperty(
+    "VERCEL_AI_GATEWAY_API_KEY",
+  );
   const deployment = factoryDeployment(
     config,
-    { secrets: [{ name: "VERCEL_AI_GATEWAY_API_KEY", consumer: "ai-gateway/provider" }] },
+    { secrets: [{ name: "VERCEL_AI_GATEWAY_API_KEY", consumer: "runtime/model-gateway" }] },
     { VERCEL_AI_GATEWAY_API_KEY: key },
     "/repo",
   );

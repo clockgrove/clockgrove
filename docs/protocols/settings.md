@@ -34,7 +34,7 @@ Players use the world's address and their play credential. Ask for `turnMedia: "
 
 For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. Install optional npm dependencies for the packaged CLI.
 
-For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `ai-gateway/provider`. Locally use the same JSON without `maxInstances` in `WORLD_MEDIA`, set the key and pass `--spend-cap` in dollars for the session.
+For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `runtime/model-gateway`. In the reusable GitHub deploy workflow pass it as `AI_GATEWAY_API_KEY`. Locally use the same JSON without `maxInstances` in `WORLD_MEDIA`, set the key and pass `--spend-cap` in dollars for the session.
 
 ```json
 {

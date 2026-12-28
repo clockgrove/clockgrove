@@ -625,7 +625,7 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
     store,
     retain: waitUntil,
     ...containerFactory(() =>
-      slots.get(slots.idFromName(String(Math.floor(Math.random() * settings.maxInstances)))),
+      durableObject(env, slots, String(Math.floor(Math.random() * settings.maxInstances))),
     ),
   };
 }

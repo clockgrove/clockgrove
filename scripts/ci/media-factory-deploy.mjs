@@ -15,9 +15,9 @@ export function factoryDeployment(config, declarations, env, root) {
   if (paid) {
     assert(
       declarations.secrets.some(
-        (s) => s.name === "VERCEL_AI_GATEWAY_API_KEY" && s.consumer === "ai-gateway/provider",
+        (s) => s.name === "VERCEL_AI_GATEWAY_API_KEY" && s.consumer === "runtime/model-gateway",
       ) && env.VERCEL_AI_GATEWAY_API_KEY?.trim(),
-      "Paid mediaFactory needs VERCEL_AI_GATEWAY_API_KEY declared for ai-gateway/provider and supplied at deploy",
+      "Paid mediaFactory needs VERCEL_AI_GATEWAY_API_KEY declared for runtime/model-gateway and supplied at deploy",
     );
   }
   const assets = look || files ? JSON.stringify({ look, files }) : undefined;
