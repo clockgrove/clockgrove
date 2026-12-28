@@ -20,7 +20,7 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
       game: { fire: true },
-      actLengths: { pickup: 0, pour: 0, light: 0, hold: 0, hit: 0 },
+      actLengths: { pickup: 0, pour: 0, light: 0, hold: 0 },
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
     }),
