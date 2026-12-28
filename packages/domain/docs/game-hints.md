@@ -9,7 +9,8 @@ point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The la
 the game's optional `noHints` sentence.
 
 Before offering words or a price for a point, the engine checks its condition against
-the player's own view, possessions, discoveries and visited places. It checks every
+the player's own view, possessions, discoveries and visited places. For a goal to reach a place, a way there that the player can see
+is enough. It checks every
 branch, including sound sources and the acts behind skill tests. An earlier point
 must have been earned. A missing prerequisite or a private condition the view cannot
 establish gives the free `hintFallback`. The engine keeps the point first in line
