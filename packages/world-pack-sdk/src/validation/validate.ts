@@ -40,7 +40,12 @@ import {
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
 import { checkGroup, fail, forEachEntry, PolicyConflicts, WorldPackError } from "../errors.js";
-import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
+import {
+  collectFactSubjects,
+  type FactSubject,
+  type PlainFactRecord,
+  parseFacts,
+} from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
@@ -1446,7 +1451,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   };
   policies.forEach((policy) => checkGroup(conflicts.report, () => checkPolicy(policy)));
   // Assigned inside the callback above, which narrowing does not follow.
-  const factSubjects = checkFacts(
+  const factSubjects = collectFactSubjects(
     facts,
     visitorPolicy as VisitorPolicy | undefined,
     new Set(archetypes.map(({ entry }) => entry.id)),

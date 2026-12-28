@@ -632,7 +632,19 @@ it("reports together the conflicting fields in a game, round and placed cast", a
 });
 
 it("reports together early policy errors and unreadable entries without a pack", () => {
-  expect(() => parseVisitorPolicy({ ...policy, allowRestore: 1, entities: [null, null] })).toThrow(
-    /visitorPolicy\.allowRestore:.*\nvisitorPolicy\.entities\[0\]:.*\nvisitorPolicy\.entities\[1\]:/,
-  );
+  const entities = [null, null, { ...named("port.courier"), manner: { wants: ["unknown"] } }];
+  try {
+    parseVisitorPolicy({ ...policy, allowRestore: 1, entities });
+    throw new Error("accepted malformed entries");
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    expect(error.message.split("\n").map((line) => line.split(": ")[0])).toEqual(
+      expect.arrayContaining([
+        "visitorPolicy.allowRestore",
+        "visitorPolicy.entities[0]",
+        "visitorPolicy.entities[1]",
+        "visitorPolicy.entities[2].manner.wants[0]",
+      ]),
+    );
+  }
 });

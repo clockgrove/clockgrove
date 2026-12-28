@@ -326,6 +326,14 @@ export function checkFacts(
         readonly carrying?: boolean;
       }
     | undefined,
+  kinds: ReadonlySet<string> = new Set(),
+): FactSubject[] {
+  return collectFactSubjects(record, policy, kinds, fail);
+}
+
+export function collectFactSubjects(
+  record: readonly PlainFactRecord[],
+  policy: Parameters<typeof checkFacts>[1],
   kinds: ReadonlySet<string>,
   report: PolicyConflicts["report"],
 ): FactSubject[] {
