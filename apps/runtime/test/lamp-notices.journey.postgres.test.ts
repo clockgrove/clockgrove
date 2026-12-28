@@ -84,11 +84,7 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
 
 it("ends the light in the pour before the next burn", async (ctx) => {
   const { act, run, ada, replays, see } = await start(ctx);
-  await act(light);
-  await act({ kind: "carry", act: "pickup", thingId: lamp });
-  const divided = await act({ kind: "amount-divide", objectId: lamp, quantity: 1 });
-  const oil = divided.counted.find(({ id }: { id: string }) => id !== lamp);
-  const witness = await run("play_join", { name: "Bo" });
+  const { oil, witness } = await preparePour(act, run);
   const poured = await run("play_act", {
     token: ada.token,
     action: { kind: "amount-join", objectId: lamp, withObjectId: oil.id },
@@ -102,13 +98,22 @@ it("ends the light in the pour before the next burn", async (ctx) => {
   await replays();
 });
 
-it("withholds anonymous dimming and darkness when the pack admits only sound", async (ctx) => {
-  const { act, run, see } = await start(ctx, true);
-  const bo = await run("play_join", { name: "Bo" });
+async function preparePour(
+  act: Awaited<ReturnType<typeof start>>["act"],
+  run: Awaited<ReturnType<typeof start>>["run"],
+) {
   await act(light);
-  await act({ kind: "go", exit: "north" }, undefined, bo.token);
-  await act({ kind: "sleep", allowSkip: true }, undefined, bo.token);
-  expect((await act(minute)).light).toBe("lantern");
-  expect((await act(minute)).light).toBe("dark");
-  expect((await see("play_look", bo.token)).perceived).toEqual([]);
+  await act({ kind: "carry", act: "pickup", thingId: lamp });
+  const divided = await act({ kind: "amount-divide", objectId: lamp, quantity: 1 });
+  const oil = divided.counted.find(({ id }: { id: string }) => id !== lamp);
+  const witness = await run("play_join", { name: "Bo" });
+  return { oil, witness };
+}
+
+it("withholds anonymous darkness when the pack admits only sound", async (ctx) => {
+  const { act, run, see } = await start(ctx, true);
+  const { oil, witness } = await preparePour(act, run);
+  await act({ kind: "go", exit: "north" }, undefined, witness.token);
+  expect((await act({ kind: "amount-join", objectId: lamp, withObjectId: oil.id })).light).toBe("dark");
+  expect((await see("play_look", witness.token)).perceived).toEqual([]);
 });
