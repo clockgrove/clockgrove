@@ -1,5 +1,6 @@
+import { Readable } from "node:stream";
 // @ts-expect-error -- repository-local Node runner has no declarations.
-import { frameLimit, isJob, jobTimeout, runMedia } from "../../media-factory/runner.mjs";
+import { frameLimit, isJob, jobTimeout, runCheck, runMedia } from "../../media-factory/runner.mjs";
 import type { localSpend } from "./spend.js";
 
 type Command = (
@@ -112,6 +113,30 @@ export function localMedia(
       return refuse(deadline.signal.aborted ? 504 : 502);
     } finally {
       if (!streaming) release();
+    }
+  };
+}
+
+/** One independent process slot for the local world's player files. */
+export function localCheck(credentials: NodeJS.ProcessEnv) {
+  let busy = false;
+  return async (request: Request): Promise<Response> => {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/check")
+      return new Response(null, { status: 404 });
+    if (!request.body) return new Response(null, { status: 400 });
+    if (busy) return new Response(null, { status: 503 });
+    busy = true;
+    try {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
+      const input = Readable.fromWeb(
+        request.body as import("node:stream/web").ReadableStream<Uint8Array>,
+      );
+      const output = await runCheck(input, credentials, signal);
+      return new Response(new Uint8Array(output), { headers: { "cache-control": "no-store" } });
+    } catch {
+      return new Response(null, { status: 502 });
+    } finally {
+      busy = false;
     }
   };
 }
