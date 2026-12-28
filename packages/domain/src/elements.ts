@@ -1,7 +1,7 @@
 // package-export: *
 
-import type { WorldState } from "./world.js";
 import { z } from "zod";
+import type { WorldState } from "./world.js";
 
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
 export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
@@ -151,17 +151,30 @@ export function spillContents(state: WorldState, id: string, spaceId: string): W
   const elements = state.elements;
   const reading = elements?.things[id];
   if (!elements || !reading?.holds || !reading.amount) return state;
-  const {holds, amount, ...empty} = reading;
+  const { holds, amount, ...empty } = reading;
   const spilled = [...elements.spilled];
   spill(spilled, spaceId, holds, amount);
-  return {...state, elements: {...elements, spilled, things: {...elements.things, [id]:empty}}};
+  return {
+    ...state,
+    elements: { ...elements, spilled, things: { ...elements.things, [id]: empty } },
+  };
 }
 
 /** Remember placement without making loose things touch as if still carried. */
-export function placedMaterials(state: WorldState, ids: ReadonlySet<string>, placedBy: string): WorldState {
+export function placedMaterials(
+  state: WorldState,
+  ids: ReadonlySet<string>,
+  placedBy: string,
+): WorldState {
   const elements = state.elements;
-  if (!elements || !elements.fuels.some(f => ids.has(f.id))) return state;
-  return {...state, elements: {...elements, fuels: elements.fuels.map(f => ids.has(f.id) ? {...f, placedBy} : f)}};
+  if (!elements || !elements.fuels.some((f) => ids.has(f.id))) return state;
+  return {
+    ...state,
+    elements: {
+      ...elements,
+      fuels: elements.fuels.map((f) => (ids.has(f.id) ? { ...f, placedBy } : f)),
+    },
+  };
 }
 
 /** The resolved contact, including the source of heat at the time, never supplied by the player. */

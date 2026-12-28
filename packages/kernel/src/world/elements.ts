@@ -179,14 +179,14 @@ export function materialScene(
   const entities = entitiesById(state.entities);
   const masses = new Map(state.elements?.masses);
   const where = new Map<string, Where>();
-  const placements = new Map<string,string>();
+  const placements = new Map<string, string>();
   const broken = new Set<string>();
-  for (const { id,placedBy } of state.elements?.fuels ?? []) {
+  for (const { id, placedBy } of state.elements?.fuels ?? []) {
     const entity = entities.get(id);
     if (!entity || !active(entity) || hasCharacter(entity)) continue;
     if (entity.useCondition?.consumed) continue;
     if (entity.useCondition?.broken) broken.add(id);
-    if (placedBy) placements.set(id,placedBy);
+    if (placedBy) placements.set(id, placedBy);
     const container = entity.containment?.containerId;
     const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
     where.set(id, {

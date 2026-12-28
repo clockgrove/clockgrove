@@ -8,8 +8,8 @@ import {
   hasCharacter,
   isBorne,
   type OutstandingBreak,
-  severTies,
   placedMaterials,
+  severTies,
   trackBreaks,
   type VisitorIdentity,
   visitorKey,
@@ -151,17 +151,19 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
   if (state.elements) {
     const elements = state.elements;
     const gone = new Set<string>(removed);
-    const fuels = elements.fuels.filter(f => !gone.has(f.id));
-    const things = {...elements.things};
+    const fuels = elements.fuels.filter((f) => !gone.has(f.id));
+    const things = { ...elements.things };
     for (const id of gone) delete things[id];
     if (effect.material) {
-      const {fuel,reading} = effect.material;
+      const { fuel, reading } = effect.material;
       fuels.push(fuel);
-      things[objectId] = reading.heat === "burning"
-        ? {wetness:reading.wetness, heat:reading.was ?? "cold"} : reading;
+      things[objectId] =
+        reading.heat === "burning"
+          ? { wetness: reading.wetness, heat: reading.was ?? "cold" }
+          : reading;
     }
-    state = {...state,elements:{...elements,things,fuels}};
-    state = placedMaterials(state,new Set([objectId]),"persona:"+effect.personaId);
+    state = { ...state, elements: { ...elements, things, fuels } };
+    state = placedMaterials(state, new Set([objectId]), "persona:" + effect.personaId);
   }
   if (from === "ash" && state.elements) {
     const { elements } = state;
@@ -304,7 +306,7 @@ export function decideRestore(
       personaId,
       from: "broken",
       lostAt: loss.cause,
-      ...(loss.material && {material:loss.material}),
+      ...(loss.material && { material: loss.material }),
       thing,
       removed,
       ...(bindings?.length && { bindings }),

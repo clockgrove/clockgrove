@@ -7,9 +7,9 @@ import {
   isBorne,
   type PhysicsState,
   personaHolder,
+  spillContents,
   type UseCondition,
   validateWorldState,
-  spillContents,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -137,9 +137,10 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
     entities[tool] = used(entities[tool]!, toolCondition, toolLost);
   }
   let next: WorldState = { ...state, entities };
-  if (condition?.broken || condition?.consumed) next = spillContents(next,target.objectId,target.spaceId);
+  if (condition?.broken || condition?.consumed)
+    next = spillContents(next, target.objectId, target.spaceId);
   if (transition.toolId && (toolCondition?.broken || toolCondition?.consumed))
-    next = spillContents(next,transition.toolId,transition.spaceId);
+    next = spillContents(next, transition.toolId, transition.spaceId);
   validateWorldState(next);
   return next;
 }
