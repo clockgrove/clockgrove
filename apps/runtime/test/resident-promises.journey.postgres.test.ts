@@ -4,7 +4,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
@@ -24,14 +26,23 @@ it("asks for the hammer, says the promised word at handover and remembers withou
   const keeper = "beacon.master",
     hammer = "beacon.hammer";
   if (!isNativeWorldOwnerChild()) {
-    const pack = await editVisitorPolicy(await buildVisitorWorldSource(true), (policy) => ({
+    const fixture = await buildVisitorWorldSource(true);
+    // Talk is scoped to the gallery, the membership's space.
+    const path = "actors/master.json";
+    const actor = decodeResource(fixture.resources[path]!, path) as Json;
+    actor.placement.space.id = "beacon.gallery";
+    fixture.resources[path] = encodeResource(actor);
+    fixture.manifest.actors.find((entry: Json) => entry.path === path).sha256 = await sha256Hex(
+      fixture.resources[path],
+    );
+    const pack = await editVisitorPolicy(fixture, (policy) => ({
       ...policy,
       livingOnly: true,
       fastenings: [
         {
           id: "beacon.gate",
           kind: "lock",
-          on: { spaceId: "beacon.hall", exit: "north" },
+          on: { spaceId: "beacon.gallery", exit: "up" },
           word: "Mariner",
           withstands: 30,
         },
@@ -83,8 +94,9 @@ it("asks for the hammer, says the promised word at handover and remembers withou
       return (result.body as { reply: { text: string } }).reply.text;
     };
     await act("join", "visitor.join", { name: "Ada" });
-    expect(await talk("before")).toBe("Bring me the hammer and I'll open the gate.");
     await act("take", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } });
+    await act("carry", "visitor.move", { exit: "north" });
+    expect(await talk("before")).toBe("Bring me the hammer and I'll open the gate.");
     await act("gift", "visitor.mobility", {
       action: {
         kind: "give",
@@ -103,6 +115,6 @@ it("asks for the hammer, says the promised word at handover and remembers withou
       ),
     ).toBe("beacon.master|Mariner");
     expect(await talk("after")).toBe("Mariner");
-    await act("through", "visitor.move", { exit: "north" });
+    await act("through", "visitor.move", { exit: "up" });
   });
 });
