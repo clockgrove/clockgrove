@@ -28,11 +28,10 @@ const MAX_WHY_LENGTH = 512;
 const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
 /** Kinds of act a player can order that take no time in any world, and `take`, which names a pickup. */
 // package-export
-export const UNTIMED_ORDERS: readonly string[] = ["take", "show", "pass", "play-piece"];
+export const UNTIMED_ORDERS: readonly string[] = ["take", "show", "pass", "play-piece", "wait"];
 
 /**
- * Acts nobody can order. Their words are checked when they are said, or they come, go, wait and take
- * back, which a player does for themselves.
+ * Acts outside sealed play, including coming, going and taking back an act in person.
  */
 const NOT_ORDERED: ReadonlySet<string> = new Set([
   "answer",
@@ -46,24 +45,19 @@ const NOT_ORDERED: ReadonlySet<string> = new Set([
   "hear",
   "join",
   "leave",
-  "listen",
   "name",
   "order",
   "play",
   "question",
   "referee",
   "reply",
-  "say",
   "sound",
   "stand",
   "tear",
-  "touch",
   "try",
   "undo",
   "undo-agree",
   "undo-decline",
-  "wait",
-  "whisper",
   "withdraw",
   "write",
 ]);
@@ -117,6 +111,7 @@ const told = z.strictObject({
   ...personFields,
   round: count.min(1),
   by: closing,
+  participation: z.enum(["ordered", "empty", "missed", "unasked"]),
   outcomes: z.array(outcome).max(MAX_ROUND_ORDERS),
 });
 const result = z.strictObject({

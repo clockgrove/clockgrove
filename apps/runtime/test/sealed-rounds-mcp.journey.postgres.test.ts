@@ -125,3 +125,45 @@ it("keeps a planted order out of every other guest's answers and tells each of t
   const why = await call("play_why", { token: ada.token, eventIds: adas[1]!.eventIds });
   expect(why.value.events[0].why.causes).toMatchObject([{ category: "round", text: closing }]);
 });
+
+it("reports a leader's round to non-orderers with only the words they heard", async ({
+  onTestFinished,
+}) => {
+  const acts = ["say", "whisper"];
+  const phase = { ...valleys.turns.phases[0], from: "leader", orders: { most: 2, kinds: acts } };
+  const { call, ada, bo } = await nightTown(onTestFinished, 3, undefined, [
+    { ...valleys, turns: { ...valleys.turns, acts, phases: [phase] } },
+  ]);
+  const cal = (await call("shared_join")).value;
+  const orders = [
+    { type: "visitor.say", payload: { text: "The lantern is lit." } },
+    {
+      type: "visitor.whisper",
+      payload: {
+        text: "Behind the gate.",
+        recipient: { kind: "persona", personaId: bo.personaId },
+      },
+    },
+  ];
+  const result = await call("play_act", {
+    token: ada.token,
+    action: { kind: "game-orders", gameId: "game-1", round: 1, orders },
+  });
+  expect(result.value.outcome).toMatchObject({ status: "committed" });
+  const last = async (token: string) =>
+    (await call("play_games", { token })).value.playing[0].lastRound;
+  await expect.poll(() => last(bo.token)).toMatchObject({ round: 1, participation: "unasked" });
+  for (const token of [bo.token, cal.token]) {
+    const items: Item[] = (await call("play_look", { token })).value.items;
+    expect(items).toContainEqual(
+      expect.objectContaining({
+        category: "round",
+        private: true,
+        text: expect.stringContaining("You were not asked to order."),
+      }),
+    );
+    const text = JSON.stringify(items);
+    expect(text).toContain("The lantern is lit.");
+    expect(text.includes("Behind the gate.")).toBe(token === bo.token);
+  }
+});

@@ -299,7 +299,7 @@ export function sealedView(open: OpenGame, phase: SealedPhase, viewer: GamePerso
   };
 }
 
-/** What became of the viewer's latest orders, theirs alone; `undefined` when they gave none yet. */
+/** What became of the viewer's latest round, including one they played without orders. */
 export function lastRound(open: Pick<OpenGame, "told">, viewer: GamePerson) {
   const told = open.told?.find((one) => samePerson(one, viewer));
   return (
@@ -307,6 +307,7 @@ export function lastRound(open: Pick<OpenGame, "told">, viewer: GamePerson) {
       private: true as const,
       round: told.round,
       closed: told.by,
+      participation: told.participation,
       outcomes: told.outcomes.map((one) => ({ ...one, says: outcomeText(one) })),
     }
   );

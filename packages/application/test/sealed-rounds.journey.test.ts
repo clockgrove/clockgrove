@@ -837,3 +837,72 @@ it("explains order clashes to both players using only their own operands", async
     }
   }
 });
+
+it("plays authored orders for speech, whispers, waits and senses alongside named clashes", async () => {
+  const kinds = ["take", "drop", "say", "whisper", "wait", "listen", "touch"];
+  const { world, clock, give, view } = await table(
+    { ...night, orders: { most: 6, kinds, clashOn: "named" } },
+    never,
+    ["ada", "bo"],
+    { turns: { acts: kinds } },
+  );
+  const whisper = {
+    type: "visitor.whisper",
+    payload: { text: "Only Bo.", recipient: { kind: "persona", personaId: PLAYERS.bo } },
+  };
+  expect((await give("ada", [{ type: "visitor.wait", payload: { minutes: 20 } }])).code).toBe(
+    "orders-invalid",
+  );
+  expect((await give("ada", [{ type: "visitor.say", payload: { text: "" } }])).code).toBe(
+    "orders-invalid",
+  );
+  const sent = await give("ada", [
+    take(HAMMER),
+    { type: "visitor.say", payload: { text: "Over here!" } },
+    whisper,
+    { type: "visitor.wait", payload: {} },
+    { type: "visitor.sense", payload: { action: { kind: "listen" } } },
+    { type: "visitor.sense", payload: { action: { kind: "touch" } } },
+  ]);
+  expect(sent.refusal).toBeUndefined();
+  expect(sent.types).not.toContain("VisitorSpeech");
+  expect((await give("bo", [drop(HAMMER)])).refusal).toBeUndefined();
+  const before = world.now();
+  const settled = await world.alarm(clock, NOW);
+  expect(world.now()).toEqual(before);
+  expect(view("ada").lastRound?.outcomes).toMatchObject([
+    { kind: "take", result: "clashed", clash: { rule: "none", things: [HAMMER] } },
+    ...["say", "whisper", "wait", "listen", "touch"].map((kind) => ({ kind, result: "done" })),
+  ]);
+  expect(
+    settled.events.filter((event) => event.type === "VisitorSpeech").map((event) => event.payload),
+  ).toMatchObject([
+    { kind: "say", text: "Over here!" },
+    { kind: "whisper", text: "Only Bo.", recipientPersonaId: PLAYERS.bo, witnesses: [] },
+    { kind: "emote", text: "stops to listen." },
+    { kind: "emote", text: "feels around with their hands." },
+  ]);
+});
+
+it("reports participation to players who pass, miss the deadline or have no seat", async () => {
+  const { world, clock, give, view } = await table({ ...night, from: "leader" });
+  await give("ada", []);
+  await world.alarm(clock, NOW);
+  expect(view("ada").lastRound).toMatchObject({
+    participation: "empty",
+    outcomes: [{ says: "You gave nothing for it. You chose to submit no orders." }],
+  });
+  await world.alarm(clock, CLOSES);
+  expect(view("ada").lastRound).toMatchObject({
+    round: 2,
+    participation: "missed",
+    outcomes: [{ says: "You missed the deadline." }],
+  });
+  for (const who of ["bo", "cal"] as const)
+    expect(view(who).lastRound).toMatchObject({
+      round: 2,
+      private: true,
+      participation: "unasked",
+      outcomes: [{ says: "You were not asked to order." }],
+    });
+});

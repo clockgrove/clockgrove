@@ -345,14 +345,32 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
     }
 
     const missing = asked.filter((who) => plays(who) && !given.some((one) => samePerson(one, who)));
-    for (const who of asked) {
-      const mine = outcomes.get(keyOf(who))!;
+    const unasked = open.players.filter(
+      (one) => one.status === "playing" && !outcomes.has(keyOf(one)),
+    );
+    for (const who of [...asked, ...unasked]) {
+      const own = outcomes.get(keyOf(who));
+      const mine = own ?? [];
+      const participation = !own
+        ? "unasked"
+        : mine.length
+          ? "ordered"
+          : given.some((one) => samePerson(one, who))
+            ? "empty"
+            : "missed";
       const leaves = missing.includes(who) && phase.missing === "leave";
       if (!mine.length) {
-        const why = leaves ? "You gave nothing for it, so you left the game." : undefined;
-        mine.push({ kind: "orders", result: "none", ...(why && { why }) });
+        const why =
+          participation === "unasked"
+            ? "You were not asked to order."
+            : participation === "empty"
+              ? "You gave nothing for it. You chose to submit no orders."
+              : leaves
+                ? "You missed the deadline and left the game."
+                : "You missed the deadline.";
+        mine.push({ kind: "orders", result: "none", why });
       }
-      const told = { ...personOf(who), round, by, outcomes: mine };
+      const told = { ...personOf(who), round, by, participation, outcomes: mine } as const;
       const fact = { action: "round-told" as const, gameId: open.gameId, told };
       events.push({
         ...holdingEvent(request, events, time, fact),

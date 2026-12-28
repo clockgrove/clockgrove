@@ -376,7 +376,17 @@ export function runVisit(
     : act;
   if (!standing && isHarmChoice(request.command)) return family.run(sent, decision);
   const run = () => {
-    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decision));
+    // A sealed wait spends this step. Only the phase can advance the world's clock.
+    const judged = (): WorldCommandAppend =>
+      standing?.settling && timed.type === "visitor.wait"
+        ? {
+            outcome: "committed",
+            events: [],
+            after: locked.document,
+            projectionDelta: null,
+            stableResult: null,
+          }
+        : plainTry(sent, timed.type, (actor) => family.run(actor, decision));
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
