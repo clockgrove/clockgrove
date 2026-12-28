@@ -87,6 +87,17 @@ it("records ordinary play without danger or setback", async ({ onTestFinished })
   });
   expect(vitals).toStrictEqual([
     {
+      integratedAt: 100120n,
+      hunger: 0,
+      hungerRemainder: 12000n,
+      thirst: 0,
+      thirstRemainder: 6000n,
+      health: 10000,
+      healthRemainder: 0n,
+      wetness: 0,
+      wetnessRemainder: 0n,
+    },
+    {
       integratedAt: 160000n,
       hunger: 100,
       hungerRemainder: 0n,
