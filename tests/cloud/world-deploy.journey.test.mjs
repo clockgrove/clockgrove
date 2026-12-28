@@ -75,11 +75,11 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
       allowanceMicrousd: 2_000_000,
       limitMicrousd: 100_000,
       making: {
-      painter: route("openai/gpt-image-2.6-sunburst"),
-      sound: route("elevenlabs/eleven-text-to-sound-v3"),
-      reader: { maxMicrousd: 5_000 },
+        painter: route("openai/gpt-image-2.6-sunburst"),
+        sound: route("elevenlabs/eleven-text-to-sound-v3"),
+        reader: { maxMicrousd: 5_000 },
+      },
     },
-  };
   };
   config.resources.buckets.mediaDesk = name("media");
   await writeFile(file(""), JSON.stringify(config));
@@ -99,7 +99,8 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
   secrets.secrets.push(...desk.map((secret) => ({ name: secret, consumer: "media-desk" })));
   await writeFile(file(".secrets"), JSON.stringify(secrets));
   // The plan checks the upload and factory secrets are present, as the deploy does; these never leave it.
-  for (const secret of [...desk, gateway]) process.env[secret] ??= `stand-in-${secret.toLowerCase()}`;
+  for (const secret of [...desk, gateway])
+    process.env[secret] ??= `stand-in-${secret.toLowerCase()}`;
   const result = await scratch.planDeploy("--world", directory, "--environment", "production");
   const report = scratch.expectPlanned(result, { environment: "production" });
   expect(report.mediaFactory).toMatchObject({
