@@ -13,7 +13,9 @@ import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.j
 import { livingCommands } from "../src/living-checks.js";
 
 const hammer = "beacon.hammer";
-async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain" | "held" | "safe") {
+async function check(
+  mode: "bound" | "gift" | "lift" | "resident" | "plain" | "held" | "safe" | "detour",
+) {
   const cwd = await mkdtemp(join(tmpdir(), "shared-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const source = await privateLighthouseSource();
@@ -32,7 +34,7 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain" | "h
   );
   if (mode === "lift")
     source.manifest.facts = [{ subject: hammer, fact: "people", status: "confirmed", value: 2 }];
-  const resident = mode === "resident" || mode === "safe";
+  const resident = mode === "resident" || mode === "safe" || mode === "detour";
   const handling = mode === "gift" || mode === "lift";
   await writePack(
     cwd,
@@ -43,7 +45,7 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain" | "h
       spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({
         ...space,
         exits: space.exits.filter(
-          (e) => (handling || mode === "held" || mode === "safe") && e.name === "north",
+          (e) => (handling || mode === "held" || mode === "detour") && e.name === "north",
         ),
       })),
       mobility: {
@@ -93,8 +95,9 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain" | "h
               how: "Take it.",
               says: "Done.",
               result: "win",
+              ...(mode === "safe" && { others: "win" }),
               when:
-                mode === "held" || mode === "safe"
+                mode === "held" || mode === "detour"
                   ? { is: "player-in", space: "beacon.gallery" }
                   : handling
                     ? { is: "thing-in", thing: hammer, space: "beacon.gallery" }
@@ -170,10 +173,12 @@ it("requires a win without a departed helper and seats each distinct starter", a
     },
   });
   const openings = bound.result.routes.edges.filter((e: { from: number }) => e.from === 0);
-  expect(openings.map((e: { says: string }) => e.says)).toEqual([
-    "Start as guest-1 (world-member, world-guest)",
-    "Start as guest-1 (world-member, world-guest)",
-    "Start as ada (world-member, world-guest)",
+  expect(
+    openings.map((e: { seating: { persona: string }[] }) => e.seating.map((s) => s.persona)),
+  ).toEqual([
+    ["guest-1", "guest-2"],
+    ["guest-1", "ada"],
+    ["ada", "guest-1"],
   ]);
   expect(
     await bound.replay([openings[2].step, { kind: "pickup", player: 1, objectId: hammer }]),
@@ -207,6 +212,14 @@ it("describes offers, consent, recall and a shared carry on the walk", async () 
 it("finds the first opening without a forced win across resident replies", async () => {
   const safe = await check("safe");
   expect(safe).toMatchObject({ status: "ok", result: { forcedWin: true, unforced: null } });
+  const detour = await check("detour");
+  expect(detour).toMatchObject({
+    refusal: { code: "NOT_FORCED" },
+    result: {
+      forcedWin: true,
+      unforced: { walk: [{ player: 1, kind: "pickup", objectId: hammer }] },
+    },
+  });
   const { result, refusal } = await check("resident");
   expect(refusal.code).toBe("NOT_FORCED");
   expect(result).toMatchObject({

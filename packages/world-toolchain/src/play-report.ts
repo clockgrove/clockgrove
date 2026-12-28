@@ -16,6 +16,7 @@ export function playerState({ document: { state }, seating }: Position) {
 }
 
 interface Edge {
+  seating?: Position["seating"];
   says?: string;
   from: number;
   to: number;

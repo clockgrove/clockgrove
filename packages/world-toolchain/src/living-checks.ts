@@ -322,6 +322,7 @@ async function check(
         to,
         step: { kind: "setup", player: 1, outcomes: opening.answers },
         spaceId: null,
+        seating: initial.seating,
         says: `Start as ${initial.seating[0]!.persona} (${initial.seating[0]!.roles.join(", ")})`,
         sources: opening.sources,
         durationMs: elapsed(initial),
