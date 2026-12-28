@@ -16,6 +16,15 @@ it("remembers a touch find in darkness only for its finder and offers it again",
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
       entities: entities.map((item) => (item.id === axe ? { ...item, discoverBy: "touch" } : item)),
+      stateConditions: [
+        {
+          entityId: axe,
+          state: "found",
+          actions: ["touch", "listen"],
+          dark: true,
+          reason: "Feel around in the dark.",
+        },
+      ],
       standingSounds: [
         {
           id: "mice",
@@ -46,6 +55,8 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   const other = await run("play_join", { name: "Bo" });
   expect(other.look.things).toEqual([]);
   expect(JSON.stringify(other.may)).not.toContain(thingId);
+  const heard = await act({ kind: "listen" }, undefined, other.token);
+  expect(heard.things).toEqual([]);
   await act(pickup);
   expect((await see()).look.things).toEqual([]);
 });
@@ -63,6 +74,13 @@ it("points to an offered examination and paints the carried light's actual readi
     ],
   });
   const { factory, inputs, results } = recordedFactory({ readings: [art.readings.board, reading] });
+  // Paid media can outlive the foreground response.
+  const command = factory.mediaCommand;
+  let painting: ReturnType<typeof command> | undefined;
+  factory.mediaCommand = (...args) => {
+    painting = command(...args);
+    return painting;
+  };
   const { ada, run, act } = await journey(ctx, {
     ...factory,
     stacks: { hammer: ["oil", 3, 8] },
@@ -95,5 +113,6 @@ it("points to an offered examination and paints the carried light's actual readi
   expect(look.look.lightLeft).toEqual(gauge);
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
   expect(inputs.at(-1)?.answer.lightLeft).toEqual(gauge);
-  expect(results.at(-1), JSON.stringify(inputs.at(-1)?.answer)).toMatchObject({ painted: true });
+  await painting;
+  expect(results.at(-1)).toMatchObject({ painted: true });
 });

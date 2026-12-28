@@ -786,6 +786,9 @@ function withVisitor(
     spaceId: threshold,
     turn: Math.max(visitor.turn, known?.turn ?? 0),
     discoveries: [...new Set([...(known?.discoveries ?? []), ...visitor.discoveries])],
+    ...(known?.touchFinds && {
+      touchFinds: [...new Set([...known.touchFinds, ...(visitor.touchFinds ?? [])])],
+    }),
     crossings,
   };
   return {

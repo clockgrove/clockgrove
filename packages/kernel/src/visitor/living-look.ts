@@ -3,7 +3,7 @@ import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeUseCondition } from "./effects.js";
 import { examineThing } from "./families/examining.js";
-import { discovered, type VisitorObserver } from "./knowledge.js";
+import { type VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
@@ -11,13 +11,7 @@ import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
-import {
-  foundCondition,
-  visitorHandle,
-  visitorItem,
-  visitorItemById,
-  visitorItemsOf,
-} from "./things.js";
+import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
 type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
@@ -71,6 +65,15 @@ export function livingLook(read: Read): LivingScene {
   const residents = new Set<string>();
   const shown = new Map<string, Thing>();
   const placements = new Map<string, Thing>();
+  // A pack may let either hearing or touch find the same object.
+  const touched =
+    !visible && senses.includes("touch")
+      ? new Set(
+          observer.senses.discoveries.flatMap((find) =>
+            find.touch && find.personaId === observer.personaId ? [find.objectId] : [],
+          ),
+        )
+      : undefined;
   let lightLeft: LivingScene["lighting"]["lightLeft"];
   let carriedLight = false;
   // Reach yields parents before children. A discoverable but still unknown parent
@@ -82,13 +85,7 @@ export function livingLook(read: Read): LivingScene {
     const lamp =
       sight && dark && parent && item.light && !item.group && !policy.secretElements?.has(id);
     if (parent && !lamp && (!visible || !shown.has(parent))) continue;
-    const felt =
-      !visible &&
-      seen.loose &&
-      !seen.held &&
-      senses.includes("touch") &&
-      discovered(observer, id) &&
-      (foundCondition(policy, id)?.actions?.includes("touch") ?? item.discoverBy === "touch");
+    const felt = seen.loose && !seen.held && touched?.has(seen.entity.objectId);
     if (sight && dark && !seen.held && !lamp && !felt) continue;
     const view = visitorItem(policy, observer, item, visible, seen.entity);
     if (!view || (!felt && seen.loose && !seen.held && !loose.has(view.id))) continue;
