@@ -114,6 +114,7 @@ export function decideVisitorAction(
     | { readonly kind: "leave" }
     | { readonly kind: "move"; readonly exit: string },
   visitor?: Walker,
+  guidance?: "guided",
 ):
   | VisitorRefusal
   | {
@@ -137,6 +138,7 @@ export function decideVisitorAction(
   const exit = current.exits.find(({ name }) => name === action.exit);
   const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses);
   if (
+    !guidance &&
     dark &&
     !exit?.lit &&
     !(visitor && exit && remembersVisitorExit(policy, visitor, current, exit))

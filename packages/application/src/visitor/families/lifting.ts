@@ -133,15 +133,17 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
           const by = others.find(({ person }) =>
             sameHolder(invitation(lift, lifter.person)?.by ?? bearers[0]!, person),
           );
-          if (!by) return [];
+          const asker = invitation(lift, lifter.person)?.by;
+          const id = by?.id ?? (asker?.kind === "persona" ? asker.personaId : undefined);
+          if (!id) return [];
           return (["accept", "decline"] as const).map((kind) => {
             const action = {
               kind,
-              personId: by.id,
+              personId: id,
               help: "lift",
               objectId: thing?.id ?? pendingLift(lift, lifter.person),
             } as const;
-            const says = `${kind === "accept" ? "agree" : "say no"} to lifting ${thing?.name ?? "something"} with ${thing ? by.name : "someone"}`;
+            const says = `${kind === "accept" ? "agree" : "say no"} to lifting ${thing?.name ?? "something"} with ${thing && by ? by.name : "someone"}`;
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
@@ -149,9 +151,11 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         ? [
             offer(
               { kind: "let-go" },
-              mine.up
-                ? "let go of what you carry with others"
-                : "say you will not lift it after all",
+              ways.length
+                ? "let go of all your requests and commitments"
+                : mine.up
+                  ? "let go of what you carry with others"
+                  : "say you will not lift it after all",
               VISITOR_COMMONS,
               { action: { kind: "let-go" } },
             ),
@@ -168,10 +172,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const { state, current } = act;
     const lifter = lifterOf(act);
     if (lifting.kind === "let-go") {
-      const released = releaseWay(act);
-      if (released) return released;
       const free = decideLetGo(state, lifter);
-      return free.ok ? recordTold(act, free.events) : refused(free);
+      return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
     }
     if ("exit" in lifting) return helpAtWay(act, lifting);
 

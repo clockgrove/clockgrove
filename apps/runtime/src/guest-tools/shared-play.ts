@@ -594,6 +594,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const named = action?.target ?? payload?.target;
         const operands = () => {
           switch (outcome.code) {
+            case "cannot-help":
+              return [action?.personId];
             case "full":
               return [container];
             case "inaccessible":

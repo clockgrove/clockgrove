@@ -1,0 +1,155 @@
+// test-tier: 0
+// test-seconds: 8
+// test-claim: Town players answer help from looks, see local exchanges and causes, and hear when commitments end.
+import { expect, it } from "vitest";
+import { guestWorlds, journalOf, type World } from "./guest-shared-world.js";
+
+const chest = "beacon.chest";
+const lift = { kind: "lift", objectId: chest };
+const steady = { kind: "steady", exit: "rope" };
+const release = { kind: "let-go" };
+
+async function player(world: World, name: string) {
+  const { token, personaId } = (await world.call("play_join", { name })).value;
+  return {
+    id: personaId,
+    look: async () => (await world.call("shared_look", { token })).value,
+    act: async (action: object) => (await world.call("shared_commons", { token, ...action })).value,
+    go: async (exit: string) => (await world.call("shared_go", { token, exit })).value,
+    leave: async () => world.call("shared_leave", { token }),
+  };
+}
+
+it("shows both sides, visible requests and answers, and ends help on release, movement and departure", async ({
+  onTestFinished,
+}) => {
+  const world = await (await guestWorlds(onTestFinished))("help", true, undefined, {
+    policy: (policy) => ({
+      carrying: true,
+      spaces: policy.spaces.map((room) =>
+        room.id === "beacon.hall"
+          ? {
+              ...room,
+              exits: [...room.exits, { name: "rope", to: "beacon.gallery", way: { steady: true } }],
+            }
+          : room,
+      ),
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      },
+    }),
+    facts: [
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
+  });
+  const ada = await player(world, "Ada"),
+    bo = await player(world, "Bo"),
+    cy = await player(world, "Cy"),
+    di = await player(world, "Di");
+  await di.go("north");
+  await cy.look();
+  await ada.act({ ...steady, personId: bo.id });
+  const reply = { help: "steady", personId: ada.id, exit: "rope" };
+  const invitation = await bo.look();
+  expect(invitation.wayHelp[0].actions).toEqual([
+    { kind: "accept", ...reply },
+    { kind: "decline", ...reply },
+  ]);
+  expect((await cy.look()).perceived).toContain("Ada asks Bo to steady rope.");
+  await bo.act(invitation.wayHelp[0].actions[0]);
+  expect((await cy.look()).perceived).toEqual(["Bo agrees to steady rope for Ada."]);
+  expect((await di.look()).perceived ?? []).toEqual([]);
+  await bo.act(release);
+  expect((await ada.look()).perceived).toContain("Bo lets go. The help to steady rope has ended.");
+
+  const ask = { ...lift, personId: bo.id };
+  const first = await ada.act(ask);
+  expect(first.look.lifts[0]).toMatchObject({
+    asked: [{ id: bo.id, name: "Bo" }],
+    actions: [release],
+  });
+  const answer = { personId: ada.id, help: "lift", objectId: chest };
+  expect((await bo.look()).lifts[0]).toMatchObject({
+    askedBy: { id: ada.id, name: "Ada" },
+    actions: [
+      { kind: "accept", ...answer },
+      { kind: "decline", ...answer },
+    ],
+  });
+  await ada.act({ ...steady, personId: cy.id });
+  await ada.act(release);
+  expect((await bo.look()).perceived).toContain(
+    "Ada withdraws the request. The request to lift Chest has ended.",
+  );
+  expect((await cy.look()).perceived).toContain(
+    "Ada withdraws. The request to steady rope has ended.",
+  );
+  expect((await ada.look()).lifts).toBeUndefined();
+  expect((await ada.look()).wayHelp).toBeUndefined();
+
+  await ada.act(ask);
+  await bo.go("north");
+  const ended = await ada.look();
+  expect(ended.lifts).toBeUndefined();
+  expect(ended.perceived).toContain("Bo leaves. The request to lift Chest has ended.");
+  await bo.go("south");
+  await ada.act(ask);
+  await cy.look();
+  await bo.act((await bo.look()).lifts[0].actions[0]);
+  const denied = await cy.act({ ...steady, personId: bo.id });
+  expect(denied.outcome).toMatchObject({
+    status: "refused",
+    code: "cannot-help",
+    reason: "The helper is already carrying something with others. Ada and Bo lift Chest together.",
+  });
+  expect((await ada.look()).lifts[0]).toMatchObject({ state: "carrying", actions: [release] });
+  await bo.leave();
+  const down = await ada.look();
+  expect(down.lifts).toBeUndefined();
+  expect(down.perceived).toContain("Bo leaves, and Chest is set down.");
+  await journalOf(world).replays();
+});
+
+it("answers a remembered way in darkness without teaching its name to the helper", async ({
+  onTestFinished,
+}) => {
+  const world = await (await guestWorlds(onTestFinished))("dark-way", true, undefined, {
+    policy: (policy) => ({
+      spaces: policy.spaces.map((room) =>
+        room.id === "beacon.hall"
+          ? {
+              ...room,
+              dark: true,
+              exits: [
+                ...room.exits.map((exit) => ({ ...exit, lit: true })),
+                { name: "rope", to: "beacon.gallery", reverse: "south", way: { steady: true } },
+              ],
+            }
+          : room,
+      ),
+    }),
+  });
+  const ada = await player(world, "Ada"),
+    bo = await player(world, "Bo"),
+    cy = await player(world, "Cy");
+  await ada.go("north");
+  await ada.go("south");
+  await cy.look();
+  expect((await ada.act({ ...steady, personId: bo.id })).outcome.status).toBe("committed");
+  const look = await bo.look();
+  expect(JSON.stringify(look.wayHelp)).not.toContain("rope");
+  expect(look.wayHelp[0].exit).toMatch(/^pending-way-\d+$/u);
+  const accepted = await bo.act(look.wayHelp[0].actions[0]);
+  expect(accepted.outcome.status).toBe("committed");
+  expect(accepted.look.wayHelp[0]).toMatchObject({
+    state: "helping",
+    exit: "a way",
+    actions: [release],
+  });
+  expect((await cy.look()).perceived ?? []).toEqual([]);
+});

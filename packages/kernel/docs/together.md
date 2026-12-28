@@ -63,8 +63,11 @@ ask another helper for each resident carrying with you, in lift order. A `steady
 for anyone else while the helper stays there. Nobody crossing can steady the way.
 A resident answers by its [manner](../../world-pack-sdk/docs/visitor-policy/manner.md). A player answers with `accept` or `decline`,
 the asker's `personId`, the same `exit` and the requested kind as `help`.
-Their own `wayHelp` in a look names the exit and their part. Either participant
-there can `let-go` to end their way commitments there.
+A look lists each party's part in `wayHelp` and `lifts`, with `actions` to answer or end it.
+An undiscovered way or load has a reply handle scoped to the pending request. Answering
+by that handle grants no discovery. Local witnesses who see both parties see the exchange.
+A visitor's `let-go` ends all their commitments and outgoing requests here. Participants
+hear when help ends. Steady hands can stay on the way the asker crossed.
 
 Residents feel each agreement start and end, including a leg-up spent crossing.
 Their private `wayHelp` names the exit, kind and beneficiary, which can be another
