@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
+import { onTestFinished } from "vitest";
 import { RADIO, tone } from "../../media-desk/test/radio-desk.js";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { watchReady } from "../../media-factory/runner.mjs";
@@ -31,12 +34,34 @@ export function recordedFactory({
     speech: { maxMicrousd: 5000 },
     check: { maxMicrousd: 544 },
   };
+  // One slot per world. Keep the encoder warm across the recorded radio turns in this test.
+  let worker: Worker | undefined;
+  onTestFinished(async () => {
+    await worker?.terminate();
+  });
+  function record(output: Buffer) {
+    results.push(JSON.parse(output.toString("utf8", 0, output.indexOf(10))));
+    return output;
+  }
   const mediaCommand: NonNullable<LocalWorldOptions["mediaCommand"]> = async (
     verb,
     input,
     options,
   ) => {
-    inputs.push(JSON.parse(input.toString()));
+    const body = JSON.parse(input.toString());
+    inputs.push(body);
+    if (verb === "sound" && body.kind === "play") {
+      worker ??= new Worker(new URL("test/recorded-radio.mjs", base), {
+        execArgv: [],
+        env: { RECORDING: "lighthouse", AI_GATEWAY_API_KEY: options.gatewayKey },
+        stderr: true,
+      });
+      const reply = once(worker, "message", { signal: options.signal });
+      worker.postMessage(input);
+      const [result] = await reply;
+      mixes.push(...result.mixes);
+      return record(Buffer.from(result.frame));
+    }
     const result = promisify(execFile)(
       process.execPath,
       [fileURLToPath(new URL("clockgrove-media", base)), verb],
@@ -56,11 +81,8 @@ export function recordedFactory({
     );
     watchReady(result.child, options.ready);
     result.child.stdin!.on("error", () => result.child.kill("SIGKILL")).end(input);
-    const { stdout, stderr } = await result;
-    for (const line of stderr.toString().split("\n"))
-      if (line.startsWith("MIX ")) mixes.push(...JSON.parse(line.slice(4)));
-    results.push(JSON.parse(stdout.toString("utf8", 0, stdout.indexOf(10))));
-    return stdout;
+    const { stdout } = await result;
+    return record(stdout);
   };
   const sounds = Object.fromEntries(
     ["dark", "daylight", "lantern"].map((light) => ["light." + light, "place.wav"]),

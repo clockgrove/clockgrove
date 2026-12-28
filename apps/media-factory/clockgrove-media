@@ -1,3 +1,4 @@
 #!/usr/bin/env node
 import "../../packages/client/conformance/typescript-hooks.mjs";
-await import("./src/command.ts");
+const { main } = await import("./src/command.ts");
+await main();
