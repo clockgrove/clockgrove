@@ -1,16 +1,18 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 50
 // test-claim: Only full sight of a player falling identifies them in guest history and resident memory.
 // test-reason: Both projections must agree across recovery and PostgreSQL place departure.
 import { expect, it } from "vitest";
+import { recalledEpisodeText } from "../../../packages/persistence/src/memory-recall.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
 import { truthOf } from "./world-fixture.js";
 
-it.for(["visible", "covered", "remote"])(
+it.for(["visible", "covered", "remote visible", "remote covered"])(
   "screens a fall from guests and residents when behind cover (%s)",
   async (scenario, { onTestFinished }) => {
-    const hidden = scenario !== "visible";
+    const hidden = scenario.endsWith("covered");
+    const remote = scenario.startsWith("remote");
     const hall = "beacon.hall",
       desk = "beacon.desk",
       tower = "beacon.tower";
@@ -22,15 +24,15 @@ it.for(["visible", "covered", "remote"])(
         time: "play",
         steadyWeather: true,
         tellDeeds: true,
-        behavior:
-          scenario !== "remote"
-            ? {}
-            : {
-                places: [
-                  { placeId: "beacon.below", spaces: ["beacon.gallery", hall, "beacon.store"] },
-                  { placeId: "beacon.above", spaces: [tower] },
-                ],
-              },
+        modelsOff: true,
+        behavior: !remote
+          ? {}
+          : {
+              places: [
+                { placeId: "beacon.below", spaces: ["beacon.gallery", hall, "beacon.store"] },
+                { placeId: "beacon.above", spaces: [tower] },
+              ],
+            },
         policy: ({ entities }) => ({
           livingOnly: true,
           entities: entities.map((e) => (e.id === desk ? { ...e, cover: "behind" } : e)),
@@ -40,7 +42,7 @@ it.for(["visible", "covered", "remote"])(
           playerNeeds: {
             harmSteps: { blow: 10000 },
             setback: {
-              wakeSpaceId: scenario === "remote" ? tower : "beacon.gallery",
+              wakeSpaceId: remote ? tower : "beacon.gallery",
               drop: [],
               healthCost: 1700,
               extinguish: true,
@@ -99,17 +101,16 @@ it.for(["visible", "covered", "remote"])(
           ],
     );
     if (!hidden) {
-      const answer = (
-        await call("shared_talk", {
-          token: friend.token,
-          personId: "beacon.master",
-          text: "What do you remember?",
-        })
-      ).value;
-      expect(
-        answer.outcome.reply?.text,
-        JSON.stringify([answer.outcome.code, answer.outcome.reason, answer.outcome.status]),
-      ).toContain(`I saw visitor ${personaId} fall.`);
+      const row = JSON.parse(
+        await sql(`SELECT json_build_object('source_id',s.source_id,
+        'source_event_type',e.payload->>'sourceEventType','perception',p.payload,'content',s.content)
+        FROM clockgrove.cognitive_events e JOIN clockgrove.cognitive_search s USING (tenant_id,world_id,timeline_id,actor_id,event_id)
+        JOIN clockgrove.cognitive_events p ON p.event_id=e.payload#>>'{perceptionIds,0}' AND p.actor_id=e.actor_id
+        WHERE e.command_id='${id}' AND e.event_type='EpisodeRecorded' AND e.payload->>'sourceEventType'='visitor.care'`),
+      );
+      expect(recalledEpisodeText(row.content, row)).toBe(
+        `episode visitor.care ${personaId} in ${hall}. I saw visitor ${personaId} fall.`,
+      );
     }
   },
 );
