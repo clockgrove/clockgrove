@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 20
 // test-claim: The Lighthouse gallery, tower and hammer walks win with their original points.
 // test-reason: Private birth, guest commands and game settlement cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 8.6
 // test-claim: A town owner pages pseudonymous live outcomes and costs, with an audit and separate child rights.
 // test-reason: Private birth, game outcomes and owner authorization cross the Worker and PostgreSQL.
 import { expect, it } from "vitest";

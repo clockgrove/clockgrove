@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 57
+// test-seconds: 38
 // test-claim: Real multiplayer wins survive a trade, vote, paid hint, undo and change of place.
 // test-reason: Four private games run through guest MCP on a Worker with PostgreSQL.
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

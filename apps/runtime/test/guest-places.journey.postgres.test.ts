@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 19
 // test-claim: Town guest places follow play time, preserve identity and bans, and the play page resumes its guest.
 // test-reason: The operator rule, guest authorization and page startup cross the Worker, MCP and PostgreSQL.
 

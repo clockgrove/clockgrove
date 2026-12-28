@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9
+// test-seconds: 14
 // test-claim: The Wave 5 qualifier reaches the fixture scene and private conversation over the
 //   runtime without certifying hosted eviction.
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface) runs after each merge

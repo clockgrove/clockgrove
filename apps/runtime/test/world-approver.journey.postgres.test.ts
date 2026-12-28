@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9.4
+// test-seconds: 14
 // test-claim: Decodes WORLD_APPROVER as the id contract does and refuses any other value
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

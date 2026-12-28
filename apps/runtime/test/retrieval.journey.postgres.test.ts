@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 14.3
+// test-seconds: 20
 // test-claim: A keeper turn about food retrieves its belief and episode, scoped, budgeted and
 //   reproducibly
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

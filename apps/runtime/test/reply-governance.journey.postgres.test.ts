@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 3.7
+// test-seconds: 6
 // test-claim: Commits each solicited private reply with one governed reservation independently of
 //   proactive consent
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

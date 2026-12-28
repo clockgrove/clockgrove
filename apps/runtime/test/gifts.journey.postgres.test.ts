@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 50
+// test-seconds: 28
 // test-claim: Only a current gift accepted by the named visitor transfers. Both checks use live rules and loads, and each witness knows only their own discoveries.
 // test-reason: Exercises guest tools, membership, projections and replay against the served PostgreSQL journal.
 import { expect, it } from "vitest";

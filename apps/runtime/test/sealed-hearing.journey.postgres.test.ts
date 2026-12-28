@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 8.5
 // test-claim: After sealed orders only the player who lit the lamp hears why the hum stopped.
 // test-reason: Settlement by the alarm and subsequent reads of personal history need a served world.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 35
+// test-seconds: 43
 // test-claim: Living damage follows broken supports and pieces, with personal gaps and claim and starter reads across undo and recovery.
 // test-reason: Play, journal visibility and restarting the worker need the same PostgreSQL database.
 import { mkdtemp, rm } from "node:fs/promises";

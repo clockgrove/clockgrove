@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 9.8
 // test-claim: Play tools finish a card hand and a fight against a seated resident.
 // test-reason: Check the real Worker, installed declarations, guest tools and committed events.
 import { expect, it } from "vitest";

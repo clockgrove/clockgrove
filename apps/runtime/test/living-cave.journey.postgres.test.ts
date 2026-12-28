@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 24
 // test-claim: Every recorded singing stone win plays through a private world and two visitors share its clock.
 // test-reason: Guest tools, world birth and steps need the Worker and PostgreSQL.
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";

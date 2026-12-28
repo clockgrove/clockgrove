@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 55
+// test-seconds: 102
 // test-claim: A two-player living win replays private-word-free acts through MCP and winnability, and identifies changed state.
 // test-reason: Installed CLI starts a real Worker and PostgreSQL for each replay.
 import { execFile, execFileSync } from "node:child_process";

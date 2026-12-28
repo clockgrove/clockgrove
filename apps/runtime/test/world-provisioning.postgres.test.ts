@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 14.2
+// test-seconds: 9.2
 // test-claim: World birth into PostgreSQL is idempotent, immutable and tenant-isolated, and
 //   converges after interruption
 // test-reason: Measured 14.2 s locally with the Wickerfold birth, within reach of tier 0's 15 s on

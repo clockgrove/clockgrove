@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 15
 // test-claim: A sealed round waits for days with nobody there and does nothing meanwhile, outlives a restart and the idle limit of its world, reminds whoever still owes orders, settles at its own deadline, and leaves a history that replays to the same state.
 //  Once it has settled, taking back the orders that closed it asks whoever else had given some, and names nobody who only gave orders in secret, not even as the one who asks.
 // test-reason: The place's alarm, its storage across a restart and the database's expiry of idle worlds are what keep a round.

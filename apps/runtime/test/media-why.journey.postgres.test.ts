@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 24
+// test-seconds: 35
 // test-claim: Knowing what media holds does not give a finder its unwitnessed history.
 // test-reason: Real guest tools replay the journal and open media through the runtime.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 8.6
+// test-seconds: 12
 // test-claim: Keeper's unbacked offer and every ungranted command proposal are refused through the
 //   ordinary Journal
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

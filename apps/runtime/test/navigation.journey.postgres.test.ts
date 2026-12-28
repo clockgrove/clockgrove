@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 11.5
+// test-seconds: 4.4
 // test-claim: A scene client follows a manual anchor walk, replan, interruption and detour while
 //   the owner refuses a blocked destination
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 5.9
 // test-claim: An ordered character waits for the visitor and plays the authored fallback without a model answer.
 // test-reason: Verify installed actor identity, guest play and durable facts through the Worker.
 import { expect, it } from "vitest";

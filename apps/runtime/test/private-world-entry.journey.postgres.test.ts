@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 8.7
 // test-claim: A person starts a private world over /mcp or HTTP and passes on an invitation to play or only to watch; a watcher can do no act, a player may leave and return, and the pack's one player limit holds there as in the town.
 // test-reason: Entry crosses the MCP tools, guest tokens, HTTP routes and the database's own admission.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

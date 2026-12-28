@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 22
 // test-claim: With models off a guest and a program read their own needs, care for themselves and each other, and confirm a fatal step.
 // test-reason: The clock, private warning and visitor identities cross MCP, the Worker and PostgreSQL.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

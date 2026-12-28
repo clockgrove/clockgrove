@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 7.5
 // test-claim: Whoever comes back to a private world that rested and looks, reads its map or asks for its revision, is answered only once the time it rested has been lived through.
 // test-reason: Whether a world rested, its alarm and its reads meet only in the place's own Durable Object behind the HTTP routes.
 import { expect, it } from "vitest";

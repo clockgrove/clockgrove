@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 11
 // test-claim: A lid and a cover interrupt light without revealing actors in another room.
 // test-reason: The guest tool must use the openings at each journal event.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 26
 // test-claim: Players transport cargo, assemble a structure, bridge a gap and escape pursuit in replayable living worlds.
 // test-reason: Real guest tools must commit the physical changes and pursuit schedule through the Worker to PostgreSQL.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.1
+// test-seconds: 7.5
 // test-claim: Keeps proactive activation pending through human approval and tool completion
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.
