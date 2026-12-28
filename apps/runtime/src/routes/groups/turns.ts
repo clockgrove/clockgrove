@@ -102,7 +102,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               const saved = await server.bindings.turnChoices(scope, context, choices);
               if (change) return { answer: saved, ok: true };
               textOnly = !saved.pictures && !saved.sound;
-              if (textOnly && !guestTurns.has(request))
+              if (textOnly && (!server.bindings.worldMedia || !guestTurns.has(request)))
                 return { answer: { content: [] }, ok: true };
               selection = saved.pictures ? (saved.sound ? "both" : "pictures") : "sound";
             }
