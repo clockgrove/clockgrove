@@ -81,6 +81,7 @@ export interface LivingInputs {
     level?: "nudge" | "pointer" | "answer";
     gameId?: string;
     backTo?: string;
+    preview?: boolean;
     history?: boolean;
     before?: string;
   };
@@ -324,6 +325,8 @@ export const livingAnswers = {
       hint: maybe(
         fields({
           text: string,
+          gameId: maybe(string),
+          level: maybe(choice("nudge", "pointer", "answer")),
           action: maybe(action),
           cost: maybe(integer),
           exits: maybe(list(string)),

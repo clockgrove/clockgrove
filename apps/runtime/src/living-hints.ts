@@ -1,7 +1,7 @@
 import type { GameHintLevel } from "@clockgrove/domain";
 import { type gameHint, sha256Hex } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
-import { claimHint, type HintClaim, recordHint } from "@clockgrove/persistence";
+import { claimHint, type HintClaim, type HintProgress, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
@@ -83,6 +83,8 @@ export async function recordedHint(
   level: GameHintLevel,
   gameId?: string,
   model?: () => WordsModel | undefined,
+  progress?: HintProgress,
+  preview = false,
 ) {
   if (!candidate.ok) {
     await recordHint(read, {
@@ -95,7 +97,12 @@ export async function recordedHint(
     });
     return candidate;
   }
-  const { reply, ruling, claim, cost, outcome } = await screenedHint(read, candidate, model);
+  const { reply, ruling, claim, cost, outcome } = await screenedHint(
+    read,
+    candidate,
+    model,
+    preview,
+  );
   await recordHint(
     read,
     {
@@ -105,6 +112,7 @@ export async function recordedHint(
       cost,
       outcome,
       ruling,
+      ...(outcome === "given" && progress && { progress }),
     },
     claim,
   );
@@ -115,6 +123,7 @@ export async function screenedHint(
   read: SightedRead,
   candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
   model?: () => WordsModel | undefined,
+  preview = false,
 ) {
   const { hint, fallback, payment } = candidate;
   const { ruling, claim } = candidate.incomplete
@@ -122,20 +131,23 @@ export async function screenedHint(
     : await screen(read, hint.text, model).catch(() => ({ ruling: "failed", claim: undefined }));
   const cleared = ruling === "known" || ruling === "cleared";
   const quote = cleared && payment;
-  const reply = quote
-    ? {
-        ...hint,
-        ...quote,
-        text: `This hint costs ${quote.cost} point${quote.cost === 1 ? "" : "s"}. Take it?`,
-      }
-    : cleared
-      ? hint
-      : { ...hint, text: fallback };
+  const reply =
+    preview && !quote
+      ? { ...hint, cost: 0, text: "This hint is free." }
+      : quote
+        ? {
+            ...hint,
+            ...quote,
+            text: `This hint costs ${quote.cost} point${quote.cost === 1 ? "" : "s"}. Take it?`,
+          }
+        : cleared
+          ? hint
+          : { ...hint, text: fallback };
   return {
     reply,
     ruling,
     claim,
-    cost: quote ? quote.cost : cleared ? (candidate.charged ?? 0) : 0,
-    outcome: quote ? "quoted" : cleared ? "given" : "withheld",
+    cost: quote ? quote.cost : cleared && !preview ? (candidate.charged ?? 0) : 0,
+    outcome: !cleared ? "withheld" : quote || preview ? "quoted" : "given",
   } as const;
 }

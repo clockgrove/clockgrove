@@ -30,9 +30,10 @@ declare module "../visitor-read.js" {
     visitorHint?(
       scope: RuntimeScope,
       context: TrustedContext,
-      level: GameHintLevel,
+      level: GameHintLevel | undefined,
       gameId?: string,
       backTo?: string,
+      preview?: boolean,
     ): ReturnType<PostgreSqlCommandOwner["visitorHint"]>;
   }
 }
@@ -83,8 +84,8 @@ export const gamesRoutes: RouteGroup<"games"> = {
         visitorRead(server, request, note, right, {
           name: "visitorHint",
           split: splitHint,
-          ask: async (read, scope, context, { level, gameId, backTo }) => {
-            const answer = await read(scope, context, level, gameId, backTo);
+          ask: async (read, scope, context, { level, gameId, backTo, preview }) => {
+            const answer = await read(scope, context, level, gameId, backTo, preview);
             return { answer, ok: answer.ok };
           },
         }),
@@ -93,14 +94,16 @@ export const gamesRoutes: RouteGroup<"games"> = {
 };
 
 function splitHint(body: unknown) {
-  const { level, gameId, backTo, ...scope } = (body ?? {}) as Record<string, unknown>;
+  const { level, gameId, backTo, preview, ...scope } = (body ?? {}) as Record<string, unknown>;
   if (
     backTo !== undefined &&
     (typeof backTo !== "string" || !backTo || level !== undefined || gameId !== undefined)
   )
     throw new ContractDecodeError("backTo", "expected a visited place id without level or gameId");
-  const asked = level === undefined ? "nudge" : GAME_HINT_LEVELS.find((one) => one === level);
-  if (asked === undefined)
+  if (preview !== undefined && (typeof preview !== "boolean" || backTo !== undefined))
+    throw new ContractDecodeError("preview", "expected a boolean for a game hint");
+  const asked = GAME_HINT_LEVELS.find((one) => one === level);
+  if (level !== undefined && asked === undefined)
     throw new ContractDecodeError("level", `expected ${GAME_HINT_LEVELS.join(", ")}`);
   if (gameId !== undefined && typeof gameId !== "string")
     throw new ContractDecodeError("gameId", "expected a game's id");
@@ -108,6 +111,7 @@ function splitHint(body: unknown) {
     scope,
     query: {
       level: asked,
+      ...(preview !== undefined && { preview }),
       ...(backTo !== undefined && { backTo }),
       ...(gameId !== undefined && { gameId }),
     },

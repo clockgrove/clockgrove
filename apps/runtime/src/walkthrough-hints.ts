@@ -30,6 +30,7 @@ import {
   visitorItemById,
   visitorSpace,
 } from "@clockgrove/kernel";
+import type { HintProgress } from "@clockgrove/persistence";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 
@@ -165,7 +166,12 @@ function* steps(
 }
 
 // The solver uses identities. A winning step can still be impossible to name.
-function describeStep(read: SightedRead, { act, words }: Step, level: GameHintLevel) {
+function describeStep(
+  read: SightedRead,
+  { act, words }: Step,
+  level: GameHintLevel,
+  progress: HintProgress,
+) {
   const { state, sight } = read;
   const { policy, anchor, possessions, observer } = sight;
   const view = lookAsVisitor(policy, anchor, state, possessions, observer);
@@ -184,21 +190,40 @@ function describeStep(read: SightedRead, { act, words }: Step, level: GameHintLe
   switch (act.kind) {
     case "move":
       if (!scene.ways.some((way) => way.name === act.exit)) return;
+      progress.step = {
+        event: "VisitorTransition",
+        payload: { kind: "moved", fromSpaceId: anchor, exit: act.exit },
+      };
       break;
     case "use":
       if (!unique(act.action.targetId) || !unique(act.action.toolId)) return;
+      progress.step = { event: "visitor.use", payload: act.action };
       break;
     case "sense":
       if ("target" in act.action) {
         const handle = act.action.target;
         const target = [...scene.shown].find(([, item]) => item.id === handle);
         if (!target || !unique(target[0])) return;
+        progress.step = {
+          event: "visitor.sense",
+          payload: {
+            kind: "light-changed",
+            objectId: target[0],
+            burning: act.action.kind === "light",
+          },
+        };
       }
       break;
     case "wait":
+      progress.step = {
+        event: "ClockPolicyChanged",
+        payload: { reason: "visitor.wait" },
+        until: (state.simulationTime + BigInt(act.minutes * 60_000)).toString(),
+      };
       break;
     default:
       if (!unique(act.objectId) || ("containerId" in act && !unique(act.containerId))) return;
+      progress.step = { event: "visitor.mobility", payload: { action: act } };
   }
   return words[level];
 }
@@ -345,6 +370,7 @@ export function walkthroughHint(
   game: GameDeclaration,
   open: OpenGame,
   level: GameHintLevel,
+  progress: HintProgress,
 ) {
   const config = game.walkthroughHints;
   const {
@@ -423,7 +449,7 @@ export function walkthroughHint(
       const ended = games.ended.find((e) => e.gameId === open.gameId);
       if (ended) {
         if (ended.players.some((p) => samePerson(p, actor) && p.result === "win"))
-          return describeStep(read, first, level);
+          return describeStep(read, first, level, progress);
       } else queue.push({ ...next, time, games, first });
     }
   }

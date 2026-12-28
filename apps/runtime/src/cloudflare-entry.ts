@@ -4762,7 +4762,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
-        visitorHint: async (asked, caller, level, gameId, backTo) => {
+        visitorHint: async (asked, caller, level, gameId, backTo, preview) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
@@ -4775,6 +4775,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               gameId,
               backTo,
               () => refereeModel(env)?.words,
+              preview,
             ),
           );
         },

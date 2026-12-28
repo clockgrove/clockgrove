@@ -60,13 +60,14 @@ export function recordHint(
     cost: number;
     outcome: "given" | "quoted" | "withheld" | "refused";
     ruling: string;
+    progress?: HintProgress;
   },
   claim?: HintClaim,
 ) {
   const { client, authorization } = read;
   return withClientTransaction(client, { authorization }, async () => {
     await client.query(
-      "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+      "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
       [
         ...identity(read),
         entry.gameId ?? null,
@@ -77,6 +78,7 @@ export function recordHint(
         entry.ruling,
         claim?.screen ?? null,
         claim?.ticket ?? null,
+        entry.progress ?? null,
       ],
     );
   });
@@ -114,5 +116,42 @@ export function hintHistory(
         earlier: (history.at(-1) as { position: string }).position,
       }),
     };
+  });
+}
+
+export interface HintProgress {
+  observations: object;
+  partition: string;
+  head: string;
+  step?: { event: string; payload: object; until?: string };
+}
+
+/** Check only this player's committed facts, through the same head as the hint. */
+export function nextHintLevel(
+  read: HintRead,
+  gameId: string,
+  progress: HintProgress,
+  time: bigint,
+) {
+  const { client, authorization } = read;
+  return withClientTransaction(client, { authorization }, async (): Promise<GameHintLevel> => {
+    const { rows } = await client.query(
+      `SELECT strength FROM clockgrove.previous_hint($1,$2,$3,$4,$5,$6,$7,$8) h
+       WHERE h.progress->'observations' @> $9::jsonb
+         AND h.progress->>'partition'=$4
+         AND NOT EXISTS (
+           SELECT FROM clockgrove.events e
+           WHERE (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
+             AND principal_id=clockgrove.runtime_principal_id()
+             AND attribution->>'personaId'=$7
+             AND partition_sequence>(h.progress->>'head')::bigint AND partition_sequence<=$10
+             AND event_type=h.progress#>>'{step,event}'
+             AND payload @> (h.progress#>'{step,payload}')
+             AND coalesce((h.progress#>>'{step,until}')::numeric,0)<=$11
+         )`,
+      [...identity(read), gameId, progress.observations, progress.head, time.toString()],
+    );
+    const last = (rows[0] as { strength: GameHintLevel } | undefined)?.strength;
+    return last === undefined ? "nudge" : last === "nudge" ? "pointer" : "answer";
   });
 }

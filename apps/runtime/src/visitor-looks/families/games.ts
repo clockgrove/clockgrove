@@ -16,6 +16,8 @@ import {
   lookAsVisitor,
 } from "@clockgrove/kernel";
 import {
+  type HintProgress,
+  nextHintLevel,
   PostgreSqlWorldOwnerReader,
   readGameTable,
   recordHint,
@@ -23,6 +25,7 @@ import {
 } from "@clockgrove/persistence";
 import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
+import { hintKnowledge } from "../../hint-knowledge.js";
 import { recordedHint } from "../../living-hints.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
@@ -114,10 +117,11 @@ declare module "../family.js" {
     visitorGames(): Promise<ReturnType<typeof gamesView>>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
     visitorHint(
-      level: GameHintLevel,
+      level: GameHintLevel | undefined,
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
+      preview?: boolean,
     ): Promise<Awaited<ReturnType<typeof recordedHint>> | Awaited<ReturnType<typeof wayBack>>>;
   }
 }
@@ -221,7 +225,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
     },
   ],
   reads: {
-    async visitorHint(read, level, gameId, backTo, model) {
+    async visitorHint(read, requested, gameId, backTo, model, preview) {
       if (backTo !== undefined) {
         const reply = await wayBack(read, backTo);
         await recordHint(read, {
@@ -234,21 +238,40 @@ export const gamesLookFamily: LookFamily<"games"> = {
       }
       const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
-      return recordedHint(
-        read,
+      const sight = { ...read.sight, current: { state, possessions: read.sight.possessions } };
+      // Select the same first eligible game without running a walkthrough or screen twice.
+      const select = (level: GameHintLevel, progress?: HintProgress) =>
         gameHint(
           installed.policy.games,
           state.games,
           player,
           level,
           gameId,
-          (game, open) => walkthroughHint(read, game, open, level),
-          { ...read.sight, current: { state, possessions: read.sight.possessions } },
-        ),
-        level,
-        gameId,
-        model,
-      );
+          progress && ((game, open) => walkthroughHint(read, game, open, level, progress)),
+          sight,
+        );
+      const first = select(requested ?? "nudge");
+      if (!first.ok) return recordedHint(read, first, requested ?? "nudge", gameId, model);
+      const id = first.hint.gameId;
+      const open = state.games?.open.find((g) => g.gameId === id);
+      const member = open?.players.find((one) => samePerson(one, player));
+      const { discoveries, crossings } = sight.observer.senses;
+      const progress: HintProgress = {
+        head: read.head.toString(),
+        partition: visitor.partitionId,
+        observations: {
+          awarded: member?.awarded ?? [],
+          visible: [...(hintKnowledge(read)?.handles ?? [])],
+          found: discoveries
+            .filter((d) => d.personaId === visitor.personaId)
+            .map((d) => d.objectId),
+          ways: crossings
+            .filter((c) => c.personaId === visitor.personaId)
+            .map((c) => [c.fromSpaceId, c.exit]),
+        },
+      };
+      const level = requested ?? (await nextHintLevel(read, id, progress, state.simulationTime));
+      return recordedHint(read, select(level, progress), level, id, model, progress, preview);
     },
     async visitorGames(read) {
       const { client, authorization, installed, state, visitor, person } = read;
