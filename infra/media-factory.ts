@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 
 const amount = z.number().int().positive();
@@ -18,13 +19,34 @@ const making = z
     "choose a reader different from the painter",
   );
 
-export const factorySettings = z.strictObject({
-  look: z.record(z.string(), z.unknown()).optional(),
-  files: z.record(z.string(), z.base64()).optional(),
-  paid: z.strictObject({ allowanceMicrousd: amount, limitMicrousd: amount, making }).optional(),
-});
+export const factorySettings = z
+  .strictObject({
+    look: z.record(z.string(), z.unknown()).optional(),
+    set: z.record(z.string(), z.string().min(1)).optional(),
+    files: z.record(z.string(), z.base64()).optional(),
+    paid: z.strictObject({ allowanceMicrousd: amount, limitMicrousd: amount, making }).optional(),
+  })
+  .superRefine(({ set, files }, ctx) => {
+    for (const [name, file] of Object.entries(set ?? {})) {
+      const path = posix.normalize(file);
+      if (
+        !file.trim() ||
+        posix.isAbsolute(path) ||
+        path === ".." ||
+        path.startsWith("../") ||
+        typeof files?.[path] !== "string" ||
+        !files[path]
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["set", name],
+          message: `Missing or invalid sound file: ${file}`,
+        });
+      }
+    }
+  });
 
-export const deployedFactory = factorySettings.extend({
+export const deployedFactory = factorySettings.safeExtend({
   maxInstances: z.number().int().positive(),
 });
 
@@ -33,11 +55,22 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
   let settings;
   try {
     settings = factorySettings.parse(JSON.parse(raw));
-  } catch {
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      const missing = error.issues.find(
+        (issue) => issue.path[0] === "set" && issue.code === "custom",
+      );
+      if (missing) throw new Error(missing.message);
+    }
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if (settings.paid && !key?.trim())
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
-  const { look, files, paid } = settings;
-  return { ...(look && { look }), ...(files && { files }), ...(paid && { paid }) };
+  const { look, set, files, paid } = settings;
+  return {
+    ...(look && { look }),
+    ...(set && { set }),
+    ...(files && { files }),
+    ...(paid && { paid }),
+  };
 }

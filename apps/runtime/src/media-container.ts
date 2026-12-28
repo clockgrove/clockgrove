@@ -60,8 +60,8 @@ export function mediaSlot(
         const digest = await crypto.subtle.digest("SHA-256", bytes);
         if (Buffer.from(digest).toString("hex") !== input.digest)
           throw new Error("Wrong world media assets");
-        const { look, files } = JSON.parse(new TextDecoder().decode(bytes));
-        body = JSON.stringify({ ...input, look, files }) + "\n";
+        const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
+        body = JSON.stringify({ ...input, look, set, files }) + "\n";
       }
       // A replacement object must not inherit a previous deployment's provider key.
       if (!started && container.running) await container.destroy();

@@ -10,10 +10,11 @@ import { readCapped } from "./media-desk.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, worldMediaStore } from "./world-media-store.js";
 
-/** Trusted settings only. Files are the relative assets referenced by the author's look. */
+/** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
 export interface WorldMediaSettings {
   digest?: string;
   look?: object;
+  set?: Record<string, string>;
   files?: Record<string, string>;
   paid?: { allowanceMicrousd: number; limitMicrousd: number; making: object };
 }
@@ -202,7 +203,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
   const entitlement = gate(turn.memory ? "sound" : form, await turn.grant());
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
-  const { look, files, paid } = factory.settings;
+  const { look, set, files, paid } = factory.settings;
   if (form === "radio" && (!look || !("radio" in look)))
     return missing("This world has radio off.");
   if (form === "sound" && (!look || !("sounds" in look)))
@@ -221,6 +222,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
     JSON.stringify({
       look,
       files,
+      ...(form === "radio" && { set }),
       digest: factory.settings.digest,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(turn.board ??
