@@ -4,7 +4,7 @@
 
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 it("returns the drawing in the answer when the painting reader disagrees", async () => {
