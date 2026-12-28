@@ -25,6 +25,10 @@ GRANT SELECT, INSERT ON clockgrove_birth.pack_births TO clockgrove_runtime;
 
 -- Set when the world's birth is its pack's shared one under other IDs, which derive from this key.
 -- Such a world has no rows of its own in the other birth state tables.
+-- One private deal sequence per town. Birth streams stay fixed when the town deals again.
+ALTER TABLE clockgrove.worlds ADD COLUMN private_deal_cursor text;
+ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN deal_streams jsonb;
+
 ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN birth_key text
   CONSTRAINT world_birth_states_birth_key_check CHECK (birth_key ~ '^[0-9a-f]{64}$');
 

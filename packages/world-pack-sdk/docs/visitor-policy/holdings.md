@@ -39,3 +39,7 @@ For example, `{id: "three sevens", act: "lay", pile: "meld", when: {is: "move-is
 pieces: ["7C", "7D", "7H"]}}` requires exactly those cards in any order.
 Combine alternatives with `any`. A goal or rule can test `{is: "player-laid",
 piece: "7C", pile: "meld"}` while that player's card remains there.
+
+Each fresh private world from a town reserves one shuffle per deck in declaration order,
+starting at the pack’s arrival streams and continuing from the previous reservation.
+Repeating a start key uses the recorded world. Later games in each world shuffle locally.
