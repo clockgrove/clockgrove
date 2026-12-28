@@ -85,6 +85,29 @@ CREATE FUNCTION clockgrove.episode_event_refs(t text,w text,tl text,episode json
 $$;
 REVOKE ALL ON FUNCTION clockgrove.episode_event_refs(text,text,text,jsonb) FROM PUBLIC;
 
+-- Recheck only cited episodes. Keep the selector IDs inside the policy decision.
+CREATE FUNCTION clockgrove.actor_episode_rules(t text,sid text,ids text[],historical boolean,rules jsonb)
+ RETURNS TABLE(source_id text,rule_id text)
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$
+ SELECT i.source_id, policy.rule_id
+ FROM clockgrove.actor_memory_scope(t,sid,historical) s
+ JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.world_id=s.world_id
+  AND i.timeline_id=s.timeline_id AND i.actor_id=s.actor_id AND i.actor_sequence<=s.through_sequence
+ JOIN clockgrove.cognitive_events c ON c.tenant_id=i.tenant_id AND c.event_id=i.event_id
+ CROSS JOIN LATERAL (
+   SELECT rule->>'id' AS rule_id FROM jsonb_array_elements(rules) WITH ORDINALITY AS r(rule,n)
+   WHERE (NOT rule ? 'kinds' OR rule->'kinds' ? 'episode')
+    AND (NOT rule ? 'about' OR rule->'about' ?| regexp_split_to_array(i.content,'\s+')
+         OR rule->'about' ?| clockgrove.episode_event_refs(t,i.world_id,i.timeline_id,c.payload))
+   ORDER BY n LIMIT 1
+ ) policy
+ WHERE i.source_kind='episode' AND i.source_id=ANY(ids)
+  AND clockgrove.runtime_can_access(t,'private_cognition')
+  AND clockgrove.runtime_can_access(t,'conversation')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.actor_episode_rules(text,text,text[],boolean,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.actor_episode_rules(text,text,text[],boolean,jsonb) TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.turn_vector_candidates(t text,sid text,scope_name text,q text,
  route_alias text,route_version text,query_embedding public.vector(1536),rules jsonb,saved jsonb) RETURNS jsonb
  LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog','clockgrove' AS $$

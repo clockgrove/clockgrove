@@ -2685,7 +2685,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
               memory.withheldBy === undefined || (preview && privateAccess && inScope(memory)),
           )
         : [];
-    const { memories, known } = await this.transaction(reader, async () => ({
+    const { memories, known, episodeRules } = await this.transaction(reader, async () => ({
+      episodeRules: await this.documents.episodeRules(
+        scope.tenantId,
+        manifest.sessionId,
+        cited.filter((memory) => memory.kind === "episode").map((memory) => memory.sourceId),
+        true,
+        disclosure,
+      ),
       memories: await this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
       known: await this.documents.howKnown(
         scope.tenantId,
@@ -2763,7 +2770,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
             return null;
           // The policy tried does not say what a stance kept back then: that stays as it was.
           const withheldBy = ownsUpTo(memory.withheldBy)
-            ? disclosure && withholdingRule(disclosure, memory.kind, text)
+            ? memory.kind === "episode"
+              ? episodeRules.get(memory.sourceId)
+              : disclosure && withholdingRule(disclosure, memory.kind, text)
             : memory.withheldBy;
           const { withheldBy: _previous, ...identity } = memory;
           candidates.push({
