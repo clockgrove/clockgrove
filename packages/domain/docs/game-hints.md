@@ -61,3 +61,23 @@ a condition met, choose the shortest route, breaking ties by fewer blocked exits
 then pack order. The text gives each known obstacle at its exit in the move's words. Both searches skip passages held shut. In darkness only lit or remembered passages count.
 At the destination the list is empty. An unknown or unreachable
 destination gives the same `no-route` refusal. Asking takes no time and moves nobody.
+
+### Reading past hints
+
+Pass `history: true` to `play_hint` (or POST the scope to
+`/v1/runtime/visitors/hint-history`). The newest 50 requests come first in
+`history`. Pass `earlier` as `before` to read the preceding page. A player sees
+their own replies. A world owner or private keeper sees the timeline's replies
+for all players. Reading history spends nothing and adds no request.
+
+Each entry includes position, personaId, gameId, level, exact text, cost,
+outcome and ruling. Directions have no level or game. A quote records its
+price. A given hint reports the original charge for that position, including
+a score cap. Repeated reads do not charge it again. Withheld and refused
+replies record only the free fallback or refusal, never the hidden words.
+
+For the same player in a town and its private worlds, the same words and
+knowledge reuse the name or referee ruling, even across undo, replay and
+restart. A disabled referee still withholds. An unfinished decision withholds
+without sending again. A restart creates a new world's history. Only the
+ruling and an opaque key survive in the town.

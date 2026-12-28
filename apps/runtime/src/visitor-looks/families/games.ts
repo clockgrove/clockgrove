@@ -18,6 +18,7 @@ import {
 import {
   PostgreSqlWorldOwnerReader,
   readGameTable,
+  recordHint,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { withGameWritings, writingOffers } from "../../game-carryover.js";
@@ -221,7 +222,16 @@ export const gamesLookFamily: LookFamily<"games"> = {
   ],
   reads: {
     async visitorHint(read, level, gameId, backTo, model) {
-      if (backTo !== undefined) return wayBack(read, backTo);
+      if (backTo !== undefined) {
+        const reply = await wayBack(read, backTo);
+        await recordHint(read, {
+          text: reply.ok ? reply.hint.text : reply.reason,
+          cost: 0,
+          outcome: reply.ok ? "given" : "refused",
+          ruling: reply.ok ? "visited" : reply.code,
+        });
+        return reply;
+      }
       const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
       return screenedHint(
@@ -235,6 +245,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
           (game, open) => walkthroughHint(read, game, open, level),
           { ...read.sight, current: { state, possessions: read.sight.possessions } },
         ),
+        level,
+        gameId,
         model,
       );
     },

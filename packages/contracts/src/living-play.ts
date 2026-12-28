@@ -77,7 +77,13 @@ export interface LivingInputs {
     damage?: boolean;
     before?: string;
   };
-  play_hint: Player & { level?: "nudge" | "pointer" | "answer"; gameId?: string; backTo?: string };
+  play_hint: Player & {
+    level?: "nudge" | "pointer" | "answer";
+    gameId?: string;
+    backTo?: string;
+    history?: boolean;
+    before?: string;
+  };
   play_games: Player;
   play_undo: Player & { undoId?: string; answer?: "agree" | "decline"; key?: string };
   play_recap: Player & { before?: string };
@@ -299,6 +305,21 @@ export const livingAnswers = {
   play_hint(value: unknown, path: string) {
     const answer = fields({
       ...state,
+      history: maybe(
+        list(
+          fields({
+            position: string,
+            personaId: string,
+            gameId: nullable(string),
+            level: nullable(string),
+            text: string,
+            cost: integer,
+            outcome: string,
+            ruling: string,
+          }),
+        ),
+      ),
+      earlier: maybe(string),
       hint: maybe(
         fields({
           text: string,

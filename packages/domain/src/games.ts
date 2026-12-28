@@ -124,6 +124,8 @@ export interface GamePlayer extends GameSeat, Scored {
   /** Kept costs still due after undo also took earnings back. */
   readonly hintDue?: number;
   readonly paidHints?: readonly string[];
+  /** Actual charges after score floors, in paidHints order. */
+  readonly hintCharges?: readonly number[];
   /** The points they already have in this game. */
   readonly awarded: readonly string[];
 }
@@ -305,6 +307,7 @@ const gamesSchema = z.strictObject({
             awarded: ids(MAX_GAME_POINTS),
             hintDue: count.optional(),
             paidHints: ids(maxPayments).optional(),
+            hintCharges: z.array(count).max(maxPayments).optional(),
             changes,
           }),
           MAX_GAME_PLAYERS,
@@ -482,7 +485,10 @@ function award(
     score: balance - paid,
     ...((player.hintDue || due > paid) && { hintDue: due - paid }),
     ...(fact.hint
-      ? { paidHints: [...(player.paidHints ?? []), fact.points] }
+      ? {
+          paidHints: [...(player.paidHints ?? []), fact.points],
+          hintCharges: [...(player.hintCharges ?? []), -fact.worth],
+        }
       : !fact.ending &&
         !player.awarded.includes(fact.points) && { awarded: [...player.awarded, fact.points] }),
     ...(fact.credit && {
