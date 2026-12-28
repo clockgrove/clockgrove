@@ -77,7 +77,6 @@ async function check(
   const eligible = game.players.roles;
   const role = eligible?.find((candidate) => !guests || GUEST_PLAYER_ROLES.includes(candidate));
   const roles = guests ? GUEST_PLAYER_ROLES : [...new Set(["world-member", role!])];
-  const memberships = guests ? [roles] : eligible!.map((r) => [...new Set(["world-member", r])]);
   const audience = { guests, roles, ...(eligible && { eligible }) };
   const replayAudience = eligible ? audience : {};
   const residents = game.turns?.characters ?? [];
@@ -171,7 +170,7 @@ async function check(
     return undefined;
   }
   const seat = async () => {
-    initial = { ...world.initial, seating: seating(policy, players, memberships, opening) };
+    initial = { ...world.initial, seating: seating(policy, players, game.players, opening) };
     initialAwards.clear();
     for (let player = 1; player <= seated; player++) {
       const failed = await enter(player);

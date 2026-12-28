@@ -14,7 +14,18 @@ import { livingCommands } from "../src/living-checks.js";
 
 const hammer = "beacon.hammer";
 async function check(
-  mode: "bound" | "gift" | "lift" | "resident" | "plain" | "held" | "safe" | "detour",
+  mode:
+    | "role"
+    | "signed"
+    | "hidden"
+    | "bound"
+    | "gift"
+    | "lift"
+    | "resident"
+    | "plain"
+    | "held"
+    | "safe"
+    | "detour",
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "shared-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
@@ -32,16 +43,21 @@ async function check(
   source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
     source.resources[path],
   );
-  if (mode === "lift")
+  const lift = mode === "lift" || mode === "hidden";
+  const role = mode === "role" || mode === "signed";
+  if (lift)
     source.manifest.facts = [{ subject: hammer, fact: "people", status: "confirmed", value: 2 }];
   const resident = mode === "resident" || mode === "safe" || mode === "detour";
-  const handling = mode === "gift" || mode === "lift";
+  const handling = mode === "gift" || lift;
   await writePack(
     cwd,
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
       livingOnly: true,
       maximumPlayers: 2,
+      entities: policy.entities.map((item) =>
+        mode === "hidden" && item.id === hammer ? { ...item, discoverBy: "touch" } : item,
+      ),
       spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({
         ...space,
         exits: space.exits.filter(
@@ -57,13 +73,13 @@ async function check(
         })),
         bindings: [
           ...policy.mobility!.bindings,
-          ...(mode === "bound" || mode === "resident"
+          ...(role || mode === "bound" || mode === "resident"
             ? [
                 {
                   policyId: "hands",
                   policyVersion: "1",
-                  scopeType: "persona",
-                  scopeId: "ada",
+                  scopeType: role ? "role" : "persona",
+                  scopeId: role ? "keeper" : "ada",
                   rules: { pickup: "deny" },
                 },
               ]
@@ -76,7 +92,11 @@ async function check(
           name: "Race",
           about: "Take the hammer.",
           start: { on: "players" },
-          players: { min: 2, max: 2 },
+          players: {
+            min: 2,
+            max: 2,
+            ...(mode === "signed" && { guests: false, roles: ["warden"] }),
+          },
           ...(resident && {
             turns: {
               acts: ["take"],
@@ -130,7 +150,7 @@ async function check(
       ),
     );
   const checked = await run(resident ? "winnability-worst-case" : "winnability", {
-    "--max-positions": handling ? "60" : "100",
+    "--max-positions": mode === "hidden" ? "160" : handling ? "60" : "100",
   });
   if (!handling) expect(checked.result.complete, checked.refusal?.message).toBe(true);
   expect(checked.result, JSON.stringify(checked.refusal)).toHaveProperty("routes");
@@ -183,6 +203,43 @@ it("requires a win without a departed helper and seats each distinct starter", a
   expect(
     await bound.replay([openings[2].step, { kind: "pickup", player: 1, objectId: hammer }]),
   ).toMatchObject({ refusal: { code: "STEP_FAILED" } });
+});
+
+it("seats a mobility role with and without a separate admission role", async () => {
+  for (const mode of ["role", "signed"] as const) {
+    const { result, refusal, replay } = await check(mode);
+    expect(refusal.code).toBe("TRAP");
+    const openings = result.routes.edges.filter((e: { from: number }) => e.from === 0);
+    const ordinary = ["world-member", mode === "signed" ? "warden" : "world-guest"];
+    const keeper = mode === "signed" ? [...ordinary, "keeper"] : ["world-member", "keeper"];
+    expect(
+      openings.map((e: { seating: { roles: string[] }[] }) => e.seating.map((s) => s.roles)),
+    ).toEqual([
+      [ordinary, ordinary],
+      [ordinary, keeper],
+      [keeper, ordinary],
+      [keeper, keeper],
+    ]);
+    expect(
+      await replay([openings[2].step, { kind: "pickup", player: 1, objectId: hammer }]),
+    ).toMatchObject({ refusal: { code: "STEP_FAILED" }, result: { index: 1 } });
+  }
+});
+
+it("replays a repeated anonymous lift invitation through the current menu", async () => {
+  const { result, replay } = await check("hidden");
+  const steps = result.walkthrough;
+  const accept = steps.findIndex((s: { act?: { kind: string } }) => s.act?.kind === "accept");
+  expect(steps[accept]?.act).toMatchObject({ help: "lift", objectId: "pending-lift" });
+  const ask = steps[accept - 1];
+  expect(ask.act.kind).toBe("lift");
+  const decline = result.routes.edges.find(
+    (e: { step: { act?: { kind: string; objectId: string } } }) =>
+      e.step.act?.kind === "decline" && e.step.act.objectId === "pending-lift",
+  ).step;
+  expect(
+    await replay([...steps.slice(0, accept), decline, ask, ...steps.slice(accept)]),
+  ).toMatchObject({ status: "ok", result: { ending: "home" } });
 });
 
 it("describes offers, consent, recall and a shared carry on the walk", async () => {

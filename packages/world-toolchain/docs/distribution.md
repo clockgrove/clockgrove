@@ -77,7 +77,9 @@ The breadth-first search tries moves and handling. It follows ending, point, act
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
 joint lifts and fastenings. Shared checks explore departures while another player remains, and rejoining.
 Each mobility-bound persona and one representative of interchangeable guests can
-start. Setup outcomes identify the seating and any draws for replay. The first
+start. The check also tries signed-in players with eligible combinations of
+mobility roles, including roles outside the admission list. A guest keeps both
+guest roles. Setup outcomes identify the seating and any draws for replay. The first
 membership is the default in scope. Each group must be able to win without
 arrivals or further departures. A failure in `stranded` shows the position,
 players, spaces, held items and walk. Shared offers and carrying moves include
@@ -91,7 +93,8 @@ if the visitor menu is unavailable or a required operand cannot be settled. A qu
 choice explores at most the position limit, even when the count is hidden.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
-must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
+must match what that player can do there on replay. For a lift the helper cannot identify,
+a flat reply uses `pending-lift` for the current request from that asker. A step with `result` submits a skill claim. The same act without
 a claim remains a separate choice and takes fair when covered. A default fair win alone cannot prove a forced win.
 When the same final act wins the same ending both ways, the walkthrough prefers an explicit winning claim.
 `forcedWin` means the players can force some win

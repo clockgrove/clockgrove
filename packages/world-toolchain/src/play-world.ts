@@ -417,6 +417,20 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     return confirmed;
   }
 
+  // Only one request is open per asker/helper pair. Save that anonymous
+  // choice across merged routes, but submit the current menu's exact payload.
+  function routeOffer(offer: VisitorOffer): VisitorOffer {
+    const { kind, help, objectId } = offer.act;
+    if (
+      (kind === "accept" || kind === "decline") &&
+      help === "lift" &&
+      typeof objectId === "string" &&
+      /^pending-lift-\d+$/u.test(objectId)
+    )
+      return { ...offer, act: { ...offer.act, objectId: "pending-lift" } };
+    return offer;
+  }
+
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
@@ -431,7 +445,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       await act(position, player, "visitor.referee", { action: "What now?" }, roles);
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
-      const offers = error.prepared.request.menu?.acts;
+      const offers = error.prepared.request.menu?.acts.map(routeOffer);
       if (offers) {
         cache.set(player, offers);
         menus.set(position, cache);
