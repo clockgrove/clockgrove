@@ -1,14 +1,24 @@
-import { CLIENT_PRESENTS, ContractDecodeError, literal } from "@clockgrove/contracts";
+import {
+  CLIENT_PRESENTS,
+  ContractDecodeError,
+  exactKeys,
+  literal,
+  record,
+} from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { readMediaSettings, renderTurn } from "../../media-desk.js";
-import { turnArt } from "../../turn-art.js";
+import { story, turnArt } from "../../turn-art.js";
 import { guestRadio, turnRadio } from "../../turn-radio.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
+import { type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly worldMedia?: WorldMedia;
+  }
   interface RouteGroups {
     turns: true;
   }
@@ -39,18 +49,47 @@ export const turnsRoutes: RouteGroup<"turns"> = {
         >(server, request, note, right, {
           name: "visitorTurn",
           scopeApart: true,
-          ask: async (read, scope, context, { turnMedia, presents = "text" }) => {
+          ask: async (read, scope, context, body) => {
+            const { turnMedia, presents = "text" } = body;
             const asked = literal(
               turnMedia,
-              [...CLIENT_PRESENTS, "painting", "strip"] as const,
+              [...CLIENT_PRESENTS, "painting", "strip", "radio"] as const,
               "turnMedia",
             );
             if (asked === "text")
               throw new ContractDecodeError(
                 "turnMedia",
-                "expected pictures, sound, both, painting or strip",
+                "expected pictures, sound, both, painting, strip or radio",
               );
             const shows = literal(presents, CLIENT_PRESENTS, "presents");
+            const factory = server.bindings.worldMedia;
+            if (factory) {
+              exactKeys(record(body, "turn"), ["scope", "turnMedia"], ["presents"], "turn");
+              const turn = await read(scope, context);
+              if (!turn.ok) return { answer: turn, ok: false };
+              const content = await worldTurn(
+                factory,
+                {
+                  scope,
+                  holder: JSON.stringify([context.principalId, context.personaId]),
+                  grant: () => server.mediaGrant(scope, context),
+                  presents: shows,
+                  answer: turn.answer,
+                  story: () => story(server.bindings.worldCommands!, scope, context),
+                  automatic: asked === "radio",
+                },
+                asked,
+              );
+              return { answer: { version: 1, answer: turn.answer, content }, ok: true };
+            }
+            if (asked === "radio")
+              return {
+                answer: {
+                  version: 1,
+                  content: [{ type: "text", text: "Radio play unavailable. Media is off." }],
+                },
+                ok: true,
+              };
             const { mediaDesk } = server.bindings;
             const radio = guestRadio.get(request);
             const desk = mediaDesk === "invalid" ? undefined : mediaDesk;

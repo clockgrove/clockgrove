@@ -16,6 +16,7 @@ CREATE TABLE clockgrove.world_media (
   -- One current result or attempt marker per moment. Only replaced attempts expire,
   -- leaving time for a late settlement after the replacement was dispatched.
   expires_at timestamptz,
+  reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (tenant_id,world_id,dispatch),
   FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );
@@ -30,7 +31,7 @@ CREATE UNIQUE INDEX world_media_pending ON clockgrove.world_media (tenant_id,wor
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
   job uuid,allowance bigint,reserve bigint,automatic boolean)
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE town text := clockgrove.governing_world(t,w);
+DECLARE town text := clockgrove.governing_world(t,w); active boolean;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
@@ -42,10 +43,13 @@ BEGIN
     VALUES(t,town,'media',allowance)
     ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
   DELETE FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND expires_at<=now();
-  SELECT frame INTO result FROM clockgrove.world_media
+  -- Cover the 190s factory deadline plus startup and settlement. A lost host
+  -- must not prevent an explicit retry forever or permit an automatic retry.
+  SELECT frame, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+    INTO result, active FROM clockgrove.world_media
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-  IF FOUND AND automatic AND result IS NULL THEN
-    status := 'attempted';
+  IF FOUND AND result IS NULL AND (automatic OR active) THEN
+    status := CASE WHEN automatic THEN 'attempted' ELSE 'pending' END;
     RETURN QUERY SELECT status, result;
     RETURN;
   END IF;
