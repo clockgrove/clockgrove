@@ -485,6 +485,21 @@ it("keeps unclaimed gifts with the player or resident who received them after dr
   }
 });
 
+it("gives both parties title to previously unclaimed goods and payment", async () => {
+  const world = await town();
+  expect(await world.hand(ada, "pickup", "logs")).toBe("");
+  expect(await world.hand(bob, "pickup", "coins")).toBe("");
+  const offer = { to: "bob", give: "log", giveQuantity: 4, want: "coin", wantQuantity: 9 };
+  expect(await world.say(ada, "trade-offer", offer)).toBe("");
+  const { tradeId } = world.state.trades![0]!;
+  expect(await world.say(bob, "trade-accept", { tradeId })).toBe("");
+  const part = world.state.entities.find(({ partOf }) => partOf === "logs")!;
+  expect(world.owner(part.objectId)).toEqual(["bob", "trade"]);
+  expect(world.owner("coins")).toEqual(["ada", "trade"]);
+  expect(world.owner("logs")).toBeUndefined();
+  await world.replays();
+});
+
 it("passes a thing by claim, gift, trade and lapse, each with its cause", async () => {
   const world = await town();
   // The first rule: what a player claimed is harmed only with their yes.
@@ -582,7 +597,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
       ...birth,
       entities: [
         ...birth.entities.map((row) =>
-          // Stock and till survive being put down, unlike the town's glassware.
+          // Stock, till and basket survive being put down, unlike the town's glassware.
           row.objectId === "logs" || row.objectId === "coins"
             ? {
                 ...row,
@@ -592,7 +607,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
             : row,
         ),
         thing(receiveId, {
-          physics: { ...thing(receiveId).physics, breakable: false },
+          physics: { ...thing(receiveId).physics, material: "oak", breakable: false },
           resource: { kind: "log", quantity: 7 },
         }),
       ],

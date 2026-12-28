@@ -78,7 +78,8 @@ or rule acts for the character; the world's own processes, which act for no one,
 What is inside goes with it where it was the giver's too; what is a third person's stays theirs. A
 passing ends every yes the last owner gave.
 
-Even a lone player can claim, release and grant permission in words. Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
+Even a lone player can claim, release and grant permission in words.
+Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
 `own-allow`, `own-disallow` with `to` as well. A character says yes by
 `object.allow {actorId, objectId, to, allowed}` (`ownership.owner@1`).
 
@@ -88,7 +89,7 @@ Even a lone player can claim, release and grant permission in words. Visitors ac
 
 `ownership.passed {objectId, from, owner, by, term?}`, `ownership.allowed {objectId, owner, to, allowed}`
 and `object.restored {objectId}` are world events. Visitors' acts are `visitor.commons` facts
-`own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Replay
+`own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Shop and stall facts record a new title in `receipt`. Replay
 needs no policy. A lapse is `claim.lapsed` with `place: "thing"`. A part divided from a claimed amount
 is under the same claim and deadline until it is tended itself.
 
