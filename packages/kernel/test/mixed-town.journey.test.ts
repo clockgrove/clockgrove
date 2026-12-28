@@ -31,6 +31,8 @@ it.each([128, 12_800])(
     const gate = "gate" as ObjectId;
     const state = createWorldState({
       ...start.state,
+      // A place accepts returning travellers even at the resident limit.
+      place: { placeId: spaceId, first: true },
       entities: [
         { objectId: gate, archetypeId: "reference.shelter@1", spaceId, pose },
         ...start.state.entities,
@@ -82,7 +84,7 @@ it.each([128, 12_800])(
     const template: WorldKernelInput = {
       ...start.template,
       policies: { ...start.template.policies, policy },
-      pack: { ...start.template.pack, pack: { ...pack, policy } },
+      pack: { ...start.template.pack, pack: { ...pack, archetypes: [...pack.archetypes,"fixture.sheep@1"], policy } },
       search: {
         map: {
           entrySpaceId: spaceId,
