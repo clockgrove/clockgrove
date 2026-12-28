@@ -11,11 +11,14 @@ import {
   type WithdrawnPayload,
   withdrawThing,
 } from "@clockgrove/kernel";
+import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { LockedPartitionState } from "../../world-command/types.js";
 import { refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
+import { perceivingActs, type RecordedActs, recoverActs } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
+import { display } from "../handling.js";
 import { actorHolding } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID } from "../reading.js";
@@ -154,6 +157,7 @@ export function withdrawal(
 
 export const bringingFamily: VisitorFamily<"bringing"> = {
   id: "bringing",
+  perceived: [VISITOR_BRING],
   commands: [VISITOR_BRING, VISITOR_WITHDRAW],
   events: [VISITOR_BROUGHT, VISITOR_WITHDRAWN],
   // Taking a deleted thing out needs only what erasing its file and words needed, so a narrowed caller
@@ -205,11 +209,25 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     if (!brought.ok) return refused(brought);
     const { payload, next } = brought;
     // The receipt names the new thing, so the player can carry, hide, put down or give it.
-    return act.append(VISITOR_BROUGHT, payload, {
-      changed: next,
-      receipt: { brought: payload.objectId },
+    const acts = display(act, {
+      act: "brought out",
+      thing: broughtItem(act.policy.bringing, payload).name,
     });
+    return perceivingActs(
+      act,
+      act.append(
+        VISITOR_BROUGHT,
+        { ...payload, ...acts },
+        {
+          changed: next,
+          receipt: { brought: payload.objectId },
+        },
+      ),
+      next,
+    );
   },
+  recover: recoverActs,
+  receipt: broughtReceipt,
   replay: { [VISITOR_BROUGHT]: replayBrought, [VISITOR_WITHDRAWN]: replayWithdrawn },
   facts: {
     // A brought thing starts in its bringer's hands.
@@ -221,3 +239,9 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
       ),
   },
 };
+
+export function broughtReceipt(event: import("../../journal-reader.js").StoredEvent) {
+  if (event.type !== VISITOR_BROUGHT) return event;
+  const { handling, exchange, ...payload } = event.payload as BroughtPayload & RecordedActs;
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}

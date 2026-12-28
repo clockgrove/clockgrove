@@ -300,9 +300,9 @@ export function decodePerceptionRecorded(
     perceived?.handling &&
     ((input.modality !== "sight" &&
       !(
-        input.sourceEventType === "visitor.use" &&
         input.modality === "sound" &&
-        detailLevel === "full"
+        ((input.sourceEventType === "visitor.use" && detailLevel === "full") ||
+          (hiddenExchange(perceived.handling.act) && detailLevel === "reduced"))
       )) ||
       !isHandlingSource(perceived.handling.act, input.sourceEventType))
   )
@@ -368,7 +368,13 @@ const FASTENING = [
 const TOOL_USE = ["used", "struck", "mended"] as const;
 const CONTACT = ["poured onto", "held to", "tried and failed"] as const;
 const WITH_TOOL: readonly string[] = [...FASTENING, ...TOOL_USE, ...CONTACT, "braced"];
+function hiddenExchange(act: string) {
+  return act === "showed" || act === "passed";
+}
 const HANDLING_ACTS = [
+  "brought out",
+  "showed",
+  "passed",
   "picked up",
   "dropped",
   "put into",
@@ -383,6 +389,8 @@ const HANDLING_ACTS = [
 ] as const;
 
 function isHandlingSource(act: (typeof HANDLING_ACTS)[number], source: unknown) {
+  if (act === "brought out") return source === "visitor.brought";
+  if (hiddenExchange(act)) return source === "visitor.commons";
   // Placing a held bar commits a drop. A loose bar commits a fastening.
   if (act === "barred" && source === "visitor.mobility") return true;
   if (FASTENING.some((value) => value === act)) return source === "visitor.fastening";
@@ -401,7 +409,7 @@ function decodeHandling(value: unknown, parent: string, reduced: boolean) {
     return freeze({ act });
   }
   const container = act === "put into" || act === "took out of";
-  const recipient = act === "gave" || act === "offered";
+  const recipient = act === "gave" || act === "offered" || hiddenExchange(act);
   exactKeys(
     input,
     ["act", "name", "thing", ...(container ? ["container"] : recipient ? ["recipient"] : [])],
@@ -412,7 +420,9 @@ function decodeHandling(value: unknown, parent: string, reduced: boolean) {
     act,
     ...(input.tool !== undefined && { tool: string(input.tool, `${path}.tool`) }),
     name: string(input.name, `${path}.name`),
-    thing: string(input.thing, `${path}.thing`),
+    thing: hiddenExchange(act)
+      ? literal(input.thing, ["something hidden"], `${path}.thing`)
+      : string(input.thing, `${path}.thing`),
     ...(container && { container: string(input.container, `${path}.container`) }),
     ...(recipient && { recipient: string(input.recipient, `${path}.recipient`) }),
   });

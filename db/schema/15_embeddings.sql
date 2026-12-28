@@ -67,6 +67,7 @@ CREATE FUNCTION clockgrove.episode_event_refs(t text,w text,tl text,episode json
  SELECT ARRAY(
   SELECT ref FROM clockgrove.events e
   CROSS JOIN LATERAL unnest(CASE
+   WHEN e.event_type='visitor.brought' THEN ARRAY[e.payload ->> 'objectId']
    WHEN e.event_type IN ('visitor.fastening','visitor.use','visitor.commons') AND e.payload ? 'work' THEN
     ARRAY[e.payload #>> '{work,targetId}',e.payload #>> '{work,toolId}']
    WHEN e.event_type='visitor.commons' AND e.payload #> '{miss,work}' IS NOT NULL THEN
