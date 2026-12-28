@@ -1,0 +1,98 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Agreed help pauses the keeper's walk through missed deadlines and release resumes it immediately.
+import { expect, it } from "vitest";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
+import { living, PLAYERS } from "./living-lighthouse.js";
+
+const keeper = "beacon.master";
+const hall = "beacon.hall";
+const hammer = "beacon.hammer";
+const chest = "beacon.chest";
+async function rounds() {
+  const source = await buildVisitorWorldSource();
+  const path = "policies/clock.json";
+  const clock = decodeResource(source.resources[path]!, path) as object;
+  source.resources[path] = encodeResource({ ...clock, time: "play" });
+  source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+    source.resources[path],
+  );
+  source.manifest.facts = [
+    { subject: chest, fact: "size", value: "two-person", status: "confirmed" },
+  ];
+  const world = await living(
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      livingOnly: true,
+      carrying: true,
+      spaces: policy.spaces.map((space) =>
+        space.id !== hall
+          ? space
+          : {
+              ...space,
+              exits: [
+                ...space.exits,
+                { name: "rope", to: "beacon.gallery", way: { steady: true } },
+              ],
+            },
+      ),
+      entities: policy.entities.map((e) =>
+        e.id === keeper ? { ...e, manner: { heeds: ["lift", "steady", "hold"] } } : e,
+      ),
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((a) =>
+          a.id === "beacon.chest-kind" ? { ...a, mobility: "world" } : a,
+        ),
+      },
+      residentRounds: [
+        {
+          actorId: keeper,
+          startSpaceId: hall,
+          intervalMs: 1000,
+          steps: [{ kind: "go", exit: "north" }],
+        },
+      ],
+    })),
+  );
+  await world.join("ada");
+  return world;
+}
+
+it.each(["lift", "steady", "hold-for"])(
+  "resumes an overdue round as soon as %s ends",
+  async (kind) => {
+    const world = await rounds();
+    const act = (action: object) => world.act("ada", "visitor.commons", { action });
+    const advance = (targetTime: bigint) =>
+      world.act("ada", "world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
+    if (kind === "hold-for") {
+      expect(
+        (
+          await world.act("ada", "visitor.mobility", {
+            action: { kind: "pickup", objectId: hammer },
+          })
+        ).refusal,
+      ).toBeUndefined();
+    }
+    const target =
+      kind === "steady" ? { exit: "rope" } : { objectId: kind === "lift" ? chest : hammer };
+    expect((await act({ kind, personId: keeper, ...target })).refusal).toBeUndefined();
+    expect((await advance(3000n)).types).not.toContain("resident.stepped");
+    expect(world.now()).toBe(3000n);
+    expect(world.thing(keeper)?.spaceId).toBe(hall);
+    if (kind === "lift") expect(world.lifts()).toMatchObject([{ up: true, objectId: chest }]);
+    if (kind === "steady")
+      expect(world.state().waySupport).toMatchObject([{ agreed: true, exit: "rope" }]);
+    if (kind === "hold-for")
+      expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: keeper });
+    expect((await act({ kind: "let-go" })).refusal).toBeUndefined();
+    if (kind === "hold-for")
+      expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+    expect((await advance(3001n)).types).toContain("resident.stepped");
+    expect(world.thing(keeper)?.spaceId).toBe("beacon.gallery");
+  },
+);

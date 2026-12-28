@@ -21,6 +21,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
 import { staleReply, suggestHelper } from "../help-requests.js";
+import { askHold, holdOffers, releaseHolds, replayHold } from "../hold-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
 import { movableKinds, namedApart, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -34,7 +35,7 @@ import {
 } from "../way-help.js";
 
 type LiftingAction =
-  | { readonly kind: "lift"; readonly objectId: ObjectId; readonly personId: string }
+  | { readonly kind: "lift" | "hold-for"; readonly objectId: ObjectId; readonly personId: string }
   | {
       readonly kind: "accept" | "decline";
       readonly personId: string;
@@ -51,6 +52,7 @@ declare module "../family.js" {
 
 const ANSWER = ["personId", "help", "objectId"] as const;
 const FIELDS = {
+  "hold-for": ["objectId", "personId"],
   lift: ["objectId", "personId"],
   accept: ANSWER,
   decline: ANSWER,
@@ -68,7 +70,9 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   id: "lifting",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
-  replay: { [VISITOR_COMMONS]: replayWay },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) => replayHold(state, payload) ?? replayWay(state, payload),
+  },
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
@@ -103,6 +107,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
     return [
       ...ways,
+      ...holdOffers(scene),
       ...things.flatMap(({ id, name, objectId, held, entity }) =>
         held || !movable.has(entity.archetypeId.split("@")[0]!) || peopleToLift(map, objectId) < 2
           ? []
@@ -147,15 +152,18 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
-      ...(mine && !ways.some((one) => one.act.kind === "let-go")
+      ...((mine || state.entities.some((e) => e.heldFor === act.personaId)) &&
+      !ways.some((one) => one.act.kind === "let-go")
         ? [
             offer(
               { kind: "let-go" },
-              ways.length
-                ? "let go of all your requests and commitments"
-                : mine.up
-                  ? "let go of what you carry with others"
-                  : "say you will not lift it after all",
+              !mine
+                ? "ask for what residents hold for you back"
+                : ways.length
+                  ? "let go of all your requests and commitments"
+                  : mine.up
+                    ? "let go of what you carry with others"
+                    : "say you will not lift it after all",
               VISITOR_COMMONS,
               { action: { kind: "let-go" } },
             ),
@@ -173,10 +181,13 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const lifter = lifterOf(act);
     if (lifting.kind === "let-go") {
       const free = decideLetGo(state, lifter);
-      return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
+      return free.ok
+        ? recordTold(act, free.events)
+        : (releaseWay(act) ?? releaseHolds(act) ?? refused(free));
     }
     if ("exit" in lifting) return helpAtWay(act, lifting);
 
+    if (lifting.kind === "hold-for") return askHold(act, lifting.objectId, lifting.personId);
     const other = findPerson(act, lifting.personId);
     if (!other) return refused({ code: "not-present", reason: "That person is not here." });
     const reply = lifting.kind !== "lift";

@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs, type SpaceId } from "@clockgrove/contracts";
 import {
   characterHolder,
+  helpingResidents,
   isCharacter,
   openExchanges,
   passedAlong,
@@ -44,11 +45,14 @@ export function nextRound(state: WorldState, map: InstalledMap | undefined, thro
   );
   // Stored deadlines still wake the place after an itinerary is removed.
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
+  let busy: ReturnType<typeof helpingResidents> | undefined;
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
     const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
     if (at == null || at > through) continue;
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
+    if (round?.steps[cursor?.index ?? 0] && (busy ??= helpingResidents(state)).has(actorId))
+      continue;
     const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
     if (!due || time < due.at || (time === due.at && actorId < due.actorId))
       due = {

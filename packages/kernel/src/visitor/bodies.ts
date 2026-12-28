@@ -1,4 +1,4 @@
-import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   clearExposure,
   createWorldState,
@@ -172,6 +172,13 @@ export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
   );
 }
 
+function dropHeldFor(state: WorldState, personaId: WorldPersonaId) {
+  for (const root of state.entities)
+    if (root.heldFor === personaId && root.heldBy?.kind === "character")
+      state = recordHolder(state, root.objectId, null);
+  return state;
+}
+
 // Inventory travels with a persona, but only the body still with a garment can wear it.
 export function withPlacedBody(state: WorldState, body: VisitorBody) {
   function dressed(other: VisitorBody) {
@@ -212,6 +219,12 @@ export function placeBody(
   const others = (state.visitors ?? []).filter(
     (other) => other.personaId === visitor.personaId && other !== body,
   );
+  if (
+    (transition.kind === "left" ||
+      (transition.kind === "moved" && transition.crossing === "departs")) &&
+    !others.some(isPlaced)
+  )
+    state = dropHeldFor(state, visitor.personaId);
   const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
   const crossing = transition.kind === "moved" ? transition.crossing : undefined;
@@ -335,6 +348,7 @@ export function stepOutBody(
     .using(body.personaId)
     .filter((other) => other !== body);
   const person: Holder = { kind: "persona", personaId: body.personaId };
+  if (!others.some(isPlaced)) state = dropHeldFor(state, body.personaId);
   const released = withoutLiftsOf(state, { person, others, from: body.spaceId });
   // Holdings belong to a persona. A second body in the same room can still hold them.
   const entities = released.entities.map((thing) => {
@@ -439,6 +453,7 @@ export function recordHolder(
     fromContainer?: ObjectId;
     put?: boolean;
     by?: Holder;
+    heldFor?: WorldPersonaId;
     gift?: boolean;
     witnesses?: readonly string[] | undefined;
   },
@@ -508,8 +523,10 @@ export function recordHolder(
       }),
     };
   }
-  return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
-    holder === null ? thing : { ...thing, heldBy: holder },
+  return withThing(state, objectId, ({ heldBy: _, heldFor: _for, ...thing }) =>
+    holder === null
+      ? thing
+      : { ...thing, heldBy: holder, ...(move?.heldFor && { heldFor: move.heldFor }) },
   );
 }
 
@@ -521,7 +538,9 @@ export function recordHolder(
 export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): WorldState {
   return {
     ...state,
-    entities: state.entities.map(({ heldBy: _held, burning: _lit, ...thing }) => thing),
+    entities: state.entities.map(
+      ({ heldBy: _held, heldFor: _for, burning: _lit, ...thing }) => thing,
+    ),
   };
 }
 

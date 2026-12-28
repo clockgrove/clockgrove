@@ -55,6 +55,53 @@ const supportSchema = z.strictObject({
   help: z.enum(["leg-up", "steady", "hold-open"]),
   agreed: z.boolean(),
 });
+export type HoldFact =
+  | {
+      readonly action: "hold-for";
+      readonly by: WorldPersonaId;
+      readonly objectId: ObjectId;
+      readonly helper: ObjectId;
+    }
+  | {
+      readonly action: "release-holds";
+      readonly by: WorldPersonaId;
+      readonly roots: readonly { readonly objectId: ObjectId; readonly returned: boolean }[];
+    };
+
+const holdFactSchema = z.union([
+  z.strictObject({ action: z.literal("hold-for"), by: name, objectId: name, helper: name }),
+  z.strictObject({
+    action: z.literal("release-holds"),
+    by: name,
+    roots: z.array(z.strictObject({ objectId: name, returned: z.boolean() })).min(1),
+  }),
+]);
+
+export function parseHoldFact(value: unknown): HoldFact | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("action" in value) ||
+    (value.action !== "hold-for" && value.action !== "release-holds")
+  )
+    return;
+  const parsed = holdFactSchema.safeParse(value);
+  return parsed.success ? (parsed.data as HoldFact) : undefined;
+}
+
+/** Only accepted help occupies a resident. An invitation alone leaves them free. */
+export function helpingResidents(state: WorldState) {
+  const busy = new Set<ObjectId>();
+  for (const { bearers } of openLifts(state))
+    for (const bearer of bearers) if (bearer.kind === "character") busy.add(bearer.objectId);
+  for (const { agreed, helper, spaceId } of state.waySupport ?? [])
+    if (agreed && helper.kind === "character" && standsIn(state, helper, spaceId))
+      busy.add(helper.objectId);
+  for (const { heldBy, heldFor } of state.entities)
+    if (heldFor && heldBy?.kind === "character") busy.add(heldBy.objectId);
+  return busy;
+}
+
 export type WayFact =
   | { readonly action: "way-ask" | "way-answer"; readonly support: WaySupport }
   | { readonly action: "way-release"; readonly by: WorldPersonaId; readonly spaceId: SpaceId };

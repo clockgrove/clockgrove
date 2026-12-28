@@ -4,6 +4,9 @@ In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orde
 and searches in resident id order. Blocked walks retry the named exit next
 interval. Missed handling steps pass silently. Completed rounds stop unless repeated.
 
+An agreed lift, way or temporary hold pauses the helper’s round. The first
+advance after release runs an overdue step once, then resumes normal spacing.
+
 The kernel checks character passage and visitor mobility using the resident's
 body, inventory and sight. Both swap actions must pass in order and fit the
 advance budget before either commits.
@@ -17,7 +20,7 @@ episode. With models off, guests can ask a question ending in `?` naming a thing
 The resident can describe admitted personal episodes and directly seen gifts
 using visitor names. Missed steps and other people's memories supply no answers.
 
-[word-budget]: # (162)
+[word-budget]: # (190)
 
 A strike checks the same reach, matter, agreement and wear as a visitor blow.
 The private step carries the result or refusal. Only the cursor survives in
