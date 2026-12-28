@@ -126,6 +126,15 @@ it.each([8000, 1000])(
             ...read("archetypes/pilot.json"),
             traits: read("archetypes/keeper.json").traits,
           });
+          const behavior = read("policies/behavior.json");
+          behavior.policy.ownership = {
+            schemaVersion: 1,
+            open: ["beacon.hall"],
+            belongings: [
+              { objectId: "beacon.hammer", owner: { kind: "character", objectId: keeper } },
+            ],
+          };
+          await put("policies/behavior.json", behavior);
           const senses = read("policies/perception.json");
           senses.policy.modalities.push({ modality: "sound", range: 20000 });
           senses.knownSounds = { [pilot]: [keeper] };
@@ -154,7 +163,10 @@ it.each([8000, 1000])(
             type: "clockgrove.deed-policy",
             schemaVersion: 1,
             encounters: ["fetch", "tell"],
-            regard: { forced: { fear: 6667, trust: -6667, fadesOverMs: null } },
+            regard: {
+              took: { fear: 0, trust: -100, fadesOverMs: null },
+              forced: { fear: 6667, trust: -6667, fadesOverMs: null },
+            },
           });
           const seed = await previewSeedProjection(source, { sha256: sha256Hex });
           if (!seed.ok) throw new Error(JSON.stringify(seed.error));
@@ -162,7 +174,11 @@ it.each([8000, 1000])(
         },
       );
       await submit("join");
-      const force = await submit("break", { target: "north" }, 0n, undefined, "visitor.force");
+      // Only the keeper sees the theft. It alone does not warrant a call for help.
+      expect(
+        (await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 0n)).value,
+      ).toMatchObject({ status: "committed" });
+      const force = await submit("break", { target: "north" }, 1n, undefined, "visitor.force");
       expect(force.value).toMatchObject({ status: "committed", fastening: "forced" });
       expect(force.value).not.toHaveProperty("entry");
       const entry = await sql(
@@ -179,13 +195,18 @@ it.each([8000, 1000])(
       // The pilot heard the break from next door but saw neither owner nor breaker.
       expect(await accounts()).toBe("beacon.master|beacon.master|reader-persona\nbeacon.pilot||");
       expect(
-        (await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 1n)).value,
+        (await submit("drop", { kind: "drop", objectId: "beacon.hammer" }, 2n)).value,
       ).toMatchObject({ status: "committed" });
       expect(
         await sql(
           "SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('character.called','character.arrived','social.told')",
         ),
       ).toBe(amount === 8000 ? "character.called,character.arrived,social.told" : "");
+      expect(
+        await sql(
+          "SELECT payload->'deed'->>'source',payload->'deed'->>'tellerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE actor_id='beacon.pilot' AND payload->'proposition'->>'relation'='took'",
+        ),
+      ).toBe(amount === 8000 ? "told|beacon.master|reader-persona" : "");
       await expectHistoryReplayInert({
         sql,
         scope: { ...target, ...route },
