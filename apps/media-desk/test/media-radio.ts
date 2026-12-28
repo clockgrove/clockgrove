@@ -13,7 +13,7 @@ type HearingReview = { actor: string; sounds?: readonly (SoundCue & { at: number
 type AudioReply = {
   audio: string;
   type: string;
-  transcript: unknown[];
+  transcript: { id: string; start: number; end: number }[];
   madeBy?: string;
   label?: string;
   why?: string;
@@ -52,7 +52,8 @@ export class MediaDeskRadio extends DeskFixture {
     );
     if (result?.why === "budget") return { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
     if (!result?.audio || result.sent === false || result.silent) return null;
-    const { type, audio, transcript, madeBy, label } = result;
+    const { type, audio, madeBy, label } = result;
+    const transcript = result.transcript.map(({ id: _id, ...line }) => line);
     return { type, audio, transcript, ...(madeBy && { madeBy }), ...(play && { label }) };
   }
   async memory(source: { readonly memory?: SoundMemory }) {

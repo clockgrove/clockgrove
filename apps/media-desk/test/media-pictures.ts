@@ -42,7 +42,9 @@ export class MediaDeskPictures extends DeskFixture {
   }
   async draw(body: object) {
     const result = await this.post<Drawing>("pictures", "picture", body);
-    return result?.svg && result.alt ? result : null;
+    if (!result?.svg || typeof result.alt !== "string") return null;
+    if (this.settings?.forms?.includes("descriptions") && !result.alt.trim()) return null;
+    return { svg: result.svg, alt: result.alt };
   }
   async strip(panels: Answer[], { awayMs, before }: { awayMs: number; before?: Answer }) {
     if (awayMs < 2 * 86400000) return null;
