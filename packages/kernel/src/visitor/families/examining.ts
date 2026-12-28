@@ -34,6 +34,8 @@ import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reac
 import { visitorSpace } from "../rooms.js";
 import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
 
+import { sensedElements } from "./elements.js";
+
 /** One fact a player learned by the senses that told it. */
 export interface ExaminedFact {
   readonly fact: string;
@@ -149,6 +151,9 @@ const PLACE = {
   grip: ["sight", "touch"],
   passages: ["sight", "hearing"],
   footing: ["sight", "touch"],
+} as const;
+
+const EXPOSURE = {
   sky: ["sight", "hearing"],
   water: ["sight", "touch"],
 } as const;
@@ -158,14 +163,37 @@ function declaredFacts(
   subject: string,
   channels: Readonly<Record<string, readonly FactSense[]>>,
   available: readonly FactSense[],
-  water?: string,
+  current?: Readonly<Record<string, string | undefined>>,
 ): ExaminedFact[] {
   return Object.entries(channels).flatMap(([fact, by]) => {
     const record = visitorFactRecord(policy, subject, fact);
     const senses = available.filter((sense) => by.includes(sense));
-    const value = fact === "water" && water !== undefined ? water : record?.value;
+    const value = current?.[fact] ?? record?.value;
     if (!senses.length || record?.secret || value === undefined) return [];
     return [{ fact, senses, ...factInWords(fact, value as FactValue) }];
+  });
+}
+
+/** A moving water mark overrides the pack even when the last water has drained. */
+export function placeElementFacts(
+  policy: CarryingMap,
+  state: WorldState,
+  spaceId: string,
+  available: readonly FactSense[],
+): ExaminedFact[] {
+  const { elements } = state;
+  const sky = visitorFact(policy, spaceId, "sky");
+  const raining =
+    (sky !== undefined || elements) &&
+    sky !== "covered" &&
+    !elements?.covered?.includes(spaceId) &&
+    state.weather?.rainIntensity > 0;
+  const water =
+    elements?.water.find(([id]) => id === spaceId)?.[1] ??
+    (elements?.waters?.some((body) => body.spaceId === spaceId) ? "none" : undefined);
+  return declaredFacts(policy, spaceId, EXPOSURE, available, {
+    sky: raining ? "rain" : undefined,
+    water,
   });
 }
 
@@ -187,15 +215,10 @@ function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
-    const { elements } = current.state;
-    const water = elements?.waters?.some((body) => body.spaceId === spaceId)
-      ? (elements.water.find(([id]) => id === spaceId)?.[1] ?? "none")
-      : undefined;
-    return answer(
-      spaceId,
-      lit ? room.name : "Darkness",
-      declaredFacts(policy, spaceId, PLACE, available, water),
-    );
+    return answer(spaceId, lit ? room.name : "Darkness", [
+      ...declaredFacts(policy, spaceId, PLACE, available),
+      ...placeElementFacts(policy, current.state, spaceId, available),
+    ]);
   }
   if (target === personaId || !available.includes("sight")) return unknown;
   const body = current.state.visitors?.find(
@@ -326,7 +349,13 @@ export function examineThing(
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
-  const seen = senses.includes("sight") && !current.state.elements?.things[objectId]?.ash;
+  const elements = current.state.elements;
+  const reading = elements?.things[objectId];
+  if (reading && !policy.secretElements?.has(objectId)) {
+    const fuel = elements?.fuels.find((f) => f.id === objectId);
+    facts.push(...sensedElements(reading, fuel, senses));
+  }
+  const seen = senses.includes("sight") && !reading?.ash;
   const writing = seen
     ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
     : undefined;
