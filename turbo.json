@@ -562,11 +562,13 @@
       "outputs": []
     },
     "@clockgrove/media-factory#check": {
-      "dependsOn": ["transit", "@clockgrove/media-desk#transit", "clockgrove#transit"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/media-desk/test/fixtures/**",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
