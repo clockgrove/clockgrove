@@ -11,11 +11,14 @@ import { story, turnArt } from "../../turn-art.js";
 import { guestRadio, turnRadio } from "../../turn-radio.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
-import { worldTurn } from "../../world-media.js";
+import { type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly worldMedia?: WorldMedia;
+  }
   interface RouteGroups {
     turns: true;
   }
