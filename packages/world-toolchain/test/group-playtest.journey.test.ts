@@ -332,6 +332,26 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   const apart = await run("private", "broken", apartGoals, ["--players", "3"]);
   expect(apart.report).toMatchObject({ mode: "private", steps: 7 });
   const [odd, walked, limited] = apart.report.players;
+  expect(odd).toMatchObject({ score: 1, maximumScore: 1, won: true, reached: false });
+  expect(walked).toMatchObject({ score: 1, maximumScore: 1, won: true });
+  expect(limited).toMatchObject({ score: 0, maximumScore: 1, won: false });
+  const comparison = await promisify(execFile)(
+    process.execPath,
+    [
+      "node_modules/.bin/clockgrove",
+      "world",
+      "playtest",
+      "compare",
+      join("playtests", together.report.setId),
+      apart.report.setId,
+    ],
+    options,
+  );
+  expect(comparison.stdout).toContain("Case overall: before 6 runs, after 3 runs");
+  expect(comparison.stdout).toContain("scores reached after: 0: 3, 1: 2");
+  expect(comparison.stdout).toContain("0.67 (2/3)");
+  expect(comparison.stdout).toContain("refused unavailable");
+  expect(comparison.stdout).toContain(`after ${apart.report.setId}\t$0.750000`);
   expect(odd).toMatchObject({ odd: true, outcome: "stopped", reached: false, toolCalls: 7 });
   expect(odd.parts).toEqual([{ part: "won", met: true, call: 7 }, unruled]);
   expect(apart.report).toMatchObject({ oddActionsNotRuled: 3, referee: null });

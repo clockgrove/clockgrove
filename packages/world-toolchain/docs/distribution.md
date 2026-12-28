@@ -353,7 +353,8 @@ combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
 Run `clockgrove world playtest compare <before> <after>` to compare two sets.
-Each argument is a directory of run files or a `setId` in `playtests/`. A case
+Each argument is a directory of run files, a group directory or a `setId` in `playtests/`.
+For a group, compare each player as one run using the report and its numbered transcripts. A case
 is one pack ID and app. For each case and overall, a table gives win rate,
 `play_act` calls up to the first win, score reached, share of all `play_act` calls
 refused, refusals per code and repeated calls whose answers changed only the
@@ -453,7 +454,8 @@ stream-json event with credentials, issued tokens and home paths removed. `playt
 only the top-level JSON files of its directory, so it skips these. The report records `setId`,
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
 `violations`, `oddActionsNotRuled` (summed over players), `referee` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
-`parts`, `oddActions`, `odd`, `personaId` (from
+`score` (best), `maximumScore` (declared ceiling, both scores null when unknown),
+`won` (final game result, independent of the goal), `parts`, `oddActions`, `odd`, `personaId` (from
 `play_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers

@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { playerCalls } from "./group-playtest.mjs";
 import { standing } from "./living-score.mjs";
 import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
@@ -27,17 +28,51 @@ async function load(source) {
     (found) => found.isDirectory(),
     () => false,
   );
-  if (!isDirectory && !validId(source)) throw new Error("Invalid set");
-  const directory = isDirectory ? source : "playtests";
+  if (!isDirectory && (!validId(source) || source === "." || source === ".."))
+    throw new Error("Invalid set");
   /** @type {Map<string, Run>} */
   const runs = new Map();
-  for (const file of await readdir(directory, { withFileTypes: true })) {
-    if (!file.isFile() || !file.name.endsWith(".json")) continue;
-    const run = JSON.parse(await readFile(join(directory, file.name), "utf8"));
-    if (!isDirectory && run.setId !== source) continue;
+  /** @param {Run} run */
+  function add(run) {
     if (!validId(run.runId) || runs.has(run.runId) || (run.setId != null && !validId(run.setId)))
       throw new Error("Invalid playtest record");
     runs.set(run.runId, run);
+  }
+  const group = isDirectory ? source : join("playtests", source);
+  const reportPath = join(group, "report.json");
+  const report = (await stat(reportPath).catch(() => null))?.isFile()
+    ? JSON.parse(await readFile(reportPath, "utf8"))
+    : null;
+  if (Array.isArray(report?.players)) {
+    if (!validId(report.setId) || (!isDirectory && report.setId !== source))
+      throw new Error("Invalid group set");
+    const calls = await playerCalls(group, report);
+    for (const [index, player] of report.players.entries()) {
+      add({
+        ...player,
+        setId: report.setId,
+        pack: report.pack,
+        app: report.app,
+        calls: calls[index],
+        costs: {
+          agent: {
+            knownCostMicrousd: player.costMicrousd,
+            unknownCalls: player.costMicrousd == null ? 1 : 0,
+            inputTokens: player.tokens?.input,
+            outputTokens: player.tokens?.output,
+          },
+          // Judges bill the set once.
+          judges: index === 0 ? report.judges : [],
+        },
+      });
+    }
+  } else {
+    const directory = isDirectory ? source : "playtests";
+    for (const file of await readdir(directory, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      const run = JSON.parse(await readFile(join(directory, file.name), "utf8"));
+      if (isDirectory || run.setId === source) add(run);
+    }
   }
   if (!runs.size) throw new Error("Empty set");
   return [...runs.values()].sort((a, b) => (a.runId < b.runId ? -1 : 1));
@@ -83,6 +118,7 @@ const answerOf = (call) => call?.answer?.answer ?? call?.answer;
  * @param {Run} run */
 const hasPlayed = (run) =>
   run.won === true ||
+  (run.calls ?? []).some((call) => call.answer?.gameScore != null) ||
   (run.calls ?? []).some((call) =>
     [call?.answer, answerOf(call)].some(
       (answer) => typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
