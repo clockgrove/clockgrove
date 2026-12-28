@@ -22,6 +22,7 @@ import {
   passedAlong,
   reduceWorldEvent,
   type Track,
+  visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -40,6 +41,7 @@ import {
   neededUntilNow,
   type Possession,
   recallWitnesses,
+  replayVisitorSense,
   residentUses,
   settleSupports,
   spentDwells,
@@ -88,6 +90,27 @@ type LocalAction = Exclude<MobilityAction, { kind: "crossSpace" }>;
 export function actorHolding(payload: unknown): Holder {
   const { personaId } = payload as { readonly personaId?: unknown };
   return { kind: "persona", personaId: decodeOpaqueId(personaId, "WorldPersonaId") };
+}
+
+/** The journal folds this discovery later. Only its learner gets it in this receipt. */
+export function receiptObserver(
+  observer: VisitorAct,
+  action: MobilityAction,
+  learnedBy: MobilityPayload["learnedBy"],
+): VisitorObserver {
+  if (!learnedBy || action.kind === "crossSpace" || visitorKey(learnedBy) !== visitorKey(observer))
+    return observer;
+  const { personaId, senses } = observer;
+  const learned = replayVisitorSense(senses, {
+    kind: "discovered",
+    personaId,
+    objectId: action.objectId,
+  });
+  if (learned === senses) return observer;
+  return {
+    personaId,
+    senses: { ...learned, shown: [...(senses.shown ?? []), action.objectId] },
+  };
 }
 
 /** Use the same public handles and lit groups for look and the committed mobility receipt. */
@@ -280,7 +303,7 @@ export function movePossessions(
       installed.policy,
       { state: next, possessions: (settled ?? result).possessions },
       resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
-      receiving ?? { personaId, senses },
+      receiptObserver(receiving ?? act, resolved, learning.learnedBy),
     ),
     payload: {
       action: resolved,

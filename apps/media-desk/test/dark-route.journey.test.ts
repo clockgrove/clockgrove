@@ -254,7 +254,9 @@ it("keeps familiar tools distinct without reporting gains when the light changes
   expect(lit).toContain("You carry: Axe, Hammer.");
   expect(lit).not.toMatch(/(?:tools|Axe|Hammer) \(new|you now have|you took|no longer in view/u);
   expect(out).toContain("You carry: Axe, Hammer.");
-  expect(out).not.toMatch(/new\)|you now have|you took|no longer in view: [^.]*(?:tools|Axe|Hammer)/u);
+  expect(out).not.toMatch(
+    /new\)|you now have|you took|no longer in view: [^.]*(?:tools|Axe|Hammer)/u,
+  );
   expect(litAgain).toMatch(/Here: [^.]*Axe.*You carry: Hammer\./u);
   expect(litAgain).not.toMatch(/(?:tools|Axe|Hammer) \(new|you now have|you took|you put down/u);
   expect(listened).toMatch(/Since your last look: nothing changed\.$/u);
