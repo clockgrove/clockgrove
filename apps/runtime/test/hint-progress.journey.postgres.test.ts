@@ -57,6 +57,13 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
                 ],
               },
             },
+            {
+              ...ending,
+              id: "early",
+              name: "Too soon",
+              result: "loss",
+              when: { is: "player-holds", thing: "beacon.axe-01" },
+            },
           ],
         },
         {
