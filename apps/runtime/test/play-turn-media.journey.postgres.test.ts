@@ -16,8 +16,10 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
   let stall = false;
+  let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
     if (stall) {
+      stalledSignal = args[2].signal;
       args[2].ready?.();
       return new Promise<Buffer>(() => {});
     }
@@ -161,6 +163,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
 
       stall = true;
       const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
+      expect(stalledSignal?.aborted).toBe(true);
       expect(stalled.look.place).toEqual(plain.look.place);
       expect(turn()).toEqual([
         {

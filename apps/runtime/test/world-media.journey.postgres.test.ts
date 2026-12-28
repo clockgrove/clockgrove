@@ -4,7 +4,6 @@
 
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
-
 import { recordedFactory } from "./recorded-factory.js";
 
 it("draws and paints the authenticated lighthouse turn and keeps play open on overload", async () => {

@@ -55,7 +55,7 @@ export function recordedFactory({
       },
     );
     watchReady(result.child, options.ready);
-    result.child.stdin!.end(input);
+    result.child.stdin!.on("error", () => result.child.kill("SIGKILL")).end(input);
     const { stdout, stderr } = await result;
     for (const line of stderr.toString().split("\n"))
       if (line.startsWith("MIX ")) mixes.push(...JSON.parse(line.slice(4)));

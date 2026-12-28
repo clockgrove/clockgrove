@@ -49,8 +49,9 @@ export function localMedia(
       if (paid && !settle) return refuse(402);
       // The free command has two seconds of work once its modules and input are loaded.
       // Paid work continues to settlement even after the turn has answered.
+      const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
       const running = command(job, frame, {
-        signal: paid ? signal : AbortSignal.any([signal, deadline.signal]),
+        signal: commandSignal,
         ...(!paid && {
           ready: () => {
             timer ??= setTimeout(() => deadline.abort(), 2000);
@@ -63,7 +64,9 @@ export function localMedia(
         : await Promise.race([
             running,
             new Promise<never>((_, reject) => {
-              deadline.signal.addEventListener("abort", () => reject(deadline.signal.reason));
+              commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
+                once: true,
+              });
             }),
           ]);
       const end = output.indexOf(10);
