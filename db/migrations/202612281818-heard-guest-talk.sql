@@ -46,6 +46,10 @@ BEGIN
                 (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.partition_id)
             AND e.event_id=current_setting('app.heard_guest_event', true)
             AND e.principal_id=clockgrove.runtime_principal_id()
+            AND NOT EXISTS (
+              SELECT 1 FROM clockgrove.conversation_participants other
+               WHERE other.tenant_id=cp.tenant_id AND other.session_id=cp.session_id
+                 AND other.principal_id<>cp.principal_id)
             AND e.command_id LIKE 'guest-talk:%:said'
             AND e.event_type IN ('VisitorSpeech','visitor.sound') AND e.payload->'witnesses' ? NEW.actor_id
             AND 'world-guest'=ANY(m.roles) AND clockgrove.membership_in_force(m)
