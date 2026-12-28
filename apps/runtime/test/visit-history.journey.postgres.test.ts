@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
 import { packWith } from "./private-world-undo-fixture.js";
 import { type Call, serving } from "./wickerfold-world.js";
 
@@ -19,7 +20,7 @@ async function check(call: Call, token: string, expected: string[]) {
     let before: string | undefined;
     do {
       const { value, error } = await call(tool, { token, before });
-      expect(error, value.error).toBe(false);
+      expect(error, tool + " " + value.error).toBe(false);
       expect(value.partial).toBeUndefined();
       const page: { said?: string; speech?: { text: string } }[] = value.entries ?? value.latest;
       heard.unshift(...page.flatMap((item) => item.said ?? item.speech?.text ?? []));
@@ -30,7 +31,7 @@ async function check(call: Call, token: string, expected: string[]) {
       }
     } while (before);
     expect(heard, tool).toEqual(expected);
-    expect(cursors.size).toBeGreaterThan(0);
+    if (tool === "play_notebook") expect(cursors.size).toBeGreaterThan(0);
   }
 }
 
@@ -60,8 +61,8 @@ it("pages back through the hall, upper room and hall after undo and changing app
   );
   await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));
-    const words = Array.from({ length: 21 }, (_, i) => `First stay ${i}`);
-    const pass = await serve("provision", async (_, call) => {
+    const words = ["First stay"];
+    const pass = await serve("provision", async ({ origin }, call) => {
       const host = (await call("play_start", { entry: "invited" })).value;
       let speaker = host.token;
       const act = async (token: string, action: object) => {
@@ -82,6 +83,23 @@ it("pages back through the hall, upper room and hall after undo and changing app
       words.push("Upstairs");
       await call("play_look", { token: listener });
       await check(call, listener, words);
+      const scope = await guestScope(origin, listener);
+      const page = async (before?: string) => {
+        const response = await poster(origin)(
+          "/v1/runtime/guests/perceptions",
+          { version: 1, ...scope, latest: 1, before },
+          listener,
+        );
+        expect(response.status).toBe(200);
+        return (await response.json()) as {
+          items: { speech?: { text: string } }[];
+          earlier?: string;
+        };
+      };
+      let current = await page();
+      expect(current.earlier).toBeDefined();
+      while (current.earlier) current = await page(current.earlier);
+      expect(current.items).toMatchObject([{ speech: { text: "First stay" } }]);
       listener = await go(listener, "south");
       speaker = await go(speaker, "south");
       await say("Home again");

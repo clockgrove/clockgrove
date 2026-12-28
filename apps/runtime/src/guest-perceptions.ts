@@ -298,6 +298,7 @@ export async function readGuestPerceptions(
       const there = { ...scope, spaceId: stay.spaceId };
       const visitor = {
         ...context,
+        spaceId: stay.spaceId,
         personaId: stay.personaId,
         worldMembershipId: stay.worldMembershipId,
       };

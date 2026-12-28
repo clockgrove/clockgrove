@@ -383,7 +383,7 @@ export async function readNotebook(
   if (stay) {
     scope = { ...scope, spaceId: stay.spaceId };
     ({ worldMembershipId, personaId } = stay);
-    context = { ...context, worldMembershipId, personaId };
+    context = { ...context, spaceId: stay.spaceId, worldMembershipId, personaId };
     if (scope.spaceId !== original.spaceId) stored = await reader.hydrate(authorization, scope);
   }
   const head = stay?.through ?? stored.coveredHeadSequence;

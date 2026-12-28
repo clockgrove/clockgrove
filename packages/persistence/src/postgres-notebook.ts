@@ -47,6 +47,7 @@ export function playerStays(
         WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3)
           AND e.principal_id=clockgrove.runtime_principal_id()
           AND e.event_type='VisitorTransition'
+          AND clockgrove.visitor_authorized($1,$2,$3,e.partition_id,e.space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
           AND (e.payload->>'kind'='joined' OR e.payload->>'crossing' IS NOT NULL)
         ORDER BY e.journal_position`,
       [scope.tenantId, scope.worldId, scope.timelineId],
