@@ -92,7 +92,7 @@ BEGIN
 END $$;
 
 CREATE FUNCTION clockgrove.hint_history(t text,w text,tl text,s text,m text,v text,prior bigint)
-RETURNS TABLE (position text, "personaId" text, "gameId" text, level text, text text,
+RETURNS TABLE ("position" text, "personaId" text, "gameId" text, level text, "text" text,
   cost integer, outcome text, ruling text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
