@@ -39,3 +39,51 @@ it("Remembers a visit after undo only for the walker", async ({ onTestFinished }
     });
   }
 });
+
+it("Recalls the reverse of an undone crossing in darkness only for its walker", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const backTo = "beacon.hall";
+  const gallery = "beacon.gallery";
+  const { call } = await start("passage", true, undefined, {
+    time: "play",
+    modelsOff: true,
+    policy: ({ spaces }) => ({
+      livingOnly: true,
+      spaces: spaces.map(({ denyEntry, dark, ...room }) => {
+        if (room.id === backTo)
+          return {
+            ...room,
+            exits: [
+              { name: "north", to: gallery },
+              { name: "east", to: "beacon.store" },
+            ],
+          };
+        if (room.id === "beacon.store") return { ...room, exits: [{ name: "slide", to: gallery }] };
+        if (room.id === gallery)
+          return { ...room, dark: true, exits: [{ name: "south", to: backTo }] };
+        return room;
+      }),
+    }),
+  });
+  const { token, invitation } = (await call("play_start")).value;
+  const other = (await call("play_join", { invitation })).value.token;
+  const go = async (who: string, exit: string) => {
+    const { value } = await call("play_act", { token: who, action: { kind: "go", exit } });
+    expect(value.outcome).toMatchObject({ status: "committed" });
+  };
+  await go(token, "north");
+  expect((await call("play_undo", { token })).value.outcome.status).toBe("committed");
+  for (const who of [token, other]) {
+    await go(who, "east");
+    await go(who, "slide");
+    expect((await call("play_look", { token: who })).value.look.light).toBe("dark");
+  }
+  expect((await call("play_hint", { token: other, backTo })).value.outcome.code).toBe("no-route");
+  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
+    backTo,
+    exits: ["south"],
+    text: "south",
+  });
+});

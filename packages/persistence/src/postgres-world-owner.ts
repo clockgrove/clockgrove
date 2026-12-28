@@ -139,14 +139,21 @@ export class PostgreSqlWorldOwnerReader {
       // An arrival is recorded by the receiving owner, under the player's identity
       // there. Match that membership only outside the caller's own partition.
       const { rows } = await this.client.query(
-        `SELECT DISTINCT ON (view->>'spaceId') view->>'spaceId' AS room,
+        `SELECT DISTINCT ON (memory.room, memory.passage) memory.room,
                 e.payload, e.payload_hash AS "payloadHash"
            FROM clockgrove.taken_back g
            JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
-           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'places') AS view
+           CROSS JOIN LATERAL (
+             SELECT view->>'spaceId' AS room, NULL::jsonb AS passage
+               FROM jsonb_array_elements(e.payload->'places') AS view
+             UNION ALL
+             SELECT NULL, jsonb_build_array(e.payload->'fromSpaceId', e.payload->'exit', e.payload->'spaceId')
+              WHERE e.payload->>'kind'='moved'
+                AND (e.payload->>'crossing' IS NULL OR e.payload->>'crossing'='arrives')
+           ) memory
           WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
             AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
-            AND e.event_type='VisitorTransition' AND e.payload ? 'places'
+            AND e.event_type='VisitorTransition'
             AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
             AND CASE WHEN e.partition_id=$4 THEN
                   e.attribution->>'personaId'=$5 AND e.attribution->>'worldMembershipId'=$6
@@ -154,7 +161,7 @@ export class PostgreSqlWorldOwnerReader {
                   SELECT persona_id, membership_id
                     FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
                 ) END
-          ORDER BY view->>'spaceId', e.journal_position DESC`,
+          ORDER BY memory.room, memory.passage, e.journal_position DESC`,
         [
           scope.tenantId,
           scope.worldId,
@@ -164,10 +171,20 @@ export class PostgreSqlWorldOwnerReader {
           scope.worldMembershipId,
         ],
       );
-      return rows.flatMap((row) => {
-        const room = text(record(row, "undone visit"), "room");
-        return decodeVisitorTransition(row).places?.filter((place) => place.spaceId === room) ?? [];
-      });
+      const visits = rows.map((row) => ({
+        room: record(row, "undone visit").room,
+        visit: decodeVisitorTransition(row),
+      }));
+      return {
+        places: visits.flatMap(
+          ({ room, visit }) => visit.places?.filter((place) => place.spaceId === room) ?? [],
+        ),
+        crossings: visits.flatMap(({ room, visit }) =>
+          room === null && visit.kind === "moved"
+            ? [{ fromSpaceId: visit.fromSpaceId, exit: visit.exit, spaceId: visit.spaceId }]
+            : [],
+        ),
+      };
     });
   }
 

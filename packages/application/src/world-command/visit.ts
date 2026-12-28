@@ -56,7 +56,6 @@ import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { withActEvidence } from "./game-evidence.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
-import { refusedAfterTheEnd } from "./games.js";
 import { commandPerceptions } from "./perceive.js";
 import { rosterChoice, rosterSkip, takingTime, visitorActKind } from "./play-time.js";
 import { policies } from "./policies.list.js";
@@ -67,6 +66,7 @@ import type {
   LockedPartitionState,
   WorldCommandAppend,
   WorldCommandPorts,
+  WorldCommandStep,
 } from "./types.js";
 import type { VisitSeeds } from "./visit-rule.js";
 
@@ -591,7 +591,13 @@ export function visitorMoveJudge(
   const senses = snapshot.visitorSenses ?? emptyVisitorSenses;
   const possessions = snapshot.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
-  return (from: SpaceId, exit: string, projected?: WorldState, knownTo?: SpaceId) => {
+  return (
+    from: SpaceId,
+    exit: string,
+    projected?: WorldState,
+    route?: { knownTo: SpaceId; step: WorldCommandStep },
+  ) => {
+    const knownTo = route?.knownTo;
     const base = projected ?? snapshot.document.state;
     const state =
       base.place && knownTo && !outOfPlace(behavior.policy, base, knownTo)
@@ -619,19 +625,19 @@ export function visitorMoveJudge(
       revision: state.revision,
       document: { ...snapshot.document, state },
     };
-    const result =
-      refusedAfterTheEnd(asked, branch) ??
-      runVisit(
-        { admitted, installed, referee: undefined },
-        asked,
-        branch,
-        attribution,
-        behavior,
-        state,
-        senses,
-        undefined,
-        snapshot.sharedWorld === true || visitorsOf(state).shared(),
-      );
+    const result = route
+      ? route.step(branch)
+      : runVisit(
+          { admitted, installed, referee: undefined },
+          asked,
+          branch,
+          attribution,
+          behavior,
+          state,
+          senses,
+          undefined,
+          snapshot.sharedWorld === true || visitorsOf(state).shared(),
+        );
     // A crossing commits a departure. Continue from the corresponding arrival instead,
     // keeping the party on this private copy of the walker's map.
     if (result.outcome === "committed" && !outOfPlace(behavior.policy, state, spaceId))
