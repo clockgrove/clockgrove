@@ -79,7 +79,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         turnMedia: "radio",
         presents: "sound",
       });
-      expect(value.outcome, words).toMatchObject({ status: "committed" });
+      expect(value.outcome, JSON.stringify({typed,words,outcome:value.outcome})).toMatchObject({ status: "committed" });
       if (value.clip)
         await expect
           .poll(
@@ -100,7 +100,11 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
       lightChanged: true,
       performed: { kind: "light", target: lamp },
     });
-    if (typed) expect(await play("Light the glass.", [])).not.toHaveProperty("lightChanged");
+    if (typed) {
+      const { value } = await call("play_act", { token, action: choices["Light the glass."].act });
+      expect(value.outcome).toMatchObject({status:"refused",code:"light-unchanged"});
+      expect(value.outcome).not.toHaveProperty("lightChanged");
+    }
     await play("Undo the latch.", ["A door."]);
     await play("Close the latch.", ["hum."]);
     await play("Break through.", ["A door."]);
