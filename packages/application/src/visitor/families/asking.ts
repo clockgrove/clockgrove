@@ -333,12 +333,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
-    const evidence = act.locked.encounters;
+    const encounters = act.locked.encounters;
     const deeds = act.perception?.policy.deeds;
-    if ((decided.ok || decided.code === "declined") && deeds && evidence?.beliefs.length) {
+    if ((decided.ok || decided.code === "declined") && deeds && encounters?.beliefs.length) {
       const reason = deedReply(
         {
-          ...evidence,
+          ...encounters,
           holderId: characterId,
           personId: personaId,
           deeds,

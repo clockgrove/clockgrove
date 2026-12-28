@@ -89,6 +89,7 @@ export function deedReply(
     )
       return deeds.lines?.question ?? QUESTIONS[relation];
   }
+  return undefined;
 }
 
 interface Weighed {
