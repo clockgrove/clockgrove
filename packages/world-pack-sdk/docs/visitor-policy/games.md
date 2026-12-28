@@ -63,6 +63,10 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
+A delivery to a room needs a movable thing. Combine `player-holds` and `player-in` with `all`
+to require arrival with it in hand. A standalone possession point may precede a permanent
+deposit. The route report can show an optional point as unattainable.
+
 A condition, at most 128 in a game, is one of:
 
 | `is` | Fields | Holds when |

@@ -169,12 +169,17 @@ export function checkLivingRoles(
     }),
   );
 
-  function goal(when: GameCondition, at: string, ending: boolean) {
+  function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
     switch (when.is) {
       case "all":
-      case "any":
-        when.of.forEach((child, i) => goal(child, at + ".of[" + i + "]", ending));
+      case "any": {
+        const room =
+          when.is === "all" ? when.of.find((part) => part.is === "player-in")?.space : undefined;
+        when.of.forEach((child, i) =>
+          goal(child, at + ".of[" + i + "]", ending, room ?? destination),
+        );
         break;
+      }
       case "dropped":
         available(when.thing, at + ".thing");
         if (
@@ -199,9 +204,18 @@ export function checkLivingRoles(
         }
         break;
       case "player-holds":
-        // Finding a treasure may score before banking it. Winning with it still in hand cannot.
-        if (ending) available(when.thing, at + ".thing");
-        else portable(when.thing, at + ".thing");
+        // A standalone find is an optional point, not a delivery. The route report
+        // can mark it unattainable, and finding it can precede a permanent deposit.
+        if (ending || destination) {
+          available(when.thing, at + ".thing");
+          if (
+            destination &&
+            actors &&
+            actors.get(when.thing)?.space !== destination &&
+            !canCarry(when.thing, "crossSpace")
+          )
+            fail(code, at + ".thing", "expected a thing that can reach the destination");
+        }
         break;
       case "thing-inside": {
         if (banks.get(when.thing) === when.container) portable(when.thing, at + ".thing");
