@@ -664,6 +664,10 @@ CREATE CONSTRAINT TRIGGER media_desk_items_end_undo AFTER UPDATE ON clockgrove.m
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'erased') EXECUTE FUNCTION clockgrove.end_undo();
 CREATE CONSTRAINT TRIGGER media_forgettings_end_undo AFTER INSERT OR UPDATE ON clockgrove.media_forgettings
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.end_undo();
+CREATE CONSTRAINT TRIGGER final_death_ends_undo AFTER INSERT ON clockgrove.journal_events
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.event_type = 'visitor.care' AND NEW.payload @> '{"action":{"kind":"fatal"},"finalDeath":true}'::jsonb)
+  EXECUTE FUNCTION clockgrove.end_undo();
 CREATE CONSTRAINT TRIGGER media_withdrawn_ends_undo AFTER INSERT ON clockgrove.journal_events
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_type = 'visitor.withdrawn') EXECUTE FUNCTION clockgrove.end_undo();
 

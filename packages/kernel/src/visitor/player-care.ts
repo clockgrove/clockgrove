@@ -17,6 +17,8 @@ import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { recoverPlayer } from "./player-setback.js";
 
+export { fallPossessions } from "./player-setback.js";
+
 export type PlayerCare = "injure" | "lasting" | "fatal" | "treat";
 
 /** Agreement and prior warning come from the affected member's journal, never the acting client's payload. */

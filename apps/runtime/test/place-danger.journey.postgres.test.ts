@@ -94,7 +94,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
       `SELECT result#>>'{value,refusal,reason}' FROM clockgrove.command_receipts WHERE command_id='${stale}'`,
     ),
   ).toBe(
-    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
+    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. Designated possessions stay in Lighthouse hall. You keep the rest. You will leave Hammer there. Your lights will go out. No saved points will be erased. Take the fatal step?",
   );
   expect(await rows()).toEqual(before);
   await confirm(stale);

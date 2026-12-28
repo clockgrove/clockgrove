@@ -55,14 +55,19 @@ Each space may appear once. Count continuous exposure in whole world millisecond
 Give at least one warning, in increasing order, before fatal risk. Zero means on
 entry. The threshold cannot confirm a death for the player.
 
-Omit `setback` for final death. Otherwise name an open visitor space outside the
+Set `playerNeeds.finalDeath` to true to erase everyone's saved points and prevent
+undo across a confirmed death, even with a setback. By default death leaves
+history intact. At zero health, ask with `fatal`. A fresh look repeats the
+private question and both answers in `condition.fatalQuestion` while it applies.
+
+Omit `setback` for permanent bodily death. Otherwise name an open visitor space outside the
 dangers. Drop all directly carried things with `"all"`, or list distinct visitor
 entity ids to drop even from inside a kept bag. Dropped containers keep their
 contents. An empty list keeps everything. Set `extinguish` to put out carried
 lights and unsealed fires, including those dropped. Deduct `healthCost` from
 10000 on waking. A cost of 0 through 9999 leaves the player alive.
 
-[word-budget]: # (174)
+[word-budget]: # (225)
 
 ## Harm from others and the world
 

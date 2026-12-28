@@ -10,15 +10,11 @@ import { extinguishCarried } from "../elements.js";
 import { withPlacedBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
 
-/** The fall and the return are one transition. Only holdings here belong to this body. */
-export function recoverPlayer(
+export function fallPossessions(
   state: WorldState,
   body: VisitorBody,
-  rule: NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>,
-  frameId: SpatialFrameId,
-): WorldState | undefined {
-  if (!body.needs || !body.spaceId) return;
-  const spaceId = rule.wakeSpaceId as SpaceId;
+  drop: "all" | readonly string[],
+) {
   const roots = state.entities
     .filter(
       (item) =>
@@ -29,12 +25,25 @@ export function recoverPlayer(
     .map((item) => item.objectId);
   const carried = withContents(state.entities, roots);
   const dropped =
-    rule.drop === "all"
+    drop === "all"
       ? carried
       : withContents(
           state.entities,
-          rule.drop.filter((id) => carried.has(id)),
+          drop.filter((id) => carried.has(id)),
         );
+  return { roots, carried, dropped };
+}
+
+/** The fall and the return are one transition. Only holdings here belong to this body. */
+export function recoverPlayer(
+  state: WorldState,
+  body: VisitorBody,
+  rule: NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>,
+  frameId: SpatialFrameId,
+): WorldState | undefined {
+  if (!body.needs || !body.spaceId) return;
+  const spaceId = rule.wakeSpaceId as SpaceId;
+  const { roots, carried, dropped } = fallPossessions(state, body, rule.drop);
   const keep = roots.filter((id) => !dropped.has(id));
   const elements =
     rule.extinguish && state.elements ? extinguishCarried(state.elements, carried) : state.elements;

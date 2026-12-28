@@ -1,12 +1,20 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { heldForSomeone } from "@clockgrove/domain";
+import {
+  heldForSomeone,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   type BodyAction,
   canDressPlayer,
+  canonicalBytes,
   chooseHarm,
   consentDenial,
   decideBodyAction,
+  fallPossessions,
   type HarmChoice,
+  knownVisitorItem,
   localPlayer,
   observePlayer,
   PLAIN_FEEDS,
@@ -14,14 +22,16 @@ import {
   playerDangerWarnings,
   replayHarmChoice,
   type Serving,
+  sha256Hex,
   type VisitorMap,
   visitorHandle,
+  visitorInView,
   visitorInventory,
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { refused } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
@@ -112,19 +122,53 @@ function recordedRecovery(payload: Readonly<Record<string, unknown>>, action: Bo
   };
 }
 
-function consequence(policy: VisitorMap, setback?: Setback) {
-  if (!setback) return "This will end your body's life permanently.";
+/** Only the player warned at this journal head should see the receipt again. */
+export function fatalScene(state: WorldState, player: VisitorIdentity, head: bigint) {
+  return sha256Hex(
+    canonicalBytes([
+      state.worldId,
+      state.timelineId,
+      state.partitionId,
+      state.revision,
+      visitorKey(player),
+      head,
+    ]),
+  );
+}
+
+function consequence(act: VisitorAct, setback?: Setback) {
+  const { policy, state, spaceId } = act;
+  const here = policy.spaces.find((room) => room.id === spaceId)!.name;
+  const history = policy.playerNeeds?.finalDeath
+    ? "Everyone’s saved points will be erased. You cannot undo this death."
+    : "No saved points will be erased.";
+  const ask = "Take the fatal step?";
+  if (!setback)
+    return [
+      "This will end your body's life permanently.",
+      "Your possessions stay with your body in " + here + ".",
+      history,
+      ask,
+    ].join(" ");
   const room = policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!;
-  const losses =
-    setback.drop === "all"
-      ? "all your possessions"
-      : setback.drop.length
-        ? "the possessions specified by the game"
-        : "";
+  const { dropped } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
+  const visible = visitorInView(policy, act.current, act, spaceId);
+  const names = [...dropped].sort().flatMap((id) => {
+    const item = visible?.has(id) && visitorItemById(policy, id);
+    const known = item && knownVisitorItem(policy, act, item);
+    return known ? [known.name] : [];
+  });
   return [
     "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
-    losses && "You will drop " + losses + ".",
+    setback.drop === "all"
+      ? "You will drop everything you carry in " + here + "."
+      : setback.drop.length
+        ? "Designated possessions stay in " + here + ". You keep the rest."
+        : "You keep everything you carry.",
+    names.length && "You will leave " + names.join(", ") + " there.",
     setback.extinguish && "Your lights will go out.",
+    history,
+    ask,
   ]
     .filter(Boolean)
     .join(" ");
@@ -292,7 +336,10 @@ export const careFamily: VisitorFamily<"care"> = {
       if (!confirmCommandId) {
         const body = visitorsOf(state).body(act)!;
         const texts = playerDangerWarnings(undefined, body, policy.playerNeeds?.dangers);
-        return confirm.warn([...texts, consequence(policy, setback)].join(" "));
+        return confirm.warn(
+          [...texts, consequence(act, setback)].join(" "),
+          fatalScene(state, act, act.locked.coveredHeadSequence),
+        );
       }
       if (!confirm.matches()) return confirm.mismatch();
       warning = result.warning;
@@ -324,6 +371,7 @@ export const careFamily: VisitorFamily<"care"> = {
       ...(serving && { serving }),
       ...recovery,
       ...(warning && { warning, confirmCommandId }),
+      ...(care.kind === "fatal" && policy.playerNeeds?.finalDeath && { finalDeath: true }),
     };
     return act.append(
       CARE,
