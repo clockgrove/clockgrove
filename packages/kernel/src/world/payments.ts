@@ -1,6 +1,8 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
+  changeAmounts,
+  characterHolder,
   type WorldBehaviorPolicy,
   type WorldEvent,
   type WorldState,
@@ -9,6 +11,7 @@ import {
 import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
+import { carries } from "./held-trades.js";
 import { shopPrice } from "./prices.js";
 import { active, heldBy, samePose } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
@@ -122,15 +125,24 @@ export const paymentActs: WorldActs = {
         const pricing = input.pack.pack.policy.shops?.listings.find(
           (row) => row.stockId === payload.stockId,
         )?.pricing;
-        return thingsScope(
-          "actorId",
-          "payeeId",
-          "purseId",
-          "tillId",
-          "stockId",
-          "receiveId",
-          "inputId",
-        )({ ...payload, inputId: pricing?.inputId }, input);
+        const named = input.people?.possessions.flatMap(({ holder, objectId }) =>
+          holder.kind === "character" &&
+          (holder.objectId === payload.actorId || holder.objectId === payload.payeeId)
+            ? [objectId]
+            : [],
+        );
+        return {
+          named: named ?? [],
+          ...thingsScope(
+            "actorId",
+            "payeeId",
+            "purseId",
+            "tillId",
+            "stockId",
+            "receiveId",
+            "inputId",
+          )({ ...payload, inputId: pricing?.inputId }, input),
+        };
       },
       emits: ["shop.paid"],
       bringsDecisionsForward: true,
@@ -159,7 +171,21 @@ export const paymentActs: WorldActs = {
               payload as Pay,
               input.attribution.effectiveActorId,
             );
-            return typeof paid === "string" ? paid : undefined;
+            if (typeof paid === "string") return paid;
+            const map = input.people?.policy;
+            if (!map?.carrying) return;
+            const sent = changeAmounts(state, {
+              type: "resource.transferred",
+              payload: paid.money,
+            });
+            const next =
+              paid.purpose === "sale"
+                ? changeAmounts(sent, { type: "resource.transferred", payload: paid.goods })
+                : sent;
+            if (!carries(map, next, characterHolder(paid.payeeId))) return "payload.tillId";
+            if (paid.purpose === "sale" && !carries(map, next, characterHolder(paid.actorId)))
+              return "payload.receiveId";
+            return undefined;
           },
           ["shop.pay"],
         ),

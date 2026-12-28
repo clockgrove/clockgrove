@@ -4,13 +4,20 @@
 import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { LiveWorld } from "../src/index.js";
+import { decideStall, shopStockTag } from "../src/visitor/families/shops.js";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
 import { shop } from "./shop.scenario.js";
 
 const sale = { purpose: "sale", quantity: 2, unitPrice: 9, stockId: "stock", receiveId: "basket" };
-function pay(world: EnvironmentWorld, terms: object, actor = "buyer", live?: LiveWorld) {
+function pay(
+  world: EnvironmentWorld,
+  terms: object,
+  actor = "buyer",
+  live?: LiveWorld,
+  people?: WorldKernelInput["people"],
+) {
   const id = "payment-" + world.state.revision;
   const input = containmentInput(
     advanceInput(world, id, world.state.simulationTime),
@@ -31,6 +38,7 @@ function pay(world: EnvironmentWorld, terms: object, actor = "buyer", live?: Liv
   return executeWorldKernel(
     {
       ...input,
+      ...(people && { people }),
       attribution,
       input: { ...input.input, command: { ...input.input.command, attribution: intent } },
     } as unknown as WorldKernelInput,
@@ -80,4 +88,86 @@ it("refuses stale prices, wrong custody, short balances and impersonation before
     expect(result).toMatchObject({ ok: false, error: { check: "shop.payment@1" } });
   }
   expect(balances(world.state)).toEqual([3, 0, 30, 0]);
+});
+
+it("checks resident loads before committing a sale or payment", async () => {
+  const world = await shop();
+  const policy = world.template.pack.pack.policy;
+  const map = {
+    carrying: true,
+    amounts: policy.amounts,
+    spaces: [],
+    entities: [],
+    spaceDefinitions: [],
+    facts: [{ subject: "till", fact: "mass", value: 24960 }],
+  } as unknown as NonNullable<WorldKernelInput["people"]>["policy"];
+  const people = { policy: map, possessions: [] };
+  for (const terms of [sale, { purpose: "rent", quantity: 9 }]) {
+    expect(pay(world, terms, "buyer", LiveWorld.from(world.state), people)).toMatchObject({
+      ok: false,
+      error: { check: "shop.payment@1", path: "payload.tillId" },
+    });
+  }
+  expect(pay(world, { purpose: "rent", quantity: 8 }, "buyer", undefined, people).ok).toBe(true);
+  expect(balances(world.state)).toEqual([3, 0, 30, 0]);
+});
+it("checks resident loads when a player buys from a held till", async () => {
+  const world = await shop();
+  const base = world.template.pack.pack.policy;
+  const policy = {
+    ...base,
+    shops: {
+      ...base.shops!,
+      listings: base.shops!.listings.map((row) => ({ ...row, tillId: "till" })),
+    },
+  };
+  const personaId = "guest" as import("@clockgrove/contracts").WorldPersonaId;
+  const cooper = world.state.entities.find((e) => e.objectId === "cooper")!;
+  const state = {
+    ...world.state,
+    entities: world.state.entities.map((e) => {
+      if (!["wallet", "basket", "till"].includes(e.objectId)) return e;
+      const { containerId, ...containment } = e.containment!;
+      return {
+        ...e,
+        containment,
+        heldBy:
+          e.objectId === "till"
+            ? { kind: "character" as const, objectId: cooper.objectId }
+            : { kind: "persona" as const, personaId },
+      };
+    }),
+  };
+  const possessions = state.entities.flatMap(({ objectId, heldBy }) =>
+    heldBy ? [{ objectId, holder: heldBy }] : [],
+  );
+  const buy = (mass: number) =>
+    decideStall(
+      policy,
+      {
+        carrying: true,
+        amounts: policy.amounts,
+        spaces: [],
+        entities: [],
+        spaceDefinitions: [],
+        facts: [{ subject: "till", fact: "mass", value: mass }],
+      } as unknown as Parameters<typeof decideStall>[1],
+      { state, possessions },
+      { personaId, spaceId: cooper.spaceId },
+      {
+        kind: "shop-buy",
+        stockId: "stock",
+        goodsId: "basket",
+        purseId: "wallet",
+        stockTag: shopStockTag("salt", "stock", 3),
+        unitPrice: 9,
+      },
+      "salt",
+    );
+  expect(buy(24955).ok).toBe(true);
+  expect(buy(24956)).toEqual({
+    ok: false,
+    code: "stall-unavailable",
+    reason: "They cannot carry that much.",
+  });
 });
