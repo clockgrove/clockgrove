@@ -66,9 +66,13 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
       accept: { fields: ["personId", "help"], optional: ["objectId", "exit", "confirm"] },
       decline: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
       "let-go": { fields: [], optional: ["confirm"] },
+      "ask-hold": { fields: ["objectId", "personId"] },
+      "accept-hold": { fields: ["holdId"] },
+      "decline-hold": { fields: ["holdId"] },
+      "end-hold": { fields: ["holdId"] },
     },
     schemas: { help: kind("lift", "leg-up", "steady", "hold-open") },
     description:
-      "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
+      "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers. Use ask-hold with objectId and personId to free your hands. Use holdId to accept-hold, decline-hold or end-hold",
   },
 };
