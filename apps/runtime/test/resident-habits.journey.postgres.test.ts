@@ -45,7 +45,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     return result.value;
   };
   const { token } = await ask("play_join", { name: "Ada" });
-  const ben = await ask("play_join", { name: "Ben" });
+  const ben = await ask("play_join", { name: "Ben", allowSkip: true });
   const play = async (action: object, who = token) => {
     const result = await ask("play_act", { token: who, action });
     expect(result.outcome?.status, JSON.stringify([action, result.outcome?.code])).toBe(
@@ -80,9 +80,9 @@ it("learns from repeated drops and shows the reasons for a round only to witness
       "SELECT string_agg(event_type || ' ' || simulation_time, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('visitor.mobility','resident.stepped','resident.took','resident.dropped')",
     ),
   }).toEqual({
-    site: { spaceId: "beacon.hall", learnedAt: "60000" },
+    site: { spaceId: "beacon.hall", learnedAt: "160000" },
     room: "beacon.hall",
-    time: 120000n,
+    time: 220000n,
     steps: "4",
     history: expect.stringContaining("resident.took"),
   });
