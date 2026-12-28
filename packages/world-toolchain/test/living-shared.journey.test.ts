@@ -18,6 +18,8 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const source = await privateLighthouseSource();
   // Keep the room stationary so pass and rejoin cycles can close.
+  for (const {path} of source.manifest.cognitiveSeeds) delete source.resources[path];
+  source.manifest.cognitiveSeeds=[];
   const path = "policies/behavior.json";
   const behavior = decodeResource(source.resources[path]!,path) as Json;
   delete behavior.policy.environment;

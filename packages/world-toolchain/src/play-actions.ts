@@ -338,6 +338,9 @@ export function actionScope(
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure = players > 1;
+  // Returning to entry can only repeat the independent walk in a game
+  // with no shared handling, event, rules or seat dependencies.
+  const reentry = !!(rules || handling || game.turns || event || game.space || game.abandonAfterMs || policy.playerNeeds);
   const needed =
     policy.playerNeeds ||
     policy.holdings ||
@@ -385,7 +388,7 @@ export function actionScope(
   }
   return {
     needed: rules || !!needed,
-    departure,
+    departure, reentry,
     relevant,
     use: allActs || use || event === "visitor.use",
     contents: rules || contents || policy.carrying || event === "visitor.mobility",
@@ -409,7 +412,7 @@ export async function* choices(
     state.visitors?.find((v) => v.personaId === person(player, position).personaId);
   const spaceOf = (player: number) => bodyOf(player)?.spaceId;
   for (let player = 1; player <= players; player++) {
-    if (!spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
+    if ((!bodyOf(player) || scope.reentry) && !spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
   }
   // Try recipients first so a pending transfer can complete before unrelated floor positions.
   const turnOrder = Array.from({ length: players }, (_, i) => i + 1);
