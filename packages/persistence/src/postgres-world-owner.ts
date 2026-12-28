@@ -8,6 +8,7 @@ import type {
 import {
   CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
+  decodeVisitorTransition,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
@@ -32,7 +33,7 @@ import {
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { visitorBrought, withdrawnThings } from "./postgres-visitors.js";
+import { authorizeReader, visitorBrought, withdrawnThings } from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -127,6 +128,29 @@ export class PostgreSqlWorldOwnerReader {
     private readonly client: PostgreSqlClient,
     private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
   ) {}
+
+  /** Directions can recall the player's own observations even when the walk was taken back. */
+  undoneVisits(
+    authorization: RuntimeAuthorizationContext,
+    scope: Parameters<typeof authorizeReader>[2],
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await authorizeReader(this.client, authorization, scope);
+      const { rows } = await this.client.query(
+        `SELECT e.payload, e.payload_hash AS "payloadHash"
+           FROM clockgrove.taken_back g
+           JOIN clockgrove.events e USING (tenant_id, timeline_id, partition_id)
+          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+            AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+            AND e.event_type='VisitorTransition' AND e.payload ? 'places'
+            AND e.principal_id=clockgrove.runtime_principal_id()
+            AND e.attribution->>'personaId'=$4 AND e.attribution->>'worldMembershipId'=$5
+          ORDER BY e.journal_position`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.personaId, scope.worldMembershipId],
+      );
+      return rows.flatMap((row) => decodeVisitorTransition(row).places ?? []);
+    });
+  }
 
   /** The world system principal (0017), reconstructed from an installed ready scope without a session. */
   autonomousAuthorization(

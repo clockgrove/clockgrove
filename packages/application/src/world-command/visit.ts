@@ -57,6 +57,7 @@ import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { withActEvidence } from "./game-evidence.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
+import { refusedAfterTheEnd } from "./games.js";
 import { commandPerceptions } from "./perceive.js";
 import { rosterChoice, rosterSkip, takingTime, visitorActKind } from "./play-time.js";
 import { policies } from "./policies.list.js";
@@ -582,7 +583,8 @@ export function visitorMoveJudge(
   installed: InstalledVisitorPolicy,
   behavior: WorldBehaviorPack,
 ) {
-  const { live: _live, ...snapshot } = locked;
+  // A hypothetical walk neither queues behind the last act nor starts another clock interval.
+  const { live: _live, clockPolicy: _clock, ...snapshot } = locked;
   const attribution = decodeAttributionEnvelope({
     ...request.command.attribution,
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
@@ -590,7 +592,7 @@ export function visitorMoveJudge(
   const senses = snapshot.visitorSenses ?? emptyVisitorSenses;
   const possessions = snapshot.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
-  return (from: SpaceId, exit: string, projected?: WorldState) => {
+  return (from: SpaceId, exit: string, projected?: WorldState, knownTo?: SpaceId) => {
     const state = projected ?? snapshot.document.state;
     const command = {
       ...request.command,
@@ -605,9 +607,11 @@ export function visitorMoveJudge(
       possessions,
       amounts: behavior.policy.amounts,
     });
-    if (!move.ok || move.transition?.kind !== "moved") return;
-    const { spaceId } = move;
+    if (!move.ok && (move.code === "no-exit" || move.code === "too-dark")) return;
+    const spaceId = move.ok ? move.spaceId : knownTo;
+    if (!spaceId) return;
     if (!projected) {
+      if (!move.ok || move.transition?.kind !== "moved") return;
       const denial = moveDenial(
         { state, policy: installed.policy, personaId, senses },
         move.transition,
@@ -615,26 +619,32 @@ export function visitorMoveJudge(
       );
       return { spaceId, reason: denial?.reason };
     }
-    const result = runVisit(
-      { admitted, installed, referee: undefined },
-      asked,
-      {
-        ...snapshot,
-        visitorAnchor: from,
-        revision: state.revision,
-        document: { ...snapshot.document, state },
-      },
-      attribution,
-      behavior,
-      state,
-      senses,
-      undefined,
-      snapshot.sharedWorld === true || visitorsOf(state).shared(),
-    );
-    if (result.outcome === "committed") return { spaceId, state: result.after?.state };
+    const branch = {
+      ...snapshot,
+      visitorAnchor: from,
+      revision: state.revision,
+      document: { ...snapshot.document, state },
+    };
+    const result =
+      refusedAfterTheEnd(asked, branch) ??
+      runVisit(
+        { admitted, installed, referee: undefined },
+        asked,
+        branch,
+        attribution,
+        behavior,
+        state,
+        senses,
+        undefined,
+        snapshot.sharedWorld === true || visitorsOf(state).shared(),
+      );
+    // A crossing commits a departure. Continue from the corresponding arrival instead,
+    // keeping the party on this private copy of the walker's map.
+    if (result.outcome === "committed" && !outOfPlace(behavior.policy, state, spaceId))
+      return { spaceId, state: result.after?.state };
     const answer = result.stableResult as { refusal?: { reason?: string } };
     const reason = answer.refusal?.reason;
-    if (!reason) return undefined;
+    if (result.outcome !== "committed" && !reason) return;
     // Ask about the next exit with the same load. Never assume the player dropped a particular
     // thing, acquired a key or received help to get past this one.
     const person = personaHolder(personaId);
