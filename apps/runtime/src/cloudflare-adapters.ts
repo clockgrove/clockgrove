@@ -1824,6 +1824,60 @@ export class SpaceDO extends OwnerAdapter {
     await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));
   }
 
+  /** Reads may beat the native alarm, even in a town that never rests. Check the
+   * place first, then recheck the durable schedule after queued writes drain. */
+  private async settleBeforeRead(scope: RuntimeScope): Promise<void> {
+    const through = this.now();
+    const facts = this.place?.journal.alarmFacts(scope);
+    if (
+      facts &&
+      !facts.some((f) => f.policy.running && f.gameDeadline != null && f.gameDeadline <= through)
+    )
+      return;
+    const due = (clock: ClockOwnerState | undefined) =>
+      clock?.policy.running &&
+      !clock.previewStopped &&
+      clock.sealedDeadline !== undefined &&
+      clock.sealedDeadline <= through;
+    if (
+      !facts &&
+      !due(
+        await this.withOwner((owner) =>
+          owner.reader.clockOwner(scope, undefined, undefined, undefined, true),
+        ),
+      )
+    )
+      return;
+
+    await this.lived();
+    await this.admit({ kind: "alarm" }, scope, async () => {
+      const generation = await this.claimAlarmGeneration(scope);
+      const plan = await this.withOwner(async (owner) => {
+        for (let count = 0; ; count++) {
+          let read: ClockOwnerState | undefined;
+          const next = await owner.clockAlarmPlan(
+            scope,
+            through,
+            generation,
+            undefined,
+            (clock) => {
+              read = clock;
+            },
+          );
+          if (!read || !due(read)) return next;
+          if (count === 0) await this.retainAlarm(scope, generation);
+          if (next.gameDeadline === undefined || count >= this.activationBudget().maxCommands)
+            throw new WorldCatchingUpError();
+          this.hydrated([await owner.expireGames(scope, read, generation)]);
+        }
+      }, true);
+      if (plan.played) this.livePlayed(scope);
+      else await this.reconcile(scope, generation, plan);
+    });
+    await this.lived();
+    this.waiting.wake(scope);
+  }
+
   /** Whether a visitor's read must first live through the time this world rested (`liveThrough`). */
   private async rested(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
     // A world still living through the time a player's act took is read once it has.
@@ -1848,6 +1902,7 @@ export class SpaceDO extends OwnerAdapter {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         await this.assertAlarmRoute(scope);
+        await this.settleBeforeRead(scope);
         if (this.played !== undefined) {
           await this.lived();
           return null;
@@ -1879,6 +1934,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
+    await this.settleBeforeRead(scope);
     return (
       this.played !== undefined ||
       (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
@@ -3290,8 +3346,7 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   /**
-   * A visitor's look, answered from the place this owner keeps (issue 1964). It writes nothing and
-   * claims nothing, so it takes no turn in the mailbox. `rested`: a private world may have been at rest,
+   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn. `rested`: a private world may have been at rest,
    * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
    */
   async lookAround(
@@ -3304,6 +3359,7 @@ export class SpaceDO extends OwnerAdapter {
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
         await this.assertCommandRoute("space", scope, context, grant);
+        await this.settleBeforeRead(scope);
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {

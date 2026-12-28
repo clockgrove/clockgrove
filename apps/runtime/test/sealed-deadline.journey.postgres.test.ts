@@ -1,0 +1,123 @@
+// test-tier: 1
+// test-seconds: 16
+// test-claim: The first read past a sealed deadline gives the same orders, leavings, reminders and next deadline as timely delivery.
+// test-reason: Only the native owner has a real alarm, a warm place and the PostgreSQL journal.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import {
+  lighthouseSource,
+  writePack,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
+import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
+import { roundsGame } from "./rounds-game.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("settles before the first read when the alarm misses both reminder and deadline", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "late-round-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const objectId = "beacon.hammer";
+  const kinds = ["take", "drop"];
+  const deadlineMs = 120_000;
+  const game = roundsGame(objectId, {
+    deadlineMs,
+    remindMs: deadlineMs / 2,
+    orders: { most: 2, kinds },
+  });
+  const games = [{ ...game, players: { min: 2, max: 2 }, turns: { ...game.turns, acts: kinds } }];
+  const source = await lighthouseSource((policy) => ({ ...policy, games }));
+  const path = "policies/clock.json";
+  const clock = decodeResource(source.resources[path]!, path) as object;
+  source.resources[path] = encodeResource({ ...clock, time: "play" });
+  source.manifest.policies.find((one: { path: string }) => one.path === path).sha256 =
+    await sha256Hex(source.resources[path]);
+  await writePack(directory, source);
+
+  const results = [];
+  for (const delivery of ["alarm", "games", "look"]) {
+    await runNativeWorldOwnerJourney(directory, async (town) => {
+      const mine = await startPrivateWorld(town, true);
+      const world = delivery === "games" ? await privateWorld(town, town.scope) : mine;
+      await world.act("visitor.join", {}, PERSON);
+      await world.act("visitor.join", {});
+      const orders = ["pickup", "drop"].map((kind) => ({
+        type: "visitor.mobility",
+        payload: { action: { kind, objectId } },
+      }));
+      await world.act(
+        "visitor.commons",
+        { action: { kind: "game-orders", gameId: "game-1", round: 1, orders } },
+        PERSON,
+      );
+      const read = async (credential?: string) => {
+        const { body } = await world.post("visitors/games", {}, credential);
+        return (body as any).playing[0];
+      };
+      const deadline = Number((await read(PERSON)).turn.deadline);
+      const news = () =>
+        town.sql(`SELECT string_agg(payload #>> '{fact,news}', ',' ORDER BY partition_sequence)
+        FROM clockgrove.events WHERE world_id = '${world.scope.worldId}' AND payload #>> '{fact,news}' IS NOT NULL`);
+      if (delivery === "alarm") {
+        await town.clock.set(deadline - deadlineMs / 2);
+        await expect.poll(news).toBe("opened,reminder");
+        await town.clock.set(deadline);
+        await expect.poll(news).toBe("opened,reminder,opened");
+      } else {
+        // Advance wall time only. The platform alarm is still a minute away.
+        expect(
+          (
+            await town.request("/test/clock", {
+              offsetMs: deadline + 10_000 - Date.now(),
+              shiftMs: 0,
+            })
+          ).status,
+        ).toBe(200);
+        expect(await news()).toBe("opened");
+        if (delivery === "look") {
+          const look = await world.post("visitors/look", {}, PERSON);
+          expect(look.status).toBe(200);
+          expect(await news()).toBe("opened,reminder,opened");
+        }
+      }
+      const first = await read(PERSON);
+      expect(first).toMatchObject({
+        turn: { round: 2, deadline: String(deadline + deadlineMs) },
+        lastRound: {
+          round: 1,
+          closed: "time",
+          participation: "ordered",
+          outcomes: [
+            { kind: "take", result: "done" },
+            { kind: "drop", result: "done" },
+          ],
+        },
+      });
+      const other = await read();
+      expect(other.lastRound).toMatchObject({ round: 1, participation: "missed" });
+      expect(await news()).toBe("opened,reminder,opened");
+      // The hammer was left for the other player, who can actually take it.
+      await world.act("visitor.commons", {
+        action: { kind: "game-orders", gameId: "game-1", round: 2, orders: orders.slice(0, 1) },
+      });
+      await world.act(
+        "visitor.commons",
+        { action: { kind: "game-orders", gameId: "game-1", round: 2, orders: [] } },
+        PERSON,
+      );
+      const next = await read();
+      expect(next.lastRound).toMatchObject({
+        round: 2,
+        closed: "everyone",
+        outcomes: [{ kind: "take", result: "done" }],
+      });
+      results.push([first.lastRound, other.lastRound, next.lastRound]);
+    });
+  }
+  expect(results[1]).toEqual(results[0]);
+  expect(results[2]).toEqual(results[0]);
+});
