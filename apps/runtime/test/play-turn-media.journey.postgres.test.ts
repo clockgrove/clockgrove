@@ -4,6 +4,7 @@
 //  by the media factory from their own turn alone, and the words whatever becomes of them.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
 
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -14,7 +15,14 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const { inputs, factory } = recordedFactory({ clips: true });
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
+  let stall = false;
   factory.mediaCommand = async (...args) => {
+    if (stall) {
+      args[2].ready?.();
+      return new Promise<Buffer>(() => {});
+    }
+    // Both programs in the first turn start after the old two-second deadline.
+    if (inputs.length < 2) await delay(2100);
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
     return command(...args);
@@ -150,6 +158,16 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       await tool("play_act", { ...go, turnMedia: "radio", presents: "sound" });
       expect(turn()).toEqual([words, audio]);
       expect(inputs).toHaveLength(count);
+
+      stall = true;
+      const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
+      expect(stalled.look.place).toEqual(plain.look.place);
+      expect(turn()).toEqual([
+        {
+          type: "text",
+          text: "Sound clip unavailable. The world took too long. Nothing was kept.",
+        },
+      ]);
     },
     { hum: true, factory },
   );

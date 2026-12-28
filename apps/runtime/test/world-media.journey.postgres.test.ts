@@ -2,13 +2,13 @@
 // test-seconds: 30
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
 
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
+import { recordedFactory } from "./recorded-factory.js";
+
 it("draws and paints the authenticated lighthouse turn and keeps play open on overload", async () => {
-  const factory = new URL("../../media-factory/", import.meta.url);
+  const { factory } = recordedFactory();
   const finishPainting = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -132,19 +132,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
             started.resolve();
             await release.promise;
           }
-          return execFileSync(
-            process.execPath,
-            [fileURLToPath(new URL("clockgrove-media", factory)), verb],
-            {
-              env: {
-                NODE_OPTIONS: "--import=" + new URL("test/preload.mjs", factory).href,
-                RECORDING: "lighthouse",
-                AI_GATEWAY_API_KEY: options.gatewayKey,
-              },
-              input: frame,
-              maxBuffer: 32 * 1024 * 1024,
-            },
-          );
+          return factory.mediaCommand(verb, frame, options);
         },
       },
     },
