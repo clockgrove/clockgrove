@@ -1162,6 +1162,7 @@ export async function readScenePerceptions(
     {
       ...request,
       bodyChanges: !!(
+        state.elements?.fire ||
         visitors?.playerNeeds?.harmSteps ||
         visitors?.playerNeeds?.dangers ||
         visitors?.playerNeeds?.setback
@@ -1197,8 +1198,83 @@ export async function readScenePerceptions(
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     const spaceId = anchorIn(at);
-    if (ownVisit && comesIn(decodeVisitorTransition(event)))
-      request.guestEvidence?.joined(event.partitionSequence);
+    const entering = ownVisit && comesIn(decodeVisitorTransition(event));
+    if (entering) request.guestEvidence?.joined(event.partitionSequence);
+
+    // Resolve against the two journal states, before movement and handling take their own
+    // paths below. A player reading a backlog need not have been in today's room then.
+    const boundary =
+      kernelEvent?.type === "elements.changed" ? kernelEvent.payload.changes : undefined;
+    const before = entry.before;
+    const changed =
+      at.elements?.fire &&
+      (entering ||
+        placeIn(before) !== placeIn(at) ||
+        before.entities !== at.entities ||
+        before.elements !== at.elements ||
+        before.weather !== at.weather ||
+        before.fastenings !== at.fastenings);
+    if (!media && (boundary || changed) && (placeIn(at) || watching || (!visitors && boundary))) {
+      const senses = await bodySensesOf();
+      const listener = { map: visitors, observerId, senses };
+      const previous =
+        !entering && at.elements?.fire && (placeIn(before) || watching)
+          ? elementImpressions(before, policy, [], {
+              ...listener,
+              spaceId: anchorIn(before),
+              dark: false,
+              fireOnly: true,
+            }).get(observerId)
+          : undefined;
+      const visitor = observerIn(at, heard !== undefined);
+      const impression = elementImpressions(at, policy, boundary ?? [], {
+        ...listener,
+        spaceId,
+        previous,
+        fireOnly: !boundary,
+        dark: !!visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses),
+      }).get(observerId);
+      if (impression) {
+        const { modality, detailLevel, reasonCode, cues, waterLevels, fireCues, reducedFire } =
+          impression;
+        const words = [
+          ...fireCues.map(({ cue, exit }) => {
+            if (!exit) return elementDescriptions[cue];
+            if (cue === "firelight") return `Firelight flickers through the ${exit} exit.`;
+            if (cue === "smoke") return `Smoke drifts in through the ${exit} exit.`;
+            return `You hear fire crackling through the ${exit} exit.`;
+          }),
+          ...cues.flatMap((cue) =>
+            cue === "floodwater" || cue === "splashing" ? [elementDescriptions[cue]] : [],
+          ),
+          ...waterLevels.map((reading) => reading.description),
+        ].join(" ");
+        const way = reducedFire.find((one) => one.modality === "sound" && one.exit)?.exit;
+        await emit(event.partitionSequence, event, modality, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          modality,
+          simulationTime: event.simulationTime,
+          spaceId,
+          resolverVersion: RESOLVER_VERSION,
+          reasonCode,
+          detailLevel,
+          ...(waterLevels.length && { waterLevels }),
+          description:
+            detailLevel === "full"
+              ? clipped(words)
+              : way
+                ? clipped(`You hear something through the ${way} exit.`)
+                : describePerception(visitors, {
+                    type: event.type,
+                    modality,
+                    spaceId,
+                    detailLevel,
+                  }),
+        });
+      }
+    }
     const needs = visitors?.playerNeeds;
     if ((needs?.dangers || needs?.harmSteps) && entry.before.visitors !== at.visitors) {
       const body = visitorsOf(at).body(identity);
@@ -1944,51 +2020,8 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    const contact =
-      kernelEvent?.type === "elements.changed"
-        ? kernelEvent.payload.changes
-        : event.type === VISITOR_COMMONS
-          ? heldToHeat(event.payload)
-          : undefined;
-    if (contact !== undefined) {
-      const impression = elementImpressions(at, policy, contact, {
-        map: visitors,
-        observerId,
-        spaceId,
-        senses: await bodySensesOf(),
-        dark: !!dark,
-      }).get(observerId);
-      if (!impression) continue;
-      const { modality, detailLevel, reasonCode, cues, waterLevels } = impression;
-      const words = [
-        ...cues.map((cue) => elementDescriptions[cue]),
-        ...waterLevels.map((reading) => reading.description),
-      ].join(" ");
-      await emit(event.partitionSequence, event, modality, {
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        modality,
-        simulationTime: event.simulationTime,
-        spaceId,
-        resolverVersion: RESOLVER_VERSION,
-        reasonCode,
-        detailLevel,
-        ...(waterLevels.length && { waterLevels }),
-        description:
-          detailLevel === "full"
-            ? words.length <= 4096
-              ? words
-              : "The water is at level " + waterLevels[0]!.level + "."
-            : describePerception(visitors, {
-                type: event.type,
-                modality,
-                spaceId,
-                detailLevel,
-              }),
-      });
+    if (boundary || (event.type === VISITOR_COMMONS && heldToHeat(event.payload) !== undefined))
       continue;
-    }
     if (event.type === VISITOR_COMMONS) {
       const recall = recallFactOf((event.payload as { fact?: unknown }).fact);
       if (recall) {

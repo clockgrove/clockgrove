@@ -93,6 +93,12 @@ the event through the visitor's available senses. Without a perception policy
 a visitor senses fire through one open way as in the turn game, and hears
 splashing through one open way. No cue names a fuel, its owner or its setter.
 
+A visitor's `fireCues` pair each full cue with the first open local exit toward
+its source, omitted for a fire here. Several fires through the same way share
+a cue. Joining starts a fresh impression. Each subsequent event reports only
+cues new to this observer since the preceding state, including when a fire
+moves or a way opens. Looks continue to show all current cues.
+
 ## Moving water
 
 Genesis keeps [water marks](../../world-pack-sdk/docs/waters.md) and the initial

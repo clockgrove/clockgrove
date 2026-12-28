@@ -15,12 +15,18 @@ import { currentSenses } from "./passages.js";
 import { type DetailLevel, resolveElementAudience } from "./resolver.js";
 
 type Sense = "sight" | "smell" | "sound";
+interface FireCue {
+  readonly cue: (typeof fire)[number][1];
+  readonly exit?: string;
+}
 interface Impression {
   readonly spaceId: string;
   readonly modality: Sense;
   readonly detailLevel: DetailLevel;
   readonly reasonCode: AudienceInclusionReason;
   readonly cues: ElementCue[];
+  readonly fireCues: FireCue[];
+  readonly reducedFire: { modality: Sense; exit?: string }[];
   readonly waterLevels: WaterReading[];
 }
 
@@ -29,6 +35,9 @@ interface Listener {
   readonly spaceId: string;
   readonly senses: readonly FactSense[];
   readonly dark: boolean;
+  /** Scene replay compares fire between adjacent states, even on non-water events. */
+  readonly fireOnly?: boolean;
+  readonly previous?: Impression | undefined;
   readonly map?: Pick<VisitorMap, "spaces"> | undefined;
 }
 
@@ -62,7 +71,17 @@ export function elementImpressions(
     modality: Sense,
     cues: readonly ElementCue[],
     reading?: WaterReading,
+    flame?: FireCue,
   ) {
+    if (flame && listener?.previous) {
+      const known = listener.previous;
+      if (known.fireCues.some((old) => old.exit === flame.exit && old.cue === flame.cue)) return;
+      if (
+        detailLevel === "reduced" &&
+        known.reducedFire.some((old) => old.exit === flame.exit && old.modality === modality)
+      )
+        return;
+    }
     const previous = result.get(observerId);
     if (!previous || (previous.detailLevel === "reduced" && detailLevel === "full")) {
       result.set(observerId, {
@@ -70,6 +89,8 @@ export function elementImpressions(
         reasonCode,
         detailLevel,
         modality,
+        fireCues: [],
+        reducedFire: [],
         waterLevels: detailLevel === "full" && reading ? [reading] : [],
         cues: detailLevel === "full" ? [...cues] : [],
       });
@@ -78,9 +99,20 @@ export function elementImpressions(
       if (reading && previous.waterLevels.at(-1) !== reading) previous.waterLevels.push(reading);
       for (const cue of cues) if (!previous.cues.includes(cue)) previous.cues.push(cue);
     }
+    if (!flame) return;
+    const impression = result.get(observerId)!;
+    if (detailLevel === "full") {
+      if (!impression.fireCues.some((old) => old.cue === flame.cue && old.exit === flame.exit))
+        impression.fireCues.push(flame);
+    } else if (
+      impression.detailLevel === "reduced" &&
+      !impression.reducedFire.some((old) => old.modality === modality && old.exit === flame.exit)
+    ) {
+      impression.reducedFire.push({ modality, ...(flame.exit && { exit: flame.exit }) });
+    }
   }
   // Packs without a resolver use the same one open way as the turn game's fire cues.
-  const rooms = !policy && listener?.map ? openRooms(openings(listener.map, state)) : undefined;
+  const rooms = listener?.map ? openRooms(openings(listener.map, state)) : undefined;
   const senses = policy && currentSenses(policy, state);
   const lit = new Set<string>();
   if (!listener && senses?.darkRooms && (elements.water.length || elements.waters?.length))
@@ -101,21 +133,24 @@ export function elementImpressions(
       !senses.darkRooms[spaceId]!.some((id) => lit.has(id));
     const exits = senses?.soundExits;
     const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
+    const remote = listener && listener.spaceId !== spaceId;
+    const exit =
+      remote && rooms?.has(spaceId)
+        ? rooms.get(listener.spaceId)?.exits.find((way) => way.to === spaceId)?.name
+        : undefined;
     for (const [modality, cue] of signals) {
+      const flame =
+        listener && cue !== "floodwater" && cue !== "splashing"
+          ? { cue, ...(exit && { exit }) }
+          : undefined;
       if (reading?.level === 0 && modality === "sound") continue;
       const cues = reading?.level === 0 ? [] : [cue];
       if (!listener && signals === water && modality === "sight" && dark) continue;
       if (listener) {
-        const remote = listener.spaceId !== spaceId;
         if (remote) {
           if (policy) {
             if (modality !== "sound" || !soundNeighbors.has(listener.spaceId)) continue;
-          } else if (
-            (signals === water && modality !== "sound") ||
-            !rooms?.has(spaceId) ||
-            !rooms.get(listener.spaceId)?.exits.some((exit) => exit.to === spaceId)
-          )
-            continue;
+          } else if ((signals === water && modality !== "sound") || !exit) continue;
         }
         if (
           !listener.senses.includes(modality === "sound" ? "hearing" : modality) ||
@@ -131,6 +166,7 @@ export function elementImpressions(
             modality,
             cues,
             remote ? undefined : reading,
+            flame,
           );
           continue;
         }
@@ -155,6 +191,7 @@ export function elementImpressions(
             modality,
             cues,
             reading,
+            flame,
           );
       }
     }
@@ -176,6 +213,7 @@ export function elementImpressions(
       if (entity && exposed(entity)) sense(entity.spaceId, id, fire);
     }
   }
+  if (listener?.fireOnly) return result;
   const moving = new Set<string>();
   for (const { spaceId, level, levels } of elements.waters ?? []) {
     moving.add(spaceId);
