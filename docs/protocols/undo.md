@@ -11,6 +11,21 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 
 [word-budget]: # (88)
 
+## Saved points
+
+In a private world, use `shared_commons` or the same `visitor.commons` action with
+`kind: "undo-save"`. Each player has one point. Saving again asks first (`replace-saved-point`).
+Send `undo-replace` with that `undoId` to replace it, or leave it alone.
+
+`undo-return` goes back to your point. Everyone playing must agree, even friends who did nothing
+since. Answer as for undo. The question shows `undo.saved: true`. Returning keeps the point and
+the undo history leading up to it. Going further back removes any point you pass.
+
+A save holds the undo window and subsequent changes in PostgreSQL until replaced, passed,
+erased with the world or ended by an irreversible change. Saving takes no turn.
+
+[word-budget]: # (138)
+
 ## What goes back
 
 The point is the moment before the caller's last act. Everything the world did since goes back with

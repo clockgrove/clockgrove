@@ -25,6 +25,7 @@ import { KEPT_ON_WAY } from "./undo-crossing.js";
 type Undone = Extract<TakenBack, { readonly acts: number }>;
 
 interface Answer {
+  readonly saved?: true;
   readonly refused?: string;
   readonly waiting?: readonly string[];
   readonly undoId?: string;
@@ -58,6 +59,7 @@ export async function takeBack(
   ]);
   const { answer } = rows[0] as { readonly answer: Answer };
   const { refused, waiting, undoId, aggregate, acts, players, facts, engine, wallTime } = answer;
+  if (answer.saved) return { takenBack: { saved: true } };
   if (refused !== undefined)
     return {
       takenBack: { refused, ...(waiting && { waiting }), ...(undoId !== undefined && { undoId }) },
@@ -317,7 +319,13 @@ export async function readAskedUndo(
   authorization: RuntimeAuthorizationContext,
   scope: { readonly worldId: string; readonly timelineId: string; readonly spaceId?: string },
 ): Promise<
-  { readonly undoId: string; readonly askedBy?: string; readonly needsYou: boolean } | undefined
+  | {
+      readonly undoId: string;
+      readonly askedBy?: string;
+      readonly saved?: true;
+      readonly needsYou: boolean;
+    }
+  | undefined
 > {
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", [
@@ -327,11 +335,12 @@ export async function readAskedUndo(
     ]),
   );
   const row = rows[0] as
-    | { undo_id: string; asked_by: string | null; needs_you: boolean }
+    | { undo_id: string; asked_by: string | null; saved: boolean; needs_you: boolean }
     | undefined;
   return (
     row && {
       undoId: row.undo_id,
+      ...(row.saved && { saved: true as const }),
       ...(row.asked_by !== null && { askedBy: row.asked_by }),
       needsYou: row.needs_you,
     }
