@@ -61,7 +61,7 @@ export function witnessedVisit(
       state,
     );
     // Sight already accounts for ordinary footsteps. Keep both senses for a noisy crossing.
-    const footsteps = ({ seen, heard }: ReturnType<typeof visitorAudience>) => {
+    const footsteps = ({ seen, heard }: ReturnType<typeof at>) => {
       if (transition.kind === "moved" && transition.laden) return heard;
       const visible = new Set(seen);
       return heard.filter((id) => !visible.has(id));
