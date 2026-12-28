@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { allTierEntries, tierListDirectories } from "./test-tiers.mjs";
 import { toolchainVersions } from "./toolchain-versions.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -20,6 +21,24 @@ export async function initializeTimings(directory) {
     },
   });
 }
+// Compare the same per-file totals we publish, including files seen by multiple projects.
+// A factor of two catches stale weights. Ignore differences under five seconds as noise.
+function reportTier1Drift(files) {
+  const entries = new Map(allTierEntries(tierListDirectories()));
+  for (const { file, seconds, result } of files) {
+    if (result !== "passed" && result !== "failed") continue;
+    const declared = entries.get(file)?.seconds;
+    if (
+      !Number.isFinite(declared) ||
+      (Math.abs(seconds - declared) >= 5 &&
+        Math.max(seconds, declared) >= 2 * Math.min(seconds, declared))
+    )
+      console.warn(
+        `Tier 1 timing drift: ${file} measured ${seconds.toFixed(1)} s, declared ${declared ?? "no"} s`,
+      );
+  }
+}
+
 export async function assembleTimings(directory) {
   const facts = await json(path.join(directory, "versions.json"));
   Object.assign(facts, await toolchainVersions());
@@ -56,6 +75,7 @@ export async function assembleTimings(directory) {
     files: [...files.values()].sort((a, b) => a.file.localeCompare(b.file)),
   };
   await put(path.join(directory, "timings.json"), artifact);
+  if (artifact.identity?.job === "tier1") reportTier1Drift(artifact.files);
   return artifact;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
