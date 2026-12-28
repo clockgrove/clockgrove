@@ -13,6 +13,7 @@ import {
   keepsNotebook,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  playerStays,
   presentVisitors,
   recordGuestVisit,
 } from "@clockgrove/persistence";
@@ -28,7 +29,7 @@ import {
   readScenePerceptions,
 } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
-import { visitorPolicyOf } from "./visitors.js";
+import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import {
   isWorldWatcher,
   PostgreSqlCommandOwner,
@@ -137,6 +138,7 @@ export async function readGuestPerceptions(
   // The first join normally precedes the unread range. An immediate warning or fire belongs to
   // that event, so include it until the ordinary feed cursor has consumed it.
   let pageable = false;
+  let partitioned = false;
   let entryPolicy: ReturnType<typeof visitorPolicyOf>;
   if (
     !isWorldWatcher(context) &&
@@ -147,9 +149,9 @@ export async function readGuestPerceptions(
           (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))))
   ) {
     const installed = await reader.installedResources(authorization, scope, "policies");
-    entryPolicy = visitorPolicyOf(
-      installed.resources.map(({ content, path }) => decodeResource(content, path)),
-    );
+    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
+    entryPolicy = visitorPolicyOf(policies);
+    partitioned = !!behaviorPolicyOf(policies)?.places;
     if (page && entryPolicy)
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
   }
@@ -175,8 +177,15 @@ export async function readGuestPerceptions(
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   const through = page?.at === "last" ? head : consumed;
-  if (through !== null && after !== null && after < head) {
-    let admitted = !!changedThings || !again || watchedFrom !== null;
+  const read = async (
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    stored: Awaited<ReturnType<PostgreSqlWorldOwnerReader["hydrate"]>>,
+    after: bigint,
+    through: bigint,
+  ) => {
+    if (after >= stored.coveredHeadSequence || (page && after >= through)) return;
+    let admitted = !!changedThings || !again || watchedFrom !== null || after > 0n;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -280,6 +289,31 @@ export async function readGuestPerceptions(
     );
     if (!again && frames.some((frame) => frame.type === "perception_gap"))
       perceived.unshift("Some of what happened here passed you by.");
+  };
+  const stays =
+    page && !history && partitioned ? await playerStays(client, authorization, place) : [];
+  if (stays.length) {
+    for (const stay of stays) {
+      if (complete()) break;
+      const there = { ...scope, spaceId: stay.spaceId };
+      const visitor = {
+        ...context,
+        personaId: stay.personaId,
+        worldMembershipId: stay.worldMembershipId,
+      };
+      const local = stay.spaceId === scope.spaceId;
+      const end = stay.through ?? (local ? through : null);
+      if (end === null || end < stay.from) continue;
+      await read(
+        there,
+        visitor,
+        local ? stored : await reader.hydrate(authorization, there),
+        stay.from - 1n,
+        end,
+      );
+    }
+  } else if (through !== null && after !== null) {
+    await read(scope, context, stored, after, through);
   }
   const selected = history?.result();
   const look =

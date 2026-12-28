@@ -40,6 +40,7 @@ import {
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  playerStays,
   recordGuestVisit,
   visitorAnswers,
   visitorBrought,
@@ -86,6 +87,8 @@ export interface NotebookQuery {
 
 /** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within what stands at one event. */
 export interface NotebookPlace {
+  /** Zero-based stay in journal order. */
+  readonly stay?: number;
   /** Entries of the events before this one are before it. */
   readonly sequence: bigint;
   /**
@@ -97,9 +100,14 @@ export interface NotebookPlace {
 
 /** The place `earlier` gave, or undefined when it can't have given it. */
 export function notebookPlace(earlier: string): NotebookPlace | undefined {
-  const [, sequence, answers] = /^(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
+  const [, stay, sequence, answers] =
+    /^(?:(\d{1,15}):)?(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
   if (sequence === undefined) return undefined;
-  return { sequence: BigInt(sequence), ...(answers && { answers: Number(answers) }) };
+  return {
+    ...(stay && { stay: Number(stay) }),
+    sequence: BigInt(sequence),
+    ...(answers && { answers: Number(answers) }),
+  };
 }
 
 interface Written {
@@ -342,7 +350,8 @@ export async function readNotebook(
   context: TrustedExecutionContext,
   { about, before, thing, damage }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
-  const { personaId, worldMembershipId, principalId } = context;
+  let { personaId, worldMembershipId } = context;
+  const { principalId } = context;
   if (!personaId || !worldMembershipId)
     throw new AuthorizationRefusedError("only a visitor has a notebook");
   const authorization = worldAuthorization(context);
@@ -356,19 +365,38 @@ export async function readNotebook(
       !(await keepsNotebook(client, authorization, scope, policy.notebook)))
   )
     return NO_NOTEBOOK;
-  const stored = await reader.hydrate(authorization, scope);
-  const head = stored.coveredHeadSequence;
+  const behavior = behaviorPolicyOf(policies);
+  const original = scope;
+  let stored = await reader.hydrate(authorization, scope);
+  const stays =
+    behavior?.places && thing === undefined && !damage
+      ? await playerStays(client, authorization, {
+          ...scope,
+          partitionId: stored.partitionId,
+          personaId,
+          worldMembershipId,
+        })
+      : [];
+  const index = before?.stay ?? Math.max(0, stays.length - 1);
+  const stay = stays[index];
+  if (before?.stay !== undefined && !stay) return { version: 1, entries: [] };
+  if (stay) {
+    scope = { ...scope, spaceId: stay.spaceId };
+    ({ worldMembershipId, personaId } = stay);
+    context = { ...context, worldMembershipId, personaId };
+    if (scope.spaceId !== original.spaceId) stored = await reader.hydrate(authorization, scope);
+  }
+  const head = stay?.through ?? stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const caller = {
     ...authorization,
     callerKind: context.callerKind,
     authentication: context.authentication,
   };
-  const since = await visitorSince(client, caller, place);
+  const since = stay?.from ?? (await visitorSince(client, caller, place));
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
-  const behavior = behaviorPolicyOf(policies);
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter = await withClientTransaction(client, { authorization }, () =>
@@ -685,14 +713,21 @@ export async function readNotebook(
     }
     through = cut;
   }
-  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, scope);
-  const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
+  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, original);
+  const previous = stays[index - 1];
+  const prefix = stays.length ? `${index}:` : "";
+  const earlier =
+    through > start || cut !== undefined
+      ? `${prefix}${through + 1n}${split === undefined ? "" : `.${split}`}`
+      : previous?.through !== undefined
+        ? `${index - 1}:${previous.through + 1n}`
+        : undefined;
   return {
     version: 1,
     ...account,
     entries: written.map(({ entry }) => entry),
     // Declines may stand where the notebook starts, with no event after it.
-    ...((through > start || cut !== undefined) && { earlier }),
+    ...(earlier && { earlier }),
     ...((partial || missed) && { partial: true }),
   };
 }
