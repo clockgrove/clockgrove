@@ -19,6 +19,7 @@ import {
   type VisitorSenses,
   visitorInventory,
   visitorMatches,
+  visitorQuestion,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
@@ -43,7 +44,7 @@ import {
   replayMobility,
   settlingWhoLeft,
 } from "../mobility.js";
-import { whichOne } from "../names.js";
+
 import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
@@ -248,7 +249,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           )
         : [];
       const matches = visitorMatches(ways, exit);
-      if (matches.length > 1) return { ok: false, ...whichOne(matches), code: "no-exit" };
+      if (matches.length > 1) return { ok: false, ...visitorQuestion(matches), code: "no-exit" };
       return decideVisitorAction(
         {
           ...policy,
@@ -291,7 +292,17 @@ export const movingFamily: VisitorFamily<"moving"> = {
     );
     const destinations = spaces
       .filter(({ id }) => id === anchor)
-      .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
+      .flatMap(({ exits }) =>
+        exits.filter(({ name, to }) => {
+          const word = payload.exit;
+          if (typeof word !== "string") return false;
+          const destination = spaces.find((space) => space.id === to);
+          return (
+            name === word ||
+            visitorMatches([{ id: name, name: destination?.name ?? name }], word).length > 0
+          );
+        }),
+      )
       .map(({ to }) => decodeOpaqueId(to, "SpaceId"));
     // Whoever leaves the place is settled with it whole.
     const here = placeOfSpace(behavior, anchor);

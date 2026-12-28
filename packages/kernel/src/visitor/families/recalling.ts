@@ -17,6 +17,7 @@ import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
 import { discovered, type VisitorObserver } from "../knowledge.js";
 import { fitDenial } from "../loads.js";
+import { visitorMatches, visitorQuestion } from "../names.js";
 import { consentDenial } from "../owning.js";
 import { ceilingOf, type InstalledMap, resolve } from "../possessions.js";
 import { sharedGamesOf } from "../recall.js";
@@ -144,6 +145,13 @@ export function decideRecall(
   if (caller.spaceId !== policy.entrySpaceId)
     return no("not-at-entry", "Call things back from the entry.");
   const choices = recallChoices(policy, state, caller, "command");
+  const visible = recallChoices(policy, state, caller).map(({ id, item }) => ({
+    id,
+    name: item.name,
+  }));
+  const matches = visitorMatches(visible, target);
+  if (matches.length > 1) return { ok: false as const, ...visitorQuestion(matches) };
+  target = matches[0]?.id ?? target;
   const exact = policy.entities.find((item) => item.id === target);
   const names = choices.filter(({ item }) => item.name.toLowerCase() === target.toLowerCase());
   const choice = exact

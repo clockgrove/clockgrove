@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 24
+// test-seconds: 40
 // test-claim: Living handles, names and time-free choices agree across looks and acts with and without discovery.
 // test-reason: Exercises guest tools and the command receipts of real PostgreSQL worlds.
 import { expect, it } from "vitest";
@@ -77,5 +77,20 @@ it("names one reachable thing and records a choice without spending a turn", asy
     expect((await run("shared_go", { exit: "north" })).outcome.status).toBe("committed");
     expect((await carry("beacon.hammer", "drop")).outcome.status).toBe("committed");
     await replays();
+    if (!hidden) {
+      const mine = (await call("start_world", { entry: "invited" })).value;
+      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const play = async (action: object) =>
+        (await call("play_act", { token: mine.token, action })).value.outcome;
+      expect(await play({ kind: "carry", act: "pickup", thingId: "beacon.hammer" })).toMatchObject({
+        status: "refused",
+        reason,
+      });
+      const person =
+        "Guest " + friend.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
+      expect(await play({ kind: "whisper", personId: person, text: "Hello." })).toMatchObject({
+        status: "committed",
+      });
+    }
   }
 });

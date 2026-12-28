@@ -1,3 +1,4 @@
+import { visitorMatches } from "@clockgrove/kernel";
 import { guestCommands } from "./listed-families.js";
 import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -12,7 +13,8 @@ defineSharedTool({
   run: async ({ scopeOf, lookAt, perform }, args) => {
     const token = args.token!;
     const scope = await scopeOf(token);
-    const person = (await lookAt(token, scope)).people.find(({ id }) => id === args.personId);
+    const matches = visitorMatches((await lookAt(token, scope)).people, args.personId!);
+    const person = matches.length === 1 ? matches[0] : undefined;
     if (typeof person?.name !== "string")
       throw new SharedRefusal({
         ok: false,
@@ -22,7 +24,7 @@ defineSharedTool({
       });
     const payload = {
       text: args.text,
-      recipient: { kind: "persona", personaId: args.personId },
+      recipient: { kind: "persona", personaId: person.id },
     };
     return perform(token, scope, "whisper", payload, person.name, args.ticket);
   },

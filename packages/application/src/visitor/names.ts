@@ -1,20 +1,18 @@
 import { isCharacter } from "@clockgrove/domain";
-import { lookAsVisitor, visitorMatches, visitorNames } from "@clockgrove/kernel";
+import {
+  visitorBodySenses,
+  visitorDark,
+  visitorMatches,
+  visitorNames,
+  visitorQuestion,
+  visitorSpace,
+} from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
 import type { VisitorAccepted, VisitorActFields } from "./family.js";
 import { isRecord } from "./reading.js";
 
 type Decision = VisitorAccepted & VisitorActFields;
 type Choice = { id: string; name: string };
-
-/** A clarification is the recorded answer to this command, before any turn is spent. */
-export function whichOne(choices: readonly Choice[]) {
-  return {
-    code: "unavailable",
-    reason:
-      "Which one? " + choices.map(({ name, id }) => name + " (" + id + ")").join(" or ") + "?",
-  };
-}
 
 // Only operand fields of decoded acts. Never search the player's words, new labels,
 // confirmations, transition facts or a task about a different room.
@@ -36,24 +34,41 @@ const things = new Set([
   "receiveId",
   "give",
   "want",
-  "thing",
+
   "restore",
-  "recall",
 ]);
-const people = new Set(["characterId", "shove", "askedResident", "personId", "to"]);
+const people = new Set([
+  "characterId",
+  "shove",
+  "askedResident",
+  "recipientActorId",
+  "addressedId",
+  "personId",
+  "to",
+]);
 const hands = new Set(["drop", "give", "wear", "remove", "eat", "drink"]);
 
 /** Name the operands after admission, using only this visitor's locked view. */
 export function namedAct(act: VisitorAct, decision: Decision) {
   const { policy, current, spaceId, state } = act;
-  let view: ReturnType<typeof visitorNames> | undefined;
-  let question: ReturnType<typeof whichOne> | undefined;
+  let view = decision.referee ? visitorNames(policy, current, act, spaceId) : undefined;
+  let question: ReturnType<typeof visitorQuestion> | undefined;
   const find = (
     field: string,
     word: string,
     part: Readonly<Record<string, unknown>>,
     family: string,
   ) => {
+    if (family === "commons" && part.kind === "name" && field === "objectId") {
+      const matches = visitorMatches(
+        (state.commons?.objects ?? [])
+          .filter((item) => item.spaceId === spaceId)
+          .map(({ objectId: id, name }) => ({ id, name })),
+        word,
+      );
+      if (matches.length > 1) question = visitorQuestion(matches);
+      return matches[0]?.id ?? word;
+    }
     if (question || (!things.has(field) && !people.has(field))) return word;
     if (field === "targetId" && part.kind === "strike") return word;
     view ??= visitorNames(policy, current, act, spaceId);
@@ -65,18 +80,26 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       }
       return true;
     });
-    const direct = candidates.filter(({ original }) => original === word);
     const found = visitorMatches(candidates, word);
-    const matches: Choice[] = [...new Set([...direct, ...found])];
+    const matches: Choice[] = [...found];
     if (family === "examine") {
-      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
-      if (room.ok && room.name !== "Darkness" && room.name !== "Somewhere")
+      const room = visitorSpace(policy, spaceId);
+      if (
+        room &&
+        visitorBodySenses(policy).includes("sight") &&
+        !visitorDark(policy, spaceId, state, act.senses)
+      )
         matches.push(...visitorMatches([{ id: spaceId, name: room.name }], word));
     }
-    if (matches.length > 1) question = whichOne(matches);
+    if (matches.length > 1) question = visitorQuestion(matches);
     const one = matches[0];
     if (!one) return word;
-    if (family === "sound" && field === "characterId") return found[0]?.entity.objectId ?? word;
+    if (
+      (family === "sound" && field === "characterId") ||
+      field === "addressedId" ||
+      field === "recipientActorId"
+    )
+      return found[0]?.entity.objectId ?? word;
     return one.id;
   };
   const resolve = (part: Readonly<Record<string, unknown>>, family: string): object =>

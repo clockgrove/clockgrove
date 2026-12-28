@@ -46,6 +46,7 @@ import { bearingDenial } from "../lifts.js";
 import { bodyKind, bodyOf, thingName, wayDenial } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
+import { visitorMatches, visitorQuestion } from "../names.js";
 import type { InstalledMap, MobilityState, Visitor } from "../possessions.js";
 import { visitorHandle, visitorItemById } from "../things.js";
 
@@ -64,11 +65,6 @@ export interface AskedOrder {
 
 const refuse = <C extends string>(code: C, reason: string) =>
   ({ ok: false, code, reason }) as const;
-
-/** The space a visitor's word for a place means: its id, or the first of that name. */
-const orderedPlace = ({ spaces }: VisitorMap, place: string) =>
-  spaces.find(({ id }) => id === place) ??
-  spaces.find(({ name }) => name.toLowerCase() === place.toLowerCase());
 
 /** Everything a word for a far thing or person could mean, in pack order. */
 const calledSo = (policy: VisitorMap, named: string) =>
@@ -309,7 +305,14 @@ export function decideOrder(
   if (onLead(state, spaceId, carried).length)
     return declined(`${who} is leading someone, and will not leave them.`);
   // A place nobody can get to is no more known than one there is not.
-  const place = orderedPlace(policy, asked.place);
+  const places = visitorMatches(policy.spaces, asked.place).filter(
+    (place) =>
+      place.id === spaceId ||
+      (wayBetween(policy, state, character, carried, spaceId, place.id) &&
+        wayBetween(policy, state, character, carried, place.id, spaceId)),
+  );
+  if (places.length > 1) return { ok: false as const, ...visitorQuestion(places) };
+  const [place] = places;
   if (place?.id === spaceId) return refuse("same-space", "That is here.");
   const out = place && wayBetween(policy, state, character, carried, spaceId, place.id);
   const light = place && out && wayBetween(policy, state, character, carried, place.id, spaceId);
@@ -345,7 +348,15 @@ export function decideOrder(
   const meant = meantBy(policy, visitor, named);
   // Of several of a name, the one that is there; nothing about it is said before word comes. Words
   // that mean nothing to the visitor stay words, though they be the id of something hidden from them.
-  const objectId = meant.find((id) => spaceOf(id) === placeId) ?? meant[0];
+  const there = meant.filter((id) => spaceOf(id) === placeId);
+  if (there.length > 1) {
+    const choices = meant.flatMap((id) => {
+      const item = visitorItemById(policy, id);
+      return item ? [{ id: visitorHandle(policy, item), name: item.name }] : [];
+    });
+    return { ok: false as const, ...visitorQuestion(choices) };
+  }
+  const objectId = there[0] ?? meant[0];
   const target: OrderTarget = objectId === undefined ? { named } : { objectId };
   const fetching = asks.kind === "take" && objectId !== undefined;
   // Laden, they may have to come back another way. One that is too long is as good as none.

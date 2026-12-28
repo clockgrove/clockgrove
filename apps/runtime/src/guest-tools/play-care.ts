@@ -1,3 +1,4 @@
+import { visitorMatches } from "@clockgrove/kernel";
 import { definePlayedAct } from "./played-acts.js";
 import { type Fields, list, message, text } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
@@ -44,13 +45,22 @@ export async function unavailableCare(
   if (!targeted.includes(action.kind) && action.kind !== "rest") return;
   const scope = await shared.scopeOf(token);
   const look = await shared.lookAt(token, scope);
+  const held =
+    typeof action.objectId === "string"
+      ? visitorMatches(
+          list(look.carried).map(({ id, name }) => ({ id, name })),
+          action.objectId,
+        )
+      : [];
+  const seen =
+    typeof action.personaId === "string" ? visitorMatches(look.people, action.personaId) : [];
   if (
     list(look.care).some(({ act }) => {
       const choice = message(act);
       return (
         choice?.kind === action.kind &&
-        choice.objectId === action.objectId &&
-        choice.personaId === action.personaId
+        (choice.objectId === action.objectId || held.some(({ id }) => id === choice.objectId)) &&
+        (choice.personaId === action.personaId || seen.some(({ id }) => id === choice.personaId))
       );
     })
   )

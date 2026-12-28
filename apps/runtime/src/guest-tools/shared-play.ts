@@ -1,6 +1,6 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorMatches } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
@@ -655,6 +655,28 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     ticket?: string,
     claim?: Claim,
   ) {
+    // A recipient's membership is checked before dispatch. Only a public name
+    // in this player's own look can stand for a persona there.
+    const action = message(payload.action);
+    const target = message(action?.at) ?? action ?? message(payload.instruction) ?? payload;
+    const field =
+      kind === "examine"
+        ? "target"
+        : target.kind === "strike"
+          ? "targetId"
+          : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
+    if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
+      const people = visitorMatches((await lookAt(token, scope)).people, target[field]);
+      if (people.length === 1) {
+        const named = { ...target, [field]: people[0]!.id };
+        payload =
+          target === payload
+            ? named
+            : action
+              ? { ...payload, action: target === action ? named : { ...action, at: named } }
+              : { ...payload, instruction: named };
+      }
+    }
     const type = `visitor.${kind}`;
     const outcome =
       guestCommands.get(type)?.refuse?.(payload) ??

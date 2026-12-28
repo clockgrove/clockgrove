@@ -8,16 +8,33 @@ import type { MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { issuedVisitorHandle, visitorHandle, visitorItem, visitorItemsOf } from "./things.js";
 
-type Named = { readonly id: string; readonly name: string };
+type Named = { readonly id: unknown; readonly name: unknown; readonly original?: string };
 
 /** Exact public spellings take precedence over a shorter noun such as “stone”. */
 // package-export
 export function visitorMatches<T extends Named>(choices: readonly T[], word: string): T[] {
   const key = visitorNameKey(word);
-  const exact = choices.filter(({ id, name }) => id === word || visitorNameKey(name) === key);
+  const exact = choices.filter(
+    ({ id, name, original }) =>
+      id === word ||
+      original === word ||
+      (typeof name === "string" && visitorNameKey(name) === key),
+  );
   return exact.length || !key
     ? exact
-    : choices.filter(({ name }) => visitorNameKey(name).endsWith(" " + key));
+    : choices.filter(
+        ({ name }) => typeof name === "string" && visitorNameKey(name).endsWith(" " + key),
+      );
+}
+
+/** The question and the handles to use when repeating an ambiguous act. */
+// package-export
+export function visitorQuestion(choices: readonly Named[]) {
+  return {
+    code: "unavailable",
+    reason:
+      "Which one? " + choices.map(({ name, id }) => name + " (" + id + ")").join(" or ") + "?",
+  };
 }
 
 /**

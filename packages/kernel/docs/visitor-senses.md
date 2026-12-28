@@ -29,6 +29,12 @@ with `state-condition` and the authored sentence.
 Record the returned facts and successful crossings with their persona. Fold them with
 `replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
 An undiscovered container hides its contents at every depth, even when open.
+Living looks and commands derive `visitorNames` from the same reach and senses. An ID
+that also names another visible thing gets a numbered handle. Repeat the act with
+that handle to distinguish the two. Names ignore case, extra spaces and a leading
+English article. A shorter noun works when no full label matches. Several matches
+return the choices in the command receipt without spending a turn.
+
 Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
 Pass the same senses to those decisions. Protected handles use the entity's position
 in the installed policy. While lit, indistinguishable members of a `group` show as one entity with the

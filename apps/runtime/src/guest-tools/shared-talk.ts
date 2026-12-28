@@ -1,4 +1,4 @@
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorMatches, visitorQuestion } from "@clockgrove/kernel";
 import { guestTalk } from "./listed-families.js";
 import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -13,7 +13,10 @@ defineSharedTool({
     const { scopeOf, lookAt } = shared;
     const token = args.token!;
     const scope = await scopeOf(token);
-    const resident = (await lookAt(token, scope)).residents?.find(({ id }) => id === args.personId);
+    const matches = visitorMatches((await lookAt(token, scope)).residents ?? [], args.personId!);
+    if (matches.length > 1)
+      return shared.observed(token, scope, { status: "refused", ...visitorQuestion(matches) });
+    const [resident] = matches;
     if (resident === undefined)
       throw new SharedRefusal({
         ok: false,
