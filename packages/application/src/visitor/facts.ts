@@ -13,7 +13,12 @@ import {
   type VisitedPlace,
   type WorldState,
 } from "@clockgrove/domain";
-import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
+import {
+  recallFactOf,
+  recallRequestOf,
+  spentDwells,
+  type VisitorAmountDecision,
+} from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -44,7 +49,7 @@ export function recordFact(
     perceive = false,
     acts,
     ...record
-  }: Pick<ControlRecord, "holding" | "randomState" | "receipt" | "settlement"> & {
+  }: Pick<ControlRecord, "announced" | "holding" | "randomState" | "receipt" | "settlement"> & {
     readonly places?: readonly VisitedPlace[];
     readonly perceive?: boolean;
     readonly acts?: RecordedActs;
@@ -152,7 +157,7 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
   // The caller need not know a seed container's private id.
-  if (recallFactOf(payload.fact)) {
+  if (recallRequestOf(payload.fact) || recallFactOf(payload.fact)) {
     const shown = { ...payload, fact: { kind: "recalled" } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }

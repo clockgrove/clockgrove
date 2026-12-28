@@ -96,6 +96,7 @@ import {
   readMembershipsAt,
   readPartyMemberships,
   readPlayersElsewhere,
+  readRecallElsewhere,
   readSharedWorld,
 } from "./postgres-place-elsewhere.js";
 import {
@@ -1059,6 +1060,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 }
               : undefined;
           const { place: division, breaks } = locked.document.state;
+          const recallElsewhere =
+            division && request.recallElsewhere
+              ? await readRecallElsewhere(this.client, place)
+              : undefined;
           const remote =
             division && admitted.canRestore && breaks?.length
               ? await restoreElsewhere(
@@ -1145,6 +1150,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
                 ...visiting,
                 ...(elsewhere && { elsewhere }),
+                ...(recallElsewhere && { recallElsewhere }),
                 ...admission,
                 ...confirmed,
                 ...(sharedWorld && { sharedWorld }),
