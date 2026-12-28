@@ -105,12 +105,12 @@ function mind(owner: string) {
 }
 
 /** What `listener`, trusting `speaker` this much, hears when it is told all of `belief`. */
-function hears(speaker: string, listener: string, belief: BeliefRevisedPayload, at: number) {
+function hears(speaker: string, listener: string, belief: BeliefRevisedPayload, at: number, trust = 5000) {
   const { subjectId, relation, deed } = tellOfDeed(belief, listener);
   return hearDeed(
     { speakerId: speaker, deedId: subjectId, kind: relation as DeedKind, claim: deed! },
     at,
-    5000,
+    trust,
     7500,
     belief,
   );
@@ -383,6 +383,13 @@ describe("perceiving", () => {
     ]);
     expect(drop.believed).toEqual(["took jar", "returned jar"]);
     expect(drop.doers).toEqual(["ada", "ada"]);
+
+    const shelved = await watching([
+      ["containment.put", { objectId: "jar", containerId: "bag" }],
+      ["containment.transferred", { objectId: "jar", fromContainerId: "bag", toContainerId: "shelf" }],
+    ]);
+    expect(shelved.believed).toEqual(["took jar", "returned jar"]);
+    expect(shelved.doers).toEqual(["ada", "ada"]);
   });
 
   it("learns of a deed told only from the whole of what was said", async () => {
@@ -706,8 +713,11 @@ describe("regard", () => {
       smith.learn(hears("porter", "smith", porter.belief, 100));
       expect(smith.belief.deed?.doer?.confidence).toBe(3750);
       expect(regard([smith.belief], 100, rules)).toMatchObject({ trust: 6200, affection: 600 });
-      expect(smith.learn(sight, 200)).toBe(true);
-      expect(smith.belief.deed?.doer?.confidence).toBe(9000);
+      const first = smith.belief;
+      expect(smith.learn(hears("porter", "smith", porter.belief, 200, 10000))).toBe(true);
+      expect(smith.belief.beliefId).toBe(first.beliefId);
+      expect(smith.belief.revision).toBe(first.revision + 1);
+      expect(smith.belief.deed?.doer?.confidence).toBe(7500);
       expect(regard([smith.belief], 200, rules)).toMatchObject({
         trust: 5600,
         affection: 300,

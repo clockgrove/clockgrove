@@ -26,13 +26,15 @@ A joined visitor can send `visitor.shove` with the visible resident’s `charact
 a bare-handed `visitor.use` with `use: "shove"`. It leaves everyone in place and unharmed.
 The usual senses and deed policy apply. A pack can react to the perception or set a duration.
 
-A thing is whose its [ownership](../../domain/docs/ownership.md) says, a part whose the whole was. A loose thing nobody owns
-makes [no deed](visitor-acts.md), nor does an act on one's own thing, a settled trade, or moving or
-setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
+[Ownership](../../domain/docs/ownership.md) follows the whole for each part. Loose unowned things,
+one's own things and settled trades make [no deed](visitor-acts.md). Putting another's thing into
+a bag one carries is taking it, unless one already carried it. A carried thing set down in its
+owner's room counts as returned, including into an unowned container left there. The asker takes
+a joint load. The bearer who sets it down gets credit for its return.
+
 What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
-thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. The asker takes a joint load. The bearer who sets it down gets credit for its return.
-A carried thing set down in its owner's room counts as returned, including into an unowned container left there.
+thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
 
 [word-budget]: # (322)
@@ -93,9 +95,7 @@ person did. Nothing is stored, so a corrected belief corrects the regard.
 An authored kindness (a supplied regard rule with nonnegative trust and nonpositive fear) counts
 once at full weight when the holder identifies the doer with positive confidence. Better evidence
 revises that same belief. Defaults and wrongs weigh `weight × min(confidence, doer confidence) / 10000`.
-Either fades evenly to
-nothing over `fadesOverMs` of world time since the holder came to believe it of them. `null` holds
-for good.
+Both fade evenly over `fadesOverMs` from the first identification. `null` holds for good.
 
 `distrust` is how far deeds have lowered trust. `response` is the first that applies, and
 `welcome` for one who has done the holder no wrong it knows of:
