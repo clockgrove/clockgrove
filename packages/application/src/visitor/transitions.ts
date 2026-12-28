@@ -59,12 +59,10 @@ export function witnessedVisit(
     const at = (room: SpaceId | null, world: WorldState) =>
       room ? visitorAudience(world, room, act, act.perception?.policy) : { seen: [], heard: [] };
     const into = at(placeAfter(transition), after);
-    const from = at(
-      transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
+    const origin = transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
         ? null
-        : placeBefore(transition),
-      state,
-    );
+        : placeBefore(transition);
+    const from = at(origin,state);
     // Sight already accounts for ordinary footsteps. Keep both senses for a noisy crossing.
     const footsteps = ({ seen, heard }: ReturnType<typeof at>) => {
       if (transition.kind === "moved" && transition.laden) return heard;
@@ -114,12 +112,7 @@ export function witnessedVisit(
       return place ? [place] : [];
     };
     const places = [
-      ...observe(
-        transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
-          ? null
-          : placeBefore(transition),
-        state,
-      ),
+      ...observe(origin,state),
       ...observe(placeAfter(transition), after),
     ];
     return {
@@ -181,6 +174,8 @@ export function witnessIds(value: unknown) {
   return value.map((id) => decodeOpaqueId(id, "ObjectId"));
 }
 
+// One transition can observe only the room left and the room entered.
+const observations = visitedPlace.array().max(2);
 export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   if (typeof event !== "object" || !event || !("payload" in event) || !("payloadHash" in event))
     throw new PartitionStateIntegrityError("malformed-document");
@@ -196,8 +191,10 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   )
     throw new PartitionStateIntegrityError("malformed-document");
   const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
-  const heard = {
-    ...("places" in payload && { places: visitedPlace.array().max(2).parse(payload.places) }),
+  const places = "places" in payload ? observations.safeParse(payload.places) : undefined;
+  if (places && !places.success) throw new PartitionStateIntegrityError("malformed-document");
+  const details = {
+    ...(places && {places:places.data}),
     ...("heardArrivals" in payload && { heardArrivals: witnessIds(payload.heardArrivals) }),
     ...("heardDepartures" in payload && { heardDepartures: witnessIds(payload.heardDepartures) }),
   };
@@ -207,7 +204,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
     return {
       kind: "joined",
       spaceId,
-      ...heard,
+      ...details,
       arrivals,
       departures,
       ...("playerNeeds" in payload &&
@@ -219,9 +216,9 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   if (
     payload.kind === "left" &&
     arrivals.length === 0 &&
-    Object.keys(payload).length === 4 + Object.keys(heard).length
+    Object.keys(payload).length === 4 + Object.keys(details).length
   )
-    return { kind: "left", spaceId, arrivals, departures, ...heard };
+    return { kind: "left", spaceId, arrivals, departures, ...details };
   if (
     payload.kind === "moved" &&
     "exit" in payload &&
@@ -242,7 +239,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       throw new PartitionStateIntegrityError("malformed-document");
     return {
       kind: "moved",
-      ...heard,
+      ...details,
       arrivals,
       departures,
       spaceId,

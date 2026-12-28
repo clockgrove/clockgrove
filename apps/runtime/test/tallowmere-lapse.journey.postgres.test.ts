@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import {guestScope,poster} from "./guest-shared-world.js";
 import { serving } from "./wickerfold-world.js";
 
 const DAY = 86_400_000;
@@ -87,6 +88,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       await go(a.token, "yard", "east plot");
       await commons(a.token, "claim");
       expect(await commons(a.token, "build", room)).toMatchObject({ status: "committed" });
+      await go(a.token,"door","back");
       await go(b.token, "yard", "east plot", "door");
       const claims = async () => (await call("shared_look", { token: a.token })).value.claims;
       const built = Number((await claims())[0].lapsesAt) - 30 * TICK;
@@ -120,8 +122,14 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
         "tallowmere.west-plot",
       );
       await commons(b.token, "claim");
-      expect(await commons(b.token, "build", room)).toMatchObject({ status: "committed" });
+      expect(await commons(b.token, "build", {...room,name:"Dye House",returnExit:"outside"})).toMatchObject({ status: "committed" });
       expect((await go(b.token, "door")).look.place.id).toBe(LOT);
+
+      // The same lot now holds a different room, unseen by its previous owner.
+      const map = await poster(world.origin)("/v1/runtime/visitors/map",{version:1,...await guestScope(world.origin,a.token)},a.token);
+      expect(await map.json()).toHaveProperty("places",expect.arrayContaining([{
+        spaceId:LOT,name:"Loom Room",light:"daylight",exits:[{name:"back",taken:true,to:"tallowmere.east-plot"}],
+      }]));
 
       const journal = (body: object) =>
         post(`${world.origin}/v1/runtime/journal`, { schemaVersion: 1, ...body });

@@ -163,9 +163,9 @@ export function visitorScene(
   // A known way is still a target when it is held shut.
   const room = visitorSpace(policy, spaceId);
   const ways: typeof look.exits =
-    !sight && room
+    !lit && (!sight || !senses.places) && room
       ? room.exits
-          .filter((exit) => remembersVisitorExit(policy, act, room, exit))
+          .filter((exit) => (sight && exit.lit) || remembersVisitorExit(policy, act, room, exit))
           .map(({ name }) => ({ name }))
       : look.exits;
   const exits = ways.map(({ name, destination }) => ({

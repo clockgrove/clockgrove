@@ -129,7 +129,7 @@ function look(
       spaceId: anchor,
       name: "Darkness",
       description: "It is too dark to see.",
-      exits: darkWays(policy, current, visitor).map((exit) => {
+      exits: !visitor?.senses.places ? [] : darkWays(policy, current, visitor).map((exit) => {
         const destination = visitor?.senses.places?.find((place) => place.spaceId === exit.to);
         if (!destination || !visitor || !remembersVisitorExit(policy, visitor, current, exit))
           return { name: exit.name };

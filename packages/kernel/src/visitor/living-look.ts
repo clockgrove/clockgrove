@@ -116,10 +116,10 @@ export function livingLook(read: Read): LivingScene {
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   const room = visitorSpace(policy, base.spaceId);
-  const ways = sight
+  const ways = visible || (sight && observer.senses.places)
     ? base.exits
     : (room?.exits ?? []).flatMap((exit) =>
-        room && remembersVisitorExit(policy, observer, room, exit) ? [{ name: exit.name }] : [],
+        (sight && exit.lit) || (room && remembersVisitorExit(policy, observer, room, exit)) ? [{ name: exit.name }] : [],
       );
   const made =
     visible && policy.commons
