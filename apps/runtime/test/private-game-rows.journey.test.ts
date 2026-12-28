@@ -182,7 +182,18 @@ it("answers a game's looks from the live world its last act left", async () => {
 });
 
 it("keeps the world the journal replays to, through acts and undo", async () => {
-  const definition = grown(128);
+  // Private-game replay names destinations. Signpost the same ways for the visitor look.
+  const base = grown(128);
+  const definition = {
+    ...base,
+    policy: {
+      ...base.policy,
+      spaces: base.policy.spaces.map((space) => ({
+        ...space,
+        exits: space.exits.map((exit) => ({ ...exit, showsDestination: true as const })),
+      })),
+    },
+  };
   const game = await play(definition);
   const world = createPrivateGameWorld(definition, {
     issue: () => ({ gameId: "game", guestId: "guest" }),
