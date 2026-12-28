@@ -325,24 +325,23 @@ function deliveryThings(policy: VisitorPolicy) {
     type Condition = (typeof game.endings)[number]["when"];
     const points = game.score?.points ?? [];
     const visited = new Set<Condition>();
-    function requiresPlace(condition:Condition):boolean{
-      if(condition.is==="player-in") return true;
-      if(condition.is==="all") return condition.of.some(requiresPlace);
-      if(condition.is==="any") return condition.of.every(requiresPlace);
+    function requiresPlace(condition: Condition): boolean {
+      if (condition.is === "player-in") return true;
+      if (condition.is === "all") return condition.of.some(requiresPlace);
+      if (condition.is === "any") return condition.of.every(requiresPlace);
       return false;
     }
     function collect(condition: Condition, atPlace = false) {
       switch (condition.is) {
         case "all":
         case "any": {
-          const placed =
-            atPlace || (condition.is === "all" && requiresPlace(condition));
+          const placed = atPlace || (condition.is === "all" && requiresPlace(condition));
           for (const child of condition.of) collect(child, placed);
           break;
         }
         case "earned":
         case "score":
-          for (const {id,when} of points) {
+          for (const { id, when } of points) {
             if ((condition.is === "score" || condition.point === id) && !visited.has(when)) {
               visited.add(when);
               collect(when);

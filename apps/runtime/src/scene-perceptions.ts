@@ -87,6 +87,7 @@ import {
   knownVisitorItem,
   lookAsVisitor,
   mediaModality,
+  nameReading,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
   type PerceptionAnchor,
@@ -111,7 +112,7 @@ import {
   visitorBodySenses,
   visitorDark,
   visitorInView,
-  nameReading,visitorItem,
+  visitorItem,
   visitorItemById,
   visitorSoundComesBy,
   visitorSoundReach,
@@ -231,9 +232,16 @@ export function describeRoom(
     protocolVersion: 1,
     type: "space_description",
     spaceId,
-    name: room.name,...nameReading(room),
+    name: room.name,
+    ...nameReading(room),
     description: room.description,
-    exits: room.exits.map(exit=>exit.destinationProper || exit.destinationArticle ? exit : exit.to===undefined ? {name:exit.name} : {name:exit.name,to:exit.to}),
+    exits: room.exits.map((exit) =>
+      exit.destinationProper || exit.destinationArticle
+        ? exit
+        : exit.to === undefined
+          ? { name: exit.name }
+          : { name: exit.name, to: exit.to },
+    ),
     entities: room.entities.map((entity) => {
       const visibleState = moving.has(entity.id) ? ["Moving."] : [];
       for (const zone of surfaces?.zones ?? []) {
@@ -241,7 +249,13 @@ export function describeRoom(
         for (const channel of zone.channels) visibleState.push(...channel.bands);
         if (zone.marks.length) visibleState.push("Marked.");
       }
-      return { id: entity.id, name: entity.name,...nameReading(entity), description: entity.description, visibleState };
+      return {
+        id: entity.id,
+        name: entity.name,
+        ...nameReading(entity),
+        description: entity.description,
+        visibleState,
+      };
     }),
   };
 }
@@ -415,7 +429,7 @@ function describeSound(
   const { at } = sound;
   const shown = (id: string) => {
     const item = visitors?.entities.find((entity) => entity.id === id);
-    const seen=visitors && item && visitorItem(visitors, visitor, item, true);
+    const seen = visitors && item && visitorItem(visitors, visitor, item, true);
     return seen && handlingName(seen);
   };
   const target =
@@ -1703,7 +1717,7 @@ export async function readScenePerceptions(
           if (one.kind === "persona" && one.personaId === personaId) return "you";
           if (!visible) return "someone";
           if (one.kind === "persona") return person(one.personaId, entry.before).name;
-          return handlingName(map && identifiableItem(map, visitor, one.objectId, true),"someone");
+          return handlingName(map && identifiableItem(map, visitor, one.objectId, true), "someone");
         },
         exit(one) {
           const room = map?.spaces.find((room) => room.id === one.spaceId);
@@ -2723,7 +2737,7 @@ export async function readScenePerceptions(
       const item = map?.entities.find(({ id }) => id === plant?.objectId);
       // Named only as this visitor's senses show it, by the id they know it by.
       const shown = map && item && visitorItem(map, visitor, item, true);
-      const name = handlingName(shown,"this place");
+      const name = handlingName(shown, "this place");
       const targetId = map === undefined ? plant?.objectId : shown?.id;
       await emit(event.partitionSequence, event, "lapse", {
         protocolVersion: 1,

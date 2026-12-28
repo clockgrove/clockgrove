@@ -129,15 +129,23 @@ export const connectionSchemas = {
     spaceId: opaqueId,
     name: text,
     description: text,
-    proper:z.literal(true).optional(),
-    article:text.optional(),
-    exits: z.array(z.strictObject({ name: text, to: opaqueId.optional(),destination:text.optional(),destinationProper:z.literal(true).optional(),destinationArticle:text.optional() })),
+    proper: z.literal(true).optional(),
+    article: text.optional(),
+    exits: z.array(
+      z.strictObject({
+        name: text,
+        to: opaqueId.optional(),
+        destination: text.optional(),
+        destinationProper: z.literal(true).optional(),
+        destinationArticle: text.optional(),
+      }),
+    ),
     entities: z.array(
       z.strictObject({
         id: opaqueId,
         name: text,
-        proper:z.literal(true).optional(),
-        article:text.optional(),
+        proper: z.literal(true).optional(),
+        article: text.optional(),
         description: text,
         visibleState: z.array(text),
       }),

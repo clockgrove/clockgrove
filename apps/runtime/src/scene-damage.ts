@@ -161,8 +161,8 @@ export async function visibleNotice(notice: Notice, atLanding: boolean, shown: S
   for (const id of change.pieces ?? []) {
     const item = await shown(id);
     if (item) {
-      const part=handlingName(item);
-      parts.set(part,(parts.get(part)??0)+1);
+      const part = handlingName(item);
+      parts.set(part, (parts.get(part) ?? 0) + 1);
     }
   }
   const remains = Array.from(parts, ([part, count]) => (count === 1 ? part : `${count} ${part}s`));

@@ -116,10 +116,11 @@ function look(
   for (const [id, seen] of visible ?? [])
     if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
       local.set(id, seen.entity);
-  const named = (view: {name:string; article?:string}) => view.article ? `${view.article} ${view.name}` : view.name;
+  const named = (view: { name: string; article?: string }) =>
+    view.article ? `${view.article} ${view.name}` : view.name;
   const nameOf = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);
-    const known=item && knownVisitorItem(policy, visitor, item);
+    const known = item && knownVisitorItem(policy, visitor, item);
     return known ? named(known) : "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));

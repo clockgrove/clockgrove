@@ -104,7 +104,7 @@ export function confirming(
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return this.falls(notices);
-      const name=target.article ? `${target.article} ${target.name}` : target.name;
+      const name = target.article ? `${target.article} ${target.name}` : target.name;
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${name}’s life.`
@@ -128,7 +128,7 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   const visible = visitorInView(policy, act.current, act, spaceId);
   const name = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);
-    const known=item&&knownVisitorItem(policy,act,item);
+    const known = item && knownVisitorItem(policy, act, item);
     return known && ("article" in known ? `${known.article} ${known.name}` : known.name);
   };
   const names: string[] = [];

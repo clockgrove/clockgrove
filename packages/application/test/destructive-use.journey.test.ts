@@ -23,12 +23,15 @@ it("warns before an unmarked destructive use and binds the answer", async () => 
   expect(accepted.refusal).toBeUndefined();
   expect(world.thing(action.targetId)).toBeUndefined();
 
-  const strike={toolId:action.toolId,targetId:"beacon.glass",use:"strike"};
-  const ask=await world.act("ada","visitor.use",strike);
-  expect(ask.refusal).toMatchObject({code:"confirmation-required",reason:"This will permanently break Glass."});
+  const strike = { toolId: action.toolId, targetId: "beacon.glass", use: "strike" };
+  const ask = await world.act("ada", "visitor.use", strike);
+  expect(ask.refusal).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will permanently break Glass.",
+  });
   expect(ask.events).toEqual([]);
   expect(world.thing(strike.targetId)).toBeDefined();
-  const yes=await world.act("ada","visitor.use",{...strike,confirmCommandId:ask.commandId});
+  const yes = await world.act("ada", "visitor.use", { ...strike, confirmCommandId: ask.commandId });
   expect(yes.refusal).toBeUndefined();
   expect(world.thing(strike.targetId)).toBeUndefined();
 });
