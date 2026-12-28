@@ -266,7 +266,13 @@ export async function living(
             payload,
             attribution: byCharacter ? { effectiveActorId: who } : identity,
           } as never;
-          const led = visitorsJudged(command, state.lifts, visitorsOf(state));
+          const led = visitorsJudged(
+            command,
+            state.lifts,
+            visitorsOf(state),
+            state.gifts,
+            state.holdsFor,
+          );
           const remote = pack.policy.places?.[1]?.spaces[0];
           append = step({
             ...(remote && {

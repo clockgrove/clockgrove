@@ -39,6 +39,7 @@ import type {
   VisitorPayload,
 } from "../visitor/family.js";
 import { isHarmChoice } from "../visitor/harm-choice.js";
+import { keptDenial, spendsHeld } from "../visitor/holding-for.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
@@ -315,6 +316,7 @@ export function runVisit(
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record = {}) => {
+        if (record.changed && spendsHeld(state, record.changed)) return refused(keptDenial);
         if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
           const denial = missingPiece(act, doneBy({ type, payload, record }));
           if (denial) return denial;

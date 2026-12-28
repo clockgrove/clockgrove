@@ -5,6 +5,7 @@ import {
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
+  waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
 import { passageHeld } from "./fastenings.js";
@@ -75,6 +76,8 @@ export function promisedDenial(
   /** What to call them, when the visitor has not found them. */
   who = personName(policy, id),
 ) {
+  if (waitingToReturn(state, id))
+    return `${who} is holding something for someone. Ask again when they are free.`;
   if (orderCarriedBy(state, id))
     return `${who} is on an errand for someone, and will do nothing else first.`;
   const promise = pendingTaskOf(state, id);

@@ -331,6 +331,7 @@ export function splitIntoPlaces(
         placeNamedBy("state.structuralRelationships", relation),
       ),
       ...held("lifts", byThing),
+      ...held("holdsFor", byThing),
       ...held("waySupport", ({ spaceId }: { spaceId: string }) => inSpace(spaceId)),
       ...held("structure", ({ id }: { id: string }) => thing(id)),
       ...held("assetBindings", ({ subjectId }: { subjectId: string }) => thing(subjectId)),
@@ -387,6 +388,7 @@ export function splitIntoPlaces(
       "spatialRegions",
       "anchorGraphs",
       "lifts",
+      "holdsFor",
       "structure",
       "waySupport",
     ] as const)

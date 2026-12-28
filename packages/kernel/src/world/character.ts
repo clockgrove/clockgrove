@@ -15,6 +15,7 @@ import {
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
+  waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
 import { arrivalEvidence } from "../cognition/traces.js";
@@ -236,6 +237,7 @@ function carryingTo(
 function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, command, input } = context;
   const actor = actingCharacter(state, input.attribution.effectiveActorId);
+  if (waitingToReturn(state, actor.objectId)) return refuse("actorId");
   const { objectId } = actor;
   const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
   const payload = context.payload as Record<string, string>;

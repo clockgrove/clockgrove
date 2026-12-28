@@ -1,5 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { findEntity, giftFact, personaHolder } from "@clockgrove/domain";
+import { findEntity, giftFact, heldForSomeone, personaHolder } from "@clockgrove/domain";
 import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
@@ -11,6 +11,7 @@ import { replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { answerGift, applyGift, offerGift, type Reply, replies } from "../gifts.js";
+import { keptDenial } from "../holding-for.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -82,6 +83,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
             action: { kind, objectId: id },
           });
+        if (held && heldForSomeone(act.state, entity.objectId)) return [carry("drop", "put down")];
         if (held)
           return [
             carry("drop", "put down"),
@@ -127,6 +129,8 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
+    if (action.kind === "give" && heldForSomeone(act.state, found.first))
+      return refused(keptDenial);
     if (action.kind === "give" && action.recipient.kind === "persona")
       return offerGift(act, held, { ...action, objectId: found.first });
     const person = personaHolder(act.personaId);
