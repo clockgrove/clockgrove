@@ -175,7 +175,8 @@ it("offers the public handles found by touch in darkness only to their discovere
   expect(settled.outcome.changed).toBe(true);
   const other = { ...known.visitor, personaId: "bob" as WorldPersonaId };
   const unseen = prepareVisitorReferee({ ...known, visitor: other }, call);
-  expect(unseen).toMatchObject({ ok: false, code: "no-effect" });
+  if (!unseen.ok) throw new Error(unseen.reason);
+  expect(unseen.request.offers).toEqual([]);
 });
 
 it("checks the original offer and current light before recording a private discovery", () => {

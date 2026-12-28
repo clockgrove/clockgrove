@@ -225,13 +225,6 @@ export function prepareVisitorReferee(
   const pair = !hints.onlyNamed && toolId && targetId ? { toolId, targetId } : undefined;
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
-  const selection = eligible ? undefined : selectionMenu(context, hints);
-  if (!(eligible || selection)?.offers.length && !menu?.acts.length)
-    return {
-      ok: false,
-      code: "no-effect",
-      reason: "That action has no supported effect here.",
-    } as const;
   const description = (id: ObjectId) => {
     const item = visitorItemById(policy, id)!;
     return `${item.name}: ${item.description}`;
@@ -252,12 +245,12 @@ export function prepareVisitorReferee(
         ? {
             tool: description(pair.toolId),
             target: description(pair.targetId),
-            ...(eligible.conditions.length && {
+            ...((eligible.conditions.length || !eligible.offers.length) && {
               conditions: eligible.conditions,
               offers: eligible.offers,
             }),
           }
-        : selection!),
+        : selectionMenu(context, hints)),
       ...(menu && { menu }),
     },
     ...(pair && { pair }),
@@ -692,6 +685,9 @@ function prepare(
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
+  const {offers,menu} = prepared.request;
+  if (offers?.length === 0 && !menu?.acts.length)
+    return {...refused({code:"no-effect",reason:"That action has no supported effect here."}), visitorDenial:"policy-denied"};
   throw new RefereePrepared(
     prepared,
     act.spaceId,
