@@ -575,7 +575,11 @@ it("guards a lone player's claim against a resident command until allowed", asyn
   expect(await world.act(ada, "visitor.join", {})).toBe("");
   expect(await world.say(ada, "own-claim", { objectId })).toBe("");
   const take = () => world.act("porter", "containment.put", { objectId, containerId: "porter" });
-  expect(await take()).toContain("precondition-failed: stone belongs to");
+  const refused = "precondition-failed: stone belongs to";
+  expect(
+    await world.act("porter", "object.retire", { objectId, disposition: "discard" }),
+  ).toContain(refused);
+  expect(await take()).toContain(refused);
   expect(world.thing(objectId).containment?.containerId).toBeUndefined();
   expect(await world.say(ada, "own-allow", { objectId, to: "porter" })).toBe("");
   expect(await take()).toBe("");

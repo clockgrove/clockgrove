@@ -1,6 +1,6 @@
 // package-export: *
 
-import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldPersonaId } from "@clockgrove/contracts";
 import {
   type Elements,
   type Holder,
@@ -152,16 +152,12 @@ export function elementScene(
 ): ElementWorld {
   const shared = sharedWorld(state);
   const spared = (id: string, by?: string) => {
-    if (!shared)
-      return (
-        by?.startsWith("character:") === true &&
-        withheldFromCharacter(state, policy, id, by.slice("character:".length)) !== undefined
-      );
+    if (by?.startsWith("character:"))
+      return withheldFromCharacter(state, policy, id, by.slice("character:".length)) !== undefined;
+    if (!shared) return false;
     const who: Holder | null = by?.startsWith("persona:")
       ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
-      : by?.startsWith("character:")
-        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
-        : null;
+      : null;
     return withheldFrom(state, policy.ownership, id, who) !== undefined;
   };
   const scene = materialScene(

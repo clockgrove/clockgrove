@@ -1,7 +1,7 @@
 # Whose things are
 
-A thing can be a player's, a character's, a household's or nobody's. In a world players share, harm to
-what is another's needs their yes. Land is held as [claims](claims.md) on places instead.
+A thing can be a player's, a character's, a household's or nobody's. Residents need a player's leave
+even in solo play. Land is held as [claims](claims.md) on places instead.
 
 [word-budget]: # (37)
 
@@ -35,7 +35,7 @@ optional:
 
 ## Consent
 
-Residents need a player's leave to take or harm that player's things even in solo play. The player
+Residents need a player's leave to take or harm that player's things. The player
 can use `own-allow`, give the thing or ask the resident to take it. The lone player needs no leave
 for residents' or households' things. Once two different players have been in any of the world's
 [places](../../../docs/protocols/places.md) (`sharedWorld`), the rule applies to everyone.
