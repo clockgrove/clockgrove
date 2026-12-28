@@ -122,6 +122,24 @@ it("sets the thing down on entering a room where handoffs are forbidden", async 
   expect(world.state().holdsFor).toBeUndefined();
 });
 
+it("defers the keeper's scheduled choice until release", async () => {
+  const { world, ask, answer, holder } = await hall();
+  const keeper = "beacon.master";
+  const id = await ask(keeper);
+  const advance = async () => {
+    const targetTime = world.state().simulationTime + 1n;
+    const step = await world.act("ada", "world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
+    expect(step.refusal).toBeUndefined();
+    expect(world.state().simulationTime).toBe(targetTime);
+  };
+  await advance();
+  expect(world.thing(keeper)?.selectedAction).toBeUndefined();
+  expect(holder()).toEqual({ kind: "character", objectId: keeper });
+  await answer("ada", "end-hold", id);
+  await advance();
+  expect(world.thing(keeper)?.selectedAction).toBeDefined();
+});
+
 it("lets a resident resume walking only after returning the thing", async () => {
   const { world, ask, answer, holder } = await hall();
   await world.act("ada", "visitor.move", { exit: "north" });
