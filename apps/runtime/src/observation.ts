@@ -114,6 +114,7 @@ import {
   isNestedTarget,
   sceneHierarchyOf,
 } from "./scene-navigation.js";
+import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
@@ -1399,7 +1400,7 @@ export function sceneActivities(
 /**
  * The scene projection of `state` for one audience decision: shared by the live scene stream and
  * a flashback's replayed frames (issue 273), so both draw a state by the same rules. `stored`
- * supplies the installed pack and routing; `feedCursor` is the partition sequence
+ * supplies the installed pack and routing; `feedCursor` is the public feed position
  * `state` covers.
  */
 export function sceneProjectionOf(
@@ -1520,12 +1521,20 @@ export class PostgreSqlSceneStreamReader {
       state.surfaces !== undefined || state.environment !== undefined
         ? await scenePolicy(this.reader, authorization, attachment.audience)
         : undefined;
+    const positions =
+      state.games &&
+      (await scenePositions(
+        this.client,
+        authorization,
+        { ...attachment.audience, partitionId: stored.partitionId },
+        stored.coveredHeadSequence,
+      ));
     const projection = sceneProjectionOf(
       stored,
       sensory ? sensoryState(state, sensory) : state,
       scene,
       decision,
-      stored.coveredHeadSequence,
+      positions?.visible(stored.coveredHeadSequence) ?? stored.coveredHeadSequence,
       policy,
     );
     const snapshot = {
@@ -1538,6 +1547,8 @@ export class PostgreSqlSceneStreamReader {
     };
     if (
       sensory ||
+      // A hidden edit cannot decide whether a reconnect gets a patch or a snapshot.
+      state.games?.open.some((game) => game.turn?.waits) ||
       fromRevision === null ||
       fromRevision < 0n ||
       fromRevision >= projection.revision

@@ -29,8 +29,26 @@ import { perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { handMoves, type Movement } from "./mobility.js";
 
+/** Sealed bookkeeping must not invalidate another player's observed revision. */
+export function commonsRevision(revision: bigint, fact: unknown) {
+  if (
+    fact &&
+    typeof fact === "object" &&
+    "action" in fact &&
+    (fact.action === "game-orders" ||
+      (fact.action === "game-turn" &&
+        "turn" in fact &&
+        fact.turn &&
+        typeof fact.turn === "object" &&
+        "closed" in fact.turn &&
+        fact.turn.closed === "everyone"))
+  )
+    return revision;
+  return revision + 1n;
+}
+
 /**
- * Records a decided `visitor.commons` act: the state it leaves, one revision on, and `fact`, what the
+ * Records a decided `visitor.commons` act: the state it leaves, and `fact`, what the
  * journal keeps of it, with the private event `record` holds. Residents
  * perceive the act's events where `perceive` says so.
  */
@@ -57,7 +75,10 @@ export function recordFact(
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
   if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };
-  const next = createWorldState({ ...decision.state, revision: act.state.revision + 1n });
+  const next = createWorldState({
+    ...decision.state,
+    revision: commonsRevision(act.state.revision, decision.fact),
+  });
   const append = act.append(
     VISITOR_COMMONS,
     {
@@ -224,7 +245,7 @@ export function replayFact<Fact>(
     // An undo's event follows a state from before the acts it took back, whose revisions stay used.
     (undoneFactOf(event.fact)
       ? BigInt(event.revision) <= state.revision
-      : event.revision !== (state.revision + 1n).toString()) ||
+      : event.revision !== commonsRevision(state.revision, event.fact).toString()) ||
     BigInt(event.simulationTime) < state.simulationTime
   )
     throw new PartitionStateIntegrityError("revision-mismatch");

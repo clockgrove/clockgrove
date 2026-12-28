@@ -43,6 +43,9 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 `{type, payload}`. Giving again replaces what was given. An empty list says its player is done. Orders for a
 round that has closed are refused `round-closed`, with what became of the player's own.
 
+Submissions, replacements, withdrawals and early closure leave the physical revision and scene
+cursors unchanged. They do not consume the replay window of a visitor subscription.
+
 Only those asked at opening may order. New players and replacement leaders wait until the next round.
 The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
 neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
