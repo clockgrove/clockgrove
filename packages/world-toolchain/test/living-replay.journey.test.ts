@@ -1,11 +1,14 @@
 // test-tier: 0
 // test-seconds: 16
 // test-claim: Living replay checks a no-change ruling and reports the step and both sides of drift.
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { writePrivateLighthouse } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { installRuntime } from "./installed-runtime.js";
@@ -65,35 +68,85 @@ it("checks a free act, its ruling, operands, observer and intermediate score on 
     action: { kind: "words", text: words, toolId: { name: "Hammer" }, targetId: { name: "Desk" } },
     changed: false,
   });
-  const drift = (name: string, change: object) =>
-    writeFile(
-      join(folder, name + ".json"),
-      JSON.stringify({ steps: [{ ...steps[0], ...change }] }),
-    );
-  await drift("thing", { action: { ...steps[0].action, toolId: { name: "Anvil" } } });
-  await drift("player", { action: { ...steps[0].action, targetId: { player: 2 } } });
-  await drift("missing", { game: "absent" });
-  await drift("score", { state: { ...steps[0].state, score: 2 } });
-  await drift("effect", { changed: true });
   await writeFile(join(cwd, "answers.json"), JSON.stringify({ [words]: { kind: "none" } }));
-  const result = await run(
-    "replay",
-    "--pack",
-    "tower",
-    "--live",
-    "--repeats",
-    "1",
-    "--referee-script",
-    "answers.json",
-  ).catch((error) => error);
-  expect(result.code).toBe(1);
-  expect(result.stdout).toContain("win: passed, 1 of 1 repeats matched");
-  for (const difference of [
-    'expected one match for "Anvil", got 0',
-    "expected player 2, got no player",
-    "expected one matching game absent, got 0",
-    "score expected 2, got 0",
-    "ruling.changed expected true, got false",
-  ])
-    expect(result.stdout).toContain("failed at step 1 (words): " + difference);
+  const world = spawn(
+    process.execPath,
+    [
+      "node_modules/.bin/clockgrove",
+      "world",
+      "dev",
+      "--pack",
+      "tower",
+      "--ephemeral",
+      "--port",
+      "0",
+      "--referee-script",
+      "answers.json",
+    ],
+    {
+      cwd,
+      env: {
+        ...options.env,
+        PATH: postgres + ":" + process.env.PATH,
+        XDG_STATE_HOME: cwd,
+        VERCEL_AI_GATEWAY_API_KEY: "",
+      },
+    },
+  );
+  const closed = once(world, "close");
+  const client = new Client({ name: "replay", version: "1.0.0" });
+  try {
+    const lines = createInterface({ input: world.stdout });
+    const { value } = await lines[Symbol.asyncIterator]().next();
+    if (!value) throw new Error("World exited before ready");
+    await client.connect(new StreamableHTTPClientTransport(new URL(JSON.parse(value).mcpUrl)));
+    const { play } = await import(new URL("../src/golden.mjs", import.meta.url).href);
+    const first = steps[0];
+    const drift = async (change: object, difference: string) => {
+      const result = await play(client, [{ ...first, ...change }]);
+      expect(result.failure).toEqual({ index: 1, kind: "words", difference });
+    };
+    await drift(
+      { action: { ...first.action, toolId: { name: "Anvil" } } },
+      'expected one match for "Anvil", got 0',
+    );
+    await drift(
+      { action: { ...first.action, targetId: { player: 2 } } },
+      "expected player 2, got no player",
+    );
+    await drift({ game: "absent" }, "expected one matching game absent, got 0");
+    await drift({ state: { ...first.state, score: 2 } }, "score expected 2, got 0");
+    await drift({ changed: true }, "ruling.changed expected true, got false");
+    const result = await play(client, steps);
+    expect(result.failure).toBeUndefined();
+    expect(result.matched).toEqual([true, true]);
+
+    // Drop only the receipt from a real act to exercise an incomplete answer.
+    const damaged = await play(
+      {
+        async callTool(request: Parameters<Client["callTool"]>[0]) {
+          const reply = await client.callTool(request);
+          if (request.name === "play_act") {
+            const block = reply.content[0];
+            if (block?.type === "text") {
+              const answer = JSON.parse(block.text);
+              delete answer.outcome;
+              return { ...reply, content: [{ type: "text", text: JSON.stringify(answer) }] };
+            }
+          }
+          return reply;
+        },
+      },
+      steps,
+    );
+    expect(damaged.failure).toEqual({
+      index: 1,
+      kind: "words",
+      difference: "outcome expected playing, got no outcome",
+    });
+  } finally {
+    await client.close();
+    world.kill("SIGTERM");
+    await closed;
+  }
 });
