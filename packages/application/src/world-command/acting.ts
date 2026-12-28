@@ -1,5 +1,14 @@
 import type { VisitorBody, VisitorIdentity, WorldBehaviorPack } from "@clockgrove/domain";
-import { actingAs, actingHolder, sensesOf, visitorsOf } from "@clockgrove/kernel";
+import { findEntity } from "@clockgrove/domain";
+import {
+  actingAs,
+  actingHolder,
+  bodyKind,
+  FACT_SENSES,
+  sensesOf,
+  visitorFact,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
 import type { ActPerception, VisitorAct } from "../visitor/act.js";
@@ -82,10 +91,28 @@ export function actFor(
   },
 ): WorldCommandAppend {
   const attributed = attributedTo(request, body, cause);
-  const admitted = admittedOrder({ type, payload }, installed, body.personaId);
+  const person = actingHolder(body);
+  const actor = person.kind === "character" && findEntity(after.state.entities, person.objectId);
+  const senses =
+    actor &&
+    visitorFact(
+      { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+      bodyKind(actor),
+      "senses",
+    );
+  const rules = actor
+    ? {
+        ...installed,
+        policy: {
+          ...installed.policy,
+          bodySenses: FACT_SENSES.filter((s) => !Array.isArray(senses) || senses.includes(s)),
+        },
+      }
+    : installed;
+  const admitted = admittedOrder({ type, payload }, rules, body.personaId);
   if (!admitted) throw new TypeError(`no visitor act ${type} to do for a player`);
   const visitors = visitorsOf(after.state);
-  const person = actingHolder(body);
+
   const possessions = visitors.held();
   // Adapt only the hand projection. The entity and the journal retain character holders.
   const hands =
@@ -112,7 +139,7 @@ export function actFor(
       : [];
   const recipient = local.length === 1 ? local[0] : undefined;
   return runVisit(
-    { admitted, installed, ...(wallTime && { wallTime }), referee: undefined },
+    { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
     {
       ...attributed,
       command: {

@@ -109,7 +109,7 @@ export interface GameWorld {
   /** The visitors in the world, each where they stand. */
   readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   /** Hands are a persona's, whoever uses it. */
-  readonly holds: (personaId: string, thing: string, player: GamePerson) => boolean;
+  readonly holds: (personaId: string, thing: string) => boolean;
   /** A committed restoration, reported by the journal writer. */
   readonly restored?: boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
@@ -245,11 +245,13 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return world.visitors.some(
         (visitor) => samePerson(visitor, player) && visitor.spaceId === condition.space,
       );
-    case "player-holds":
-      return (
-        present(condition.thing) !== undefined &&
-        world.holds(player.personaId, condition.thing, player)
-      );
+    case "player-holds": {
+      const thing = present(condition.thing);
+      if (!thing) return false;
+      if (samePerson(player, characterSeat(player.personaId)))
+        return thing.heldBy?.kind === "character" && thing.heldBy.objectId === player.personaId;
+      return world.holds(player.personaId, condition.thing);
+    }
     case "move-is":
       return (
         playing.move?.length === condition.pieces.length &&

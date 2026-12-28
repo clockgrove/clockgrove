@@ -2,6 +2,7 @@
 // test-seconds: 1
 // test-claim: A game character learns, works, eats and crosses with its own hands and needs. Each turn replays.
 import { expect, it } from "vitest";
+import { createTimelineClockPolicy } from "../src/index.js";
 import { living } from "./living-lighthouse.js";
 
 const actorId = "beacon.master";
@@ -14,7 +15,14 @@ it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () 
     playerNeeds: {},
     tiredness: { limit: 1, restMs: 60000 },
     spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
-    knowHow: [{ id: "knots", name: "Knots", opens: [{ use: "strike", targetId: "beacon.desk" }], readIn: [book] }],
+    knowHow: [
+      {
+        id: "knots",
+        name: "Knots",
+        opens: [{ use: "strike", targetId: "beacon.desk" }],
+        readIn: [book],
+      },
+    ],
     games: [
       {
         id: "table",
@@ -97,4 +105,91 @@ it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () 
   expect(world.body("ada")?.spaceId).toBe("beacon.hall");
   expect(world.body("ada")?.knowHow).toBeUndefined();
   expect(world.body("ada")?.tiredUntil).toBeUndefined();
+});
+
+it("settles a sealed pickup and crossing on the same character", async () => {
+  const orders = [
+    { type: "visitor.mobility", payload: { action: { kind: "pickup", objectId: food } } },
+    { type: "visitor.move", payload: { exit: "north" } },
+  ];
+  const world = await living((policy) => ({
+    ...policy,
+    spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
+    games: [
+      {
+        id: "orders",
+        name: "Orders",
+        about: "Go north.",
+        start: { on: "world" },
+        players: { min: 1, max: 2 },
+        turns: {
+          pieces: [food],
+          acts: ["take", "move"],
+          leaveOnExit: false,
+          characters: [
+            {
+              actorId,
+              fallback: "game-orders",
+              moves: [
+                { type: "visitor.commons", payload: { action: { kind: "game-orders", orders } } },
+              ],
+            },
+          ],
+          phases: [
+            {
+              id: "travel",
+              rule: "sealed",
+              from: "everyone",
+              orders: { most: 2, kinds: ["take", "move"] },
+              conflicts: "none",
+              missing: "hold",
+              lengthMs: 200000,
+              deadlineMs: 259200000,
+              advance: false,
+            },
+          ],
+        },
+        endings: [
+          {
+            id: "top",
+            name: "Top",
+            how: "Climb.",
+            says: "Done.",
+            when: { is: "player-in", space: "beacon.tower" },
+            result: "win",
+          },
+        ],
+      },
+    ],
+  }));
+  await world.join("ada");
+  const clock = {
+    ...createTimelineClockPolicy(
+      {
+        epoch: world.now(),
+        wallEpoch: "1970-01-01T00:00:00.000Z",
+        simulationMillisecondsPerWallMillisecond: 1,
+        decisionIntervalMs: 100n,
+      },
+      world.now(),
+      0n,
+    ),
+    running: true,
+  };
+  const result = await world.act(
+    "ada",
+    "visitor.commons",
+    { action: { kind: "game-orders", gameId: "game-1", round: 1, orders: [] } },
+    clock,
+    1000n,
+  );
+  expect(result.refusal).toBeUndefined();
+  expect(world.state().games?.open[0]?.turn?.closed).toBe("everyone");
+  await world.alarm(clock,1000n);
+  expect(world.thing(food)).toMatchObject({
+    spaceId: "beacon.gallery",
+    heldBy: { kind: "character", objectId: actorId },
+  });
+  expect(world.thing(actorId)?.spaceId).toBe("beacon.gallery");
+  expect(world.body("ada")?.spaceId).toBe("beacon.hall");
 });

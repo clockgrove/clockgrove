@@ -157,38 +157,14 @@ export function careOffers({
 }): VisitorOffer[] {
   if (!policy.playerNeeds) return [];
   const person = actingHolder(act);
-  if (person.kind === "character") {
-    return things.flatMap(({ held, entity, id, name, objectId }) => {
-      if (
-        !held ||
-        !entity.resource?.quantity ||
-        entity.useCondition?.consumed ||
-        heldForSomeone(state, objectId) ||
-        consentDenial(policy, state, act, [objectId])
-      )
-        return [];
-      const kind =
-        entity.resource.kind === "food"
-          ? "eat"
-          : entity.resource.kind === "water"
-            ? "drink"
-            : undefined;
-      return kind
-        ? [
-            offer({ kind, objectId: id }, kind + " from " + name, CARE, {
-              action: { kind, objectId },
-            }),
-          ]
-        : [];
-    });
-  }
   const body = visitorsOf(state).body(act);
   const needs = body?.needs;
-  if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
+  const resident = person.kind === "character";
+  if (!resident && (!needs || needs.diedBy || !body.spaceId || body.steppedOut)) return [];
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
     if (!held) continue;
-    if (policy.playerNeeds.clothing?.includes(objectId)) {
+    if (needs && policy.playerNeeds.clothing?.includes(objectId)) {
       const kind = needs.worn.includes(objectId) ? "remove" : "wear";
       const action = { kind, objectId } as const;
       if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
@@ -201,9 +177,9 @@ export function careOffers({
     )
       continue;
     const kind =
-      entity.resource.kind === "food" && needs.hunger
+      entity.resource.kind === "food" && (resident || needs?.hunger)
         ? "eat"
-        : entity.resource.kind === "water" && needs.thirst
+        : entity.resource.kind === "water" && (resident || needs?.thirst)
           ? "drink"
           : undefined;
     if (kind && !consentDenial(policy, state, act, [objectId]))
@@ -214,6 +190,7 @@ export function careOffers({
       );
   }
   if (
+    needs &&
     (needs.illness || (needs.injury && !needs.injury.lasting)) &&
     localPlayer(state, act, personaId)
   )
@@ -295,11 +272,12 @@ export const careFamily: VisitorFamily<"care"> = {
           }
         : undefined;
     const person = actingHolder(act);
-    if (person.kind === "character") {
+    if (person.kind === "character" && care.kind !== "observe" && care.kind !== "treat") {
       const eater = findEntity(state.entities, person.objectId);
       if (!policy.playerNeeds || !eater?.needs) return unavailable("unreachable");
       if (care.kind === "condition") return act.append(CARE, { action: care });
-      if ((care.kind !== "eat" && care.kind !== "drink") || !serving) return unavailable("unreachable");
+      if ((care.kind !== "eat" && care.kind !== "drink") || !serving)
+        return unavailable("unreachable");
       const food = findEntity(state.entities, care.objectId);
       const eating = care.kind === "eat";
       if (
