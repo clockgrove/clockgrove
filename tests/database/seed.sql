@@ -646,7 +646,8 @@ BEGIN
   INSERT INTO clockgrove.fork_manifests (tenant_id, world_id, parent_timeline_id, branch_timeline_id,
     fork_request_id, command_id, schema_version, manifest, manifest_hash, barrier_pause_ms,
     barrier_snapshot, principal_id, authority_decision_id)
-  VALUES ('tenant-a', 'world-a', 'timeline-a', 'branch-a', 'fork-a', 'trusted:fork:fork-a', 1, '{}',
+  VALUES ('tenant-a', 'world-a', 'timeline-a', 'branch-a', 'fork-a', 'trusted:fork:fork-a', 1,
+    '{"cognitiveHeads":[{"actorId":"actor-a","actorSequence":"4"}]}',
     repeat('f', 64), 0, pg_current_snapshot(), 'principal-a', 'authority:fork-a');
   UPDATE clockgrove.command_receipts
      SET status = 'committed', authority_decision_id = 'authority:fork-a',

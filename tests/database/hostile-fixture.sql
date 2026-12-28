@@ -243,3 +243,10 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- A second tenant's pinned edge under each hostile actor name.
+INSERT INTO clockgrove.fork_relationship_decay
+SELECT 'tenant-b', 'branch-promotion-fixture', t.tenant_id, r.relationship_id,
+       r.revision_event_id, 4
+  FROM clockgrove.tenants t CROSS JOIN clockgrove.actor_relationships r
+ WHERE t.display_name='Hostile' AND r.tenant_id='tenant-b';

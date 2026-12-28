@@ -2,7 +2,7 @@
 // test-seconds: 7
 // test-claim: Reading relationships for a chunk and writing the chunk's cognitive events read no more
 //   stored rows after a long history than after a short one, on a branch left idle too. What was perceived of an act since
-//   taken back is not recorded
+//   taken back is not recorded. A quiet decay pass reads no current edges at either population.
 
 import { executeWorldCommand } from "@clockgrove/application";
 import { type CognitiveEventDraft, decodeOpaqueId } from "@clockgrove/contracts";
@@ -267,7 +267,7 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
     for (const size of [128, 12800]) {
       await sql(`SET session_replication_role = replica;
         INSERT INTO clockgrove.actor_relationships
-        SELECT (jsonb_populate_record(edge, jsonb_build_object('actor_id','sleeping-'||n))).*
+        SELECT (jsonb_populate_record(edge::clockgrove.actor_relationships, jsonb_build_object('actor_id','sleeping-'||n))).*
         FROM (SELECT * FROM clockgrove.actor_relationships WHERE actor_id='growth.ash' LIMIT 1) edge,
              generate_series(1,${size}) n ON CONFLICT DO NOTHING;
         ANALYZE clockgrove.actor_relationships`);
