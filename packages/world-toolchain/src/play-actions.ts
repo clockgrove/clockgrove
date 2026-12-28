@@ -145,7 +145,7 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
       for (const offer of offers) {
         if (offer.unseen || offer.whole || offer.resident) continue;
         const { schemaVersion: _, ...payload } = offer.payload;
-        if (!offer.asks && isDeepStrictEqual(offer.act, action.act))
+        if ((!offer.asks || !Object.keys(offer.asks).length) && isDeepStrictEqual(offer.act, action.act))
           return { type: offer.type, payload };
         const amount = amountField(offer);
         if (!amount) continue;
@@ -396,7 +396,7 @@ export function actionScope(
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
-    if (kind === "shop-buy") return true;
+    if (["shop-buy", "shop-work", "shop-sell"].includes(kind) || kind.startsWith("trade-")) return true;
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
     if (assistance && ["steady", "leg-up", "hold-open"].includes(String(help ?? kind))) return true;
     return kind === "lift" || kind === "let-go" || help === "lift";
@@ -454,7 +454,7 @@ export async function* choices(
       for (const offer of offers ?? []) {
         if ((offer.act.kind === "give" || offer.act.kind === "accept-gift") !== transfers) continue;
         if (!scope.relevant(offer)) continue;
-        if (!offer.asks) yield { kind: "offer", act: offer.act };
+        if (!offer.asks || !Object.keys(offer.asks).length) yield { kind: "offer", act: offer.act };
         else {
           const amount = amountField(offer);
           if (!amount) {

@@ -42,9 +42,12 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
       listing.unitPrice = price;
       if (trade) {
         delete doc.policy.shops;
-        delete doc.policy.amounts;
+
         doc.policy.trading = {schemaVersion: 1};
       }
+    } else if (trade && ["actors/purse.json","actors/hamper.json"].includes(path)) {
+      doc.archetype.id = "tallowmere.bell-kind";
+      doc.overrides = [];
     } else if (path === "actors/purse.json") doc.overrides[0].state.quantity = earn ? 0 : 1;
     else if (path === "actors/oak.json" && earn) doc.overrides = [{type:"clockgrove.resource", version:1, state:{kind:"oak",quantity:1}}];
     else continue;
@@ -64,6 +67,7 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
       entities: policy.entities.filter((item) => earn || item.id !== "tallowmere.oak"),
       mobility: {
         ...policy.mobility,
+        archetypes: [...policy.mobility!.archetypes, ...(trade ? [{id:"tallowmere.bell-kind", mobility:"space" as const}] : [])],
         bindings: policy.mobility!.bindings!.map((binding) => ({
           ...binding,
           rules: { ...binding.rules, drop: "deny" },
@@ -103,7 +107,7 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
   const options = { "--pack": cwd, "--game": "market" };
   const found = await commands.get("pack winnability")!.run({...options,...(trade && {"--max-positions":"60"})});
   if (!trade) expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
-  else expect(found.result).toMatchObject({reached:["paid"]});
+  else expect(found.result,JSON.stringify(found).slice(0,600)).toMatchObject({reached:["paid"]});
   const route = (found.result as { walkthrough: object[] }).walkthrough;
   const purchase = {
     player: 1,
