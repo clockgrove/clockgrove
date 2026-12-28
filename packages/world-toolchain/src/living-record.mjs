@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { scoresOf, standing } from "./living-score.mjs";
 
 // Only structured play_act fields can cross from a private transcript to a golden.
 // The nested fields cover standing instructions and sealed visitor commands.
@@ -141,8 +142,8 @@ function unsupported(field) {
   throw new Error("cannot save field " + field);
 }
 
-/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step */
-export function project(input, visitor, visitors, step) {
+/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step @param {boolean} refused */
+export function project(input, visitor, visitors, step, refused) {
   for (const key of Object.keys(input))
     if (
       ![
@@ -203,6 +204,12 @@ export function project(input, visitor, visitors, step) {
         if (receipt?.[key] === value) return { receipt: step };
       unsupported(key);
     }
+    if (
+      refused &&
+      !visitor.seen.has(value) &&
+      (entities.has(key) || dynamic.has(key) || key === "gameId")
+    )
+      return value;
     if (key === "gameId") {
       const game = visitor.games.get(value);
       if (!game) unsupported(key);
@@ -251,6 +258,7 @@ export function project(input, visitor, visitors, step) {
     });
   const action = copy("", input.action);
   if (!action?.kind) unsupported("action");
+  if (refused) return action;
   if (action.kind === "go") return { ...action, kind: "move" };
   if (
     action.kind === "carry" &&
@@ -302,14 +310,18 @@ export function bind(action, visitor, visitors, games, here) {
     }
     if (value.player) {
       const id = visitors[value.player - 1]?.id;
-      if (!visitor.seen.has(id)) throw new Error(`player ${value.player} not perceived`);
+      if (!visitor.seen.has(id))
+        throw new Error(
+          `expected player ${value.player}, got ${id ? "unperceived player" : "no player"}`,
+        );
       return id;
     }
     if (value.self) return visitor.id;
     if (entities.has(key) && value.name) {
       const scope = key === "want" ? visitor.known : here;
       const found = [...scope.keys()].filter((id) => same(visitor.known.get(id), value));
-      if (found.length !== 1) throw new Error(`${found.length} matches for "${value.name}"`);
+      if (found.length !== 1)
+        throw new Error(`expected one match for "${value.name}", got ${found.length}`);
       return found[0];
     }
     return Object.fromEntries(
@@ -322,13 +334,10 @@ export function bind(action, visitor, visitors, games, here) {
 /** @param {any[]} calls @param {(look:any,known:Map<string,any>)=>any} lookAt
  * @param {(answer:any)=>any} observe @returns {any[]|null} */
 export function livingSteps(calls, lookAt, observe) {
-  const winner = (/** @type {Data} */ game) =>
-    game.players?.some((/** @type {Data} */ p) => p.you && p.result === "win");
-  const win = calls.find(
-    (c) => c?.name === "play_games" && !c.error && c.answer?.ended?.some(winner),
-  );
-  if (!win) return null;
-  const game = win.answer.ended.find(winner);
+  const final = standing(calls).win;
+  if (!final) return null;
+  const { call: win } = final;
+  const winningWorld = win.worldId ?? win.answer.world?.worldId;
   /** @type {Data[]} */
   const visitors = [];
   let town = false;
@@ -344,10 +353,13 @@ export function livingSteps(calls, lookAt, observe) {
     JSON.stringify([room, exit]);
   const publicName = (/** @type {string} */ value) => labels.get(value) ?? value;
   for (const call of calls) {
-    if (!call || call.error) continue;
+    if (!call) continue;
+    const denial =
+      call.name === "play_act" && call.error && (call.answer?.code ?? call.answer?.error);
+    if (call.error && !denial && !call.answer?.outcome) continue;
     const answer = call.answer ?? {};
     const world = call.worldId ?? answer.world?.worldId;
-    if (win.worldId && world && world !== win.worldId) continue;
+    if (winningWorld && world && world !== winningWorld) continue;
     const entering = ["play_start", "play_join"].includes(call.name);
     const identity = call.player ?? (entering ? answer.token : call.input?.token) ?? 1;
     if (call.name === "play_start" && !steps.length && call.input?.token) {
@@ -377,7 +389,8 @@ export function livingSteps(calls, lookAt, observe) {
       return null;
     }
     const visitor = visitors[player - 1];
-    const { look, outcome } = answer;
+    const { look } = answer;
+    const outcome = answer.outcome ?? (denial ? { status: "refused", code: denial } : undefined);
     const mutation = returning || ["play_act", "play_leave", "play_undo"].includes(call.name);
     if (mutation) {
       const { token, key, ...args } = call.input ?? {};
@@ -394,7 +407,9 @@ export function livingSteps(calls, lookAt, observe) {
           if (visitor.keys.has(key)) unsupported("key");
           visitor.keys.add(key);
         }
-        action = returning ? { kind: "play_join" } : project(input, visitor, visitors, index);
+        action = returning
+          ? { kind: "play_join" }
+          : project(input, visitor, visitors, index, outcome?.status === "refused");
       } catch (error) {
         throw new Error(`Step ${index} (${kind}): ${error.message}`);
       }
@@ -439,6 +454,7 @@ export function livingSteps(calls, lookAt, observe) {
         action,
         ...(original?.kind === "order" && original.words !== undefined && { wording: true }),
         ...(outcome?.ruling && { ruled: true }),
+        ...(typeof outcome?.ruling?.changed === "boolean" && { changed: outcome.ruling.changed }),
         status: outcome?.status,
         ...observe({
           outcome: outcome?.code ?? "playing",
@@ -461,18 +477,20 @@ export function livingSteps(calls, lookAt, observe) {
     } else if (look) visitor.here = lookAt(look, visitor.known).ids;
     if (answer.token) slots.set(answer.token, player);
     remember(visitor, answer, mutation ? steps.length : 0);
-    if (call.name !== "play_games") continue;
     const step = steps.at(-1);
     if (!step) continue;
-    const read = [...(answer.playing ?? []), ...(answer.ended ?? [])].find((g) => g.id === game.id);
-    const me = read?.players.find((/** @type {Data} */ p) => p.you);
-    if (me && (step.player === player || call === win)) {
+    const me = scoresOf(call).at(-1);
+    if (
+      me &&
+      (mutation || call.name === "play_games" || call === win) &&
+      (step.player === player || call === win)
+    ) {
       if (visitors.length > step.seated) step.afterJoin = visitors.length;
       step.observer = player;
-      step.game = game.game?.id;
+      step.game = me.game;
       step.state.score = me.score ?? null;
+      if (me.result === "win" && step.outcome === "playing") step.outcome = "won";
       if (call === win) {
-        if (step.outcome === "playing") step.outcome = "won";
         step.won = true;
         return steps;
       }
