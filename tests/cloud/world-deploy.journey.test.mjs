@@ -50,20 +50,36 @@ it.concurrent("refuses a world pinned to another Clockgrove commit before buildi
   );
 }, 60_000);
 
-it.concurrent("plans a world's media desk with its normal deploy: its keys, its bucket beside the database and its route", async () => {
+it.concurrent("plans a private factory alongside upload keys, bucket and route", async () => {
   const directory = await scratch.scratchWorld(scratch.head);
   const name = scratch.names(scratch.harbour);
   const file = (kind) => path.join(directory, `deploy/environments/production${kind}.json`);
   const config = JSON.parse(await readFile(file(""), "utf8"));
   const route = (model) => ({ model, maxMicrousd: 50_000 });
   config.mediaDesk = {
-    parts: ["pictures", "making"],
+    parts: ["uploads"],
     budgetMicrousd: 2_000_000,
-    making: {
+    uploads: {
+      rekognitionRegion: "us-west-2",
+      describeModel: "claude-haiku-5-5",
+      describePrice: { inputMicrousdPerToken: 1, outputMicrousdPerToken: 5 },
+      transcribeModel: "whisper-1",
+      transcribeBilling: { kind: "duration", microusdPerMinute: 6000 },
+      judgeModel: "anthropic/claude-haiku-5.5",
+      judgePriceUsdPerMtok: { input: 1, output: 5 },
+    },
+  };
+  config.mediaFactory = {
+    maxInstances: 2,
+    paid: {
+      allowanceMicrousd: 2_000_000,
+      limitMicrousd: 100_000,
+      making: {
       painter: route("openai/gpt-image-2.6-sunburst"),
       sound: route("elevenlabs/eleven-text-to-sound-v3"),
       reader: { maxMicrousd: 5_000 },
     },
+  };
   };
   config.resources.buckets.mediaDesk = name("media");
   await writeFile(file(""), JSON.stringify(config));
@@ -72,14 +88,25 @@ it.concurrent("plans a world's media desk with its normal deploy: its keys, its 
     "MEDIA_DESK_STORE_ACCESS_KEY_ID",
     "MEDIA_DESK_STORE_SECRET_ACCESS_KEY",
     "MEDIA_DESK_AI_GATEWAY_API_KEY",
+    "MEDIA_DESK_AWS_ACCESS_KEY_ID",
+    "MEDIA_DESK_AWS_SECRET_ACCESS_KEY",
+    "MEDIA_DESK_ANTHROPIC_API_KEY",
+    "MEDIA_DESK_OPENAI_API_KEY",
   ];
+  const gateway = "VERCEL_AI_GATEWAY_API_KEY";
   const secrets = JSON.parse(await readFile(file(".secrets"), "utf8"));
+  secrets.secrets.push({ name: gateway, consumer: "runtime/model-gateway" });
   secrets.secrets.push(...desk.map((secret) => ({ name: secret, consumer: "media-desk" })));
   await writeFile(file(".secrets"), JSON.stringify(secrets));
-  // The plan checks the desk's secrets are present, as the deploy does; these never leave it.
-  for (const secret of desk) process.env[secret] ??= `stand-in-${secret.toLowerCase()}`;
+  // The plan checks the upload and factory secrets are present, as the deploy does; these never leave it.
+  for (const secret of [...desk, gateway]) process.env[secret] ??= `stand-in-${secret.toLowerCase()}`;
   const result = await scratch.planDeploy("--world", directory, "--environment", "production");
   const report = scratch.expectPlanned(result, { environment: "production" });
+  expect(report.mediaFactory).toMatchObject({
+    className: "MediaFactoryDO",
+    maxInstances: 2,
+    paid: true,
+  });
   expect(report.mediaDesk).toMatchObject({
     url: `https://${scratch.harbour.host}/media-desk`,
     bucket: { name: name("media"), locationHint: "wnam" },
@@ -96,6 +123,6 @@ it.concurrent("plans a world's media desk with its normal deploy: its keys, its 
     address: "cloudflare_workers_route.media_desk[0]",
     name: `${scratch.harbour.host}/media-desk/*`,
   });
-  for (const secret of desk)
+  for (const secret of [...desk, gateway])
     expect(result.stdout + result.stderr).not.toContain(process.env[secret]);
 }, 600_000);

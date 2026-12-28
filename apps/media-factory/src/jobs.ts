@@ -214,6 +214,12 @@ export async function run(
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);
   if (job === "draw") {
+    // As for clips, start the work clock after cold imports, before rendering.
+    await Promise.all([
+      import("./picture/index.js"),
+      import("sharp"),
+      ...(body.notebook !== undefined ? [import("./picture/board.js")] : []),
+    ]);
     ready?.();
     return picture(body, look);
   }

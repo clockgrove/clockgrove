@@ -37,7 +37,7 @@ try {
     encoding: "utf8",
   }).trim();
   const inputs = new Set();
-  const optionalDependencies = await stageLocalWorld(root, scratch, stage, inputs);
+  const mediaPeers = await stageLocalWorld(root, scratch, stage, inputs);
   const built = await build({
     entryPoints: [path.join(directory, "src/clockgrove.mjs")],
     outfile: path.join(stage, "bin/clockgrove.mjs"),
@@ -136,10 +136,13 @@ try {
     ].map((key) => [key, manifest[key]]),
   );
   const { devDependencies } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+  // Offline scaffolds cannot resolve registry packages when creating their npm lock.
+  const peerDependencies = { wrangler: devDependencies.wrangler, ...mediaPeers };
   Object.assign(published, {
-    optionalDependencies,
-    peerDependencies: { wrangler: devDependencies.wrangler },
-    peerDependenciesMeta: { wrangler: { optional: true } },
+    peerDependencies,
+    peerDependenciesMeta: Object.fromEntries(
+      Object.keys(peerDependencies).map((name) => [name, { optional: true }]),
+    ),
     bin: { clockgrove: "./bin/clockgrove.mjs", "clockgrove-web": "./bin/web.mjs" },
     exports: {
       "./package.json": "./package.json",
