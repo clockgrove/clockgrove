@@ -651,9 +651,13 @@ export function executeWorldKernel(
       ? (options as Partial<ExecuteOptions<WorldState>>)
       : undefined;
   const live = given?.live;
-  const window = live instanceof LiveWorld && !given?.trial ? idleWindow(live, input) : undefined;
+  // Danger can affect residents absent from both the idle window and the round index.
+  const canProject =
+    live instanceof LiveWorld &&
+    !input?.search?.map?.playerNeeds?.dangers?.some((d) => d.residents);
+  const window = canProject && !given?.trial ? idleWindow(live, input) : undefined;
   let indexed =
-    !window && live instanceof LiveWorld && live.holds(input?.partition?.state)
+    !window && canProject && live.holds(input?.partition?.state)
       ? residentIndexes.get(live)?.project(input)
       : undefined;
   function inputForPlace(): WorldKernelInput {

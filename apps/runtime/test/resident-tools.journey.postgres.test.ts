@@ -4,6 +4,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import type { TalkReceipt } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -129,21 +130,31 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
         privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
       const revision = async () =>
         BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
-      const act = async (key: string, type: string, fields: object = {}) => {
+      const act = async (key: string, type: string, fields: object = {}, status = 200) => {
         const result = await submit({
           ...advanceCommand(world, key, 0n, await revision()),
           type,
           payload: { schemaVersion: 1, ...fields },
         });
         expect(JSON.stringify(result.body)).not.toContain('"work"');
-        expect(result.status, JSON.stringify([key, result.body])).toBe(200);
+        expect(result.status, JSON.stringify([key, result.body])).toBe(status);
+        if (status === 409)
+          expect(decodeCanonicalNode(result.body)).toMatchObject({
+            value: { refusal: { code: "confirmation-required" } },
+            events: [],
+          });
+      };
+      const confirm = async (key: string, type: string, fields: object) => {
+        const confirmCommandId = `warn-${key}`;
+        await act(confirmCommandId, type, fields, 409);
+        await act(key, type, { ...fields, confirmCommandId });
       };
       const pick = (objectId: string) =>
         act(`take-${objectId}`, "visitor.mobility", { action: { kind: "pickup", objectId } });
       const lamp = (key: string, kind: string) =>
         act(key, "visitor.sense", { action: { kind, target: lantern } });
       const heat = (targetId: string) =>
-        act(`heat-${targetId}`, "visitor.commons", {
+        confirm(`heat-${targetId}`, "visitor.commons", {
           action: { kind: "hold", objectId: lantern, targetId },
         });
       const name = "Ada";

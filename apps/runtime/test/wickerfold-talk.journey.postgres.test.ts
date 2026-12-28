@@ -73,7 +73,11 @@ it("answers a guest who asks a grower about the well from what that grower has h
       const scope = await guestScope(world.origin, asker.token);
       const talk = async (text: string, personId = "wick.bettany") =>
         (await call("shared_talk", { token: asker.token, personId, text })).value;
-      expect(asker.look.residents).toContainEqual({ id: "wick.bettany", name: "Bettany Crake" });
+      expect(asker.look.residents).toContainEqual({
+        id: "wick.bettany",
+        name: "Bettany Crake",
+        proper: true,
+      });
       expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
       // The village declares no notebook, so its players have none.
       expect(await call("shared_notebook", { token: asker.token })).toEqual({
@@ -118,8 +122,8 @@ it("answers a guest who asks a grower about the well from what that grower has h
 
       // Corwin was not told. Bettany answers another guest from her memory of the whisper, and he,
       // who heard her say it, knows it from her.
-      const bettany = { id: "wick.bettany", name: "Bettany Crake" };
-      const corwin = { id: "wick.corwin", name: "Corwin Ashby" };
+      const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
+      const corwin = { id: "wick.corwin", name: "Corwin Ashby", proper: true };
       const nothing = "I have heard nothing of it.";
       const heard = `Good day. ${NEWS} A visitor told me.`;
       const fromBettany = `Good day. ${NEWS} Bettany Crake told me.`;

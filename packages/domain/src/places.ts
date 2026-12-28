@@ -280,6 +280,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.stalls ||
+    state.saleStories ||
     state.quoteRevisions ||
     state.visitors ||
     state.privateHoldings ||
@@ -425,6 +426,7 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly saleStories?: WorldState["saleStories"];
   readonly residentRounds?: WorldState["residentRounds"];
   /** A refused round crossing resumes at the exit it tried. */
   readonly roundReturn?: NonNullable<WorldState["residentRounds"]>[number];
@@ -636,6 +638,7 @@ export function cargoOf(
     masses: elements?.masses?.filter(([id]) => moving.has(id)) ?? [],
     ties: theirs(elements?.ties),
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
+    saleStories: state.saleStories?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     residentRounds: state.residentRounds?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     decisions: theirs(decisions),
   };
@@ -843,6 +846,7 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.saleStories && { saleStories: [...(state.saleStories ?? []), ...cargo.saleStories] }),
     ...(cargo.residentRounds && {
       residentRounds: joined(
         state.residentRounds ?? [],
@@ -966,8 +970,11 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
     }
   }
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
+  const { saleStories, ...remaining } = withPromisesOf(state, (id) => !gone.has(id));
+  const stories = saleStories?.filter((row) => !gone.has(row.actorId));
   let next: WorldState = {
-    ...withPromisesOf(state, (id) => !gone.has(id)),
+    ...remaining,
+    ...(stories?.length && { saleStories: stories }),
     entities: withEntities(state.entities, changed),
     ...(ecology && {
       ecology: {

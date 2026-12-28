@@ -1,6 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { invitation, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
+import { invitation, openLifts, sameHolder } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideLetGo,
   decideLiftAccept,
   decideLiftAsk,
@@ -66,7 +67,7 @@ const FIELDS = {
 } as const;
 
 const lifterOf = (act: VisitorAct): Lifter => ({
-  person: personaHolder(act.personaId),
+  person: actingHolder(act),
   spaceId: act.spaceId,
   roles: act.request.authorityDecision.inputs.roles,
   senses: act.senses,

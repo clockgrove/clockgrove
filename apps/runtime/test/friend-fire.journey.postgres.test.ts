@@ -54,7 +54,10 @@ it("Names the visitor or keeper who lights or puts out a flame", { timeout: 6000
   await act({ kind: "light", target: hammer });
   const targetId = "beacon.desk",
     objectId = "beacon.axe-01";
-  await act({ kind: "hold", objectId: hammer, targetId });
+  const action = { kind: "hold", objectId: hammer, targetId };
+  const { outcome } = (await call("play_act", { token: a.token, action })).value;
+  expect(outcome).toMatchObject({ status: "refused", code: "confirmation-required" });
+  await act({ ...action, confirm: outcome.confirm });
   await act({ kind: "carry", act: "pickup", thingId: objectId });
   await act({ kind: "pour", objectId, into: targetId });
   await act({ kind: "extinguish", target: hammer });

@@ -5,7 +5,7 @@ import {
   resourcePrefix as worldResourcePrefix,
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
-import { deployedFactory } from "./media-factory.ts";
+import { deployedFactory, readerBudget, readerBudgetError } from "./media-factory.ts";
 import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
@@ -259,7 +259,7 @@ const manifestShape = z.strictObject({
           .strictObject({
             painter: makingRoute,
             sound: makingRoute,
-            reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }),
+            reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }).refine(readerBudget, readerBudgetError),
             // The radio play's speech and line check: the most per line, both or neither.
             speech: z.strictObject({ maxMicrousd: microusd }).optional(),
             check: z.strictObject({ maxMicrousd: microusd.min(mediaDeskMinCheckMicrousd) }).optional(),

@@ -14,7 +14,14 @@ import {
 import { canonicalBytes } from "../canonical.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { ownStart } from "./game-starts.js";
-import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
+import { characterSeat } from "./game-turns.js";
+import {
+  bodyKind,
+  type CarryingMap,
+  VISITOR_BODY_KIND,
+  visitorFact,
+  visitorFactRecord,
+} from "./loads.js";
 import { visitorItemById } from "./things.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
@@ -27,8 +34,8 @@ function knowledge({ gameActor }: PeopleMap, state: People, person: Holder) {
   const known = personIn(state, person)?.knowHow ?? [];
   if (
     !gameActor ||
-    person.kind !== "persona" ||
-    gameActor.personaId !== person.personaId ||
+    (person.kind === "character") !== samePerson(gameActor, characterSeat(gameActor.personaId)) ||
+    gameActor.personaId !== (person.kind === "persona" ? person.personaId : person.objectId) ||
     !state.games
   )
     return known;
@@ -48,7 +55,9 @@ const refuse = <Code extends string>(code: Code, reason: string) =>
 function readsWriting(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
   const script = visitorFact(policy, objectId, "script");
   if (script === undefined) return true;
-  const reads = visitorFact(policy, VISITOR_BODY_KIND, "reads");
+  const reader =
+    person.kind === "character" && state.entities.find((e) => e.objectId === person.objectId);
+  const reads = visitorFact(policy, reader ? bodyKind(reader) : VISITOR_BODY_KIND, "reads");
   if (Array.isArray(reads) && reads.includes(script)) return true;
   const known = knowledge(policy, state, person);
   return (

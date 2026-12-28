@@ -148,6 +148,7 @@ export async function runWorldCommand(
   const timedMap =
     placementPolicy &&
     (recalledArrival ||
+      placementPolicy.playerNeeds?.dangers?.some((d) => d.residents) ||
       placementPolicy.playerNeeds?.harmSteps?.deepWater ||
       placementPolicy.playerNeeds?.harmSteps?.collapse ||
       placementPolicy.workActs?.length ||

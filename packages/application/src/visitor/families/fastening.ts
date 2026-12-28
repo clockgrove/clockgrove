@@ -1,6 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
+  actingHolder,
   afterFastening,
   barRoles,
   consentDenial,
@@ -183,7 +184,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       },
     );
     if (!decision.ok) return refused(decision);
-    const person = personaHolder(personaId);
+    const person = actingHolder(act);
     const force = fastening.kind === "force";
     const exertion = force || fastening.kind === "brace" || fastening.kind === "bar";
     const tired = exertion && tooTired(act, person);
