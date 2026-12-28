@@ -110,7 +110,7 @@ export async function putResource(
 /** Makes things of the lighthouse amounts, each a stack of units of a kind of its own. */
 export async function comeInAmounts(
   source: FixtureSource,
-  stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
+  stacks: Readonly<Record<string, readonly [kind: string, quantity: number, capacity?: number]>>,
   recipes?: readonly object[],
   clashes?: readonly object[],
 ) {
@@ -120,10 +120,14 @@ export async function comeInAmounts(
       ...change,
     });
   const type = "clockgrove.resource";
-  for (const [name, [kind, quantity]] of Object.entries(stacks)) {
+  for (const [name, [kind, quantity, capacity]] of Object.entries(stacks)) {
     const path = `archetypes/${name}.json`;
     const { components } = decodeResource(source.resources[path]!, path) as { components: object };
-    const resource = { type, version: 1, state: { kind, quantity } };
+    const resource = {
+      type,
+      version: 1,
+      state: { kind, quantity, ...(capacity !== undefined && { capacity }) },
+    };
     await edit("archetypes", path, { components: { ...components, [type]: resource } });
   }
   const path = "policies/behavior.json";

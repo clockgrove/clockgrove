@@ -41,6 +41,8 @@ jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"fable",words:"Welcome home.
 
 A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
 
+In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
+
 ## Uploads and filter report
 
 Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and recordings. Set the [Nova-3 rate](https://vercel.com/ai-gateway/models/deepgram/nova-3) in micro-USD per minute. The gateway rounds each recording up to whole seconds.

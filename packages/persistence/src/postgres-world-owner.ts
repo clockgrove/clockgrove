@@ -8,6 +8,7 @@ import type {
 import {
   CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
+  decodeVisitorTransition,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
@@ -32,7 +33,7 @@ import {
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { visitorBrought, withdrawnThings } from "./postgres-visitors.js";
+import { authorizeReader, visitorBrought, withdrawnThings } from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -127,6 +128,65 @@ export class PostgreSqlWorldOwnerReader {
     private readonly client: PostgreSqlClient,
     private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
   ) {}
+
+  /** Directions can recall the player's own observations even when the walk was taken back. */
+  undoneVisits(
+    authorization: RuntimeAuthorizationContext,
+    scope: Parameters<typeof authorizeReader>[2],
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await authorizeReader(this.client, authorization, scope);
+      // An arrival is recorded by the receiving owner, under the player's identity
+      // there. Match that membership only outside the caller's own partition.
+      const { rows } = await this.client.query(
+        `SELECT DISTINCT ON (memory.room, memory.passage) memory.room,
+                e.payload, e.payload_hash AS "payloadHash"
+           FROM clockgrove.taken_back g
+           JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
+           CROSS JOIN LATERAL (
+             SELECT view->>'spaceId' AS room, NULL::jsonb AS passage
+               FROM jsonb_array_elements(e.payload->'places') AS view
+             UNION ALL
+             SELECT NULL, jsonb_build_array(e.payload->'fromSpaceId', e.payload->'exit', e.payload->'spaceId')
+              WHERE e.payload->>'kind'='moved'
+                AND (e.payload->>'crossing' IS NULL OR e.payload->>'crossing'='arrives')
+           ) memory
+          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+            AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+            AND e.event_type='VisitorTransition'
+            AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
+            AND CASE WHEN e.partition_id=$4 THEN
+                  e.attribution->>'personaId'=$5 AND e.attribution->>'worldMembershipId'=$6
+                ELSE (e.attribution->>'personaId', e.attribution->>'worldMembershipId') IN (
+                  SELECT persona_id, membership_id
+                    FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
+                ) END
+          ORDER BY memory.room, memory.passage, e.journal_position DESC`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          scope.personaId,
+          scope.worldMembershipId,
+        ],
+      );
+      const visits = rows.map((row) => ({
+        room: record(row, "undone visit").room,
+        visit: decodeVisitorTransition(row),
+      }));
+      return {
+        places: visits.flatMap(
+          ({ room, visit }) => visit.places?.filter((place) => place.spaceId === room) ?? [],
+        ),
+        crossings: visits.flatMap(({ room, visit }) =>
+          room === null && visit.kind === "moved"
+            ? [{ fromSpaceId: visit.fromSpaceId, exit: visit.exit, spaceId: visit.spaceId }]
+            : [],
+        ),
+      };
+    });
+  }
 
   /** The world system principal (0017), reconstructed from an installed ready scope without a session. */
   autonomousAuthorization(
@@ -264,8 +324,8 @@ export class PostgreSqlWorldOwnerReader {
       .find(({ wait }) => wait?.commandId === commandId);
   }
 
-  /** Points earned while the wait's time passed, in journal order even after undo. */
-  async waitedPoints(
+  /** Points and game results earned while the wait's time passed, in journal order even after undo. */
+  async waitedGameFacts(
     authorization: RuntimeAuthorizationContext,
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
@@ -273,9 +333,9 @@ export class PostgreSqlWorldOwnerReader {
   ) {
     // The next player command may start at the same instant the wait ended.
     // A clock command can emit events attributed to a player acting on standing orders.
-    const points = await withClientTransaction(this.client, { authorization }, () =>
+    const facts = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
-        `SELECT e.payload -> 'fact' AS fact
+        `SELECT e.payload -> 'fact' AS fact, asked.attribution AS player
            FROM clockgrove.journal_events asked
            LEFT JOIN LATERAL (
              SELECT later.partition_sequence FROM clockgrove.journal_events later
@@ -297,16 +357,32 @@ export class PostgreSqlWorldOwnerReader {
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
             AND asked.command_id = $4 AND asked.event_type = $5
             AND e.command_id <> asked.command_id AND e.simulation_time <= $6
-            AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-points'
+            AND e.event_type = 'visitor.commons' AND ((e.payload #>> '{fact,action}' = 'game-points'
             AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
             AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
-            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
+            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId')
+            OR (e.payload #>> '{fact,action}' = 'game-ended'
+                AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
+                  'principalId', asked.attribution ->> 'principalId',
+                  'worldMembershipId', asked.attribution ->> 'worldMembershipId',
+                  'personaId', asked.attribution ->> 'personaId'))))
             AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
           ORDER BY e.partition_sequence`,
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
       ),
     );
-    return points.rows.map((row) => record(row, "points").fact);
+    return facts.rows.map((row) => {
+      const { fact, player } = record(row, "game fact");
+      const by = record(player, "waiter");
+      return {
+        fact,
+        player: {
+          principalId: text(by, "principalId"),
+          worldMembershipId: text(by, "worldMembershipId"),
+          personaId: text(by, "personaId"),
+        },
+      };
+    });
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */

@@ -11,6 +11,7 @@
 //  An act, a turn, a conversation's title and state and an undo each wait for the world's lock before they lock a place, so that
 //  none waits in a circle with another.
 //  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
+//  Sealed edits appended after their decisions replace one target without trimming public acts.
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
@@ -480,6 +481,28 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await sweep();
     expect(await kept()).toBe("60 60 1act");
     await mark("'act', 'entry'", 61, 110);
+    // append_command writes the decision before its events. At 110 acts even one
+    // extra counted point would trim the other player's oldest acts.
+    const edit = (n: number) =>
+      sql(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
+          provenance, attribution, action_id, correlation_id, expected)
+        VALUES ('tenant-a', 'edit-${n}', '', convert_to('[["kind",["string","game-orders"]]]', 'UTF8'),
+          '{}', 'pending', 'attributed', '{}', '', '', '{}');
+        INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
+          action_id, attribution, inputs)
+        VALUES ('tenant-a', 'order-${n}', 'edit-${n}', 'allow', 'world-a', 'timeline-a', '', '{}', '{"principalId":"principal-a2"}');
+        INSERT INTO clockgrove.events (event_id, tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
+          stream_sequence, partition_sequence, event_type, schema_version, simulation_time, command_id, correlation_id,
+          privacy_class, payload_hash, attribution, policy_versions, payload, event_bytes)
+        VALUES ('order-${n}', ${at}, 'partition-a', 'space-a', 'stream-a', ${n}, ${n}, 'visitor.commons', 2, 0,
+          'edit-${n}', '', 'operator_evidence', '', '{}', '{}', '{"fact":{"action":"game-orders","gameId":"g","round":3}}', '')`);
+    await edit(101);
+    await edit(102);
+    expect(await kept()).toBe("111 110 1act");
+    expect(await sql(`SELECT command_id || ' ' || pending_round FROM ${points} AND secret`)).toBe(
+      'edit-102 ["partition-a", "g", 3]',
+    );
+    await sql(`DELETE FROM ${points} AND secret`);
     await said(6, "visitor.move", "keeper");
     expect(await kept()).toBe("100 99 12act");
     // Where nobody has acted, who came and went holds nothing back.

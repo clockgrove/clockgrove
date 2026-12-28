@@ -285,6 +285,7 @@ export function worldPerceptionInput(
 ) {
   const event = source.kernelEvent;
   if (!PERCEIVABLE.has(event.type)) return {};
+  if (event.type === "shop.paid" && event.payload.purpose !== "sale") return {};
   if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
@@ -315,7 +316,7 @@ export function worldPerceptionInput(
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
   // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
-    event.type === "way.released"
+    event.type === "way.released" || event.type === "shop.paid"
       ? "sight"
       : (policy.modalities[event.type] ??
         (event.type === "character.called" || event.type === "order.told"
@@ -726,7 +727,17 @@ function ordinaryObservations(
     policy.knownSounds !== undefined &&
     Object.hasOwn(policy.knownSounds, observerId) &&
     policy.knownSounds[observerId]!.includes(sounded);
+  const saleAudience =
+    lapsed?.type === "shop.paid" && lapsed.payload.purpose === "sale"
+      ? new Set<string>([
+          lapsed.payload.actorId,
+          lapsed.payload.payeeId,
+          ...(lapsed.payload.witnesses ?? []),
+        ])
+      : undefined;
   for (const reason of reasons) {
+    if (saleAudience && (reason.detailLevel !== "full" || !saleAudience.has(reason.observerId)))
+      continue;
     if (lapsed?.type === "way.released") {
       const observer = findEntity(state.entities, reason.observerId);
       if (
