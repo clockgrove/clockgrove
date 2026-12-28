@@ -75,6 +75,7 @@ import {
   comesIn,
   commonsVisitorMap,
   elementImpressions,
+  elementOutcomes,
   emptyVisitorSenses,
   FACT_SENSES,
   hasFullDetail,
@@ -1806,12 +1807,72 @@ export async function readScenePerceptions(
       continue;
     }
     const claim = event.type === VISITOR_COMMONS ? claimedThing(event.payload) : undefined;
-    const element = event.type === VISITOR_COMMONS && contactOf(event.payload);
+    const element = event.type === VISITOR_COMMONS ? contactOf(event.payload) : undefined;
+    // Immediate results belong to the actor's receipt. Later exposures belong to
+    // everyone present, including whoever first set the fire.
+    const ownContact =
+      element &&
+      actingPersona === personaId &&
+      event.attribution.worldMembershipId === worldMembershipId;
+    if (visitors && !media && (boundary || (element && !ownContact))) {
+      const outcomes = elementOutcomes(before, at, element, boundary);
+      for (const result of outcomes) {
+        if (result.touchOnly) continue;
+        const id = result.subject;
+        const world = dark ? before : at;
+        const thing = findEntity(world.entities, id);
+        if (
+          !thing ||
+          thing.spaceId !== spaceId ||
+          thing.containment?.containerId ||
+          (thing.lifecycle && thing.lifecycle.status !== "active")
+        )
+          continue;
+        secretElements ??= secretElementsOf(await factsOf());
+        if (secretElements.has(id) || (element && secretElements.has(element.objectId))) continue;
+        const reaches = (mode: "sight" | "sound") =>
+          !policy ||
+          hasFullDetail(
+            senseSubject(world, policy, anchor, thing, event.eventId, mode),
+            observerId,
+          );
+        const visible = (await seesChange(illumination())) && reaches("sight");
+        const item = visible && identifiableItem(visitors, visitor, id, true);
+        const who = element && actingPersona && item ? publicVisitor(at, actingPersona) : undefined;
+        const description = item
+          ? who && result.flame !== undefined
+            ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
+            : result.words(item.name)
+          : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
+            ? "You hear a splash."
+            : undefined;
+        if (!description) continue;
+        if (item) request.guestEvidence?.changed?.(description, [item.id]);
+        await emit(
+          event.partitionSequence,
+          event,
+          element ? "handling" : "elements",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: RESOLVER_VERSION,
+            reasonCode: "space-contents",
+            modality: item ? "sight" : "sound",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(description),
+            ...(item && { targetId: item.id }),
+          },
+          who && actingPersona ? { personId: actingPersona, placeId: spaceId } : undefined,
+        );
+      }
+    }
     if (
       event.type === VISITOR_MOBILITY ||
       event.type === VISITOR_SENSE ||
       claim ||
-      element ||
       event.type === VISITOR_FASTENING ||
       event.type === VISITOR_USE
     ) {
@@ -1905,7 +1966,7 @@ export async function readScenePerceptions(
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
       if (described && event.type === VISITOR_USE) continue;
-      if (!element && event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
+      if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);

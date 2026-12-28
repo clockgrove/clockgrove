@@ -321,6 +321,7 @@ export function appendControl(
       ...(sensory?.events.some(
         ({ payload }) => "kind" in payload && payload.kind === "light-changed",
       ) && { lightChanged: true }),
+      ...(sensory?.lightOutcome && { elementOutcomes: [sensory.lightOutcome] }),
       ...(sensory?.found.length ? { found: sensory.found } : {}),
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),

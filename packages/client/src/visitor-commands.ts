@@ -46,6 +46,7 @@ export interface VisitorReceipt {
   readonly answer?: VisitorAnswer;
   /** The thing fell as the visitor tried to brace the passage. */
   readonly fallen?: true;
+  readonly elementOutcomes?: readonly string[];
   readonly lightChanged?: true;
   readonly fasteningReason?: string;
   readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced";
@@ -289,6 +290,7 @@ export type VisitorOutcome = Pick<
   | "steppedOutBy"
   | "answer"
   | "fallen"
+  | "elementOutcomes"
   | "lightChanged"
   | "fastening"
   | "examined"
@@ -335,6 +337,9 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
     ...playReport(value),
     ...(value.steppedOutBy !== undefined && {
       steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
+    }),
+    ...(value.elementOutcomes !== undefined && {
+      elementOutcomes: array(value.elementOutcomes, "elementOutcomes", string),
     }),
     ...(value.lightChanged === true && { lightChanged: true }),
     ...(value.fallen === true && { fallen: true }),
