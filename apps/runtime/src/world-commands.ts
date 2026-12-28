@@ -1209,10 +1209,27 @@ export class PostgreSqlCommandOwner {
       body?.spaceId ?? undefined,
     );
     const senses = sensesOf(visitors, { ...visitor, principalId });
-    const places = visitorPlaces(policy, state.document.state, body, {
-      personaId: visitor.personaId,
-      senses,
-    });
+    const earlier = await withClientTransaction(this.client, { authorization }, async () =>
+      this.client.query("SELECT * FROM clockgrove.earlier_map($1,$2,$3,$4,$5,$6,$7)", [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        visitor.partitionId,
+        scope.spaceId,
+        visitor.worldMembershipId,
+        visitor.personaId,
+      ]),
+    );
+    const places = visitorPlaces(
+      policy,
+      state.document.state,
+      body,
+      {
+        personaId: visitor.personaId,
+        senses,
+      },
+      earlier.rows,
+    );
     return { version: 1, ...scope, places };
   }
 

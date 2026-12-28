@@ -367,7 +367,12 @@ Each exit carries its `name` and a boolean `taken` that becomes true after a
 successful crossing from here. Its `to` appears only once both places are known.
 
 The map starts empty and lists places once in first-entry order.
+After a private undo or restart, rooms seen only in earlier play follow the
+current rooms with `fromBefore: true`. Visiting one again replaces it with the
+current observation. Earlier rooms confer no movement knowledge or access.
 The authenticated principal, membership and persona determine whose visits count.
+A confirmed restart carries each player's map to their replacement membership
+in the same space under the same principal and persona.
 An authorization refusal returns 403 as for look.
 
 ## Live object mobility
