@@ -195,7 +195,8 @@ export interface LocalWorldOptions {
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
   /** Enable the private factory binding. Paid commands also require capped gateway access. */
-  readonly mediaFactory?: boolean;
+  readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
+  readonly mediaCommand?: Parameters<typeof localMedia>[1];
   readonly mediaSearch?: { readonly url: string; readonly key: string };
   /** Turns the media desk on: `MEDIA_DESK` and the world's signing key (docs/protocols/media-desk.md). */
   readonly mediaDesk?: { readonly desk: object; readonly signingKey: object } | undefined;
@@ -655,7 +656,10 @@ export async function runLocalWorld(
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
         const media = options.mediaFactory
-          ? localMedia(key && spend && !options.gatewayOrigin ? { key, spend } : undefined)
+          ? localMedia(
+              key && spend && !options.gatewayOrigin ? { key, spend } : undefined,
+              options.mediaCommand,
+            )
           : undefined;
         const serve = async (port: number) => {
           const managementUrl = connection(
@@ -892,6 +896,11 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
+                ...(media && {
+                  WORLD_MEDIA: JSON.stringify(
+                    options.mediaFactory === true ? {} : options.mediaFactory,
+                  ),
+                }),
                 ...(options.mediaSearch && {
                   MEDIA_SEARCH: JSON.stringify({
                     url: options.mediaSearch.url,

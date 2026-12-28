@@ -6,7 +6,11 @@ import type { RuntimeScope } from "./types.js";
 
 // The checked comic maker letters three to six panels. Read only the player's latest page.
 const PANELS = 6;
-async function story(reads: VisitorReads, scope: RuntimeScope, context: TrustedExecutionContext) {
+export async function story(
+  reads: VisitorReads,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+) {
   if (context.callerKind === "person" && context.personaId && context.worldMembershipId) {
     const page = await reads.guestPerceptions?.(scope, context, { latest: PANELS });
     return page?.items.map((item) =>

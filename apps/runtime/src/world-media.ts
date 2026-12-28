@@ -1,0 +1,213 @@
+import { Buffer } from "node:buffer";
+import {
+  type ClientPresents,
+  MAX_SHOWN_BYTES,
+  MEDIA_REFUSAL_SENTENCES,
+  type MediaKind,
+  mediaEntitlements,
+} from "@clockgrove/contracts";
+import { readCapped } from "./media-desk.js";
+import type { RuntimeScope } from "./types.js";
+import type { worldMediaStore } from "./world-media-store.js";
+
+/** Trusted settings only. Files are the relative assets referenced by the author's look. */
+export interface WorldMediaSettings {
+  look?: object;
+  files?: Record<string, string>;
+  paid?: { allowanceMicrousd: number; limitMicrousd: number; making: object };
+}
+
+export interface WorldMedia {
+  retain(job: Promise<unknown>): void;
+  settings: WorldMediaSettings;
+  service: { fetch: typeof fetch };
+  store(scope: RuntimeScope): ReturnType<typeof worldMediaStore>;
+}
+
+type Form = "pictures" | "painting" | "strip" | "sound" | "radio";
+const labels = {
+  pictures: "Picture",
+  painting: "Painting",
+  strip: "Comic strip",
+  sound: "Sound clip",
+  radio: "Radio play",
+};
+const kinds = {
+  pictures: "picture",
+  painting: "picture",
+  strip: "comic_strip",
+  sound: "ambient_sound",
+  radio: "voice",
+} as const;
+const text = (text: string) => ({ type: "text" as const, text });
+type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
+type Turn = {
+  scope: RuntimeScope;
+  holder: string;
+  grant(): Promise<Grant>;
+  presents: ClientPresents;
+  answer: object;
+  story(): Promise<readonly object[] | undefined>;
+  automatic: boolean;
+};
+
+function gate(form: Form, { allowed, granted }: Grant) {
+  return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
+}
+
+function unpack(frame: Uint8Array, audio: boolean) {
+  const end = frame.indexOf(10);
+  if (end < 0) throw new Error("Missing command header");
+  const header = JSON.parse(new TextDecoder().decode(frame.subarray(0, end))) as Record<
+    string,
+    unknown
+  >;
+  const bytes = frame.subarray(end + 1);
+  const mimeType = header.type;
+  const words =
+    audio && Array.isArray(header.transcript)
+      ? header.transcript
+          .map(({ speaker, words, name }) =>
+            typeof words === "string" ? (speaker ? speaker + ": " + words : words) : name,
+          )
+          .join(" ")
+      : header.alt;
+  const valid =
+    typeof mimeType === "string" &&
+    (audio ? mimeType === "audio/mpeg" : /^image\/(png|jpeg|webp)$/u.test(mimeType)) &&
+    typeof words === "string" &&
+    words.trim() &&
+    bytes.length > 0 &&
+    bytes.length <= MAX_SHOWN_BYTES;
+  const spent = header.spentMicrousd;
+  return {
+    spentMicrousd: typeof spent === "number" ? spent : ("unknown" as const),
+    why: header.why ?? header.error,
+    content: valid
+      ? [
+          text((audio ? "Clip transcript: " : "Picture description: ") + words),
+          {
+            type: audio ? ("audio" as const) : ("image" as const),
+            mimeType,
+            data: Buffer.from(bytes).toString("base64"),
+          },
+        ]
+      : undefined,
+  };
+}
+
+async function render(factory: WorldMedia, turn: Turn, form: Form, signal: AbortSignal) {
+  const missing = (why = "It isn't available just now.") => [
+    text(labels[form] + " unavailable. " + why),
+  ];
+  const entitlement = gate(form, await turn.grant());
+  if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
+  const { scope, holder, automatic, presents, answer } = turn;
+  const { look, files, paid } = factory.settings;
+  const audio = form === "sound" || form === "radio";
+  const free = form === "pictures" || form === "sound";
+  const show = presents === "both" || presents === (audio ? "sound" : "pictures");
+  if (!free && !show) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
+  const moments = form === "strip" ? await turn.story() : undefined;
+  if (form === "strip" && (!moments || moments.length < 3))
+    return missing("A strip needs at least three moments you perceived.");
+  const verb = audio ? "sound" : free ? "draw" : "paint";
+  const input =
+    JSON.stringify({
+      look,
+      files,
+      ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
+      ...(moments ? { chain: { world: scope.worldId, visitor: holder, moments } } : { answer }),
+      ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
+    }) + "\n";
+  let failure: string | undefined;
+  async function run() {
+    if (signal.aborted) return { spentMicrousd: 0 };
+    const response = await factory.service.fetch("https://factory/" + verb, {
+      method: "POST",
+      body: input,
+      ...(free && { signal }),
+    });
+    if (response.status === 503 || response.status === 402) {
+      failure =
+        response.status === 503 ? "The world is busy." : MEDIA_REFUSAL_SENTENCES.budget_spent;
+      return { spentMicrousd: 0 };
+    }
+    if (!response.ok) throw new Error("Media command failed");
+    // Same maximum frame as the local runner and container.
+    const frame = await readCapped(response, 32 * 1024 * 1024);
+    if (!frame) throw new Error("Incomplete command");
+    const { content, spentMicrousd, why } = unpack(frame, audio);
+    if (why === "budget") failure = MEDIA_REFUSAL_SENTENCES.budget_spent;
+    else if (why) failure = "The world couldn't verify the result.";
+    return { spentMicrousd, ...(content && !why && { frame }) };
+  }
+  let frame: Uint8Array | undefined;
+  const allowed = async () => !signal.aborted && gate(form, await turn.grant()).allowed;
+  if (free) {
+    frame = (await run()).frame;
+    if (frame && !(await allowed())) return missing();
+  } else {
+    if (!paid) return missing("This world has paid media off.");
+    const moment = Buffer.from(
+      await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([scope.timelineId, scope.spaceId, form, input])),
+      ),
+    ).toString("hex");
+    const result = await factory.store(scope)(
+      {
+        holder,
+        moment,
+        medium: audio ? "sound" : "picture",
+        limitMicrousd: paid.limitMicrousd,
+        automatic,
+        allowed,
+      },
+      run,
+    );
+    if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
+    if (result.status === "superseded") return missing("A newer request took its place.");
+    if (result.status === "pending") return missing("The world is still making it.");
+    if (result.status === "attempted") return missing("This job was already attempted.");
+    if ("frame" in result) frame = result.frame;
+  }
+  const content = frame && unpack(frame, audio).content;
+  if (!content) return missing(failure);
+  return show
+    ? content
+    : [...content.slice(0, 1), ...missing(MEDIA_REFUSAL_SENTENCES.client_cannot)];
+}
+
+/** One local slot, so related jobs run in order. A stalled command cannot strand play. */
+export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
+  // Match the existing foreground turn wait. The command host also enforces its own deadline.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const forms: Form[] = asked === "both" ? ["pictures", "sound"] : [asked];
+    const content = [];
+    for (const form of forms) {
+      const missing = [text(labels[form] + " unavailable. The world took too long.")];
+      if (controller.signal.aborted) {
+        content.push(...missing);
+        continue;
+      }
+      const running = render(factory, turn, form, controller.signal).catch(() => [
+        text(labels[form] + " unavailable. The job failed."),
+      ]);
+      // Keep the bill and verified frame even when the response has already gone out.
+      if (form !== "pictures" && form !== "sound") factory.retain(running);
+      const result = await Promise.race([
+        running,
+        new Promise<typeof missing>((resolve) =>
+          controller.signal.addEventListener("abort", () => resolve(missing)),
+        ),
+      ]);
+      content.push(...result);
+    }
+    return content;
+  } finally {
+    clearTimeout(timer);
+  }
+}
