@@ -46,7 +46,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           authorization,
           resources,
           visitor,
-          sight: { policy, possessions, observer },
+          sight: { policy, possessions, observer, facts },
         } = look;
         const senses = visitorBodySenses(policy);
         const touch = senses.includes("touch");
@@ -59,11 +59,12 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             ? { self: { wetness: needs.wetness, warm: condition.warm, cold: condition.cold } }
             : {};
 
+        if (!state.elements && !facts) return self;
         const dark = visitorDark(policy, view.spaceId, state, observer.senses);
 
         const available = senses.filter((sense) => sense !== "sight" || !dark);
         const elementFacts = placeElementFacts(
-          { ...policy, facts: look.sight.facts },
+          facts ? { ...policy, facts } : policy,
           state,
           view.spaceId,
           available,
@@ -100,14 +101,14 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             thing.id !== visitorHandle(policy, item)
           )
             continue;
-          const facts = sensedElements(
+          const sensed = sensedElements(
             reading,
             fuels.get(id),
             visible || held.has(id) ? available : available.filter((sense) => sense === "smell"),
           );
-          for (const fact of facts) elementFacts.push({ subject: thing.id, ...fact });
+          for (const fact of sensed) elementFacts.push({ subject: thing.id, ...fact });
           // The compact client row requires both readings.
-          if (!facts.some((f) => f.fact === "heat") || !facts.some((f) => f.fact === "wetness"))
+          if (!sensed.some((f) => f.fact === "heat") || !sensed.some((f) => f.fact === "wetness"))
             continue;
           const { heat, wetness, ash, holds, amount } = reading;
           elements.push({
