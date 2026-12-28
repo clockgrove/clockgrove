@@ -2648,6 +2648,7 @@ export function runWorld(
             ...event("elements.changed", elementTime, {
               ...step.elements,
               ...(plan.refusal && { refusal: plan.refusal }),
+              ...(step.exposures && { exposures: step.exposures }),
               changes: exposure.changes?.(step.changes) ?? step.changes,
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),

@@ -635,6 +635,7 @@ export type WorldCommandValue =
       found?: SenseResult["found"];
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
+      elementOutcomes?: readonly string[];
       lightChanged?: true;
       clockPolicy?: TimelineClockPolicy;
       /** What the world's owner asked to read (`ReadHoldings`): every hand held unseen. Never stored. */

@@ -15,6 +15,11 @@ declare module "../family.js" {
 }
 export const elementsGuestFamily: GuestFamily<"elements"> = {
   id: "elements",
+  answered({ value }) {
+    return Array.isArray(value.elementOutcomes)
+      ? { elementOutcomes: value.elementOutcomes }
+      : undefined;
+  },
   look: {
     fields: {
       fireCues: {

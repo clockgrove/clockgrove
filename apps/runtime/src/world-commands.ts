@@ -455,7 +455,8 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   const { value } = result;
   return (
     value.status === "committed" &&
-    (value.found !== undefined ||
+    (value.elementOutcomes !== undefined ||
+      value.found !== undefined ||
       value.soundChanges !== undefined ||
       value.sounds !== undefined ||
       // What a player's own words became is theirs until the act itself is seen.

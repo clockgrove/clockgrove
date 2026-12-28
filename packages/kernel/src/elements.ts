@@ -5,6 +5,7 @@ import {
   type ElementClass,
   type Elements,
   type Heat,
+  type MaterialExposure,
   type Pourable,
   spill,
   type ThingElements,
@@ -409,6 +410,7 @@ export function stepElements(
       readonly ok: true;
       readonly elements: Elements;
       readonly changes: readonly ElementChange[];
+      readonly exposures?: readonly MaterialExposure[];
       readonly burned: readonly BurnedThing[];
     }
   | { readonly ok: false; readonly code: ElementRefusal } {
@@ -503,6 +505,7 @@ export function stepElements(
   if (exposure === "immediate")
     return { ok: true, elements: { things: draft, spilled }, changes, burned };
 
+  const exposures: MaterialExposure[] = [];
   const weatherAt = (at: Where) => {
     const exposed = at.container === undefined;
     const authored = rules.sky.get(at.spaceId);
@@ -571,6 +574,7 @@ export function stepElements(
         continue;
       }
     }
+    const exposed = draft[id]!;
     if (sun && !kept) {
       drier(rules, draft, id);
       warm(rules, draft, id);
@@ -580,6 +584,25 @@ export function stepElements(
       if (heat === "hot" || heat === "warm" || (heat === "cold" && chill === "freezing"))
         set(rules, draft, id, {
           heat: heat === "hot" ? "warm" : heat === "warm" ? "cold" : "frozen",
+        });
+    }
+    // A nearby fire can change the same readings again within this interval.
+    if (exposure !== "turn" && (sun || chill)) {
+      const current = draft[id]!;
+      const dried = sun && current.wetness !== exposed.wetness;
+      const temperature =
+        current.heat === exposed.heat
+          ? undefined
+          : sun
+            ? "warmed"
+            : current.heat === "frozen"
+              ? "froze"
+              : "cooled";
+      if (dried || temperature)
+        exposures.push({
+          objectId: id,
+          ...(dried && { dried }),
+          ...(temperature && { temperature }),
         });
     }
     const near = fires.filter(
@@ -623,7 +646,13 @@ export function stepElements(
     });
     empty(draft, spilled, changes, id, where.get(id)!.spaceId);
   }
-  return { ok: true, elements: { things: draft, spilled }, changes, burned };
+  return {
+    ok: true,
+    elements: { things: draft, spilled },
+    changes,
+    burned,
+    ...(exposures.length && { exposures }),
+  };
 }
 
 function warm(rules: ElementRules, draft: Draft, id: string) {

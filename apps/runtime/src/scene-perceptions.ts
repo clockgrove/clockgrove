@@ -75,6 +75,7 @@ import {
   comesIn,
   commonsVisitorMap,
   elementImpressions,
+  elementOutcomes,
   emptyVisitorSenses,
   FACT_SENSES,
   hasFullDetail,
@@ -1134,22 +1135,26 @@ export async function readScenePerceptions(
     at: WorldState,
     visitor: VisitorObserver | undefined,
     objectId: string,
+    individual = false,
   ) {
-    const known = visitors && visitorItemById(visitors, objectId);
-    if (known) return visitorItem(visitors!, visitor, known, true);
+    if (!visitors) return;
+    const show = (map: VisitorMap, item: VisitorMap["entities"][number]) =>
+      individual ? knownVisitorItem(map, visitor, item) : visitorItem(map, visitor, item, true);
+    const known = visitorItemById(visitors, objectId);
+    if (known) return show(visitors, known);
     // The thing is named only as this listener's own senses show it.
-    let map: VisitorMap | undefined = visitors;
+    let map: VisitorMap = visitors;
     const thing = findEntity(at.entities, objectId);
     // Amounts and broken pieces get their names from the world at the event.
-    if (map && (thing?.made || thing?.damage?.piece))
+    if (thing?.made || thing?.damage?.piece)
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
-    if (map && thing && isBroughtArchetype(thing.archetypeId)) {
+    if (thing && isBroughtArchetype(thing.archetypeId)) {
       broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
       map = withBrought(map, broughtHere ?? []);
     }
-    const item = map && visitorItemById(map, objectId);
-    return map && item && visitorItem(map, visitor, item, true);
+    const item = visitorItemById(map, objectId);
+    return item && show(map, item);
   }
   for await (const entry of sceneHistory(
     client,
@@ -1202,8 +1207,8 @@ export async function readScenePerceptions(
 
     // Resolve against the two journal states, before movement and handling take their own
     // paths below. A player reading a backlog need not have been in today's room then.
-    const boundary =
-      kernelEvent?.type === "elements.changed" ? kernelEvent.payload.changes : undefined;
+    const exposure = kernelEvent?.type === "elements.changed" ? kernelEvent.payload : undefined;
+    const boundary = exposure?.changes;
     const before = entry.before;
     const changed =
       at.elements?.fire &&
@@ -1805,12 +1810,107 @@ export async function readScenePerceptions(
       continue;
     }
     const claim = event.type === VISITOR_COMMONS ? claimedThing(event.payload) : undefined;
-    const element = event.type === VISITOR_COMMONS && contactOf(event.payload);
+    const element = event.type === VISITOR_COMMONS ? contactOf(event.payload) : undefined;
+    // Immediate results belong to the actor's receipt. Later exposures belong to
+    // everyone present, including whoever first set the fire.
+    const ownContact =
+      element &&
+      actingPersona === personaId &&
+      event.attribution.worldMembershipId === worldMembershipId;
+    if (visitors && !media && (boundary || (element && !ownContact))) {
+      const outcomes = elementOutcomes(before, at, element, boundary, exposure?.exposures);
+      const light = element || outcomes.length ? illumination() : undefined;
+      let remainingLight = element && light && (await sees()) ? light : undefined;
+      let canSee: boolean | undefined;
+      for (const result of outcomes) {
+        const id = result.subject;
+        const world = dark ? before : at;
+        const thing = findEntity(world.entities, id);
+        if (
+          !thing ||
+          thing.spaceId !== spaceId ||
+          thing.containment?.containerId ||
+          (thing.lifecycle && thing.lifecycle.status !== "active")
+        )
+          continue;
+        secretElements ??= secretElementsOf(await factsOf());
+        if (
+          secretElements.has(id) ||
+          (element && secretElements.has(element.objectId)) ||
+          thing.damage?.piece?.secret.includes("material")
+        )
+          continue;
+        const reaches = (mode: "sight" | "sound") =>
+          !policy ||
+          hasFullDetail(
+            senseSubject(world, policy, anchor, thing, event.eventId, mode),
+            observerId,
+          );
+        canSee ??= await seesChange(light);
+        const visible = !result.touchOnly && canSee && reaches("sight");
+        const touching =
+          !visible &&
+          boundary &&
+          !watching &&
+          result.touch &&
+          thing.heldBy?.kind === "persona" &&
+          thing.heldBy.personaId === personaId &&
+          (await bodySensesOf()).includes("touch");
+        const item = (visible || touching) && (await shownThing(world, visitor, id, true));
+        const who = element && actingPersona && item ? publicVisitor(at, actingPersona) : undefined;
+        const description = item
+          ? touching && result.touch
+            ? result.touch(item.name)
+            : who && result.flame !== undefined
+              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
+              : result.words(item.name)
+          : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
+            ? "You hear a splash."
+            : undefined;
+        if (!description) continue;
+        const words = item && remainingLight ? description + " " + remainingLight : description;
+        if (item) {
+          remainingLight = undefined;
+          request.guestEvidence?.changed?.(words, [item.id]);
+        }
+        await emit(
+          event.partitionSequence,
+          event,
+          element ? "handling" : "elements",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: RESOLVER_VERSION,
+            reasonCode: "space-contents",
+            modality: item ? (touching ? "touch" : "sight") : "sound",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(words),
+            ...(item && { targetId: item.id }),
+          },
+          who && actingPersona ? { personId: actingPersona, placeId: spaceId } : undefined,
+        );
+      }
+      if (remainingLight)
+        await emit(event.partitionSequence, event, "handling", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: RESOLVER_VERSION,
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: remainingLight,
+        });
+    }
     if (
       event.type === VISITOR_MOBILITY ||
       event.type === VISITOR_SENSE ||
       claim ||
-      element ||
       event.type === VISITOR_FASTENING ||
       event.type === VISITOR_USE
     ) {
@@ -1904,7 +2004,7 @@ export async function readScenePerceptions(
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
       if (described && event.type === VISITOR_USE) continue;
-      if (!element && event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
+      if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);

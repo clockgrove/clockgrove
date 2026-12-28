@@ -2,8 +2,13 @@ import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
   decideVisitorElement,
+  elementOutcomes,
+  identifiableItem,
   perceiveVisitorElements,
   type VisitorElementAction,
+  visitorBodySenses,
+  visitorDark,
+  visitorInventory,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -88,7 +93,30 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       contact.kind === "hold"
         ? work(act, "held to", contact.targetId, contact.objectId)
         : work(act, "poured onto", contact.into, contact.objectId, "the ground");
+    const senses = visitorBodySenses(act.policy);
+    const sight =
+      senses.includes("sight") &&
+      (!visitorDark(act.policy, act.spaceId, act.state, act.senses) ||
+        !visitorDark(act.policy, act.spaceId, decision.state, act.senses));
+    const held = visitorInventory(act.current.possessions, act.personaId);
+    const elementOutcomesSeen = elementOutcomes(act.state, decision.state, contact).flatMap(
+      (result) => {
+        if (
+          act.policy.secretElements?.has(result.subject) ||
+          act.policy.secretElements?.has(contact.objectId)
+        )
+          return [];
+        const inHand = held.some((id) => id === result.subject);
+        const item = identifiableItem(act.policy, act, result.subject, sight, inHand);
+        if (item && sight && !result.touchOnly) return [result.words(item.name)];
+        if (item && inHand && senses.includes("touch") && result.touch)
+          return [result.touch(item.name)];
+        if (result.splash && senses.includes("hearing")) return ["You hear a splash."];
+        return [];
+      },
+    );
     return recordFact(act, decision, {
+      ...(elementOutcomesSeen.length && { receipt: { elementOutcomes: elementOutcomesSeen } }),
       perceive: true,
       acts,
       ...(act.policy.standingSounds?.length && {
