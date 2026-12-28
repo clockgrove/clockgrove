@@ -11,6 +11,12 @@ export const commandsRoutes: RouteGroup<"commands"> = {
   id: "commands",
   routes: [
     route({
+      path: "/v1/runtime/visitors/preview",
+      logs: "world_command_answered",
+      right: { checks: "command" },
+      handle: (server, request, note) => server.worldCommand(request, note, undefined, true),
+    }),
+    route({
       path: "/v1/runtime/commands",
       logs: "world_command_answered",
       right: { checks: "command" },

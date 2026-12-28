@@ -245,12 +245,6 @@ importers:
 
   apps/media-desk:
     dependencies:
-      '@anthropic-ai/sdk':
-        specifier: 1.23.0
-        version: 1.23.0(zod@4.6.7)
-      '@aws-sdk/client-rekognition':
-        specifier: 3.1195.0
-        version: 3.1195.0
       '@aws-sdk/client-s3':
         specifier: 3.1195.0
         version: 3.1195.0
@@ -258,6 +252,76 @@ importers:
         specifier: 3.1195.0
         version: 3.1195.0
       '@aws-sdk/s3-request-presigner':
+        specifier: 3.1195.0
+        version: 3.1195.0
+      '@clockgrove/grovestore':
+        specifier: 1.2.0
+        version: 1.2.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)
+      '@clockgrove/media-factory':
+        specifier: workspace:*
+        version: link:../media-factory
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
+    devDependencies:
+      '@anthropic-ai/sdk':
+        specifier: 1.23.0
+        version: 1.23.0(zod@4.6.7)
+      '@aws-sdk/client-rekognition':
+        specifier: 3.1195.0
+        version: 3.1195.0
+      '@clockgrove/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@clockgrove/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      '@clockgrove/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@clockgrove/model-gateway':
+        specifier: workspace:*
+        version: link:../../packages/model-gateway
+      '@clockgrove/runtime':
+        specifier: workspace:*
+        version: link:../runtime
+      '@clockgrove/world-pack-sdk':
+        specifier: workspace:*
+        version: link:../../packages/world-pack-sdk
+      exifr:
+        specifier: 7.1.3
+        version: 7.1.3
+      fast-xml-parser:
+        specifier: 5.12.1
+        version: 5.12.1
+      heic-decode:
+        specifier: 2.1.0
+        version: 2.1.0
+      mediabunny:
+        specifier: 1.66.8
+        version: 1.66.8
+      music-metadata:
+        specifier: 13.6.1
+        version: 13.6.1
+      openai:
+        specifier: 7.80.0
+        version: 7.80.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(undici@8.14.1)(ws@8.23.4)(zod@4.6.7)
+      sharp:
+        specifier: 0.35.6
+        version: 0.35.6(@types/node@26.6.12)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.0(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
+      wavefile:
+        specifier: 11.0.0
+        version: 11.0.0
+
+  apps/media-factory:
+    dependencies:
+      '@anthropic-ai/sdk':
+        specifier: 1.23.0
+        version: 1.23.0(zod@4.6.7)
+      '@aws-sdk/client-rekognition':
         specifier: 3.1195.0
         version: 3.1195.0
       '@clockgrove/application':
@@ -269,9 +333,6 @@ importers:
       '@clockgrove/client':
         specifier: workspace:*
         version: link:../../packages/client
-      '@clockgrove/grovestore':
-        specifier: 1.2.0
-        version: 1.2.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)
       '@clockgrove/model-gateway':
         specifier: workspace:*
         version: link:../../packages/model-gateway
@@ -281,9 +342,6 @@ importers:
       heic-decode:
         specifier: 2.1.0
         version: 2.1.0
-      jose:
-        specifier: 6.3.1
-        version: 6.3.1
       mediabunny:
         specifier: 1.66.8
         version: 1.66.8
@@ -297,21 +355,6 @@ importers:
         specifier: 11.0.0
         version: 11.0.0
     devDependencies:
-      '@clockgrove/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@clockgrove/world-pack-sdk':
-        specifier: workspace:*
-        version: link:../../packages/world-pack-sdk
-      exifr:
-        specifier: 7.1.3
-        version: 7.1.3
-      fast-xml-parser:
-        specifier: 5.12.1
-        version: 5.12.1
-      music-metadata:
-        specifier: 13.6.1
-        version: 13.6.1
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.0(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))

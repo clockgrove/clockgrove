@@ -3,10 +3,6 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import type { ShadowModelOutcome } from "@clockgrove/application";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import sharp from "sharp";
-import { createDesk, type DeskDeps } from "../src/desk.js";
-import { memoryLedger } from "../src/ledger.js";
 import type {
   ImageFindings,
   ItemOrigin,
@@ -15,7 +11,11 @@ import type {
   MediaKeep,
   MediaKind,
   WorldMode,
-} from "../src/ports.js";
+} from "@clockgrove/media-factory/ports.js";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import sharp from "sharp";
+import { createDesk, type DeskDeps } from "../src/desk.js";
+import { memoryLedger } from "../src/ledger.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 

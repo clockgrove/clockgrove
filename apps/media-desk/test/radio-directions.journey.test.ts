@@ -2,9 +2,9 @@
 // test-seconds: 10
 // test-claim: The listener's words place the same hum in the encoded clip and its transcript.
 
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { afterEach, expect, it } from "vitest";
 import wavefile from "wavefile";
-import { assetgroveMixer } from "../src/adapters/assetgrove.js";
 import { answer, closeRadioDesks, radioDesk, sha } from "./radio-desk.js";
 
 afterEach(closeRadioDesks);

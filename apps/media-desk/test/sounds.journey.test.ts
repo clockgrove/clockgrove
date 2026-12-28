@@ -9,9 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodePrivateGameAnswer, MediaDeskSounds } from "@clockgrove/client";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { assetgroveMixer } from "../src/adapters/assetgrove.js";
-import { createDesk } from "../src/desk.js";
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import {
   createPictures,
   createSounds,
@@ -19,8 +17,10 @@ import {
   readLook,
   SoundError,
   type Sounds,
-} from "../src/picture/index.js";
-import type { Mixer } from "../src/ports.js";
+} from "@clockgrove/media-factory/picture/index.js";
+import type { Mixer } from "@clockgrove/media-factory/ports.js";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { createDesk } from "../src/desk.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

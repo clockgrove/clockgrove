@@ -1,7 +1,7 @@
+import type { LedgerState } from "@clockgrove/media-factory/ports.js";
+import { REFUSAL_REASONS } from "@clockgrove/media-factory/refusals.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDesk } from "../src/desk.js";
-import type { LedgerState } from "../src/ports.js";
-import { REFUSAL_REASONS } from "../src/refusals.js";
 import { createDeskServer } from "../src/server.js";
 import { fixture, OWNER_TOKEN, recordedDeps, smallPhoto, startDesk } from "./recorded.js";
 

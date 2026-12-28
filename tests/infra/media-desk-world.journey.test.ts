@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import deskWorker, { MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
-import { readySet } from "../../apps/media-desk/src/radio/set.ts";
+import { readySet } from "../../apps/media-factory/src/radio/set.ts";
 import {
   mediaDeskConfig,
   mediaDeskFetch,

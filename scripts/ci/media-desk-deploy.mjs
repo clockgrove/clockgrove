@@ -126,14 +126,14 @@ export async function mediaDeskWorldFiles(config, directory) {
   const picture = on("pictures") || on("making") ? await held(mediaDeskFiles.look) : undefined;
   const sounds = on("making") ? await held(mediaDeskFiles.soundSet) : undefined;
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
-  const { readLook } = await import("../../apps/media-desk/src/picture/look.ts");
+  const { readLook } = await import("../../apps/media-factory/src/picture/look.ts");
   const look = picture && (await read(mediaDeskFiles.look, () => readLook(picture)));
   assert(
     making?.speech === undefined || look?.radio !== undefined,
     `media desk not ready: mediaDesk.making.speech: a radio play needs its voices, the radio block of the world's ${mediaDeskFiles.look}`,
   );
   if (sounds) {
-    const { readSet } = await import("../../apps/media-desk/src/radio/set.ts");
+    const { readSet } = await import("../../apps/media-factory/src/radio/set.ts");
     await read(mediaDeskFiles.soundSet, () => readSet(sounds));
   }
   const { packMediaFiles } = await import("../../apps/runtime/local/world-pack.ts");

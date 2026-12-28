@@ -3,9 +3,9 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
+import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
-import { createPictures, readLook } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
