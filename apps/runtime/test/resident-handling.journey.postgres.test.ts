@@ -255,7 +255,6 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         );
         expect(
           Object.entries(episodes)
-            .filter(([, command]) => command !== "hidden")
             .map(([id, command]) => [command, rules.get(id)])
             .sort(),
         ).toEqual([
@@ -263,10 +262,13 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
           ["again", "hammer"],
           ["call", "hammer"],
           ["down", "hammer"],
+          ["expose", undefined],
           ["fetch", "chest"],
+          ["hidden", undefined],
           ["lift", "hammer"],
           ["offer", "hammer"],
           ["stow", "chest"],
+          ["visible", undefined],
         ]);
         expect(guarded.candidates).toEqual([]);
         expect(guarded.texts.size).toBe(0);
