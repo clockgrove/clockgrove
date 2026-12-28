@@ -49,8 +49,12 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   )
     return [];
   if (typeof body !== "object" || body === null) return [];
-  const { text, title } = body as { text?: unknown; title?: unknown };
-  return [text, title].filter((value): value is string => typeof value === "string");
+  const { text, title, messageId } = body as {
+    text?: unknown;
+    title?: unknown;
+    messageId?: unknown;
+  };
+  return [text, title, messageId].filter((value): value is string => typeof value === "string");
 }
 
 /** The conversation text the actor will hear: Talk's message, or the one a new chat opens with. */

@@ -199,12 +199,12 @@ it("a long session with a full summary and history keeps getting answers on the 
     );
   const cost = lastStep.cost ?? Number.NaN;
   const second = (await withEvidence(8_192)).reserveMicrousd;
-  expect([lastStep.reserve, cost, second]).toEqual([98_836, 16_400, 131_040]);
+  expect([lastStep.reserve, cost, second]).toEqual([99_228, 16_400, 131_432]);
   expect(lastStep.reserve + second).toBeLessThanOrEqual(250_000);
 
   // The same second step when its primary route fails: the fallback reserves its own worst case
   // against what is left of the turn's cap before it is tried. With the first step settled to
-  // 16,400 and the second's primary holding 131,040, a fallback of 131,040 would pass $0.25, so it
+  // 16,400 and the second's primary holding 131,432, a fallback of 131,432 would pass $0.25, so it
   // is never called and the step ends cost_budget_exhausted, with the primary's cost recorded. A
   // second step carrying a 4 KiB result leaves room for its fallback, which answers.
   const fallbackCase = async (octets: number, storeDown?: Error) => {
@@ -261,9 +261,9 @@ it("a long session with a full summary and history keeps getting answers on the 
       outcomeCode: "cost_budget_exhausted",
       usage: { costMicrousd: 0 },
     },
-    asked: [131_040],
+    asked: [131_432],
     routes: [route],
-    turnHeld: 147_440,
+    turnHeld: 147_832,
     record: { decision: "budget_refused", attempts: [[route, "unavailable"]] },
   });
   // A store that cannot answer the fallback's reservation is not a spent budget: the step rejects
@@ -272,16 +272,16 @@ it("a long session with a full summary and history keeps getting answers on the 
   const storeDown = new Error("store unavailable");
   expect(await fallbackCase(4_096, storeDown)).toMatchObject({
     answer: { rejected: storeDown },
-    asked: [114_656],
+    asked: [115_048],
     routes: [route],
     record: { decision: "exhausted", attempts: [[route, "unavailable"]] },
   });
-  // 16,400 settled + 114,656 for the primary + 114,656 for the fallback = 245,712.
+  // 16,400 settled + 115,048 for the primary + 115,048 for the fallback = 246,496.
   expect(await fallbackCase(4_096)).toMatchObject({
     answer: { text: "Good evening.", usage: { costMicrousd: 16_400 } },
-    asked: [114_656],
+    asked: [115_048],
     routes: [route, "anthropic/claude-opus-5-5"],
-    turnHeld: 245_712,
+    turnHeld: 246_496,
     record: {
       decision: "fallback",
       attempts: [

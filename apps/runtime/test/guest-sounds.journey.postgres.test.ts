@@ -217,7 +217,8 @@ it("is answered by the resident it is made at, who is told a sound and not the p
           },
           { timeout: 60_000, interval: 500 },
         )
-        .toContain(`I heard visitor ${singer.personaId} singing toward me`);
+        .toMatch(/I heard visitor Player_[a-f0-9]{32} singing toward me/u);
+      expect(prompts.join()).not.toContain(singer.personaId);
       expect(prompts.join()).not.toContain(WORDS);
     });
   });

@@ -41,6 +41,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlConsolidationStore,
   PostgreSqlWorldOwnerReader,
+  playerMentions,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -51,6 +52,7 @@ import { engineGateway } from "./engine-telemetry.js";
 import { currentWakeCapabilities } from "./mcp-actor-capabilities.js";
 import { featureAccounting } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelPlayer, modelPlayers, privateDecision } from "./model-players.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { consolidationWorkflowInstanceId } from "./routing.js";
 import { consolidationTrace, featureCallId } from "./traced-model-gateway.js";
@@ -206,16 +208,20 @@ async function deciderFor(
   });
   return {
     modelVersion: model,
-    decider: gatewayShadowDecider(
-      gateway,
-      {
-        tenantId: job.tenantId,
-        worldId: job.worldId,
-        actorId: job.actorId,
-        principalId: systemAuthorization(job).principalId,
-      },
-      await prepareRecorder(),
-      consolidationTrace,
+    decider: privateDecision(
+      gatewayShadowDecider(
+        gateway,
+        {
+          tenantId: job.tenantId,
+          worldId: job.worldId,
+          actorId: job.actorId,
+          principalId: systemAuthorization(job).principalId,
+        },
+        await prepareRecorder(),
+        consolidationTrace,
+      ),
+      connect,
+      job,
     ),
   };
 }
@@ -261,7 +267,11 @@ export function withConsolidationPorts<T>(
       ...installed,
       summarize:
         summaryAdapter || choice.key
-          ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope))
+          ? consolidationSummaryRoute(summaryGateway, summaryAttribution(scope), undefined, () =>
+              withClientTransaction(client, { authorization: systemAuthorization(scope) }, () =>
+                playerMentions(client, scope),
+              ),
+            )
           : undefined,
       store: consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT),
       ...(await deciderFor(
@@ -497,8 +507,10 @@ export function consolidationSummaryRoute(
   gateway: ModelGateway,
   attribution: ModelAttribution,
   kind?: "summary" | "field-guide",
+  players?: () => Promise<readonly ModelPlayer[]>,
 ): NonNullable<ConsolidationPorts["summarize"]> {
   return async ({ job, manifest, sources }) => {
+    const { encode, restore } = modelPlayers((await players?.()) ?? []);
     const selectedKind = kind ?? (job.actorId !== null && !job.rebuild ? "field-guide" : "summary");
     const result = await gateway.generateObject({
       alias: "consolidation.summary",
@@ -512,7 +524,7 @@ export function consolidationSummaryRoute(
       messages: [
         {
           role: "user",
-          text: JSON.stringify(
+          text: encode(
             [...manifest.items, ...(manifest.publicSources ?? [])].map((item) => ({
               eventId: item.eventId,
               kind: "kind" in item ? item.kind : "public_scene",
@@ -529,6 +541,10 @@ export function consolidationSummaryRoute(
           : CONSOLIDATION_SUMMARY_OUTPUT,
     });
     if (result.status !== "completed") throw new Error(`summary model failed: ${result.code}`);
-    return result.value;
+    return JSON.parse(
+      JSON.stringify(result.value, (_key, value: unknown) =>
+        typeof value === "string" ? restore(value) : value,
+      ),
+    );
   };
 }

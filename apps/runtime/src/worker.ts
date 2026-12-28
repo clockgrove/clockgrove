@@ -1458,6 +1458,8 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
+      const sensitive = await this.sensitiveText([talk.messageId, talk.text], scope, context, note);
+      if (sensitive) return sensitive;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
       const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };

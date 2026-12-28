@@ -196,6 +196,43 @@ const MEASURE_PROFILE: SceneProfile = {
 /** Decision: how far a mix goes down for its peaks. No recorded sound is this much sharper than loud. */
 const QUIETEST = -48;
 
+// At the mix rate each PCM frame is one output frame. Counting complete frames
+// avoids mastering and encoding a throwaway mix before the foreground clip.
+function pcmSeconds(bytes: Uint8Array): number | undefined {
+  try {
+    const wav = new WaveFile(bytes);
+    const { audioFormat, sampleRate, numChannels } = wav.fmt as {
+      audioFormat: number;
+      sampleRate: number;
+      numChannels: number;
+    };
+    if (
+      sampleRate !== MEASURE_PROFILE.sampleRate ||
+      !(numChannels > 0) ||
+      (audioFormat !== 1 && audioFormat !== 3)
+    )
+      return undefined;
+    if (
+      (numChannels === 1 || numChannels === 2) &&
+      ((audioFormat === 1 && wav.bitDepth === "16") ||
+        (audioFormat === 3 && wav.bitDepth === "32f"))
+    ) {
+      // Use the actual payload, not the declared duration or chunk size.
+      const { samples } = wav.data as { samples: Uint8Array };
+      const frameBytes = numChannels * (wav.bitDepth === "16" ? 2 : 4);
+      if (samples.byteLength && samples.byteLength % frameBytes === 0)
+        return samples.byteLength / frameBytes / sampleRate;
+    } else {
+      const samples = wav.getSamples(true);
+      if (samples.length && samples.length % numChannels === 0)
+        return samples.length / numChannels / sampleRate;
+    }
+  } catch {
+    // Let Assetgrove decode other formats and report invalid input as usual.
+  }
+  return undefined;
+}
+
 /** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
 export function localMixer(): Mixer {
   return {
@@ -269,26 +306,8 @@ export function localMixer(): Mixer {
     },
     async seconds(bytes, { signal }) {
       signal.throwIfAborted();
-      // At the mix rate PCM needs no resampling, mastering or encoding to count frames.
-      try {
-        const wav = new WaveFile(bytes);
-        const { audioFormat, numChannels, sampleRate } = wav.fmt as {
-          audioFormat: number;
-          numChannels: number;
-          sampleRate: number;
-        };
-        if (
-          (audioFormat === 1 || audioFormat === 3) &&
-          sampleRate === MEASURE_PROFILE.sampleRate &&
-          numChannels > 0
-        ) {
-          const samples = wav.getSamples(true);
-          if (samples.length && samples.length % numChannels === 0)
-            return samples.length / numChannels / sampleRate;
-        }
-      } catch {
-        // Assetgrove also accepts encoded audio.
-      }
+      const duration = pcmSeconds(bytes);
+      if (duration !== undefined) return duration;
       const alone = await mixScene(
         { parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }] },
         new Map([["alone", bytes]]),

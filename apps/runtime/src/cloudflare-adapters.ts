@@ -279,6 +279,7 @@ import {
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
+import { privateDecision } from "./model-players.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -3825,13 +3826,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
     );
   }
   /**
@@ -3921,13 +3927,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
     );
   }
   protected actorReplyDecider(
@@ -3935,13 +3946,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
     );
   }
   /**
@@ -4096,7 +4112,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   protected triageAdapter(): DecisionAdapter | undefined {
     return undefined;
   }
-  protected triageDecider(
+  private triageDecider(
+    policy: WakeTriagePolicy,
+    fiber: TurnFiber,
+    recordDecision: DecisionRecorder,
+  ): ShadowDecider | undefined {
+    return privateDecision(
+      this.createTriageDecider(policy, fiber, recordDecision),
+      runtimeConnection(this.environment),
+      fiber.scope,
+      fiber,
+    );
+  }
+
+  protected createTriageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
@@ -5779,12 +5808,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return policyShadowDecider(
-      this.modelBindings(),
+    return privateDecision(
+      policyShadowDecider(
+        this.modelBindings(),
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
     );
   }
 

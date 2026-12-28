@@ -31,6 +31,7 @@ export const searchRoutes: RouteGroup<"search"> = {
       handle: (server, request, note, right) =>
         visitorRead(server, request, note, right, {
           name: "mediaSearch",
+          texts: (words: string) => [words],
           split: (body) => {
             const { words, ...scope } = record(body, "search");
             return {

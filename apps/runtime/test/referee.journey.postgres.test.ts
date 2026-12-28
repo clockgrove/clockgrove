@@ -66,7 +66,7 @@ it(
         const join = await owner.submit({
           ...advanceCommand(owner.world, "arrive", 0n, null),
           type: "visitor.join",
-          payload: { schemaVersion: 1 },
+          payload: { schemaVersion: 1, name: "River Pine" },
         });
         expect(join.status).toBe(200);
         // Same one-dollar fixture allowance as the visitor receipt journey.
@@ -75,6 +75,22 @@ it(
         );
         const reserved = async () =>
           Number(await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets"));
+        const impossible = await owner.submit({
+          ...advanceCommand(owner.world, "impossible", 0n, 0n),
+          type: "visitor.referee",
+          payload: {
+            schemaVersion: 1,
+            toolId: pair.targetId,
+            onlyNamed: true,
+            action: "Try using the desk.",
+          },
+        });
+        expect(decodeCanonicalNode(impossible.body)).toMatchObject({
+          events: [],
+          value: { refusal: { code: "invalid_output" } },
+        });
+        expect(prompts).toHaveLength(0);
+        expect(await reserved()).toBe(0);
         let revision = 0n;
         for (const [index, { action, expected }] of attempts.entries()) {
           const id = `attempt-${index}`;
@@ -83,11 +99,19 @@ it(
           const result = await owner.submit({
             ...advanceCommand(owner.world, id, 0n, revision),
             type: "visitor.referee",
-            payload: { schemaVersion: 1, ...(index < scenarios.length && pair), action },
+            payload: {
+              schemaVersion: 1,
+              ...(index < scenarios.length && pair),
+              action: key ? action : `River Pine says: ${action}`,
+            },
           });
           expect(result.status, action).toBe(200);
           expect(prompts).toHaveLength(index + 1);
           expect(prompts[index]).toContain(action);
+          if (!key) {
+            expect(prompts[index]).not.toContain("River Pine");
+            expect(prompts[index]).toMatch(/Player_[a-f0-9]{32} says:/u);
+          }
           const answer = decodeCanonicalNode(result.body);
           expect(answer).toMatchObject({ events: [{ eventId, type: "visitor.referee" }] });
           const [

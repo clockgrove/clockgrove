@@ -129,6 +129,7 @@ import {
   PostgreSqlWorldMcpAdmission,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
+  playerMentions,
   previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
@@ -255,6 +256,7 @@ import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
+import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
@@ -525,19 +527,20 @@ function personalDetailsPort<
     // Models are off for this check without a configured judge or the gateway's key. A branch
     // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
     judges: () => policy !== undefined && !!worldModelGateway(env).key,
-    decider: (scope, context) =>
-      policy === undefined
-        ? undefined
-        : personalDetailsDecider(
-            env,
-            policy,
-            scope,
-            {
-              principalId: context.principalId,
-              ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
-            },
-            connect,
-          ),
+    decider: (scope, context, players) => {
+      if (policy === undefined) return undefined;
+      const { principalId, personaId } = context;
+      const decider = personalDetailsDecider(
+        env,
+        policy,
+        scope,
+        { principalId, ...(personaId && { personaId }) },
+        connect,
+      );
+      return personaId
+        ? privateDecision(decider, account, scope, { principalId, personaId }, players)
+        : decider;
+    },
     world,
     admit: async (scope, context, call, granted) =>
       admitSpaceSpend(
@@ -1374,7 +1377,7 @@ export function composeConversations(
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
             pairedFixture || !worldModelGateway(modelBindings).key
               ? undefined
-              : async (text, signal, principal) => {
+              : async (text, signal, principal, players = []) => {
                   // The turn's principal is the cause: the vendor sees its safety identifier.
                   const safetyIdentifier =
                     principal === undefined
@@ -1385,7 +1388,7 @@ export function composeConversations(
                           principal.principalId,
                         );
                   return memoryEmbeddingRoute(modelBindings).embed({
-                    text,
+                    text: modelPlayers(players).mask(text),
                     signal,
                     ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
                   });
@@ -1442,7 +1445,7 @@ export async function perceiveScene(
   focus?: PerceptionFocus,
   refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  const { scene, state, visit, policy } = await withHyperdrivePostgreSqlClient(
+  const { scene, state, visit, policy, redactions } = await withHyperdrivePostgreSqlClient(
     env.HYPERDRIVE?.connectionString ?? "",
     async (client) => {
       const reader = new PostgreSqlWorldOwnerReader(client);
@@ -1488,11 +1491,21 @@ export async function perceiveScene(
               throw error;
             })
           : null;
-      return { scene, state: stored.document.state, visit, policy };
+      const redactions =
+        focus?.actorId && stored.document.state.place
+          ? await withClientTransaction(client, { authorization }, () =>
+              playerMentions(client, scope),
+            )
+          : undefined;
+      return { scene, state: stored.document.state, visit, policy, redactions };
     },
   );
   // After the connection is released: the reference decision never holds one across a model call.
-  const seen = { ...focus, ...(policy !== undefined && { policy }) };
+  const seen = {
+    ...focus,
+    ...(redactions && { redactions }),
+    ...(policy !== undefined && { policy }),
+  };
   return describeReferredScene(scene, state, seen, visit, refer);
 }
 
@@ -5919,7 +5932,9 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client, embeddingSentence).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            memoryEmbeddingRoute(env, item.worldId),
+            memoryEmbeddingRoute(env, item.worldId, async (text) =>
+              modelPlayers(await playerMentions(client, item)).mask(text),
+            ),
             new AbortController().signal,
           ),
         ),
@@ -6014,6 +6029,7 @@ type ModelGatewayBinding = "MODEL_GATEWAY" | "VERCEL_AI_GATEWAY_API_KEY" | "OPEN
 function memoryEmbeddingRoute(
   env: Pick<RuntimeEnvironment, ModelGatewayBinding>,
   worldId?: string,
+  project?: (text: string) => Promise<string>,
 ): CognitiveEmbeddingRoute {
   const choice = worldModelGateway(env);
   const adapter = choice.key
@@ -6022,9 +6038,9 @@ function memoryEmbeddingRoute(
   return {
     ...adapter.route,
     embed: ({ text, signal, safetyIdentifier }) => {
-      const invoke = () =>
+      const invoke = async () =>
         adapter.embed({
-          text,
+          text: project && adapter !== offlineEmbeddings ? await project(text) : text,
           ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
           signal: AbortSignal.any([
             signal,

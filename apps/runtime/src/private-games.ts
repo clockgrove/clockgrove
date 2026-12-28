@@ -1846,6 +1846,8 @@ export function openPrivateGames(options: {
         )
       )
         return json({ error: "invalid-body" }, 400);
+      const sensitive = await screenSensitiveText([key], authoredValues);
+      if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
       const at = (step: GuestActionStep) => store.guestAction(owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;

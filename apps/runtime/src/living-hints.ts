@@ -3,6 +3,7 @@ import { type gameHint, sha256Hex } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
 import { claimHint, type HintClaim, type HintProgress, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
+import { modelPlayers } from "./model-players.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
@@ -29,7 +30,7 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
       actorId: null,
       audience: { kind: "space", id: sight.anchor },
     },
-    state: decision.state,
+    state: modelPlayers(read.state.visitors ?? []).mask(decision.state),
     questions: {
       spoiler: {
         ...decision.question,

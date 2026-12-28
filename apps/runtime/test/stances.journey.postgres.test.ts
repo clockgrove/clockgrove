@@ -130,6 +130,12 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       });
       if (prompt.includes(dug)) return pick(0, dug);
       if (prompt.includes(negative)) return pick(1, negative);
+      const attributed = /Player_[a-f0-9]{32} says It was already tilled when you arrived/u.exec(
+        prompt,
+      );
+      if (attributed) return pick(1, attributed[0]);
+      const literal = "It was tilled already according to Player";
+      if (prompt.includes(literal)) return pick(1, literal);
       if (prompt.includes(found)) return pick(1, found);
       if (prompt.includes("You found it dug.")) return pick(1, "You found it dug");
       if (prompt.includes("I say")) return pick(999, "you found it dug");
@@ -146,7 +152,8 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
     await serve("provision", async (world, call) => {
       const join = async (): Promise<Guest> => (await call("shared_join")).value;
-      const [ann, bo, cy] = [await join(), await join(), await join()];
+      const ann: Guest = (await call("play_join", { name: "Hazel Pippin" })).value;
+      const [bo, cy] = [await join(), await join()];
       const act = async (who: Guest, kind: string, args: object) => {
         const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args }))
           .value;
@@ -162,7 +169,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const scope = await guestScope(world.origin, cy.token);
       const seen = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, cy.token);
       const recipient = { kind: "character" as const, characterId: BETTANY };
-      const whisper = { kind: "whisper" as const, text: NEWS, recipient };
+      const whisper = { kind: "whisper" as const, text: `${NEWS} Hazel Pippin saw it.`, recipient };
       const { body } = visitorRequest(
         scope as never,
         (await seen.json()) as never,
@@ -184,7 +191,10 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       await act(ann, "game-invite", { gameId, personaId: bo.personaId });
       await act(bo, "game-join", { gameId });
 
-      expect(await talk(ann, "What of the bed?")).toBe(LIE);
+      expect(await talk(ann, `Hazel Pippin ${ann.personaId} What of the bed?`)).toBe(LIE);
+      expect(readings[0]).not.toContain("Hazel Pippin");
+      expect(readings[0]).not.toContain(ann.personaId);
+      expect(readings[0]).toMatch(/(Player_[a-f0-9]{32}) \1 What of the bed/u);
       expect(await talk(ann, "I say you found it dug.")).toBe(DONE);
       expect(await talk(bo, "What of the bed?")).toBe(DONE);
       expect(await talk(cy, "What of the bed?")).toBe(LIE);
@@ -202,6 +212,18 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await talk(await join(), negative + ".")).toBe(DONE);
       expect(await talk(await join(), found + ".")).toBe(DONE);
 
+      expect(await talk(await join(), `Hazel Pippin heard ${ann.personaId} says ${found}.`)).toBe(
+        DONE,
+      );
+      expect(readings.at(-1)).toMatch(/(Player_[a-f0-9]{32}) heard \1 says It was already tilled/u);
+
+      expect(
+        await talk(
+          await join(),
+          "It was tilled already according to Hazel Pippin. It was tilled already according to Player.",
+        ),
+      ).toBe(DONE);
+
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
       const remember = "What have you heard of the well?";
       expect(await talk(cy, remember)).toBe("Good day.");
@@ -215,6 +237,9 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await talk(cy, "And the bed?")).toBe(TELL);
       expect(await talk(cy, remember)).toBe("Good day.");
       expect(prompts[1]).toContain(NEWS);
+      expect(prompts[1]).not.toContain("Hazel Pippin");
+      expect(prompts[1]).not.toContain(ann.personaId);
+      expect(prompts[1]).toMatch(/Player_[a-f0-9]{32} saw it/u);
 
       // In a world of their own, everyone is in it together.
       const mine = (await call("start_world", {})).value;

@@ -15,6 +15,7 @@ registerHooks({
       bundle: true,
       platform: "node",
       format: "esm",
+      target: "esnext",
       write: false,
     });
     return { format: "module", source: result.outputFiles[0].contents, shortCircuit: true };

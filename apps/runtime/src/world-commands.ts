@@ -627,6 +627,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            ...(asked.players && { players: asked.players }),
             world: () =>
               judgedSpace(
                 timelineKind,

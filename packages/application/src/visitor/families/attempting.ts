@@ -258,7 +258,7 @@ export function prepareVisitorReferee(
         ? {
             tool: description(pair.toolId),
             target: description(pair.targetId),
-            ...(eligible.conditions.length && {
+            ...((eligible.conditions.length || !eligible.offers.length) && {
               conditions: eligible.conditions,
               offers: eligible.offers,
             }),
@@ -697,6 +697,15 @@ function prepare(
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
+  const { offers, menu } = prepared.request;
+  if (offers?.length === 0 && !menu?.acts.length)
+    return {
+      ...refused({
+        code: onlyNamed ? "invalid_output" : "no-effect",
+        reason: "That action has no supported effect here.",
+      }),
+      visitorDenial: "policy-denied",
+    };
   throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
 }
 
