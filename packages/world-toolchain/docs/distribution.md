@@ -340,6 +340,9 @@ Keep or delete `playtests/<runId>.json` in the working directory as needed. Each
 records the app, reported model, pack ID and version, toolchain version, calls and answers
 with credentials removed, `outcome`, `failure` and `won`. The boolean `harnessCompleted`
 reports whether Claude Code exited successfully. Treat game text as private when sharing records.
+The record keeps free words, tool and target. Each turn's `gameScore` gives the caller's score
+in their current game or latest ending. The summary shows the best observed score and highest
+reported ceiling. An unbounded game has no ceiling.
 
 Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
 or running. The command treats the JSON run files in the directory (default
@@ -517,7 +520,8 @@ unchanged.
 `clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
 writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
-saved. A living run ends at the first observed win. For a shared win, give `--record` the
+saved. The last game answer must show a win.
+Starting another world clears the earlier win. For a shared win, give `--record` the
 set's `report.json` beside its player transcripts. The report keeps `won` and `callOrder`,
 pairs of player number and zero-based call index in answer order. For other runs the last
 `playing` or `won` answer must show a win. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
@@ -547,7 +551,8 @@ orders. Ruled attempts require it. Other omitted wording and player-created labe
 Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
 operands fail at save time with the step and field. Offers, votes and dealt pieces use the
 acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
-A change in effect fails the check.
+A refused guess at an unseen thing stays literal. A change in effect, including a change from
+a ruling that nothing happened, fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
@@ -557,7 +562,7 @@ calls `play_look` and stops the golden at the first outcome or state difference.
 Replay starts a private play-time world with `play_start`. Friends enter with `play_join`
 at their recorded positions. Each has a fresh token and separate observations. Replay sends
 moves as `go`, pickups, drops and deposits as `carry`, and other acts directly through
-`play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
+`play_act`. Retries and confirmations use fresh receipts. Replay checks each recorded turn score
 through `play_games`.
 
 A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
