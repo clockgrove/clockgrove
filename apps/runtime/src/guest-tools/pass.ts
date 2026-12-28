@@ -1,7 +1,7 @@
 import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
+import { inWorld, playerWorlds } from "./player-worlds.js";
 import { seated } from "./private-play.js";
-import { inWorld, playerWorlds } from "./private-world.js";
 import { defineGuestTool } from "./registry.js";
 import { game, message, object, text } from "./schema.js";
 import { join } from "./shared-join.js";

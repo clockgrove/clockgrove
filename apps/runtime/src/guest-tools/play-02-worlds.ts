@@ -1,5 +1,5 @@
 import { type Entering, programProperties, refuse, tokenOf } from "./play.js";
-import { playerWorlds, visibleCompany } from "./private-world.js";
+import { playerWorlds, visibleCompany } from "./player-worlds.js";
 import { text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 

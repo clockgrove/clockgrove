@@ -7,7 +7,8 @@ import {
   refuse,
   tokenOf,
 } from "./play.js";
-import { enterWorld, inWorld, playerHome, playerWorlds } from "./private-world.js";
+import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
+import { enterWorld } from "./private-world.js";
 import { type Fields, text } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
@@ -75,7 +76,7 @@ definePlayTool({
       return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
     const entered = await enterWorld(
       shared,
-      { ...way, ...chosenName(way.name), token: resumed },
+      { ...way, ...chosenName(way.name), ...(resumed !== undefined && { token: resumed }) },
       context,
       selected,
     );
