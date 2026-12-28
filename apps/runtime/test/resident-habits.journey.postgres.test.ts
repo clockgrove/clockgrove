@@ -11,7 +11,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
   onTestFinished,
 }) => {
   const hammer = pair.toolId;
-  const chair = "beacon.chair";
+  const axe = "beacon.axe-01";
   const { call, fixture } = await (await guestWorlds(onTestFinished))("habits", true, undefined, {
     modelsOff: true,
     time: "play",
@@ -48,9 +48,9 @@ it("learns from repeated drops and shows the reasons for a round only to witness
           learnFromDrops: true,
           steps: [
             { kind: "inspect" },
-            { kind: "swap", objectId: chair, leaveId: hammer },
+            { kind: "swap", objectId: axe, leaveId: hammer },
             { kind: "take", objectId: hammer },
-            { kind: "swap", objectId: chair, leaveId: hammer },
+            { kind: "swap", objectId: axe, leaveId: hammer },
             { kind: "go", exit: "north" },
             { kind: "go", exit: "south" },
           ],
@@ -95,22 +95,22 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     room: keeper?.spaceId,
     time: state.simulationTime,
     steps: await steps(),
+    completed: state.residentRounds?.[0]?.completedLap,
   }).toEqual({
     site: { spaceId: "beacon.hall", learnedAt: "160000" },
     room: "beacon.hall",
     time: 220000n,
     steps: "6",
+    completed: true,
   });
   expect(seen).toContain("checks for loose things, pointing out where visitors keep leaving them.");
   expect(seen).toContain("passes something by, unable to leave the intended trade in return.");
-  expect(seen).toContain(
-    "shows they will only take something if they leave another thing in exchange.",
-  );
+  expect(seen).toContain("shows they took one thing because they could leave another in exchange.");
   expect(
     await sql(
       "SELECT string_agg(event_type || ' ' || clockgrove.order_told_field(payload,'objectId'), ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('resident.took','resident.dropped')",
     ),
-  ).toBe("resident.took beacon.hammer,resident.dropped beacon.hammer,resident.took beacon.chair");
+  ).toBe("resident.took beacon.hammer,resident.dropped beacon.hammer,resident.took beacon.axe-01");
   const remote = await ask("play_look", { token: ben.token });
   expect(JSON.stringify(remote.items)).not.toMatch(/checks for loose|passes something|in exchange/);
   expect(await play(rest)).toContain("where visitors keep leaving them");

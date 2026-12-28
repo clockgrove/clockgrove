@@ -1687,7 +1687,7 @@ export async function readScenePerceptions(
           reserved: "passes something by, signalling that it is waiting for a visitor to return.",
           "no-offer": "passes something by, unable to leave the intended trade in return.",
           "cannot-lift": "passes something by after trying unsuccessfully to pick it up.",
-          swap: "shows they will only take something if they leave another thing in exchange.",
+          swap: "shows they took one thing because they could leave another in exchange.",
         };
         await tellChange(
           clipped((who?.name ?? "Someone") + " " + why[gesture]),
