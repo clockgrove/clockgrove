@@ -46,9 +46,9 @@ round that has closed are refused `round-closed`, with what became of the player
 Only those asked at opening may order. New players and replacement leaders wait until the next round.
 The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
 neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
-nothing until it resumes. The first visitor read wakes overdue rounds, including their reminders,
-in deadline order. If more than one read’s catch-up budget is due, the runtime returns
-`world_catching_up` while the alarm or next read continues. Settlement uses the scheduled time
+nothing until it resumes. The first visitor read, order, choice or withdrawal wakes overdue rounds, including their reminders,
+in deadline order. If more than one request’s catch-up budget is due, the runtime returns
+`world_catching_up` while the alarm or next request continues. Settlement uses the scheduled time
 even when the alarm is late.
 A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
@@ -72,9 +72,9 @@ A tied vote, equal highest bids or the same pick are conflicts too. What was cho
 
 ## Who learns what
 
-Until the round closes, others see how many have given orders (`given` of `of`), never who or what. The
-orders are a private `visitor.holding` fact, left out of everyone else's view, events and refusals. Their
-player's own answers show them under `yours` with `private: true`.
+Until settlement, players see the seat count (`of`) and announced deadline, but only their own
+status (`asked`, `done`) and latest orders (`yours`, marked `private: true`). Replacing or withdrawing
+orders leaves no earlier copy in player views. The journal keeps private `visitor.holding` facts for replay.
 
 Afterwards players perceive that the round closed and what was chosen, and whatever their characters
 could perceive of the acts. Everyone playing gets a private report alongside those perceptions.
