@@ -20,6 +20,7 @@ import {
   thingLeavings,
   visitorSince,
 } from "@clockgrove/persistence";
+import { placedThing } from "./scene-friends.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicy, type VisitorPlotRead } from "./visitor-plot.js";
@@ -38,7 +39,7 @@ type Read = Pick<
   VisitorPlotRead,
   "authorization" | "head" | "state" | "resources" | "personaId" | "sight"
 > & {
-  readonly perceivedMedia: (objectId: string) => Promise<readonly string[]>;
+  readonly perceivedMedia: (objectId: string) => ReturnType<typeof perceivedMedia>;
   readonly visitor: Parameters<typeof thingLeavings>[2];
   readonly person: (personaId: string) => { readonly id: string; readonly name: string };
 };
@@ -53,8 +54,9 @@ export async function perceivedMedia(
   stored: HydratedWorldOwner,
   objectId: string,
 ) {
+  const history:{ids:string[]; placement?:{eventId:string;act:"drop"|"recalled";personaId:string;simulationTime:bigint;name?:string}}={ids:[]};
   const { personaId, worldMembershipId, principalId } = context;
-  if (!personaId || !worldMembershipId) return [];
+  if (!personaId || !worldMembershipId) return history;
   const since = await visitorSince(
     client,
     {
@@ -64,8 +66,8 @@ export async function perceivedMedia(
     },
     { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId },
   );
-  if (since === undefined) return [];
-  const ids: string[] = [];
+  if (since === undefined) return history;
+
   await readScenePerceptions(
     client,
     reader,
@@ -85,12 +87,16 @@ export async function perceivedMedia(
       mediaHistory: {
         objectId,
         perceived(event) {
-          ids.push(event.eventId);
+          history.ids.push(event.eventId);
+          if(placedThing(event)===objectId) delete history.placement;
+        },
+        placed(event,act,id,name) {
+          history.placement={eventId:event.eventId,act,personaId:id,simulationTime:event.simulationTime,...(name && {name})};
         },
       },
     },
   );
-  return ids;
+  return history;
 }
 
 /** Refused, saying nothing of what is there, for a thing the visitor can't tell or reach. */
@@ -125,6 +131,7 @@ export async function readVisitorLeft(
   const { proper, article } = nameReading(item);
   const thing = proper ? item.name : `${article ?? "the"} ${item.name}`;
   const dayLength = behaviorPolicy(read.resources)?.environment?.dayLengthMs ?? DAY_MS;
+  const { ids, placement } = await read.perceivedMedia(resolved.objectId);
   const { leavings, marks, earlier } = await thingLeavings(
     client,
     read.authorization,
@@ -132,12 +139,13 @@ export async function readVisitorLeft(
     resolved.objectId,
     read.head,
     before,
-    await read.perceivedMedia(resolved.objectId),
+    ids,
   );
   const person = (id: string) =>
     id === personaId ? { ...read.person(id), name: "You" } : read.person(id);
-  const causes = leavings.map(({ eventId, act, personaId: id, simulationTime }) => {
-    const by = person(id);
+  const known = placement ? [...leavings.filter(entry=>entry.act==="brought"),placement] : leavings;
+  const causes = known.map(({ eventId, act, personaId: id, simulationTime }) => {
+    const by = placement?.name && eventId === placement.eventId ? {id,name:placement.name} : person(id);
     const at = worldTime(simulationTime, dayLength);
     const category = act === "brought" ? "brought" : "left";
     return {

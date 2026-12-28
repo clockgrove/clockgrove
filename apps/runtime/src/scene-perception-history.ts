@@ -50,6 +50,7 @@ import {
   clashOf,
   gameFactOf,
   parseWayFact,
+  parseHoldFact,
   reduceWorldEvent,
   type WorldEvent,
   type WorldState,
@@ -273,6 +274,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === VISITOR_COMMONS &&
     ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
       parseWayFact((payload as { fact?: unknown }).fact) !== undefined ||
+      parseHoldFact((payload as { fact?: unknown }).fact)?.action === "release-holds" ||
       recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||

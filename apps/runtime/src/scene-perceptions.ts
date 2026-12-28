@@ -64,6 +64,7 @@ import {
   heldToHeat,
   invitation,
   parseWayFact,
+  parseHoldFact,
   personaHolder,
   samePerson,
   sealedFactOf,
@@ -814,7 +815,11 @@ export async function readScenePerceptions(
       /** They stood in a place that was not dark to them. */
       stoodIn(spaceId: SpaceId): void;
     };
-    readonly mediaHistory?: { objectId: string; perceived(event: StoredEvent): void };
+    readonly mediaHistory?: {
+      objectId: string;
+      perceived(event: StoredEvent): void;
+      placed(event:StoredEvent,act:"drop"|"recalled",id:string,name?:string):void;
+    };
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
@@ -1220,6 +1225,54 @@ export async function readScenePerceptions(
     const handled = request.notebook?.handled;
     const change =
       (handled || media) && visitors ? thingAct(event, entry.before, at, visitors) : undefined;
+    // Placements outside the mobility commands have their own witnesses. Decide at
+    // the event cut, while the former holder and both sides of a departure are known.
+    if (media && visitors && placeIn(at)) {
+      const id = media.objectId;
+      const fact = event.type === VISITOR_COMMONS ? (event.payload as {fact?:unknown}).fact : undefined;
+      const recall = recallFactOf(fact);
+      const release = parseHoldFact(fact);
+      const own = event.principalId === principalId && actingPersona === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId;
+      const prior = () => findEntity(entry.before.entities,id);
+      const room = anchorIn(at);
+      const observer = observerIn(at,heard!==undefined);
+      const visible = async () => prior()?.spaceId === room &&
+        !(observer && visitorDark(observer.policy,room,at,observer.senses)) && await sees() &&
+        (!policy || perceivesVisitor(at,policy,{observerId,spaceId:room,ceiling:"full"},event.eventId,"sight")) &&
+        await shownThing(entry.before,observer,id,true);
+      if (recall?.objectId === id && actingPersona) {
+        const holder = prior()?.heldBy;
+        if (own || (holder?.kind==="persona" && holder.personaId===personaId && prior()?.spaceId===room && await shownThing(entry.before,observer,id)))
+          media.placed(event,"recalled",actingPersona);
+      } else if (release?.action==="release-holds" && own && release.roots.some(root=>root.objectId===id && !root.returned)) {
+        media.placed(event,"drop",release.by);
+      } else if (kernelEvent?.type==="lift.set-down" && kernelEvent.payload.objectId===id) {
+        const {by,bearers}=kernelEvent.payload;
+        const carrying=bearers.some(one=>one.kind==="persona" && one.personaId===personaId);
+        if (by.kind==="persona" && (await visible() || (carrying && by.personaId===personaId)))
+          media.placed(event,"drop",by.personaId);
+      } else if (event.type === VISITOR_TRANSITION && actingPersona && !own) {
+        const holder=prior()?.heldBy;
+        const held=holder?.kind==="persona" && holder.personaId===actingPersona;
+        const lifted=entry.before.lifts?.some(l=>l.up && l.objectId===id && l.bearers.some(one=>one.kind==="persona" && one.personaId===actingPersona));
+        const left=findEntity(at.entities,id);
+        if ((held || lifted) && left && !left.heldBy && left.spaceId===room &&
+          !at.lifts?.some(l=>l.objectId===id && l.up) && placeBefore(decodeVisitorTransition(event))===room && await visible())
+          media.placed(event,"drop",actingPersona);
+      }
+      if (entry.before.holdsFor !== at.holdsFor) {
+        for (const {action,hold} of holdChanges(event,entry.before,at)) {
+          if(action!=="set-down" || hold.objectId!==id ||
+            (visitorKey(hold.asker)!==visitorKey(identity) && (!hold.player || visitorKey(hold.player)!==visitorKey(identity)))) continue;
+          if(hold.helper.kind==="persona") media.placed(event,"drop",hold.helper.personaId);
+          else {
+            const helper=await shownThing(entry.before,observer,hold.helper.objectId);
+            if(helper) media.placed(event,"drop",helper.id,helper.name);
+          }
+        }
+      }
+    }
     // A media read folds the whole scene but needs no descriptions of unrelated events.
     if (
       media &&
