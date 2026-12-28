@@ -4,7 +4,7 @@ declare module "../map.js" {
     readonly handles?: ReadonlyMap<string, string>;
   }
   interface VisitorEntity {
-    readonly discoverBy?: "listen" | "touch";
+    readonly discoverBy?: "listen" | "touch" | "smell" | "taste";
     readonly group?: string;
   }
 }

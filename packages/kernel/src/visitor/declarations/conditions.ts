@@ -12,7 +12,14 @@ declare module "../map.js" {
     readonly stateConditions?: readonly {
       readonly entityId: string;
       readonly state: "picked-up" | "found" | "marked" | "broken" | "opened" | "consumed";
-      readonly actions?: readonly (ObjectUse | "listen" | "touch" | "referee")[];
+      readonly actions?: readonly (
+        | ObjectUse
+        | "listen"
+        | "touch"
+        | "smell"
+        | "taste"
+        | "referee"
+      )[];
       readonly dark?: boolean;
       readonly soundId?: string;
       readonly reason: string;

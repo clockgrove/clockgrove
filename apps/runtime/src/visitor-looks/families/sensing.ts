@@ -135,11 +135,17 @@ function playerActs(look: Look): OpenAct[] {
 
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
-  acts: ({ installed: { policy } }) => [
-    ...(hasVisitorLights(policy) ? actsOf("light", "extinguish") : []),
-    ...(policy.standingSounds?.length ? actsOf("listen") : []),
-    ...(hidesVisitorItems(policy) ? actsOf("touch") : []),
-  ],
+  acts: ({ installed: { policy } }) => {
+    const senses = visitorBodySenses(policy);
+    const hidden = hidesVisitorItems(policy);
+    return [
+      ...(hasVisitorLights(policy) ? actsOf("light", "extinguish") : []),
+      ...(senses.includes("hearing") && (policy.standingSounds?.length || hidden)
+        ? actsOf("listen")
+        : []),
+      ...(senses.includes("touch") && hidden ? actsOf("touch") : []),
+    ];
+  },
   // Issue handles after the other families have added their items and rooms.
   map: {
     order: 40,

@@ -163,7 +163,14 @@ const item = fields({
   speech: maybe(speech),
 });
 const state = {
-  may: maybe(fields({ act: list(action), inputs: maybe(list(action)), undo: flag })),
+  may: maybe(
+    fields({
+      act: list(action),
+      inputs: maybe(list(action)),
+      refused: maybe(list(action)),
+      undo: flag,
+    }),
+  ),
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
   unobserved: maybe(record),
 };
