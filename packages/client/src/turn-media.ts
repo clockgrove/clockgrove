@@ -1,7 +1,7 @@
 import {
   type ClientPresents,
   ContractDecodeError,
-  literal,
+  literalVersion,
   record,
   string,
 } from "@clockgrove/contracts/client";
@@ -34,7 +34,10 @@ function part(value: unknown, path: string) {
   }
 }
 const content = list(part);
-const version = (value: unknown, path: string) => literal(value, [1] as const, path);
+const version = (value: unknown, path: string) => {
+  literalVersion(value, 1, path);
+  return 1 as const;
+};
 function clip(value: unknown, path: string) {
   const id = string(value, path);
   if (!/^[0-9a-f]{64}$/u.test(id)) throw new ContractDecodeError(path, "expected a radio id");
