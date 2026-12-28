@@ -1,0 +1,4 @@
+{
+  "kind": "stays",
+  "reason": "Undo keeps finished files and attempt records so it cannot trigger another automatic charge for the same moment. Finished pictures and sounds, with what each attempt cost, stay. Each belongs to one player and the exact moment it shows, and the world checks that the player may still have it before giving it out."
+}
