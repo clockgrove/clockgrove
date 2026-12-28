@@ -74,7 +74,7 @@ it("walks to the lantern room and sees it through the running factory", async ({
     .toEqual(["place.departed", "place.arrived", "place.departed", "place.arrived"]);
   const upstairs = (await call("shared_look", { token: crossing.token })).value;
   expect(upstairs.perceived).toContain("Someone called back Hammer.");
-  expect(upstairs.look.inventory).toEqual([axe]);
+  expect(upstairs.inventory).toEqual([axe]);
   expect(await carry(friend, "pickup")).toMatchObject({ status: "committed" });
   expect(await carry(friend, "recall")).toMatchObject({ code: "not-held" });
   await call("play_leave", { token: crossing.token });
