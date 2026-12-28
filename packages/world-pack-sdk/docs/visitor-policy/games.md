@@ -27,7 +27,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   `repeat` or `undo: "kept"`.
   The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
-  Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
+  The personal `maximum` defaults to all positive points plus the largest ending bonus.
+  Declare it for mutually exclusive objectives or positive repeat awards, which otherwise have no finite maximum.
+  Set `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
 - Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
   Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.

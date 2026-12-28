@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decodePrivateGameAnswer, MediaDeskSounds } from "@clockgrove/client";
+import { decodePrivateGameAnswer } from "@clockgrove/client";
 import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import {
   createPictures,
@@ -22,6 +22,7 @@ import type { Mixer } from "@clockgrove/media-factory/ports.js";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
 import { createDeskServer } from "../src/server.js";
+import { MediaDeskSounds } from "./media-sounds.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));

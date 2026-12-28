@@ -296,6 +296,7 @@ export const actsAmongPeople = (type: string) =>
     "character.let-go",
     // What it takes by hand it must be able to carry, and may be handed.
     "trade.accept",
+    "shop.pay",
   ].includes(type);
 
 type Acting = Pick<JournalExecuteRequest["command"], "type" | "payload">;

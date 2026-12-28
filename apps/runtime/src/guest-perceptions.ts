@@ -5,7 +5,7 @@
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
+import { screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
   claimGuestOpening,
@@ -14,6 +14,7 @@ import {
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   presentVisitors,
+  recordGuestVisit,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
@@ -211,7 +212,9 @@ export async function readGuestPerceptions(
                     category,
                     ...forOnePlayer(speech.kind),
                     speech: {
-                      speaker: publicVisitor(stored.document.state, speech.speakerPersonaId),
+                      speaker:
+                        source.residentSpeaker ??
+                        publicVisitor(stored.document.state, speech.speakerPersonaId),
                       kind: speech.kind,
                       text: speech.text,
                       ...forOnePlayer(speech.kind),
@@ -264,6 +267,7 @@ export async function readGuestPerceptions(
     (consumed < head || (consumed === head && !isWorldWatcher(context)))
   )
     await advanceGuestScenePosition(client, authorization, place, head);
+  if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
   let opening = page && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
   if (
@@ -429,7 +433,11 @@ export async function readVisitorPage(
           { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId },
           visitorsOf(stored.document.state)
             .standing(look.spaceId)
-            .filter((body) => body.personaId !== personaId),
+            .filter(
+              (body) =>
+                body.personaId !== personaId &&
+                !screenedByCover(stored.document.state, look.spaceId, body.coverId),
+            ),
         )
       : [];
     const people = [...visitors, ...room.inhabitants.map((person) => person.id)].sort();

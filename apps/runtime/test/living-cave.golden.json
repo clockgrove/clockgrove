@@ -7,6 +7,7 @@
         "description": "A dry hut shelters the trailhead."
       },
       "light": "daylight",
+      "moves": 0,
       "burning": ["cave.lantern"],
       "heard": [
         {
@@ -85,6 +86,7 @@
         "description": "A dry hut shelters the trailhead."
       },
       "light": "daylight",
+      "moves": 0,
       "burning": ["cave.lantern"],
       "heard": [
         {
@@ -163,6 +165,7 @@
         "description": "A dry hut shelters the trailhead."
       },
       "light": "daylight",
+      "moves": 0,
       "burning": ["cave.lantern"],
       "heard": [
         {
@@ -244,6 +247,7 @@
         "description": "A cool draft slips through the cave mouth."
       },
       "light": "daylight",
+      "moves": 1,
       "heard": [
         {
           "sound": "A low hum.",
@@ -318,6 +322,7 @@
         "description": "A cool draft slips through the cave mouth."
       },
       "light": "daylight",
+      "moves": 1,
       "heard": [
         {
           "sound": "A low hum.",
@@ -390,6 +395,7 @@
         "description": "A dry hut shelters the trailhead."
       },
       "light": "daylight",
+      "moves": 2,
       "burning": ["cave.lantern"],
       "heard": [
         {
@@ -476,6 +482,7 @@
         "description": "A dry hut shelters the trailhead."
       },
       "light": "daylight",
+      "moves": 2,
       "burning": ["cave.lantern"],
       "heard": [
         {

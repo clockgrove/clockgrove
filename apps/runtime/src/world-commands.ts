@@ -455,7 +455,8 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   const { value } = result;
   return (
     value.status === "committed" &&
-    (value.found !== undefined ||
+    (value.elementOutcomes !== undefined ||
+      value.found !== undefined ||
       value.soundChanges !== undefined ||
       value.sounds !== undefined ||
       // What a player's own words became is theirs until the act itself is seen.
@@ -950,6 +951,7 @@ function sightOf(
     beside,
     brought,
     act: view.body?.standing,
+    moves: view.body?.moves ?? 0,
   };
 }
 
@@ -1405,6 +1407,7 @@ export class PostgreSqlCommandOwner {
     });
     return {
       ...view,
+      moves: sight.moves,
       ...fields,
       ...(!watching &&
         "opening" in sight.policy &&
@@ -3074,6 +3077,9 @@ export class PostgreSqlCommandOwner {
   async expireGames(scope: RuntimeScope, owner: ClockOwnerState, ownerGeneration: bigint) {
     const { authorization, gameDeadline } = owner;
     if (gameDeadline == null) throw new TypeError("missing game deadline");
+    // A late wake must give a sealed round the same wall time as its scheduled wake.
+    // Process earlier reminders first so the next round starts at the same instant too.
+    const ports = this.behaviorPorts(authorization, scope);
     return executeGameDeadline(
       {
         authorization,
@@ -3093,7 +3099,13 @@ export class PostgreSqlCommandOwner {
           ownerGeneration,
           this.metrics,
         ),
-        ...this.behaviorPorts(authorization, scope),
+        ...ports,
+        wallTime: () => {
+          const at = ports.wallTime();
+          return owner.sealedDeadline !== undefined && owner.sealedDeadline <= at
+            ? gameDeadline
+            : at;
+        },
       },
     );
   }

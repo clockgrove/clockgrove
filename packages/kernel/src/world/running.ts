@@ -115,6 +115,8 @@ import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/s
 import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
+import { withAmounts } from "../visitor/amounts.js";
+import { visitorsOf } from "../visitor/bodies.js";
 import { destinationHeld } from "../visitor/fastenings.js";
 import { settleHarm } from "../visitor/harm.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
@@ -1453,7 +1455,15 @@ export function runWorld(
       immediateCauseId: commandId,
       authorityDecisionId: attribution.authorityDecisionId,
     };
-    if (commandRefusal(policy, state, command.type, command.payload, caused) !== undefined)
+    const map = input.search?.map;
+    const people =
+      command.type === "trade.accept" && map?.carrying
+        ? {
+            policy: { ...map, ...withAmounts(map, policy.amounts, state) },
+            possessions: visitorsOf(state).held(),
+          }
+        : undefined;
+    if (commandRefusal(policy, state, command.type, command.payload, caused, people) !== undefined)
       return false;
     runContainmentCommand(
       {
@@ -2648,6 +2658,7 @@ export function runWorld(
             ...event("elements.changed", elementTime, {
               ...step.elements,
               ...(plan.refusal && { refusal: plan.refusal }),
+              ...(step.exposures && { exposures: step.exposures }),
               changes: exposure.changes?.(step.changes) ?? step.changes,
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),

@@ -486,6 +486,7 @@ export function withoutLiftsOf(
     | {
         readonly person: Holder;
         readonly from?: SpaceId | null;
+        readonly leaving?: boolean;
         readonly crossing?: string;
         readonly others?: readonly { readonly spaceId: SpaceId | null }[];
       }
@@ -505,14 +506,25 @@ export function withoutLiftsOf(
       state,
       state.lifts.filter(({ objectId }) => objectId !== gone.objectId),
     );
+  const released = new Set<ObjectId>();
   const left = state.lifts.flatMap((lift): Lift[] => {
     const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
     if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
-    if (includes(lift.bearers, gone.person)) return [];
+    if (includes(lift.bearers, gone.person)) {
+      if (gone.leaving && lift.up) released.add(lift.objectId);
+      return [];
+    }
     if (!includes(lift.asked, gone.person)) return [lift];
     const next = withoutInvitation(lift, gone.person);
     return next.asked.length || next.bearers.length > 1 ? [next] : [];
   });
+  if (released.size)
+    state = {
+      ...state,
+      entities: state.entities.map((thing) =>
+        released.has(thing.objectId) ? { ...thing, leftOnDeparture: true } : thing,
+      ),
+    };
   return withLifts(state, left);
 }
 
@@ -578,6 +590,7 @@ function carried(
       ...body,
       spaceId,
       turn,
+      ...(fromSpaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
       crossings: known ? crossings : [...crossings, way],
       ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
     };
@@ -731,11 +744,12 @@ export function reducePersonEvent(
       if (event.type === "lift.raised") {
         const raised = fitPart(state, objectId, false);
         const thing = findEntity(raised.entities, objectId);
-        if (!thing?.containment?.containerId) return raised;
-        const { containerId: _from, ...containment } = thing.containment;
+        if (!thing || (!thing.leftOnDeparture && !thing.containment?.containerId)) return raised;
+        const { leftOnDeparture: _left, ...lifted } = thing;
+        const { containerId: _from, ...containment } = thing.containment!;
         return {
           ...raised,
-          entities: withEntities(raised.entities, [[objectId, { ...thing, containment }]]),
+          entities: withEntities(raised.entities, [[objectId, { ...lifted, containment }]]),
         };
       }
       if (event.type === "lift.carried")

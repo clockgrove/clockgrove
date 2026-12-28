@@ -57,8 +57,9 @@ entry. The threshold cannot confirm a death for the player.
 
 Omit `setback` for final death. Otherwise name an open visitor space outside the
 dangers. Drop all directly carried things with `"all"`, or list distinct visitor
-entity ids to drop if carried. An empty list keeps everything. Set `extinguish`
-to put out carried lights, including those dropped. Deduct `healthCost` from
+entity ids to drop even from inside a kept bag. Dropped containers keep their
+contents. An empty list keeps everything. Set `extinguish` to put out carried
+lights and unsealed fires, including those dropped. Deduct `healthCost` from
 10000 on waking. A cost of 0 through 9999 leaves the player alive.
 
 [word-budget]: # (174)

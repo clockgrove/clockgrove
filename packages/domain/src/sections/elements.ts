@@ -8,6 +8,7 @@ import {
   FACT_HEATS,
   FACT_POURABLES,
   FACT_WETNESS,
+  type MaterialExposure,
   needsMaterials,
   type WorldElements,
   withWaterBodies,
@@ -27,6 +28,7 @@ declare module "../section.js" {
         readonly payload: Elements & {
           readonly refusal?: string;
           readonly levels?: readonly number[];
+          readonly exposures?: readonly MaterialExposure[];
           readonly changes: readonly ElementChange[];
         };
       };

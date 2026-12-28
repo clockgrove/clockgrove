@@ -30,7 +30,7 @@ import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
-import { plainTry, withdrawal } from "../visitor/families.list.js";
+import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -45,6 +45,7 @@ import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
 import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
+import { keepPromise } from "../visitor/promises.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { actionOf } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
@@ -94,7 +95,7 @@ export interface Visit {
  * on a plot or an offer, the goods of everyone it is between, and for words that may stop a walk what
  * the kernel reads to stop it. The kernel's place adds every actor, and
  * what is inside the things the act names or those people hold. `undefined` for an act that makes or
- * removes things, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
+ * removes things without naming them first, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
  */
 export function visitorPlace(
   { admitted, installed: { policy } }: Visit,
@@ -104,9 +105,14 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
-  // A landing needs every voter and every body in the landing room.
+  // A landing needs every voter and every body in the landing room. Bringing a desk
+  // item puts it directly in hand and cannot trigger a landing.
   const steps = policy.playerNeeds?.harmSteps;
-  if (steps?.deepWater || steps?.fall || (steps?.collapse && world.structure)) return undefined;
+  if (
+    request.command.type !== VISITOR_BRING &&
+    (steps?.deepWater || steps?.fall || (steps?.collapse && world.structure))
+  )
+    return undefined;
   if (
     locked.players?.some(
       (p) =>
@@ -137,7 +143,7 @@ export function visitorPlace(
     referenced: new Set(),
     receivers: new Set(named),
   };
-  if (reads.localOwners && anchor && locked.live)
+  if (reads.localVisitors && anchor && locked.live)
     for (const body of locked.live.visitors.standing(anchor)) place.personas.push(body.personaId);
   // A vote can start someone else’s requested rest in another room.
   if (
@@ -321,6 +327,10 @@ export function runVisit(
           const denial = missingPiece(act, doneBy({ type, payload, record }));
           if (denial) return denial;
         }
+        const promised = keepPromise(act, record);
+        if (!promised)
+          return refused({ code: "declined", reason: "They cannot keep their promise here." });
+        record = promised;
         return appendControl(
           request,
           locked,

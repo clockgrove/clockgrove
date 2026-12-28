@@ -834,6 +834,10 @@ it("calls split, manufactured and traded goods back from their new hands", async
   const coin = world.state().entities.find((e) => e.resource?.kind === "coin" && e.made)!;
   expect(coin.carriage?.last).toBe("ada");
 
+  expect(await move("bob", "recall", coin.objectId)).toBe("unavailable");
+  expect(
+    await world.change("ada", { kind: "own-allow", objectId: coin.objectId, to: "bob" }),
+  ).toBeTypeOf("object");
   await check(coin.objectId);
 });
 

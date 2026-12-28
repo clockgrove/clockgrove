@@ -32,7 +32,7 @@ import {
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
 import { beforeDamage, witnessedInjuries } from "./damage.js";
-import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SPEECH } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 import { moveDetail, type Work, witnessedWork } from "./handling.js";
 
@@ -553,6 +553,8 @@ export function perceivingActs(
   state: WorldState,
 ): WorldCommandAppend {
   const { commandId, attribution } = act;
+  if (append.events.some((event) => event.type === VISITOR_SPEECH))
+    return act.perceiveEvents(append);
   const seen = append.events.flatMap((event) => {
     if (
       event.type !== VISITOR_MOBILITY &&

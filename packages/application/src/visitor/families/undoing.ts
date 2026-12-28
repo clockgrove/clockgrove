@@ -27,8 +27,8 @@ import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 /** A player's word on taking back: their own last act, or another's question about theirs. */
 export type UndoAction =
-  | { readonly kind: "undo" }
-  | { readonly kind: "undo-agree" | "undo-decline"; readonly undoId: string };
+  | { readonly kind: "undo" | "undo-save" | "undo-return" }
+  | { readonly kind: "undo-replace" | "undo-agree" | "undo-decline"; readonly undoId: string };
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -38,6 +38,9 @@ declare module "../family.js" {
 
 const UNDO_FIELDS: Readonly<Record<UndoAction["kind"], readonly string[]>> = {
   undo: [],
+  "undo-save": [],
+  "undo-replace": ["undoId"],
+  "undo-return": [],
   "undo-agree": ["undoId"],
   "undo-decline": ["undoId"],
 };
@@ -46,6 +49,10 @@ const REASONS: Readonly<Record<string, string>> = {
   "not-private": "Only an act in a private world can be taken back.",
   "world-goes-on":
     "Time here runs on its own and anyone may come in, so an act can't be taken back for everyone.",
+  "replace-saved-point":
+    "Replace your saved point with where you are now? Say yes with undo-replace and this undoId, or leave it as it is.",
+  "no-such-replacement": "That question about replacing your saved point is no longer open.",
+  "no-saved-point": "You have no saved point here.",
   "nothing-to-undo": "There is no act of yours to take back.",
   "no-such-undo": "Nobody is asking to take back an act, or they are asking about another one now.",
   "undo-declined": "You said no, so nothing is taken back.",
@@ -108,6 +115,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     const { state, locked } = act;
     const back = locked.takenBack;
     if (back === undefined) throw new TypeError("an undo reads what the journal took back");
+    if ("saved" in back) return act.append(VISITOR_COMMONS, null, { receipt: { saved: true } });
     if ("refused" in back) {
       const { refused: code, waiting, undoId } = back;
       const append = refused({ code, reason: REASONS[code] ?? "It can't be taken back." });

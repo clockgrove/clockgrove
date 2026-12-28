@@ -224,26 +224,6 @@ export async function describeHandling(
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
   const who = resident?.name ?? person(actor).name;
-  if (event.type === VISITOR_COMMONS && !claim) {
-    const act = contactOf(event.payload);
-    if (!act) return;
-    const id = act.kind === "hold" ? act.targetId : act.into;
-    if (!id || !state.entities.some((e) => e.objectId === id && e.spaceId === here)) return;
-    const was = before.elements?.things[id]?.heat === "burning";
-    const burning = state.elements?.things[id]?.heat === "burning";
-    const thing = await shown(id);
-    if (was !== burning)
-      return {
-        text: `${who} ${burning ? "lights" : "puts out"} ${thing?.name ?? "something"}.`,
-        targetId: thing?.id,
-      };
-    if (
-      act.kind === "pour" &&
-      state.elements?.things[id]?.amount !== before.elements?.things[id]?.amount
-    )
-      return { text: `${who} pours into ${thing?.name ?? "something"}.`, targetId: thing?.id };
-    return;
-  }
   if (event.type === VISITOR_USE) {
     const act = await visibleUse(event.payload, here, who, shown, person);
     return act && { ...act, resident: resident?.id };

@@ -3,6 +3,7 @@ import {
   type AccountEvidence,
   applyGameFact,
   currentHint,
+  type EndedGame,
   entityIsActive,
   type GameCondition,
   type GameDeclaration,
@@ -81,11 +82,19 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly eventSequence?: (eventId: string) => string | undefined;
   readonly evidence?: readonly (GamePerson &
     (
       | { is: "sensed"; thing: string }
       | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
-      | { is: "acted"; act: string; thing?: string; container?: string; space?: string }
+      | {
+          is: "acted";
+          act: string;
+          eventId?: string;
+          thing?: string;
+          container?: string;
+          space?: string;
+        }
     ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
@@ -469,6 +478,79 @@ export function decideGame(
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
 
+// The alarm closes a sealed round, but each executed order has its own performer and audience.
+function orderSource(
+  world: GameWorld,
+  ending: GameEnding,
+  named: readonly GamePlayer[],
+  game: OpenGame,
+  pieces: PiecesOf | undefined,
+): EndedGame["source"] {
+  if (!world.inOrder || !world.evidence?.length) return undefined;
+  const evidence = world.evidence;
+  // An alternative needs the first successful contribution, a conjunction needs the last.
+  const completing = (all: boolean, indices: number[]) => {
+    const found = indices.filter((index) => index >= 0);
+    return found.length ? (all ? Math.max(...found) : Math.min(...found)) : -1;
+  };
+  function contribution(condition: GameCondition, playing: Playing, positive = true): number {
+    if (condition.is === "not") return contribution(condition.of, playing, !positive);
+    if (condition.is === "all" || condition.is === "any") {
+      return completing(
+        (condition.is === "all") === positive,
+        condition.of
+          .filter((child) => holdsFor(child, world, playing) === positive)
+          .map((child) => contribution(child, playing, positive)),
+      );
+    }
+    return evidence.findIndex((fact) => {
+      if (fact.is !== "acted" || !fact.eventId) return false;
+      if ("thing" in condition && condition.thing !== undefined && condition.thing !== fact.thing)
+        return false;
+      // World conditions can be completed by another player in the same round.
+      switch (condition.is) {
+        case "thing-inside":
+          return positive
+            ? fact.act === "placeInContainer" &&
+                fact.container !== undefined &&
+                (fact.container === condition.container ||
+                  inside(world, fact.container, condition.container))
+            : fact.act === "removeFromContainer";
+        case "thing-in":
+        case "thing-state":
+        case "amount":
+          return true;
+      }
+      if (!samePerson(playing.player, fact)) return false;
+      switch (condition.is) {
+        case "acted":
+          return fact.act === condition.act;
+        case "dropped":
+          return (
+            fact.act === "drop" && (condition.space === undefined || condition.space === fact.space)
+          );
+        case "player-in":
+          return fact.act === "move";
+        case "chosen":
+        case "elapsed":
+          return false;
+        default:
+          return true;
+      }
+    });
+  }
+  const index = completing(
+    ending.who === "all",
+    named.map((player) => contribution(ending.when, { game, player, pieces })),
+  );
+  const fact = evidence[index];
+  if (fact?.is !== "acted" || !fact.eventId) return undefined;
+  const sequence = world.eventSequence?.(fact.eventId);
+  return sequence
+    ? { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence }
+    : undefined;
+}
+
 /** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
 export type FindTable = (key: string) => GameTable | undefined;
 
@@ -506,22 +588,24 @@ export function settleGames(
   };
   if (games?.over !== undefined) return { games, facts };
   if (world.tried) record(world.tried);
-  const credit = (player: GamePerson, says: string, shared?: boolean) => ({
+  const source = actor &&
+    cause?.event && {
+      eventId: cause.event.id,
+      sequence: cause.event.sequence,
+      ...personOf(actor),
+      act: cause.act,
+    };
+  const credit = (gameId: string, player: GamePerson, says: string, shared?: boolean) => ({
     says,
     at: world.time.toString(),
     ...(actor && samePerson(player, actor) && cause
       ? { act: cause.act, commandId: cause.commandId }
       : { act: "world" }),
-    ...(actor &&
-      cause?.event &&
-      (shared || !samePerson(player, actor)) && {
-        source: {
-          eventId: cause.event.id,
-          sequence: cause.event.sequence,
-          ...personOf(actor),
-          act: cause.act,
-        },
+    ...(world.tried?.gameId === gameId &&
+      samePerson(world.tried, player) && {
+        skill: { test: world.tried.test, result: world.tried.result },
       }),
+    ...(source && (shared || !samePerson(player, source)) && { source }),
   });
   const end = (
     game: GameDeclaration,
@@ -537,6 +621,7 @@ export function settleGames(
     }: GameOutcome & Pick<GameEnding, "carryover">,
     named: (player: GamePlayer) => boolean,
     points = 0,
+    endingSource = source,
   ) => {
     // Undo reads game-points facts. A final bonus is separate from a once-only point even if their ids coincide.
     if (points)
@@ -549,7 +634,7 @@ export function settleGames(
             points: ending,
             ending: true,
             worth: points,
-            credit: credit(player, says, game.score?.shared),
+            credit: credit(open.gameId, player, says, game.score?.shared),
           });
     const final = points ? games!.open.find((one) => one.gameId === open.gameId)! : open;
     const players = final.players.map((player) => ({
@@ -578,6 +663,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
+      ...(endingSource && players.length > 1 && { source: endingSource }),
       ...(open.revealKnowledge && open.since !== undefined && { revealKnowledge: true as const }),
       ...(carryover && { carryover }),
       gameId: open.gameId,
@@ -785,7 +871,7 @@ export function settleGames(
             points: id,
             worth:
               repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
-            credit: credit(player, says ?? id, game.score?.shared),
+            credit: credit(gameId, player, says ?? id, game.score?.shared),
           });
       }
     }
@@ -802,6 +888,7 @@ export function settleGames(
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
         ending.points,
+        orderSource(world, ending, named, current(), pieces),
       );
       break;
     }
@@ -935,6 +1022,20 @@ function publicCondition(condition: GameCondition): PublicCondition {
   }
 }
 
+// A player can collect each single award but the first ending closes the game.
+function scoreCeiling(
+  points: NonNullable<GameDeclaration["score"]>["points"],
+  endings: GameDeclaration["endings"],
+) {
+  let total = 0;
+  for (const point of points) {
+    if (point.worth <= 0) continue;
+    if (point.repeat) return undefined;
+    total += point.worth;
+  }
+  return total + Math.max(0, ...endings.map((ending) => ending.points ?? 0));
+}
+
 const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
 
 /**
@@ -949,27 +1050,37 @@ export function gamesView(
   nameOf: (personaId: string) => string,
   tableOf: FindTable = () => undefined,
   witnessed: ReadonlyMap<string, { id: string; name: string; text: string }> = new Map(),
+  characterName?: (id: string) => string | undefined,
 ) {
   const is = (one: GamePerson) => samePerson(one, person);
+  const playerName = (one: GamePerson) =>
+    (characterName && samePerson(one, characterSeat(one.personaId))
+      ? characterName(one.personaId)
+      : undefined) ?? nameOf(one.personaId);
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
   const named = <T extends GamePerson>(one: T) => {
     const { personaId: id, principalId: _principal, worldMembershipId: _member, ...rest } = one;
     if (!is(one) && "assisted" in rest) delete rest.assisted;
-    return { id, name: nameOf(id), you: is(one), ...rest };
+    return { id, name: playerName(one), you: is(one), ...rest };
+  };
+  const witness = (source: EndedGame["source"]) => {
+    if (source && samePerson(source, person))
+      return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
+    const seen = source && witnessed.get(source.eventId);
+    if (seen && source && seen.id === source.personaId)
+      return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
+    return undefined;
+  };
+  const endingActor = (source: EndedGame["source"]) => {
+    const seen = witness(source);
+    return seen && { actor: seen.actor };
   };
   const progress = (
+    endings: GameDeclaration["endings"],
     score: NonNullable<GameDeclaration["score"]>,
     players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score">)[],
   ) => {
     const mine = players.find(is)!;
-    const witness = (source: NonNullable<GamePlayer["changes"]>[number]["source"]) => {
-      if (source && samePerson(source, person))
-        return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
-      const seen = source && witnessed.get(source.eventId);
-      if (seen && source && seen.id === source.personaId)
-        return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
-      return undefined;
-    };
     const changes = (mine.changes ?? []).map(({ source, ...change }) =>
       change.commandId ? change : { ...change, ...witness(source) },
     );
@@ -987,6 +1098,7 @@ export function gamesView(
       .map(({ sequence: _sequence, ...change }) => change);
     const otherScore = others.reduce((sum, p) => sum + p.score, 0);
     const unseenWorth = otherScore - known.reduce((sum, c) => sum + c.worth, 0);
+    const maximum = score.maximum ?? scoreCeiling(score.points, endings);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
     return {
       name: score.name,
@@ -994,7 +1106,7 @@ export function gamesView(
       changes,
       ...(others.some((p) => p.changes?.length) && { sharedChanges, unseenWorth }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
-      ...(score.maximum !== undefined && { maximum: score.maximum }),
+      ...(maximum !== undefined && { maximum }),
       ...(rank && { rank }),
     };
   };
@@ -1015,7 +1127,7 @@ export function gamesView(
           round,
           results: results.map(({ by, ...result }) => ({
             ...result,
-            ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
+            ...(by && { by: { id: by.personaId, name: playerName(by), you: is(by) } }),
           })),
         })),
       }),
@@ -1069,7 +1181,7 @@ export function gamesView(
               }),
             })),
           }),
-          turn: turnView(game, open, person, nameOf),
+          turn: turnView(game, open, person, playerName),
           ...rounds(open),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
@@ -1078,7 +1190,7 @@ export function gamesView(
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
-              ...progress(game.score, open.players),
+              ...progress(game.endings, game.score, open.players),
               ...(game.score.carry && { until: game.score.carry }),
               ...(table && { table: tabled(table) }),
             },
@@ -1109,15 +1221,18 @@ export function gamesView(
       }),
     ended: (games?.ended ?? [])
       .filter(({ players }) => players.some(is))
-      .map(({ gameId, game, ending, name, says, players, table, at, ...kept }) => ({
+      .map(({ gameId, game, ending, name, says, players, table, at, source, ...kept }) => ({
         id: gameId,
         game: { id: game, name: known(game)?.name ?? game },
         ending,
+        ...endingActor(source),
         name,
         says,
         at: at.toString(),
         players: players.map(({ changes: _changes, ...player }) => named(player)),
-        ...(known(game)?.score && { score: progress(known(game)!.score!, players) }),
+        ...(known(game)?.score && {
+          score: progress(known(game)!.endings, known(game)!.score!, players),
+        }),
         ...rounds(kept),
         ...(table && { table: tabled(table) }),
       })),
@@ -1128,7 +1243,7 @@ export function gamesView(
         game: about(game),
         ...choices(game, open),
         ...(open.sides && { sideId: open.invited.find(is)?.sideId }),
-        players: open.players.map(({ personaId: id }) => ({ id, name: nameOf(id) })),
+        players: open.players.map((one) => ({ id: one.personaId, name: playerName(one) })),
       })),
     mayStart: declared
       .filter(({ start }) => start.on === "players")

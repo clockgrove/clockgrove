@@ -10,11 +10,13 @@ import {
   localPlayer,
   observePlayer,
   PLAIN_FEEDS,
+  perceiveVisitorSpeech,
   playerCondition,
   playerDangerWarnings,
   replayHarmChoice,
   type Serving,
   type VisitorMap,
+  visitorAudience,
   visitorHandle,
   visitorInventory,
   visitorItemById,
@@ -24,12 +26,14 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
+import { crossPlaces, outOfPlace } from "../crossing.js";
 import type { VisitorFamily } from "../family.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
 
 const CARE = "visitor.care";
 type Care = BodyAction | { readonly kind: "harm-agreement"; readonly choice: HarmChoice };
@@ -208,6 +212,7 @@ export const careFamily: VisitorFamily<"care"> = {
   id: "care",
   commands: [CARE],
   events: [CARE],
+  perceived: true,
   offers: careOffers,
   decode({ payload }) {
     const care = read(payload.action);
@@ -264,8 +269,16 @@ export const careFamily: VisitorFamily<"care"> = {
       const target = localPlayer(state, act, care.personaId);
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
     }
+    // Freeze the audience before the fall can move the player or put out a light.
+    const witnesses = () => {
+      if (care.kind !== "fatal" || !act.perception) return {};
+      const { seen } = visitorAudience(state, act.spaceId, act, act.perception.policy);
+      return seen.length ? { fall: { spaceId: act.spaceId, observers: seen } } : {};
+    };
     const setback = care.kind === "fatal" ? policy.playerNeeds?.setback : undefined;
+    const departing = !!setback && outOfPlace(act.behavior.policy, state, setback.wakeSpaceId);
     const recovery = setback && {
+      ...(departing && { departing }),
       setback,
       wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
     };
@@ -278,6 +291,7 @@ export const careFamily: VisitorFamily<"care"> = {
         eventId,
         warning,
         serving ?? recovery?.wakeFrameId,
+        departing,
       );
     const result = decide();
     let warning: string | undefined;
@@ -300,6 +314,18 @@ export const careFamily: VisitorFamily<"care"> = {
       if (recovery) {
         const confirmed = decide(warning);
         if (!confirmed.ok) return unavailable(confirmed.code);
+        if (departing) {
+          const spaceId = recovery.setback.wakeSpaceId as SpaceId;
+          const fromSpaceId = visitorsOf(state).body(act)!.spaceId!;
+          return crossPlaces(
+            { ...act, spaceId },
+            { kind: "moved", fromSpaceId, spaceId, exit: "" },
+            {
+              state: confirmed.state,
+              payload: { action: care, ...witnesses(), ...recovery, warning, confirmCommandId },
+            },
+          );
+        }
       }
     }
     if (care.kind === "observe") {
@@ -323,13 +349,49 @@ export const careFamily: VisitorFamily<"care"> = {
       action: care,
       ...(serving && { serving }),
       ...recovery,
+      ...witnesses(),
       ...(warning && { warning, confirmCommandId }),
     };
-    return act.append(
+    const append = act.append(
       CARE,
       payload,
       // Fold the fact from the locked state so stock changes publish a delta and death ends offers.
       meal || care.kind === "fatal" ? { changed: state } : {},
+    );
+    return payload.fall ? act.perceiveEvents(append) : append;
+  },
+  recover(event) {
+    if (!isRecord(event.payload) || !("fall" in event.payload)) return;
+    const { fall, action } = event.payload;
+    const actorId = event.attribution?.personaId;
+    if (
+      !actorId ||
+      !isRecord(action) ||
+      action.kind !== "fatal" ||
+      !isRecord(fall) ||
+      typeof fall.spaceId !== "string" ||
+      !isStringArray(fall.observers)
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
+    const { spaceId, observers } = fall;
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          type: CARE,
+          eventId: event.eventId,
+          commandId: event.commandId,
+          actorId,
+          spaceId,
+          observers: observers.map((observerId) => ({
+            observerId,
+            modality: "sight",
+            reasonCode: "space-contents",
+          })),
+        },
+        policy,
+        options,
+      ),
     );
   },
   facts: {
@@ -379,6 +441,7 @@ export const careFamily: VisitorFamily<"care"> = {
           decodeOpaqueId(event.eventId, "EventId"),
           confirmed,
           recovery?.wakeFrameId ?? (isServing(serving) ? serving : undefined),
+          payload.departing === true,
         );
       // The warning was matched when the player confirmed it, before anything that followed the act.
       const asked = decide();

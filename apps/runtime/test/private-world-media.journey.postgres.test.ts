@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+import { PrivateGameClient } from "../../../packages/client/src/index.js";
 import {
   lighthouseSource,
   writePack,
@@ -77,6 +78,10 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       }
       const available = ["pictures", "painting", "strip", "sound", "radio"];
       expect((await turn("available")).available).toEqual(available);
+      const client = new PrivateGameClient(origin);
+      expect(
+        (await client.readTurnMedia(gameId, token, { turnMedia: "available" })).available,
+      ).toEqual(available);
       const look = (await tool("look", { turnMedia: "available" })).structuredContent;
       expect(look.available).toEqual(available);
       const other = await call(origin, "", undefined, {});
@@ -89,9 +94,14 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(picture.answer.narrator).toEqual(narrator);
       expect(look.answer).toEqual(picture.answer);
       expect(inputs[0]!.answer).toEqual(picture.answer);
-      const collect = async (form: string, mcp = false) => {
+      const collect = async (form: "radio" | "painting" | "strip", mcp = false) => {
         const read = async (clip?: string) => {
-          if (!mcp) return turn(form, clip ? { clip } : {});
+          if (!mcp)
+            return client.readTurnMedia(
+              gameId,
+              token,
+              form === "radio" ? { turnMedia: form, ...(clip && { clip }) } : { turnMedia: form },
+            );
           const reply = await tool("look", { turnMedia: form, ...(clip && { clip }) });
           return { content: reply.content.slice(1), clip: reply.structuredContent.clip };
         };

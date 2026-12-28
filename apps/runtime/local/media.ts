@@ -52,14 +52,15 @@ export function localMedia(
       signal.throwIfAborted();
       const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
       if (paid && !settle) return refuse(402);
-      // The free command has two seconds of work once its modules and input are loaded.
+      // The free command's work once its modules and input are loaded. Decision: 5 s, half of the 10 s
+      // a turn waits per form, because mixing a clip takes about 1 s and passed 2 s on a busy host.
       // Paid work continues to settlement even after the turn has answered.
       const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
       const running = command(job, frame, {
         signal: commandSignal,
         ...(!paid && {
           ready: () => {
-            timer ??= setTimeout(() => deadline.abort(), 2000);
+            timer ??= setTimeout(() => deadline.abort(), 5000);
           },
         }),
         ...(paid && account && { gatewayKey: account.key }),

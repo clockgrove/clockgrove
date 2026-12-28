@@ -1,7 +1,9 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
+  applyOwnershipPass,
   changeAmounts,
+  characterHolder,
   DomainValidationError,
   hasCharacter,
   MAX_STALLS,
@@ -15,6 +17,7 @@ import {
 import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
+import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopPrice } from "../../world/prices.js";
 import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
@@ -77,6 +80,18 @@ export function standingStall(
 }
 
 type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+type Purchase =
+  | Exclude<PaymentFact, { action: "shop-rent" }>
+  | Extract<StallFact, { action: "stall-buy" }>;
+
+function receivingPile(fact: Purchase) {
+  return fact.action === "stall-buy"
+    ? fact.receiveId
+    : fact.action === "shop-buy"
+      ? fact.goodsId
+      : fact.purseId;
+}
+
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
     fromObjectId: from as ObjectId,
@@ -106,6 +121,19 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   if (fact.action === "stall-post") {
     const other = without(fact.stall.personaId).filter((row) => row.stockId !== fact.stall.stockId);
     return { ...state, stalls: [...other, fact.stall] };
+  }
+  if ("receipt" in fact && fact.receipt) {
+    const { owner, objectId, by, from } = fact.receipt;
+    const buyer = fact.action === "stall-buy" ? fact.buyerId : fact.personaId;
+    if (
+      owner?.kind !== "persona" ||
+      owner.personaId !== buyer ||
+      by !== "trade" ||
+      from !== null ||
+      objectId !== receivingPile(fact)
+    )
+      throw new DomainValidationError("receipt", "only the player's receiving pile may pass");
+    state = applyOwnershipPass(state, fact.receipt);
   }
   if ("actorId" in fact) {
     const after = legs(fact).reduce(
@@ -264,7 +292,19 @@ export function decideStall(
       )
         return refuse("The goods or payment cannot be transferred.");
     }
+    if (fact.action !== "shop-rent") {
+      const receipt = receiptTitle(state, policy, receivingPile(fact), {
+        kind: "persona",
+        personaId,
+      });
+      if (receipt) fact = { ...fact, receipt };
+    }
     const decision = accept(fact);
+    if (
+      "actorId" in fact &&
+      !carries(map, decision.state, characterHolder(fact.actorId as ObjectId))
+    )
+      return refuse("They cannot carry that much.");
     return canCarry(map, { ...current, state: decision.state }, personaId)
       ? decision
       : refuse("You cannot carry that much.");

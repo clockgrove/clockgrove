@@ -40,6 +40,7 @@ import {
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  recordGuestVisit,
   visitorAnswers,
   visitorBrought,
   visitorSince,
@@ -484,7 +485,7 @@ export async function readNotebook(
             const by: NotebookTeller | undefined = resident
               ? { id: resident.id, name: resident.name, kind: "inhabitant" }
               : spoken && spoken.kind !== "emote"
-                ? publicVisitor(state, spoken.speakerPersonaId)
+                ? (source.residentSpeaker ?? publicVisitor(state, spoken.speakerPersonaId))
                 : source.type === "character.called" || source.type === "exchange.ended"
                   ? known.teller(full?.actorId)
                   : undefined;
@@ -684,6 +685,7 @@ export async function readNotebook(
     }
     through = cut;
   }
+  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, scope);
   const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
   return {
     version: 1,

@@ -13,6 +13,7 @@ declare module "../family.js" {
       readonly askedBy?: string;
       /** Whether it waits for this player's yes. */
       readonly needsYou: boolean;
+      readonly saved?: true;
     };
   }
 }
@@ -29,6 +30,7 @@ export const undoingLookFamily: LookFamily<"undoing"> = {
         return {
           undo: {
             undoId,
+            ...(asked.saved && { saved: true as const }),
             ...(askedBy !== undefined && { askedBy: person(askedBy).name }),
             needsYou,
           },

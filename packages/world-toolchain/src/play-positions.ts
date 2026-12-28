@@ -19,11 +19,12 @@ function positionParts({ document, clock }: Position, world: Position["document"
           .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
       },
     }),
-    entities: entities.map(({ needs, ...entity }) =>
-      needs
-        ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
-        : entity,
-    ),
+    entities: entities.map(({ needs, ownership, ...entity }) => ({
+      ...entity,
+      ...(needs && { needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }),
+      // Title dates are attribution. Claim deadlines live in separate, clock-sensitive state.
+      ...(ownership && { ownership: { ...ownership, since: 0n } }),
+    })),
     schedules: document.schedules.map(
       ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => ({
         remaining: dueAt - simulationTime,
@@ -37,7 +38,8 @@ function positionParts({ document, clock }: Position, world: Position["document"
     ),
     // Walkthrough replies select a person. Their menu resolves the current offer id.
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
-    visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
+    // The move count describes the route taken and cannot change the next act.
+    visitors: visitors?.map(({ placedBy, moves, ...body }) => body) ?? [],
     randomState: document.randomState,
   };
 }

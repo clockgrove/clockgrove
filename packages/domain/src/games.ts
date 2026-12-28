@@ -27,6 +27,7 @@ import { GAME_HINT_LEVELS } from "./game-options/hints.js";
 import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
 import { placement, type StartPlacement } from "./game-options/starts.js";
+import { TRY_RESULTS } from "./game-options/tests.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
 import { type StancesState, stanceClosures } from "./stances.js";
@@ -96,18 +97,18 @@ export interface GameSeat extends GamePerson {}
 
 const hintPayment = z.enum(["floor", "negative"]);
 const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
+const gameSource = z.strictObject({
+  eventId: id,
+  sequence: z.string().regex(/^[0-9]+$/u),
+  ...personFields,
+  act: id,
+});
 const credit = z.strictObject({
   at: z.string().regex(/^[0-9]+$/u),
   act: id,
   fromGameId: id.optional(),
-  source: z
-    .strictObject({
-      eventId: id,
-      sequence: z.string().regex(/^[0-9]+$/u),
-      ...personFields,
-      act: id,
-    })
-    .optional(),
+  source: gameSource.optional(),
+  skill: z.strictObject({ test: id, result: z.enum(TRY_RESULTS) }).optional(),
   commandId: id.optional(),
   says: id,
 });
@@ -159,6 +160,7 @@ export interface GameTable {
 }
 
 export interface EndedGame {
+  readonly source?: z.infer<typeof gameSource> | undefined;
   readonly revealKnowledge?: true;
   readonly gameId: string;
   readonly game: string;
@@ -267,6 +269,7 @@ const tableSchema = z.strictObject({
   complete: z.boolean(),
 });
 const endedFields = {
+  source: gameSource.optional(),
   revealKnowledge: z.literal(true).optional(),
   gameId: id,
   game: id,

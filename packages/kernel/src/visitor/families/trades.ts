@@ -39,6 +39,7 @@ import { withoutVersion } from "../../world/events.js";
 import { executing } from "../../world/executing.js";
 import {
   carriedStore,
+  carries,
   movesHands,
   settleByHand,
   tradeGoods,
@@ -263,9 +264,15 @@ function tradeRefusal(
   const moved = afterTransfer(state, give);
   if (transferBatchPath(moved, want) !== undefined)
     return refuse(`${at}.receiveObjectId`, "holder");
-  return transferAvailablePath(moved, want) === undefined
-    ? undefined
-    : refuse(`${at}.want.quantity`, "quantity");
+  if (transferAvailablePath(moved, want) !== undefined)
+    return refuse(`${at}.want.quantity`, "quantity");
+  if (people?.policy.carrying) {
+    const next = afterTransfer(moved, want);
+    const { from, to } = tradeParties(open);
+    if (!carries(people.policy, next, to)) return refuse(`${at}.give.quantity`, "quantity");
+    if (!carries(people.policy, next, from)) return refuse(`${at}.want.quantity`, "quantity");
+  }
+  return undefined;
 }
 /** All that accepting `open` moves, for a command whose checks have passed. */
 function settlement(
@@ -747,6 +754,11 @@ function accept(
     transferAvailablePath(moved, back) !== undefined
   )
     return refuse("full", `Their ${wants.kind} cannot take that now.`);
+  if (
+    visitor.policy?.carrying &&
+    !carries(visitor.policy, afterTransfer(moved, back), tradeParties(open).from)
+  )
+    return refuse("too-much", "That would be more than they can carry.");
   return {
     action: "trade-accept",
     personaId,

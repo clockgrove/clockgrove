@@ -420,6 +420,25 @@ describe("acting on a belief", () => {
     }
   });
 
+  it("refuses a wanted thing left on departure at the believed place", async () => {
+    const world = await village({ want: "take" }, "shed");
+    const entities = world.state.entities.map((entity) =>
+      entity.objectId === thing
+        ? {
+            ...entity,
+            containment: { kind: "object" as const, capacity: 1 },
+            leftOnDeparture: true as const,
+          }
+        : entity,
+    );
+    const life = new Life({ ...world, state: { ...world.state, entities } }).tell("shed").live(12);
+    expect(life.acts().map(({ payload }) => [payload.act, payload.outcome])).toEqual([
+      ["take-thing", "refused"],
+    ]);
+    expect(life.where().containment!.containerId).toBeUndefined();
+    expect(life.where().leftOnDeparture).toBe(true);
+  });
+
   it("takes an amount of a declared kind whole, and leaves food and a group that acts", async () => {
     const outcome = async (change: Partial<WorldEntity>) => {
       const { state } = await village({ want: "take" }, "shed");
@@ -644,7 +663,10 @@ describe("acting on a belief", () => {
     const belongings = [{ objectId: thing, owner: TELLERS as never }];
     const declared = await village({ want: "take" }, "shed", undefined, { belongings });
     expect(takes(owned(declared, {}))).toBe(false);
-    // With one player in it the world goes as it always did.
+    // Even before another player arrives, the seeker needs a player's leave.
+    const solo = { kind: "persona", personaId: "persona-0" };
+    expect(takes(owned(shed, { [thing]: { owner: solo } }, 1))).toBe(false);
+    expect(takes(owned(shed, { [thing]: { owner: solo, allows: [its] } }, 1))).toBe(true);
     expect(takes(owned(shed, { [thing]: { owner: TELLERS } }, 1))).toBe(true);
   });
 

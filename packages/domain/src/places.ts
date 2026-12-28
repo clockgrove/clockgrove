@@ -306,7 +306,7 @@ export function splitIntoPlaces(
     const { waters: bodies, ...material } = elements ?? {};
     const waters = here(bodies ?? [], ({ spaceId }) => inSpace(spaceId));
     const own: WorldState = {
-      ...state,
+      ...withPromisesOf(state, (id) => (thing(id) ?? 0) === index),
       place: Object.freeze({
         placeId: declaration.placeId,
         ...(index === 0 && { first: true as const }),
@@ -403,6 +403,13 @@ const byId = (left: { readonly objectId: string }, right: { readonly objectId: s
 const byFuel = (left: { readonly id: string }, right: { readonly id: string }): number =>
   compare(left.id, right.id);
 
+function withPromisesOf(state: WorldState, keep: (id: string) => boolean): WorldState {
+  if (!state.keptPromises) return state;
+  const { keptPromises, ...other } = state;
+  const ids = keptPromises.filter(keep);
+  return ids.length ? { ...other, keptPromises: ids } : other;
+}
+
 /** What ended or closed the stances of the characters `whose` picks. */
 const stancesWhere = (
   { ended, closed }: StancesState,
@@ -417,6 +424,7 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly keptPromises?: readonly string[];
   readonly entities: readonly WorldEntity[];
   readonly wellbeing?: readonly WellbeingEntry[];
   readonly lifecycle?: readonly LifecycleEntry[];
@@ -604,6 +612,7 @@ export function cargoOf(
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
     items?.filter(({ objectId }) => moving.has(objectId)) ?? [];
   const records = {
+    keptPromises: state.keptPromises?.filter((id) => moving.has(id)) ?? [],
     lifts: theirs(openLifts(state).filter(({ up }) => up)),
     wellbeing: theirs(wellbeing?.entries),
     lifecycle: theirs(lifecycle?.entries),
@@ -810,6 +819,14 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.keptPromises && {
+      keptPromises: joined(
+        state.keptPromises ?? [],
+        cargo.keptPromises,
+        compare,
+        `${at}.keptPromises`,
+      ),
+    }),
     ...(cargo.lifts && { lifts: joined(state.lifts ?? [], cargo.lifts, byId, `${at}.lifts`) }),
     entities: withEntities(
       state.entities,
@@ -918,7 +935,7 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
   }
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   let next: WorldState = {
-    ...state,
+    ...withPromisesOf(state, (id) => !gone.has(id)),
     entities: withEntities(state.entities, changed),
     ...(ecology && {
       ecology: {

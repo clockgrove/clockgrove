@@ -83,6 +83,8 @@ export interface VisitorBody extends VisitorIdentity {
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
   readonly turn: number;
+  /** Actual changes of room, including repeated journeys and involuntary moves. Absent until the first move. */
+  readonly moves?: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
   /** The last instruction, or why it ended. */
@@ -284,6 +286,7 @@ const visitorBodySchema = z.strictObject({
     .optional(),
   standing: standingAct.optional(),
   turn: z.number().int().positive(),
+  moves: z.number().int().positive().optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),

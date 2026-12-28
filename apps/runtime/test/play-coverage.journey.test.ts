@@ -103,7 +103,7 @@ const variants = {
   speech: ["say", "emote", "whisper"],
   standing: ["lift", "follow", "task", "until", "wait", "work", "stop"],
   trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
-  undoing: ["undo", "undo-agree", "undo-decline"],
+  undoing: ["undo", "undo-agree", "undo-decline", "undo-replace", "undo-return", "undo-save"],
 } as const;
 type Listed = { -readonly [F in keyof typeof variants]: (typeof variants)[F][number] };
 
@@ -141,6 +141,9 @@ it("covers every application visitor command and act with a play tool", () => {
     undo: "play_undo",
     "undo-agree": "play_undo",
     "undo-decline": "play_undo",
+    "undo-replace": "play_undo",
+    "undo-return": "play_undo",
+    "undo-save": "play_undo",
   }))
     if (tools.has(tool)) covered.add(name);
   const commands = new Set(visitorFamilies.flatMap((f) => f.commands));

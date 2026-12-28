@@ -5,11 +5,13 @@ import {
   type ElementClass,
   type Elements,
   type Heat,
+  type MaterialExposure,
   type Pourable,
   spill,
   type ThingElements,
   FACT_WETNESS as WET,
   type Wetness,
+  type WorldElements,
 } from "@clockgrove/domain";
 
 /** How each class takes water: soaks it up, takes it slowly, or sheds it. */
@@ -259,6 +261,25 @@ function unlit({ burnt: _, by: __, was: ___, ...rest }: ThingElements): ThingEle
   return rest;
 }
 
+function quenched(thing: ThingElements): ThingElements {
+  return { ...unlit(thing), heat: "charred" };
+}
+
+/** A setback puts out carried fires without wetting the fuel. */
+export function extinguishCarried(
+  elements: WorldElements,
+  carried: ReadonlySet<string>,
+): WorldElements {
+  let things: Draft | undefined;
+  for (const { id, sealed } of elements.fuels) {
+    const thing = elements.things[id];
+    if (!carried.has(id) || !thing || !burning(thing) || sealed.includes("heat")) continue;
+    things ??= { ...elements.things };
+    things[id] = quenched(thing);
+  }
+  return things ? { ...elements, things } : elements;
+}
+
 function wetter(
   rules: ElementRules,
   draft: Draft,
@@ -297,7 +318,7 @@ function putOut(
 ) {
   // A fire the author sealed never goes out.
   if (rules.sealed.heat.has(id)) return;
-  draft[id] = { ...unlit(draft[id]!), heat: "charred" };
+  draft[id] = quenched(draft[id]!);
   changes.push({ kind: "put-out", objectId: id, by });
 }
 
@@ -409,6 +430,7 @@ export function stepElements(
       readonly ok: true;
       readonly elements: Elements;
       readonly changes: readonly ElementChange[];
+      readonly exposures?: readonly MaterialExposure[];
       readonly burned: readonly BurnedThing[];
     }
   | { readonly ok: false; readonly code: ElementRefusal } {
@@ -503,6 +525,7 @@ export function stepElements(
   if (exposure === "immediate")
     return { ok: true, elements: { things: draft, spilled }, changes, burned };
 
+  const exposures: MaterialExposure[] = [];
   const weatherAt = (at: Where) => {
     const exposed = at.container === undefined;
     const authored = rules.sky.get(at.spaceId);
@@ -571,6 +594,7 @@ export function stepElements(
         continue;
       }
     }
+    const exposed = draft[id]!;
     if (sun && !kept) {
       drier(rules, draft, id);
       warm(rules, draft, id);
@@ -580,6 +604,25 @@ export function stepElements(
       if (heat === "hot" || heat === "warm" || (heat === "cold" && chill === "freezing"))
         set(rules, draft, id, {
           heat: heat === "hot" ? "warm" : heat === "warm" ? "cold" : "frozen",
+        });
+    }
+    // A nearby fire can change the same readings again within this interval.
+    if (exposure !== "turn" && (sun || chill)) {
+      const current = draft[id]!;
+      const dried = sun && current.wetness !== exposed.wetness;
+      const temperature =
+        current.heat === exposed.heat
+          ? undefined
+          : sun
+            ? "warmed"
+            : current.heat === "frozen"
+              ? "froze"
+              : "cooled";
+      if (dried || temperature)
+        exposures.push({
+          objectId: id,
+          ...(dried && { dried }),
+          ...(temperature && { temperature }),
         });
     }
     const near = fires.filter(
@@ -623,7 +666,13 @@ export function stepElements(
     });
     empty(draft, spilled, changes, id, where.get(id)!.spaceId);
   }
-  return { ok: true, elements: { things: draft, spilled }, changes, burned };
+  return {
+    ok: true,
+    elements: { things: draft, spilled },
+    changes,
+    burned,
+    ...(exposures.length && { exposures }),
+  };
 }
 
 function warm(rules: ElementRules, draft: Draft, id: string) {

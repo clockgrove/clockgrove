@@ -45,6 +45,7 @@ export function damageReceipt<
     seenInside?: unknown;
     recallWitnesses?: unknown;
     offered?: unknown;
+    keptPromise?: true;
   };
   if (!record.restoration && !record.damage && !record.notice && !record.barTarget) {
     if (
@@ -53,7 +54,8 @@ export function damageReceipt<
       !record.learnedBy &&
       !record.recallWitnesses &&
       !record.seenInside &&
-      !record.offered
+      !record.offered &&
+      !record.keptPromise
     )
       return event;
     const {
@@ -63,6 +65,7 @@ export function damageReceipt<
       seenInside: _inside,
       recallWitnesses: _recall,
       offered: _offered,
+      keptPromise: _kept,
       ...payload
     } = record;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

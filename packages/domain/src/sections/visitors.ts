@@ -15,19 +15,23 @@ import {
 declare module "../section.js" {
   interface WorldSections {
     visitors: {
-      state: "visitors";
-      thing: "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
+      state: "visitors" | "keptPromises";
+      thing: "leftOnDeparture" | "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
     };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    /** Residents who have made their promised return to a visitor. */
+    readonly keptPromises?: readonly string[];
     /** Every visitor who joined, in the order of `visitorKey`; absent until the first one does. */
     readonly visitors?: readonly VisitorBody[];
   }
   interface WorldEntity {
     /** Personas this resident has agreed not to speak about. */
     readonly quietFor?: readonly WorldPersonaId[];
+    /** Loose after a visitor left. Residents wait for someone to move it. */
+    readonly leftOnDeparture?: true;
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
     /** A temporary handoff to a resident. Ownership stays unchanged. */
@@ -52,6 +56,10 @@ const quietFor = z
   .array(id)
   .min(1)
   .refine((ids) => new Set(ids).size === ids.length);
+const keptPromises = z
+  .array(id)
+  .min(1)
+  .refine((ids) => ids.every((id, i) => i === 0 || ids[i - 1]! < id));
 const carriage = z.strictObject({
   spaceId: id,
   containerId: id.optional(),
@@ -69,6 +77,10 @@ const carriage = z.strictObject({
 export const visitorsSection: WorldSection<"visitors"> = {
   id: "visitors",
   state: {
+    keptPromises: {
+      check: (state) => validateOwnedPart(state.keptPromises, keptPromises.parse),
+      decode: (value) => keptPromises.parse(value),
+    },
     visitors: {
       order: 100,
       check(state) {
@@ -84,6 +96,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
     carriage: {
       check: (thing) => validateOwnedPart(thing.carriage, carriage.parse),
+      kept: () => true,
+    },
+    leftOnDeparture: {
+      check: (thing) => validateOwnedPart(thing.leftOnDeparture, z.literal(true).parse),
       kept: () => true,
     },
     heldFor: {

@@ -41,11 +41,22 @@ export function visitorSoundReach(
   policy: Pick<VisitorMap, "spaces">,
   commons: CommonsState | undefined,
   spaceId: string,
-  carries: number,
+  carries: number | "footsteps",
   state?: Pick<WorldState, "fastenings">,
 ): ReadonlyMap<string, number> {
-  const reached = routes(roomsWithBuilt(openings(policy, state), commons), spaceId, carries);
-  return new Map([...reached].map(([id, { ways }]) => [id, ways]));
+  const rooms = roomsWithBuilt(openings(policy, state), commons);
+  const reached = new Map(
+    [
+      ...routes(rooms, spaceId, carries === "footsteps" ? VISITOR_SOUNDS.noise.carries : carries),
+    ].map(([id, { ways }]) => [id, ways]),
+  );
+  // A one-way passage still carries the sound of a laden arrival back through it.
+  if (carries === "footsteps" && reached.has(spaceId)) {
+    for (const [id, room] of rooms) {
+      if (!reached.has(id) && room.exits.some((exit) => exit.to === spaceId)) reached.set(id, 1);
+    }
+  }
+  return reached;
 }
 
 /** The way out of `listener`'s room by which a sound made in `origin` comes to it, if one leads there. */

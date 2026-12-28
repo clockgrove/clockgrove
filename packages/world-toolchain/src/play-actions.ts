@@ -161,7 +161,7 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
             type: offer.type,
             payload:
               offer.type === "visitor.wait"
-                ? { minutes: n }
+                ? { ...payload, minutes: n }
                 : { action: { ...(payload.action as object), [amount.field]: n } },
           };
       }

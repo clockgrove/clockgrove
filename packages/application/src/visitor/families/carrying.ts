@@ -163,16 +163,39 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const { learnedBy, recallWitnesses: witnesses, seenInside } = payload as MobilityPayload;
+      const {
+        learnedBy,
+        recallWitnesses: witnesses,
+        seenInside,
+        leftOnDeparture,
+      } = payload as MobilityPayload;
+      const { dropWatchers, spaceId, simulationTime } = payload as MobilityPayload;
+      if (action.kind === "drop" && dropWatchers?.length) {
+        state = {
+          ...state,
+          entities: state.entities.map((actor) => {
+            if (!dropWatchers.includes(actor.objectId)) return actor;
+            const again = actor.dropSite?.spaceId === spaceId;
+            if (again && actor.dropSite?.learnedAt !== undefined) return actor;
+            return { ...actor, dropSite: { spaceId, ...(again && { learnedAt: simulationTime }) } };
+          }),
+        };
+      }
       const passed = passingFacts(
         holderFacts(state, action.objectId, holder, {
           gift: action.kind === "give" && !!learnedBy,
+          ...(action.kind === "drop" && leftOnDeparture && { leftOnDeparture }),
           witnesses,
           seenInside,
         }),
         payload,
       );
-      const { offered } = payload as MobilityPayload;
+      const { offered, keptPromise } = payload as MobilityPayload;
+      if (keptPromise && action.kind === "give" && action.recipient.kind === "character")
+        return {
+          ...passed,
+          keptPromises: [...(passed.keptPromises ?? []), action.recipient.objectId].sort(),
+        };
       if (offered) return applyGift(passed, { kind: "gift", action: "offer", gift: offered });
       const next = learnedBy ? recordDiscovery(passed, learnedBy, action.objectId) : passed;
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
