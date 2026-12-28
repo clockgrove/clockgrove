@@ -314,9 +314,14 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
             policyRule: stance ? "stance:guard" : "hammer",
             tokens: 0,
           });
+          const excluded = replay.rebuilt.entries.filter(
+            (entry) => entry.rule === "disclosure_withheld",
+          );
+          expect(excluded.filter((entry) => entry.source === "episode")).toHaveLength(8);
+          expect(excluded.filter((entry) => entry.source === "belief")).toHaveLength(1);
           const prompt = renderPrompt({}, replay.rebuilt);
           expect(promptDisclosure(prompt)).toMatchObject({
-            withheld: stance ? 0 : 8,
+            withheld: stance ? 0 : 9,
             memories: [],
           });
           expect(prompt).not.toContain("picked up");
