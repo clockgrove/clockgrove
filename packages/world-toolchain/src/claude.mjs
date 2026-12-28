@@ -152,8 +152,7 @@ export async function playClaude({
       if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string") {
         gameIds.add(call.answer.world.worldId);
         if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
-      }
-      if (worlds.has(call.input?.token)) {
+      } else if (worlds.has(call.input?.token)) {
         call.worldId = worlds.get(call.input.token);
         if (call.answer?.token) worlds.set(call.answer.token, call.worldId);
       }
@@ -296,6 +295,9 @@ function collect(calls, event, tools, nextCall) {
     if (event.type === "user" && block?.type === "tool_result") {
       const call = calls.get(block.tool_use_id);
       if (call) {
+        // Parallel tool calls can answer in a different order from their requests.
+        calls.delete(block.tool_use_id);
+        calls.set(block.tool_use_id, call);
         if (nextCall) call.order = nextCall();
         call.answer = readAnswer(block.content);
         call.error = block.is_error === true || call.answer?.ok === false;

@@ -565,7 +565,8 @@ export async function play(client, steps, route) {
     if (acted.error)
       return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got ${acted.error}`);
     const { outcome, look: after } = acted.value ?? {};
-    if (returning && !acted.value.token) return fail(index, "could not rejoin");
+    if (returning && !acted.value?.token)
+      return fail(index, "expected a rejoined player, got no token");
     if (!returning && !outcome)
       return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got no outcome`);
     if (step.changed !== undefined && outcome?.ruling?.changed !== step.changed)
@@ -598,7 +599,7 @@ export async function play(client, steps, route) {
       if (!observer) return fail(index, `expected player ${step.observer}, got no observer`);
       const read = await tool(client, "play_games", { token: observer.token });
       if (read.error) return fail(index, read.error);
-      const { playing, ended } = read.value;
+      const { playing = [], ended = [] } = read.value ?? {};
       const selected = route?.game ?? step.game;
       const games = [...ended, ...playing].filter((g) => !selected || g.game?.id === selected);
       if (!route && (!games.length || (!selected && games.length !== 1)))
@@ -606,7 +607,7 @@ export async function play(client, steps, route) {
           index,
           `expected one matching game${selected ? " " + selected : ""}, got ${games.length}`,
         );
-      player = games.at(-1)?.players.find((/** @type {any} */ p) => p.you);
+      player = games.at(-1)?.players?.find((/** @type {any} */ p) => p.you);
       if (!player && !route)
         return fail(index, `expected player ${step.observer ?? 1}, got no player result`);
       ending = ended.find((/** @type {any} */ game) => game.game?.id === selected);

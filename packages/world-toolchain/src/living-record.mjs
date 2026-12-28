@@ -63,6 +63,7 @@ export function remember(visitor, answer, step) {
   }
   for (const game of [...(answer.playing ?? []), ...(answer.invitations ?? [])])
     if (game.id && game.game?.id) visitor.games.set(game.id, game.game.id);
+  if (answer.gameScore) visitor.games.set(answer.gameScore.id, answer.gameScore.game);
   if (answer.token) visitor.token = answer.token;
   if (answer.look) visitor.look = answer.look;
   if (answer.plot) visitor.offers = answer.plot.offers ?? [];
@@ -334,9 +335,8 @@ export function bind(action, visitor, visitors, games, here) {
 /** @param {any[]} calls @param {(look:any,known:Map<string,any>)=>any} lookAt
  * @param {(answer:any)=>any} observe @returns {any[]|null} */
 export function livingSteps(calls, lookAt, observe) {
-  const final = standing(calls).win;
-  if (!final) return null;
-  const { call: win } = final;
+  const { win } = standing(calls);
+  if (!win) return null;
   const winningWorld = win.worldId ?? win.answer.world?.worldId;
   /** @type {Data[]} */
   const visitors = [];
@@ -489,7 +489,8 @@ export function livingSteps(calls, lookAt, observe) {
       step.observer = player;
       step.game = me.game;
       step.state.score = me.score ?? null;
-      if (me.result === "win" && step.outcome === "playing") step.outcome = "won";
+      if (step.outcome === "playing" && me.result)
+        step.outcome = me.result === "win" ? "won" : me.result;
       if (call === win) {
         step.won = true;
         return steps;

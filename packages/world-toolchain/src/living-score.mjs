@@ -27,7 +27,8 @@ export function scoresOf(call) {
 export function standing(calls) {
   let score = null;
   let maximumScore = null;
-  let win;
+  // A shared report interleaves visitors, each with a separate final answer.
+  const wins = new Map();
   for (const call of calls) {
     if (!call?.answer || call.error) continue;
     const scores = scoresOf(call);
@@ -38,8 +39,10 @@ export function standing(calls) {
         maximumScore = maximumScore === null ? row.maximum : Math.max(maximumScore, row.maximum);
     }
     const last = scores.at(-1);
-    if (last || call.name === "play_start" || call.name === "play_games")
-      win = last?.result === "win" ? { call, game: last } : undefined;
+    if (last || call.name === "play_start" || call.name === "play_games") {
+      wins.delete(call.player);
+      if (last?.result === "win") wins.set(call.player, call);
+    }
   }
-  return { score, maximumScore, win };
+  return { score, maximumScore, win: [...wins.values()].at(-1) };
 }

@@ -50,6 +50,7 @@ const finite = (value) => (Number.isFinite(value) ? /** @type {number} */ (value
 function refusal(answer) {
   if (answer?.outcome?.status === "refused") return answer.outcome.code ?? "refused";
   if (answer?.refusal) return String(answer.refusal.code);
+  if (answer?.ok === false && typeof answer.code === "string") return answer.code;
   if (answer && typeof answer === "object" && (answer.ok === false || answer.error))
     return typeof answer.error === "string" ? answer.error : "error";
   return null;
@@ -151,7 +152,11 @@ function played(run) {
       actsToWin = acts;
     if (call.name !== "act" && call.name !== "play_act") return;
     acts++;
-    if (actsToWin === null && answers[index]?.outcome === "won") actsToWin = acts;
+    if (
+      actsToWin === null &&
+      (answers[index]?.outcome === "won" || answers[index]?.gameScore?.result === "win")
+    )
+      actsToWin = acts;
     const code = refusal(answers[index]);
     if (code === null) return;
     refused.set(code, (refused.get(code) ?? 0) + 1);

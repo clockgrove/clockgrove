@@ -16,6 +16,7 @@ const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.m
   "@modelcontextprotocol/client",
 );
 const guess = { kind: "carry", act: "pickup", thingId: "never-seen" };
+const free = { words: "Make the desk sparkle.", toolId: "beacon.hammer", targetId: "beacon.desk" };
 const actions = [guess, { kind: "go", exit: "nowhere" }, { kind: "go", exit: "north" }];
 
 // Only the player is scripted. In particular it skips play_games between acts.
@@ -37,6 +38,7 @@ const {token} = await call("play_start",{entry:"one"});
 for (const action of ${JSON.stringify(actions)}) await call("play_act",{token,action});
 await call("play_games",{token});
 const second = await call("play_start",{entry:"one"});
+await call("play_act",{token:second.token,...${JSON.stringify(free)}});
 await call("play_games",{token:second.token});
 await client.close();
 `;
@@ -68,7 +70,7 @@ it("records scores and refusals through a restart and compares the best scores",
     );
   await expect(run("--pack", "tower", "--app", "claude-code")).rejects.toMatchObject({
     code: 1,
-    stdout: expect.stringContaining("score 1/7, 3 action calls"),
+    stdout: expect.stringContaining("score 1/7, 4 action calls"),
   });
   const folder = join(cwd, "playtests");
   const record = JSON.parse(await readFile(join(folder, (await readdir(folder))[0]!), "utf8"));
@@ -80,6 +82,7 @@ it("records scores and refusals through a restart and compares the best scores",
       .map((c: { answer: { gameScore: { score: number } } }) => c.answer.gameScore.score),
   ).toEqual([0, 0, 1]);
   expect(calls[1].input.action).toEqual(guess);
+  expect(calls.at(-2).input).toEqual({ ...free, token: "[redacted]" });
   const save = () => run("save", "--pack", "tower", "--record", "win.json");
   await writeFile(join(cwd, "win.json"), JSON.stringify({ ...record, won: true }));
   await expect(save()).rejects.toMatchObject({
@@ -105,7 +108,7 @@ it("records scores and refusals through a restart and compares the best scores",
     await mkdir(join(cwd, side));
     await writeFile(
       join(cwd, side, "zero.json"),
-      JSON.stringify({ ...record, runId: "zero", calls: calls.slice(-2), score: 0 }),
+      JSON.stringify({ ...record, runId: "zero", calls: calls.slice(-3), score: 0 }),
     );
   }
   await writeFile(join(cwd, "before", "peak.json"), JSON.stringify({ ...record, score: 0 }));
