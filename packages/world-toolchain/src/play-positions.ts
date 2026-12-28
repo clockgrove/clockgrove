@@ -4,12 +4,13 @@ import type { Position } from "./play-world.js";
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries and scores.
-function positionParts({ document, clock }: Position, world: Position["document"]["state"]) {
+function positionParts({ document, clock, seating }: Position, world: Position["document"]["state"]) {
   const { simulationTime, revision, visitors, gifts, entities, ...state } = world;
   // A solo player always starts the next act at now. With another player,
   // the same move can overlap an earlier act and leave a decision pending.
   const shared = visitors && visitors.length > 1 && clock.shared;
   return {
+    seating,
     state,
     ...(shared && {
       shared: {
@@ -99,8 +100,14 @@ export function playPositions(clocks: Set<string>) {
       const { footprints, ...rest } = state;
       compared = rest;
     }
-    if (!canMergePlayState(compared, clocks)) return;
-    const parts = positionParts(position, compared);
+    // The invitation revision selects a pending request on the current menu.
+    // Like gift ids it cannot affect the next choice. Keep asker, helper and bearers.
+    const { lifts, ...rest } = compared;
+    if (!canMergePlayState(rest, clocks)) return;
+    const parts = positionParts(position, {
+      ...rest,
+      ...(lifts && {lifts:lifts.map(lift=>({...lift,...(lift.invitations && {invitations:lift.invitations.map(i=>({...i,revision:"0"}))})}))})
+    });
     const key = digest(parts);
     const found = seen.get(key);
     if (found !== undefined) return found;

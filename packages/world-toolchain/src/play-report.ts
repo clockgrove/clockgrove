@@ -1,7 +1,21 @@
 import { isDeepStrictEqual } from "node:util";
+import type { Position } from "./play-world.js";
 import type { Step } from "./play-actions.js";
 
+export function playerState({document:{state},seating}:Position) {
+  return seating!.map(({persona,roles},i)=>{
+    const body = state.visitors?.find(v=>v.personaId===persona);
+    const held = state.entities.flatMap(({heldBy,objectId})=>
+      heldBy?.kind==="persona" && heldBy.personaId===persona ? [objectId] : []);
+    for (const lift of state.lifts ?? [])
+      if (lift.up && lift.bearers.some(b=>b.kind==="persona" && b.personaId===persona))
+        held.push(lift.objectId);
+    return {player:i+1,persona,roles,spaceId:body?.spaceId ?? null,held};
+  });
+}
+
 interface Edge {
+  says?: string;
   from: number;
   to: number;
   step: Step;
@@ -14,6 +28,7 @@ interface Edge {
 }
 
 interface Visit {
+  players?: ReturnType<typeof playerState>;
   awarded: string[];
   elapsedMs: string;
   ending?: string;
@@ -123,6 +138,19 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     ];
     const traps = [];
     backwards(wins);
+    // Reachability includes departures and arrivals. A rescue cannot rely
+    // on either: the people in this position must have their own route.
+    const survivors = new Set<number>();
+    for (const [i,v] of visits.entries()) if (v.won) survivors.add(i);
+    for (const at of survivors)
+      for (const {from,step} of visits[at]!.incoming)
+        if (step.kind !== "join" && step.kind !== "leave") survivors.add(from);
+    function failureAt(index:number) {
+      if (index < 0) return null;
+      return {position:index, players:visits[index]!.players, walk:route(index)};
+    }
+    const stranded = complete ? visits.findIndex((v,i)=>v.players && v.players.length>1 && !survivors.has(i)) : -1;
+    const unforced = complete ? visits.findIndex((v,i)=>v.players && !forced(i)) : -1;
     const deaths = edges.flatMap(({ death, to }, edge) =>
       death
         ? [
@@ -148,13 +176,15 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         traps.push({ edge: index, how, lasting: "rest of game" });
       }
     }
-    const lost = visits.findIndex((visit, index) =>
+    const lost = stranded >= 0 ? stranded : visits.findIndex((visit, index) =>
       complete && wins.size
         ? !wins.has(index)
         : !visit.won && (visit.ending !== undefined || !!visit.deadEnd),
     );
     return {
       reached: [...reached],
+      stranded:failureAt(stranded),
+      unforced:failureAt(unforced),
       deaths,
       walkthrough: win ? [...route(win.from), win.step] : first === 0 ? [] : null,
       elapsedMs: first === undefined ? null : visits[win?.to ?? first]!.elapsedMs,

@@ -1,0 +1,77 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: Living commands check survivors, distinct starters, shared handling and forced play against resident replies.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
+import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
+import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
+import { livingCommands } from "../src/living-checks.js";
+
+const hammer = "beacon.hammer";
+async function check(mode:"bound"|"gift"|"lift"|"resident"|"plain") {
+  const cwd = await mkdtemp(join(tmpdir(),"shared-"));
+  onTestFinished(()=>rm(cwd,{recursive:true,force:true}));
+  const source = await privateLighthouseSource();
+  if(mode==="lift") source.manifest.facts=[{subject:hammer,fact:"people",status:"confirmed",value:2}];
+  const resident=mode==="resident";
+  const handling=mode==="gift" || mode==="lift";
+  await writePack(cwd,await editVisitorPolicy(source,policy=>({
+    ...policy,livingOnly:true,maximumPlayers:2,
+    spaces:policy.spaces.map(({denyEntry:_,...space})=>({...space,exits:space.exits.filter(e=>handling && e.name==="north")})),
+    mobility:{...policy.mobility, acceptsGifts:[],
+      archetypes:policy.mobility!.archetypes.map(a=>({...a,mobility:a.id==="beacon.hammer-kind"?"world":"anchored"})),
+      bindings:[...policy.mobility!.bindings,...(mode==="bound" || resident ? [{policyId:"hands",policyVersion:"1",scopeType:"persona",scopeId:"ada",rules:{pickup:"deny"}}]:[])]
+    },
+    games:[{id:"race",name:"Race",about:"Take the hammer.",start:{on:"players"},players:{min:2,max:2},
+      ...(resident && {turns:{acts:["take"],pieces:[hammer],leaveOnExit:false,characters:[{actorId:"beacon.master",model:{alias:"choose",maxCostMicrousd:1}}],phases:[{id:"take",rule:"ordered",end:{count:1}}]}}),
+      endings:[{id:"home",name:"Home",how:"Take it.",says:"Done.",result:"win",when:handling?{is:"thing-in",thing:hammer,space:"beacon.gallery"}:{is:"player-holds",thing:hammer}}]
+    }]
+  })));
+  const commands=livingCommands(new Map(PACK_COMMANDS),async()=>{throw Error("Expected flat steps")});
+  const run=async(name:string,extra:Record<string,string>={})=>JSON.parse(JSON.stringify(await commands.get("pack "+name)!.run({"--pack":cwd,"--game":"race",...extra})));
+  const checked=await run(resident?"winnability-worst-case":"winnability",{"--max-positions":handling?"220":"100"});
+  expect(checked.result,JSON.stringify(checked.refusal)).toHaveProperty("routes");
+  return { ...checked,replay:(steps:object[])=>run("walkthrough",{"--steps":JSON.stringify(steps)}) };
+}
+
+it("requires a win without a departed helper and seats each distinct starter",async()=>{
+ const plain=await check("plain");
+ expect(plain).toMatchObject({status:"ok",result:{complete:true,walkthrough:[{player:1,kind:"pickup",objectId:hammer}]}});
+ const bound=await check("bound");
+ expect(bound).toMatchObject({refusal:{code:"TRAP"},result:{complete:true,stranded:{
+   players:[{persona:"guest-1",spaceId:null,held:[]},{persona:"ada",spaceId:"beacon.hall",held:[]}],
+   walk:[{kind:"setup",outcomes:[0,1]},{player:1,kind:"leave"}]
+ }}});
+ const openings=bound.result.routes.edges.filter((e:{from:number})=>e.from===0);
+ expect(openings.map((e:{says:string})=>e.says)).toEqual(["Start as guest-1 (world-member, world-guest)","Start as guest-1 (world-member, world-guest)","Start as ada (world-member, world-guest)"]);
+ expect(await bound.replay([openings[2].step,{kind:"pickup",player:1,objectId:hammer}])).toMatchObject({refusal:{code:"STEP_FAILED"}});
+});
+
+it("describes offers, consent, recall and a shared carry on the walk",async()=>{
+ for(const mode of ["gift","lift"] as const) {
+ const {result,replay}=await check(mode);
+ const edges=result.routes.edges;
+ const words=(kind:string)=>edges.find((e:{step:{act?:{kind:string}}})=>e.step.act?.kind===kind)?.says;
+ if(mode==="gift"){
+ expect(words("give")).toMatch(/give|offer/i);
+ expect(words("accept-gift")).toMatch(/accept/i);
+ expect(words("recall")).toMatch(/call|return/i);
+ } else {
+ expect(words("lift")).toMatch(/lift/i);
+ expect(words("accept")).toMatch(/agree/i);
+ expect(edges.some((e:{says?:string})=>e.says?.includes("carry together north"))).toBe(true);
+ expect(await replay(result.walkthrough)).toMatchObject({status:"ok",result:{ending:"home"}});
+ }
+ }
+});
+
+it("finds the first opening without a forced win across resident replies",async()=>{
+ const {result,refusal}=await check("resident");
+ expect(refusal.code).toBe("NOT_FORCED");
+ expect(result).toMatchObject({complete:true,forcedWin:false,unforced:{players:[{persona:"ada"}],walk:[{kind:"setup",outcomes:[1]}]}});
+ const replies=result.routes.edges.filter((e:{from:number})=>e.from===result.unforced.position);
+ expect(replies.map((e:{step:object})=>e.step)).toEqual([0,1].map(n=>({kind:"game-pass",player:1,outcomes:[n]})));
+});
