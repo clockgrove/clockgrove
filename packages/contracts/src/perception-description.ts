@@ -55,6 +55,7 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "order.told": "{actor} tells {target} what they were sent to say.",
   "resident.took": "{actor} takes {target}.",
   "resident.dropped": "{actor} puts down {target}.",
+  "shop.paid": "{actor} buys from {target}.",
   "resident.gave": "{actor} hands over {target}.",
   "order.tried": "{actor} takes {target}.",
 };
