@@ -164,9 +164,7 @@ it.each([8000, 1000])(
       await submit("join");
       const force = await submit("break", { target: "north" }, 0n, undefined, "visitor.force");
       expect(force.value).toMatchObject({ status: "committed", fastening: "forced" });
-      expect(force.events.find((e) => e.type === "visitor.fastening")?.payload).toEqual({
-        outcome: "forced",
-      });
+      expect(force.value).not.toHaveProperty("entry");
       const entry = await sql(
         "SELECT payload->'entry' FROM clockgrove.events WHERE command_id='break' AND event_type='visitor.fastening'",
       );
