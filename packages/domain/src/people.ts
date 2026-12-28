@@ -486,6 +486,7 @@ export function withoutLiftsOf(
     | {
         readonly person: Holder;
         readonly from?: SpaceId | null;
+        readonly leaving?: boolean;
         readonly crossing?: string;
         readonly others?: readonly { readonly spaceId: SpaceId | null }[];
       }
@@ -513,6 +514,19 @@ export function withoutLiftsOf(
     const next = withoutInvitation(lift, gone.person);
     return next.asked.length || next.bearers.length > 1 ? [next] : [];
   });
+  if (gone.leaving) {
+    for (const lift of state.lifts) {
+      if (!lift.up || left.includes(lift)) continue;
+      const thing = findEntity(state.entities, lift.objectId);
+      if (thing)
+        state = {
+          ...state,
+          entities: withEntities(state.entities, [
+            [thing.objectId, { ...thing, leftOnDeparture: true }],
+          ]),
+        };
+    }
+  }
   return withLifts(state, left);
 }
 
@@ -731,11 +745,12 @@ export function reducePersonEvent(
       if (event.type === "lift.raised") {
         const raised = fitPart(state, objectId, false);
         const thing = findEntity(raised.entities, objectId);
-        if (!thing?.containment?.containerId) return raised;
-        const { containerId: _from, ...containment } = thing.containment;
+        if (!thing || (!thing.leftOnDeparture && !thing.containment?.containerId)) return raised;
+        const { leftOnDeparture: _left, ...lifted } = thing;
+        const { containerId: _from, ...containment } = thing.containment!;
         return {
           ...raised,
-          entities: withEntities(raised.entities, [[objectId, { ...thing, containment }]]),
+          entities: withEntities(raised.entities, [[objectId, { ...lifted, containment }]]),
         };
       }
       if (event.type === "lift.carried")

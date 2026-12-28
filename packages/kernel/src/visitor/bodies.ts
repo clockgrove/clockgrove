@@ -175,7 +175,7 @@ export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
 function dropHeldFor(state: WorldState, personaId: WorldPersonaId) {
   for (const root of state.entities)
     if (root.heldFor === personaId && root.heldBy?.kind === "character")
-      state = recordHolder(state, root.objectId, null);
+      state = recordHolder(state, root.objectId, null, { leftOnDeparture: true });
   return state;
 }
 
@@ -267,6 +267,7 @@ export function placeBody(
       ? state
       : withoutLiftsOf(state, {
           person,
+          leaving: transition.kind === "left",
           others,
           from: body?.spaceId ?? null,
           ...(transition.kind === "moved" && { crossing: transition.exit }),
@@ -349,7 +350,7 @@ export function stepOutBody(
     .filter((other) => other !== body);
   const person: Holder = { kind: "persona", personaId: body.personaId };
   if (!others.some(isPlaced)) state = dropHeldFor(state, body.personaId);
-  const released = withoutLiftsOf(state, { person, others, from: body.spaceId });
+  const released = withoutLiftsOf(state, { person, others, from: body.spaceId, leaving: true });
   // Holdings belong to a persona. A second body in the same room can still hold them.
   const entities = released.entities.map((thing) => {
     if (
@@ -359,7 +360,7 @@ export function stepOutBody(
     )
       return thing;
     const { heldBy: _, ...dropped } = thing;
-    return dropped;
+    return { ...dropped, leftOnDeparture: true as const };
   });
   return withPlacedBody(
     { ...released, entities },
@@ -451,6 +452,7 @@ export function recordHolder(
   holder: Holder | null,
   move?: {
     fromContainer?: ObjectId;
+    leftOnDeparture?: true;
     put?: boolean;
     by?: Holder;
     heldFor?: WorldPersonaId;
@@ -523,10 +525,15 @@ export function recordHolder(
       }),
     };
   }
-  return withThing(state, objectId, ({ heldBy: _, heldFor: _for, ...thing }) =>
-    holder === null
-      ? thing
-      : { ...thing, heldBy: holder, ...(move?.heldFor && { heldFor: move.heldFor }) },
+  return withThing(
+    state,
+    objectId,
+    ({ heldBy: _, heldFor: _for, leftOnDeparture: _left, ...thing }) =>
+      holder === null
+        ? move?.leftOnDeparture
+          ? { ...thing, leftOnDeparture: true }
+          : thing
+        : { ...thing, heldBy: holder, ...(move?.heldFor && { heldFor: move.heldFor }) },
   );
 }
 

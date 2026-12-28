@@ -20,7 +20,11 @@ function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
   const { visitor, possessions, entities, held, refuse, settled, tooMuchToLift } = act;
   const object = entities.get(action.objectId)!;
   const { containerId: parent, ...base } = object.containment!;
-  if (held.has(object.objectId) || parent !== undefined)
+  if (
+    held.has(object.objectId) ||
+    parent !== undefined ||
+    (visitor.asked && object.leftOnDeparture)
+  )
     return refuse("wrong-placement", "That object is not available at that location.");
   const rule = visitorConditionsOf(act.policy, object.objectId).find(
     (row) => row.state === "picked-up",

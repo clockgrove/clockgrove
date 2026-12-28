@@ -209,7 +209,8 @@ function tried(
   )
     return "missing";
   if (task.kind !== "take") return "done";
-  if (task.barred || isSomeone(target) || !movable(state, target)) return "refused";
+  if (target.leftOnDeparture || task.barred || isSomeone(target) || !movable(state, target))
+    return "refused";
   if (tiredDenial(facts ?? {}, state, characterHolder(character.objectId))) return "refused";
   // Whose it is, and who has their yes, is as it is now, whatever it was when the order was given.
   if (keptFromErrand(state, policy, target.objectId, character.objectId, personaId))
