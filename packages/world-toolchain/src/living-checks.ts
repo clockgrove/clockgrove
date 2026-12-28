@@ -40,6 +40,7 @@ async function check(
   options: Options,
   made?: ReturnType<typeof seededPlayWorld>,
   playSteps?: PlaySteps,
+  comparison?:(routes:ReturnType<ReturnType<typeof playReport>["finish"]>["routes"])=>void,
 ): Promise<Outcome> {
   const shortest = options["--search"] !== undefined;
   if (
@@ -199,6 +200,7 @@ async function check(
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
+    if(world.hasWords) await world.menu(position,step.player,roles);
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     const cmd = command(
       step,
@@ -255,7 +257,7 @@ async function check(
   const scope = actionScope(policy, game, players, objects, world.rules);
   const outcomes = playOutcomes();
   const acts = new Set(["move", "pickup", "drop"]);
-  const positions = playPositions(clocks);
+  const positions = playPositions(clocks,policy);
   const uncertain = opening.answers.length > 0;
   const plan =
     shortest && !uncertain && !world.rules.length
@@ -266,7 +268,7 @@ async function check(
       complete: false,
       stopped: "unsupported retrieval dependencies",
     });
-  const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
+  const report = playReport(game,policy,limit, goals, [
     ...(uncertain ? [] : initialAwards),
   ]);
   const { visits } = report;
@@ -287,6 +289,7 @@ async function check(
       ...(end && { ending: end.ending }),
       incoming: [],
     });
+    report.observe(index,position);
     if (!end) pending.set(index, position);
     return index;
   }
@@ -427,7 +430,7 @@ async function check(
               next.position.document.state.simulationTime - position.document.state.simulationTime
             ).toString(),
             awards: awards(next.position),
-          });
+          },position,next.position);
           successors.push(to);
           advanced = true;
         }
@@ -453,6 +456,21 @@ async function check(
     stopped = "retrieval bound not attained";
   const exhaustive = !plan && !stopped;
   const forced = outcomes.forced(visits, exhaustive);
+  const summary=report.finish(exhaustive,forced);
+  comparison?.(summary.routes);
+  let incomplete=stopped?"positions":exhaustive && !summary.routes.complete?"routes":undefined;
+  const seals=new Set(policy.fastenings?.filter(f=>f.sealed).map(f=>f.id));
+  const sealedRoutes=[];
+  if(!comparison && !plan && seals.size && !incomplete){
+    let lifted:typeof summary.routes|undefined;
+    await check(options,world.unsealed(),undefined, routes=>{lifted=routes});
+    if(!lifted?.complete) incomplete="unsealed routes";
+    for(const {kind,goal,routes} of lifted?.goals??[]) for(const route of routes){
+      const sealedBy=[...new Set(route.ways.flatMap(w=>seals.has(w.past)&&w.by!=="key"?[w.past]:[]))];
+      if(sealedBy.length) sealedRoutes.push({kind,goal,route,sealedBy});
+    }
+  }
+  if(incomplete && !stopped) stopped=incomplete+" incomplete";
   const result = {
     scope: {
       game: game.id,
@@ -473,7 +491,10 @@ async function check(
       lowerBound: plan.bound,
       shortest: stopped ? null : plan.minimum,
     }),
-    ...report.finish(exhaustive, forced),
+    ...summary,
+    ...(incomplete && {incomplete}),
+    routes:{...summary.routes,complete:summary.routes.complete && !incomplete,
+      ...(seals.size && !plan && {sealedRoutes})},
   };
   if (stopped) {
     if (plan) return failure("INCOMPLETE", "Shortest search stopped: " + stopped, result);
@@ -486,6 +507,10 @@ async function check(
       result,
     );
   }
+  if(!result.loss && result.missingPoints?.length)
+    return failure("UNREACHABLE","Unreachable points: "+result.missingPoints.map(p=>p.goal).join(", "),result);
+  if(!result.loss && result.ordinary?.canWin===false)
+    return failure("UNREACHABLE","No win with ordinary skill results.",result);
   if (result.loss || result.reached.length < goals.length)
     return failure(
       result.loss ? "TRAP" : "UNREACHABLE",

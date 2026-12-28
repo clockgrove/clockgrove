@@ -48,6 +48,7 @@ import type { PlayBranches } from "./play-branches.js";
 import { type PlayRuleState, playRules } from "./play-rules.js";
 
 export interface Position {
+  words?:Record<number,string[]>;
   rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -76,7 +77,7 @@ export async function playWorld(directory: string) {
   return seededPlayWorld(source, seed.value);
 }
 
-export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
+export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftSeals=false) {
   const pack = seededPack(seed)!;
   const bundle = seed.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
@@ -106,7 +107,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           "Use a visitor world with behavior and play or either time, without an opening run.",
       },
     } as const;
-  const policy = parseVisitorPolicy(raw);
+  const parsed = parseVisitorPolicy(raw);
+  const policy=liftSeals && parsed.fastenings?{...parsed,fastenings:parsed.fastenings.map(({sealed,...item})=>item)}:parsed;
   const { state, randomState, schedules } = bundle;
   const initial: Position = {
     // Genesis has just run the kernel. Its public bundle erases the schedule payload type.
@@ -372,6 +374,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       defaultedGame,
       position: {
         document: live.document,
+        ...(before.words && {words:before.words}),
         clock,
         sequence,
         awards,
@@ -406,6 +409,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
 
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
+  const words=new Set(policy.fastenings?.flatMap(f=>f.word?[f.word]:[]));
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
   async function menu(
     position: Position,
@@ -418,7 +422,21 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       await act(position, player, "visitor.referee", { action: "What now?" }, roles);
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
-      const offers = error.prepared.request.menu?.acts;
+      const view=error.prepared.request.menu;
+      let offers=view?.acts;
+      if(words.size && view && offers) {
+        const known=new Set(position.words?.[player]);
+        const visible=[view.place,...view.exits,...view.things].map(item=>item.name+" "+item.description);
+        for(const word of words) if(visible.some(text=>text.toLowerCase().includes(word.toLowerCase()))) known.add(word);
+        if(known.size){
+          position.words={...position.words,[player]:[...known].sort()};
+          offers=[...offers,...offers.flatMap(offer=>{
+            if(offer.whole!=="text" || offer.act.kind!=="say") return [];
+            const {whole,...spoken}=offer;
+            return [...known].map(text=>({...spoken,act:{...offer.act,text},payload:{...offer.payload,text}}));
+          })];
+        }
+      }
       if (offers) {
         cache.set(player, offers);
         menus.set(position, cache);
@@ -430,6 +448,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
   return {
     ok: true,
     initial,
+    hasWords:words.size>0,
+    unsealed:():ReturnType<typeof seededPlayWorld>=>seededPlayWorld(source,seed,true),
     act,
     menu,
     policy,
