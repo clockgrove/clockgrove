@@ -245,6 +245,8 @@ export function visitorUseLimit(
     targetId,
   );
   if (lacking) return lacking;
+  if ((use === "strike" || use === "pry") && targetPolicy.protected)
+    return refuse("state-condition", "That condition is final.");
   const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
   const lost = useTakes(policy, use, target);
   const { condition, grade } = settled;

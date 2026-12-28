@@ -15,6 +15,8 @@ export interface Case {
   readonly before?: (world: World, token: string) => Promise<void>;
   /** The words go on a thing, so no record of the attempt or its act may hold them. */
   readonly apart?: true;
+  /** Repeat a destructive choice by name with its warning receipt. */
+  readonly confirm?: { tool: string; fields: object };
 }
 
 /** One family's part of `guest-shared-words.journey.postgres.test.ts`: `guest-shared-words/<id>.ts`. */
