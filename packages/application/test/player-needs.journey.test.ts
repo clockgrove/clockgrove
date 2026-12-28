@@ -1299,7 +1299,7 @@ it.each(["instant", "timed"] as const)(
   async (battle) => {
     const { run, body, advance } = session(true, false, false, {
       battle,
-      harmSteps: { battles: [{ gameId: "siege", loss: 10000 }] },
+      harmSteps: { battles: [{ gameId: "siege", loss: battle === "instant" ? 10000 : 2400 }] },
     });
     const agree = { kind: "harm-agreement", choice: "present" };
     for (const name of ["pat", "sam", "doc"]) await run(name, agree);
@@ -1326,6 +1326,7 @@ it.each(["instant", "timed"] as const)(
     expect(played.refusal).toBeUndefined();
     const event = (battle === "instant" ? played : await advance(200n)).events.at(-1)!;
     const gameId = battle === "instant" ? "game-1" : "game-2";
+    const health = battle === "instant" ? 0 : 7600;
     expect(event.payload).toMatchObject({
       fact: { action: "game-ended", gameId },
       battleHarm: {
@@ -1335,7 +1336,7 @@ it.each(["instant", "timed"] as const)(
             gameId,
             kind: "battle",
             from: 10000,
-            to: 0,
+            to: health,
             target: identity("sam"),
           },
         ],
@@ -1343,8 +1344,13 @@ it.each(["instant", "timed"] as const)(
     });
     expect(withoutBeliefs(event).payload).not.toHaveProperty("battleHarm");
     expect(body().needs?.health).toBe(10000);
-    expect(body("sam").needs).toMatchObject({ health: 0, injury: { cause: event.eventId } });
+    expect(body("sam").needs).toMatchObject({ health, injury: { cause: event.eventId } });
     expect(body("sam").needs?.diedBy).toBeUndefined();
+    if (battle === "timed") {
+      await advance(300n);
+      expect(body("sam").needs?.health).toBe(7600);
+      return;
+    }
     const warning = await run("sam", { kind: "fatal", agree: ["harm", "fatal"] });
     expect(warning.refusal?.code).toBe("confirmation-required");
   },
