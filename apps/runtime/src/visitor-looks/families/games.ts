@@ -14,6 +14,7 @@ import {
   gameHint,
   gamesView,
   lookAsVisitor,
+  visitorItemById,
   visitorRoute,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -306,6 +307,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
         (id) => person(id).name,
         (key) => tables.get(key),
         await scoreWitnesses(read),
+        (id) => visitorItemById(installed.policy, id)?.name,
       );
       return withGameKnowledge(read, view);
     },

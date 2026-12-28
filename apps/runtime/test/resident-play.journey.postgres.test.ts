@@ -132,7 +132,7 @@ for (const name of ["cards", "fight"])
       ending: "won",
       players: [
         { you: true, result: "loss" },
-        { id: actorId, result: "win" },
+        { id: actorId, name: "Keeper", result: "win" },
       ],
     });
     expect(
