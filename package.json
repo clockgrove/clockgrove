@@ -34,7 +34,6 @@
     "repo:provenance": "node scripts/repository-checks.mjs provenance",
     "repo:providers": "node scripts/repository-checks.mjs providers",
     "repo:releases": "node scripts/repository-checks.mjs releases",
-    "repo:renderer": "node scripts/repository-checks.mjs renderer",
     "repo:retention": "node scripts/repository-checks.mjs retention",
     "repo:scene": "node scripts/repository-checks.mjs scene",
     "repo:scripts": "node scripts/repository-checks.mjs scripts",

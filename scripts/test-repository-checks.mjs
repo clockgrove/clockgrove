@@ -80,7 +80,6 @@ const violations = {
     "must not import I/O",
   ],
   releases: ["db/schema/cache.txt", append("unexpected"), "unexpected db/schema"],
-  renderer: [domain, append('import "react";'), "renderer libraries imported"],
   retention: ["db/retention.json", () => "{}", "has no retention statement"],
   scene: [
     "docs/protocols/scene-connection.schema.json",
@@ -133,13 +132,13 @@ function run(selected, misses, problem) {
     [...log.matchAll(new RegExp("repo:([a-z]+): cache " + kind, "g"))]
       .map((match) => match[1])
       .sort();
-  assert.equal(result.status, problem ? 1 : 0, log.slice(-1600));
-  assert.deepEqual(found("miss"), misses, log.slice(-1600));
+  assert.equal(result.status, problem ? 1 : 0, log.slice(-5000));
+  assert.deepEqual(found("miss"), misses, log.slice(-5000));
   assert.deepEqual(
     found("hit"),
     selected.filter((name) => !misses.includes(name)),
   );
-  if (problem) assert(log.includes(problem), problem + "\n" + log.slice(-1600));
+  if (problem) assert(log.includes(problem), problem + "\n" + log.slice(-5000));
 }
 function plant(file, change, verify) {
   const before = existsSync(file) ? readFileSync(file, "utf8") : undefined;

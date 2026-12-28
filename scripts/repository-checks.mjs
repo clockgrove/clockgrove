@@ -165,7 +165,6 @@ const tasks = {
     ],
     [base],
   ],
-  renderer: [graph],
   retention: [[schema, "db/retention.json", "apps/runtime/src/private-game-store.ts"]],
   scene: [
     [

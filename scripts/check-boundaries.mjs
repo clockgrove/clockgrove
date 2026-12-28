@@ -1283,10 +1283,10 @@ const checks = {
     await assertCapabilityBoundaries();
   },
   async inpage() {
-    await assertInPageDependencies();
-  },
-  async renderer() {
+    // Keep the shared dependency-cruiser resolver in its original order. Starting
+    // with the browser resolver loses the external type-only node:path edge.
     await assertNoRendererLibrariesInEngine();
+    await assertInPageDependencies();
   },
   async trusted() {
     await assertTrustedEntrypointIsConfined();
