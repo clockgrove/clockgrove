@@ -110,6 +110,7 @@ const copy = mkdtempSync(path.join(tmpdir(), "repository-test-"));
 const env = {
   ...process.env,
   GIT_LFS_SKIP_SMUDGE: "1",
+  pnpm_config_offline: "true",
   CONTRACT_BASE_COMMIT: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   TURBO_CACHE: "local:rw",
   GITHUB_EVENT_NAME: "",

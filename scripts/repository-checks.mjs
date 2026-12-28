@@ -62,7 +62,13 @@ const pure = [
   "tsconfig.base.json",
   ...lists,
 ];
-const pass = ["TMPDIR", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"];
+const pass = [
+  "pnpm_config_verify_deps_before_run",
+  "pnpm_config_offline",
+  "TMPDIR",
+  "GITHUB_ACTIONS",
+  "GITHUB_STEP_SUMMARY",
+];
 const tasks = {
   accounting: [[runtime, browser]],
   biome: [
@@ -194,6 +200,8 @@ function environment() {
   ];
   return {
     ...process.env,
+    // The outer pnpm command owns installation. Concurrent task runners must never reinstall.
+    pnpm_config_verify_deps_before_run: "false",
     [base]: baseCommit(root) ?? "",
     [names]: digest(files.sort().join("\0")),
     CHECK_UNTRACKED: digest(
