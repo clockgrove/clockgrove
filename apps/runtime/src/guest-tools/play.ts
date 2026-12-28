@@ -51,6 +51,10 @@ function missingFields(choice: Fields) {
   );
 }
 
+/** Whether `choice` is `act`, with nothing or more filled in. */
+const fills = (act: Fields) => (choice: Fields) =>
+  Object.entries(act).every(([key, value]) => choice[key] === value);
+
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
@@ -92,6 +96,19 @@ async function tell(
         if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
         act.push(choice);
       }
+    // What is open and complete, yet was never judged, is still the player's to ask for.
+    if (Array.isArray(world.refused)) {
+      const judged = [...act, ...list(world.ready), ...list(world.refused)];
+      const withheld = Array.isArray(world.withheld) ? world.withheld : [];
+      for (const choice of offered)
+        if (
+          playedActs.has(String(choice.kind)) &&
+          !withheld.includes(choice.kind) &&
+          !missingFields(choice).length &&
+          !judged.some(fills(choice))
+        )
+          act.push(choice);
+    }
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,

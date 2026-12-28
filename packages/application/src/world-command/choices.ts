@@ -38,7 +38,11 @@ function* bound(offer: VisitorOffer): Generator<Candidate> {
   }
 }
 
-/** Judge each proposal independently against the same head. No live partition or provider is shared. */
+/**
+ * Judge each proposal independently against the same head: `ready` would be accepted or ask to
+ * confirm, `refused` would not. One that names too little to judge is in neither. No live partition
+ * or provider is shared.
+ */
 export function visitorChoices(
   [request, locked, installed, behavior]: Parameters<typeof visitorMoveJudge>,
   view: {
@@ -93,18 +97,30 @@ export function visitorChoices(
       }
     }
   });
-  return candidates.filter((candidate) => {
-    if (!view.available(candidate)) return false;
+  const accepted = ({ type, payload }: Candidate) => {
     try {
-      const result = judge(candidate.type, candidate.payload);
+      const result = judge(type, payload);
       if (!result) return false;
       if (result.outcome === "committed") return true;
       const answer = result.stableResult as { refusal?: { code?: string } };
       return answer.refusal?.code === "confirmation-required";
     } catch (error) {
-      if (error instanceof ContractDecodeError || error instanceof AuthorizationRefusedError)
-        return false;
+      if (error instanceof ContractDecodeError) return undefined;
+      if (error instanceof AuthorizationRefusedError) return false;
       throw error;
     }
-  });
+  };
+  const ready: Candidate[] = [];
+  const refused: Candidate[] = [];
+  const judged = new Set<string>();
+  for (const candidate of candidates) {
+    const { act, type, payload } = candidate;
+    // The caller may propose what the scene offers too.
+    const key = JSON.stringify([type, act, payload]);
+    if (judged.has(key) || !view.available(candidate)) continue;
+    judged.add(key);
+    const answer = accepted(candidate);
+    if (answer !== undefined) (answer ? ready : refused).push(candidate);
+  }
+  return { ready, refused };
 }

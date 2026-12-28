@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
+import { harmActs } from "../care-acts.js";
 import type { LookFamily } from "../family.js";
 import { peopleHere } from "../people.js";
 
@@ -25,6 +26,12 @@ declare module "../family.js" {
     readonly care: readonly { act: { kind: string }; says: string }[];
   }
 }
+
+const HARM_SAYS = {
+  present: "agree to harm while present only",
+  "including-away": "agree to harm including while away",
+  withdraw: "withdraw harm agreement",
+} as const;
 
 function harmQuestion(needs: NonNullable<VisitorMap["playerNeeds"]>) {
   const steps = needs.harmSteps;
@@ -122,16 +129,7 @@ export const careLookFamily: LookFamily<"care"> = {
           people,
           personaId: visitor.personaId,
         }).map(({ act, says }) => ({ act, says }));
-        if (question) {
-          for (const [choice, says] of [
-            ["present", "agree to harm while present only"],
-            ["including-away", "agree to harm including while away"],
-            ["withdraw", "withdraw harm agreement"],
-          ] as const) {
-            const act = { kind: "harm-agreement", choice };
-            care.push({ act, says });
-          }
-        }
+        for (const act of harmActs(policy)) care.push({ act, says: HARM_SAYS[act.choice] });
         if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });
         if (
           condition.fatal &&
