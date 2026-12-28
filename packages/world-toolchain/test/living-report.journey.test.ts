@@ -56,11 +56,11 @@ it("explains living paths and their consequences",async()=>{
        setback:{wakeSpaceId:tower,drop:"all",healthCost:100,extinguish:true}
      }}),
      games:[{id:"race",name:"Race",about:"Go home.",players:{min:1,max:1},start:{on:"players"},
-       ...(!danger && {score:{name:"Score",points:[{id:"charts",worth:1,when:at(target)},
+       ...(!danger && {score:{name:"Score",points:[{id:"charts",worth:1,when:mode==="lucky"?{is:"tried",test:"climb",result:"good"}:at(target)},
          ...(mode==="trap"?[{id:"arrival",worth:1,when:at(hall)}]:[]),
          ...(mode==="missing"?[{id:"optional",worth:1,when:{is:"player-holds",thing:hammer}}]:[])]}}),
        ...((mode==="skill" || mode==="lucky") && {tests:[{...swingTest,poor:{happens:true,words:"Barely."},id:"climb",act:{kind:"moved",spaceId:gallery}}]}),
-       endings:[{...goal,when:mode==="lucky"?{is:"tried",test:"climb",result:"good"}:at(target)},...(mode==="trap"?[{...goal,id:"lost",result:"loss",when:at("beacon.store")}]:[])]
+       endings:[{...goal,when:mode==="lucky"?{is:"score",atLeast:1}:at(target)},...(mode==="trap"?[{...goal,id:"lost",result:"loss",when:at("beacon.store")}]:[])]
      }]
    })));
  }
