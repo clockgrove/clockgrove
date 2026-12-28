@@ -4,9 +4,9 @@ import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { uploadJudge } from "./checks.js";
 import { CleanError, EditedError } from "./clean.js";
 import { filterReport } from "./filter-examples.js";
-import { type Header, required } from "./jobs.js";
+import type { Header } from "./jobs.js";
 import { refusal } from "./refusals.js";
-import { billing, ConfigError, exactKeys, price } from "./settings.js";
+import { billing, ConfigError, exactKeys, price, required } from "./settings.js";
 import {
   checksFor,
   type ItemCheck,
@@ -32,6 +32,7 @@ function providers(body: Header) {
       },
     },
     "factory",
+    true,
   );
   const unused = async (): Promise<never> => {
     throw new Error("Unused provider");
@@ -91,7 +92,7 @@ export async function check(body: Header, file: Uint8Array, paid: Paid) {
   try {
     if (kind === "filters") {
       if (file.length) throw new ConfigError("file");
-      const { judge } = checksFor(providers(body), paid, () => {}).budgeted(item);
+      const { judge } = checksFor(providers(body), paid, () => {}, true).budgeted(item);
       const report = await filterReport(judge);
       if (item.stopped) throw item.stopped;
       return { report };
@@ -116,7 +117,7 @@ export async function check(body: Header, file: Uint8Array, paid: Paid) {
       throw new ConfigError("filters");
     if (file.length > MAX_BYTES[kind]) return refusal("too-large");
     validateType(kind, file);
-    const checks = checksFor(providers(body), paid, () => {});
+    const checks = checksFor(providers(body), paid, () => {}, true);
     const { bytes, ...result } = await checks[kind](
       { mode, filters: { violence, hate, words } },
       file,

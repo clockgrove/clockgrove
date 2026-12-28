@@ -1,21 +1,10 @@
-import {
-  checksFor,
-  type ItemCheck,
-  MAX_BYTES,
-  Refused,
-  validateType,
-  within,
-} from "@clockgrove/media-factory/upload.js";
-
-export { MAX_BYTES, placeable } from "@clockgrove/media-factory/upload.js";
-
-import { type MakingJobs, makingJobs } from "@clockgrove/media-factory/making.js";
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, a connected matcher, the refusals or the cleaning.
 
 import { createHash, randomUUID } from "node:crypto";
 import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
 import { CleanError, EditedError } from "@clockgrove/media-factory/clean.js";
+import { type MakingJobs, makingJobs } from "@clockgrove/media-factory/making.js";
 import type {
   Appeal,
   CallSize,
@@ -37,6 +26,14 @@ import type {
 } from "@clockgrove/media-factory/ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "@clockgrove/media-factory/refusals.js";
 import {
+  checksFor,
+  type ItemCheck,
+  MAX_BYTES,
+  Refused,
+  validateType,
+  within,
+} from "@clockgrove/media-factory/upload.js";
+import {
   ANSWER_MS,
   type DeskAnswer,
   type DeskAnswers,
@@ -47,6 +44,8 @@ import type { AuthoredFile, AuthoredFiles } from "./authored.js";
 import { emptyLedgerState } from "./ledger.js";
 import type { TellWorld } from "./tell.js";
 import { type IntakeRequest, type TicketBook, TicketError } from "./tickets.js";
+
+export { MAX_BYTES, placeable } from "@clockgrove/media-factory/upload.js";
 
 /**
  * The id of the item an intake request gives, as a UUID (version 8): a request is used once, so it

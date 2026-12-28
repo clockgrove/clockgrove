@@ -6,6 +6,11 @@ import type { StockVoice } from "./radio/voices.js";
 import type { RefusalCategory } from "./refusals.js";
 
 export type MediaKind = "photo" | "sound";
+/** Decision: an iPhone 48 MP HEIC is under 25 MB, a 5-minute voice memo under 10 MB. */
+export const MAX_BYTES: Readonly<Record<MediaKind, number>> = {
+  photo: 25 * 1024 * 1024,
+  sound: 10 * 1024 * 1024,
+};
 export type WorldMode = "invited" | "open";
 /** What the world's bringing rules let the desk keep of an item: its file, or only its words. */
 export type MediaKeep = "file" | "words";

@@ -44,6 +44,7 @@ export function uploadJudge() {
       called("judge");
       return {
         ...recorded.judge,
+        ...(scenario === "unbilled" ? { costMicrousd: null, reservedMicrousd: 30 } : {}),
         answers: { ...recorded.judge.answers, violence: false, hate: false },
       };
     },

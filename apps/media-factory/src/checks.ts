@@ -74,7 +74,11 @@ export function uploadChecks(config: UploadsConfig, worldId: string): UploadChec
     decider: uploadJudge(config.judge, worldId),
   };
 }
-export function uploadJudge(judge: UploadsConfig["judge"], worldId: string): Judge {
+export function uploadJudge(
+  judge: UploadsConfig["judge"],
+  worldId: string,
+  actualOnly = false,
+): Judge {
   const judgeAlias = decisionAlias({
     alias: MEDIA_WORDS_POLICY.modelAlias,
     model: judge.model,
@@ -102,7 +106,7 @@ export function uploadJudge(judge: UploadsConfig["judge"], worldId: string): Jud
   });
   return gatewayJudge(
     gateway,
-    { tenantId: worldId, worldId, actorId: "media-desk" },
-    { maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd },
+    { tenantId: worldId, worldId, actorId: actualOnly ? "media-factory" : "media-desk" },
+    { maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd, actualOnly },
   );
 }

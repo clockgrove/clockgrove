@@ -1,22 +1,44 @@
 import { run } from "./jobs.js";
+import { MAX_BYTES } from "./ports.js";
 import { ConfigError } from "./settings.js";
 
 async function main() {
   const job = process.argv[2];
   if (process.argv.length !== 3 || !job) throw new ConfigError("job");
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  const input = Buffer.concat(chunks);
-  const end = input.indexOf(10);
-  if (end < 0) throw new ConfigError("header");
-  const header: unknown = JSON.parse(
-    new TextDecoder("utf-8", { fatal: true }).decode(input.subarray(0, end)),
-  );
-  if (!header || typeof header !== "object" || Array.isArray(header))
-    throw new ConfigError("header");
-  const file = input.subarray(end + 1);
-  if (file.length && job !== "check") throw new ConfigError("file");
-  const { bytes, ...answer } = await run(job, header as Record<string, unknown>, file);
+  let header: Record<string, unknown> | undefined;
+  let length = 0;
+  // Drain stdin even after the upload limit, keeping one extra byte to report too-large.
+  for await (const chunk of process.stdin) {
+    let rest: Buffer = chunk;
+    if (!header) {
+      const end = rest.indexOf(10);
+      if (end < 0) {
+        chunks.push(rest);
+        continue;
+      }
+      chunks.push(rest.subarray(0, end));
+      const value: unknown = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
+      );
+      if (!value || typeof value !== "object" || Array.isArray(value))
+        throw new ConfigError("header");
+      header = value as Record<string, unknown>;
+      chunks.length = 0;
+      rest = rest.subarray(end + 1);
+    }
+    if (!rest.length) continue;
+    if (job !== "check") throw new ConfigError("file");
+    const limit = header.kind === "sound" ? MAX_BYTES.sound : MAX_BYTES.photo;
+    if (length <= limit) {
+      const kept = rest.subarray(0, limit + 1 - length);
+      chunks.push(kept);
+      length += kept.length;
+    }
+  }
+  if (!header) throw new ConfigError("header");
+  const file = Buffer.concat(chunks);
+  const { bytes, ...answer } = await run(job, header, file);
   const line = Buffer.from(JSON.stringify(answer) + "\n");
   process.stdout.write(bytes ? Buffer.concat([line, bytes]) : line);
 }

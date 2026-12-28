@@ -126,3 +126,9 @@ export function readMaking(text: string, setting = "MEDIA_DESK_MAKING"): MakingC
     throw new ConfigError(`${setting} reader must be a different model from the painter`);
   return config;
 }
+
+export function required(key: string) {
+  const value = process.env[key]?.trim();
+  if (!value) throw new ConfigError(key);
+  return value;
+}

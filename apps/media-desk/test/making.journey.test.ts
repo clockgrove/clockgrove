@@ -220,7 +220,7 @@ describe("the desk makes pictures and sound through Assetgrove, within the owner
     ).not.toContain("Wren");
   });
 
-  it("refuses a reader that is the painter, and only the desk depends on the library", () => {
+  it("refuses a reader that is the painter, and only the factory depends on the library", () => {
     expect(() =>
       assetgroveMaker({
         ...routes,

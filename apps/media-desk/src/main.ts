@@ -2,8 +2,7 @@ import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { type BlobStore, type CredentialSource, openBlobStore } from "@clockgrove/grovestore";
 import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
-
-import type { UploadChecks } from "@clockgrove/media-factory/checks.js";
+import type { UploadChecks, UploadsConfig } from "@clockgrove/media-factory/checks.js";
 import {
   createPaintings,
   createSounds,
@@ -13,8 +12,17 @@ import {
   type Sounds,
 } from "@clockgrove/media-factory/picture/index.js";
 import type { Look } from "@clockgrove/media-factory/picture/look.js";
-import { type Maker } from "@clockgrove/media-factory/ports.js";
+import type { Maker } from "@clockgrove/media-factory/ports.js";
 import { createRadio, type Radio } from "@clockgrove/media-factory/radio/play.js";
+import {
+  billing,
+  ConfigError,
+  exactKeys,
+  json,
+  type MakingConfig,
+  price,
+  readMaking,
+} from "@clockgrove/media-factory/settings.js";
 import { readAuthored } from "./authored.js";
 import { createDesk, type Desk } from "./desk.js";
 import {
@@ -31,9 +39,12 @@ import { createTicketBook } from "./tickets.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-import type { UploadsConfig } from "@clockgrove/media-factory/checks.js";
-
 export type { UploadsConfig } from "@clockgrove/media-factory/checks.js";
+export {
+  ConfigError,
+  type MakingConfig,
+  MIN_CHECK_MICROUSD,
+} from "@clockgrove/media-factory/settings.js";
 
 /**
  * Everything the desk reads from its environment, checked at start. Each part asks only for what
@@ -67,22 +78,6 @@ export interface DeskConfig {
   /** The owner's own sound set, replacing the ready-made one; only with making. */
   readonly soundSetDir?: string;
 }
-
-import {
-  billing,
-  ConfigError,
-  exactKeys,
-  json,
-  type MakingConfig,
-  price,
-  readMaking,
-} from "@clockgrove/media-factory/settings.js";
-
-export {
-  ConfigError,
-  type MakingConfig,
-  MIN_CHECK_MICROUSD,
-} from "@clockgrove/media-factory/settings.js";
 
 function jwk(text: string, name: string, secret: boolean): Record<string, unknown> {
   const key = json(text, name) as Record<string, unknown>;

@@ -28,11 +28,8 @@ export function placeable(box: { left: number; top: number; width: number; heigh
   );
 }
 
-/** Decision: an iPhone 48 MP HEIC is under 25 MB, a 5-minute voice memo under 10 MB. */
-export const MAX_BYTES: Readonly<Record<MediaKind, number>> = {
-  photo: 25 * 1024 * 1024,
-  sound: 10 * 1024 * 1024,
-};
+export { MAX_BYTES } from "./ports.js";
+
 const ACCEPTED_TYPES: Readonly<Record<MediaKind, readonly SniffedType[]>> = {
   photo: ["heic", "jpeg", "png", "webp"],
   sound: ["m4a"],
@@ -51,6 +48,7 @@ export function checksFor(
   { classifier, describer, transcriber, decider }: UploadChecks,
   paid: Paid,
   sentByPlayer: (bytes: Uint8Array) => void,
+  actualOnly = false,
 ) {
   /** The item's own adapters: every call reserves from the budget and stops at the deadline. */
   function budgeted(item: ItemCheck) {
@@ -61,7 +59,8 @@ export function checksFor(
           decider,
           { bytes: new TextEncoder().encode(request.state).byteLength },
           () => decider.pick(request),
-          (outcome) => outcome.costMicrousd ?? null,
+          (outcome) =>
+            outcome.costMicrousd ?? (actualOnly ? null : (outcome.reservedMicrousd ?? null)),
         ),
     };
     const describe: Describer = {

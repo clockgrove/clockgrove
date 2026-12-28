@@ -2,8 +2,10 @@
 // test-seconds: 90
 // test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit.
 // test-reason: Each case starts a fresh Node process and some load native codecs and mix audio.
+
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import sharp from "sharp";
@@ -79,6 +81,13 @@ function fails(name) {
   return (error) => error.code !== 0 && error.stdout.length === 0 && error.stderr.includes(name);
 }
 await test("framing, timing and repeatable drawing", async () => {
+  const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+  const guide = read("../README.md");
+  for (const job of ["draw", "paint", "sound", "check"])
+    assert.ok(guide.includes('"$media" ' + job));
+  const docker = read("../Dockerfile");
+  assert.match(docker, /^ENTRYPOINT \["\/clockgrove\/apps\/media-factory\/clockgrove-media"\]$/m);
+  assert.doesNotMatch(docker, /^(EXPOSE|CMD) /m);
   const start = await invoke("draw", {});
   assert.deepEqual(start.meta, { error: "invalid" });
   const draw = await invoke("draw", { answer });
@@ -268,6 +277,9 @@ const cases = [
       assert.ok(result.bytes.includes("ftyp"));
       const words = await invoke("check", { ...sound, keep: "words" }, input, "clear");
       assert.equal(words.bytes.length, 0);
+      assert.equal(words.meta.spentMicrousd, 830);
+      const unbilled = await invoke("check", sound, input, "unbilled");
+      assert.equal(unbilled.meta.spentMicrousd, "unknown");
       assert.equal(words.meta.words, result.meta.words);
       const report = await invoke("check", { ...policy, kind: "filters" }, undefined, "clear");
       assert.ok(report.meta.report.violence.examples > 0);

@@ -15,7 +15,7 @@ import {
 } from "./picture/index.js";
 import { stripMoments } from "./picture/painting.js";
 import type { Maker, PaintingShelf } from "./ports.js";
-import { ConfigError, readMaking } from "./settings.js";
+import { ConfigError, readMaking, required } from "./settings.js";
 
 export type Header = Record<string, unknown>;
 type Answer = Header & { bytes?: Uint8Array };
@@ -26,11 +26,6 @@ const shelf: PaintingShelf = {
   },
   async put() {},
 };
-export function required(key: string) {
-  const value = process.env[key]?.trim();
-  if (!value) throw new ConfigError(key);
-  return value;
-}
 async function makers(body: Header, paid: Paid): Promise<MakingJobs> {
   let maker: Maker | undefined;
   if (body.making !== undefined) {
@@ -199,7 +194,9 @@ export async function run(job: string, body: Header, file: Uint8Array): Promise<
   if (
     (job === "draw" || job === "paint") &&
     body.format !== undefined &&
-    !["png", "webp", "jpeg"].includes(String(body.format))
+    body.format !== "png" &&
+    body.format !== "jpeg" &&
+    body.format !== "webp"
   )
     throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
