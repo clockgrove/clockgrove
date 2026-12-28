@@ -319,16 +319,19 @@ export function worldTurnRecord(
   before?: WorldTurn,
 ): WorldTurnRecord {
   type Line = WorldTurnRecord["lines"][number];
-  const spoken = turnNarrator([
-    { id: look.spaceId, name: look.name },
-    ...look.entities,
-    ...look.entities.map(({ container }) => container),
-    ...(look.made ?? []),
-    ...(look.carried ?? []),
-    ...(look.people ?? []),
-    ...(look.residents ?? []),
-    ...perceived.map(({ speech }) => speech?.speaker),
-  ]);
+  const { spoken, display } = turnNarrator(
+    [
+      { id: look.spaceId, name: look.name },
+      ...look.entities,
+      ...look.entities.map(({ container }) => container),
+      ...(look.made ?? []),
+      ...(look.carried ?? []),
+      ...(look.people ?? []),
+      ...(look.residents ?? []),
+      ...perceived.map(({ speech }) => speech?.speaker),
+    ],
+    look.inventory,
+  );
   const heard = look.withoutHearing ? [] : (look.soundChanges ?? []);
   const changes = new Map(
     heard.map(({ eventId, kind, text, sound, exit, distanceM }): [string, Line] => [
@@ -362,7 +365,7 @@ export function worldTurnRecord(
       cited.add(id);
       lines.push(changes.get(id) as Line);
     } else if (speech !== undefined) {
-      const name = spoken(speech.speaker.name) || "Someone";
+      const name = display(speech.speaker.name, "Someone");
       const words = spoken(speech.text);
       if (words)
         lines.push(
@@ -383,22 +386,22 @@ export function worldTurnRecord(
     ...(performed && { performed }),
     place: {
       id: look.spaceId,
-      name: spoken(look.name) || "Somewhere",
+      name: display(look.name, "Somewhere"),
       description: spoken(look.description) || "You are here.",
     },
     ...(look.people?.length && {
-      people: look.people.map((person) => spoken(person.name) || "Someone"),
+      people: look.people.map((person) => display(person.name, "Someone")),
     }),
     things: [
       ...look.entities.map(({ id, name, container }) => ({
         id,
-        name: spoken(name) || "Something",
+        name: display(name, "Something"),
         ...(container && {
           contained: true as const,
-          holder: spoken(container.name) || "something",
+          holder: display(container.name, "something"),
         }),
       })),
-      ...(look.made ?? []).map(({ id, name }) => ({ id, name: spoken(name) || "Something" })),
+      ...(look.made ?? []).map(({ id, name }) => ({ id, name: display(name, "Something") })),
     ],
     carried: look.inventory ?? [],
     ...(look.withoutHearing && { withoutHearing: true }),

@@ -12,7 +12,6 @@ it("speaks the player's own names for handles in outcomes and other players' act
     "",
     async ({ tool }) => {
       const { token } = await tool("play_join", {});
-      const friend = await tool("play_join", {});
       const carry = await tool("play_act", {
         token,
         action: { kind: "carry", act: "pickup", thingId: "beacon.lamp" },
@@ -20,8 +19,9 @@ it("speaks the player's own names for handles in outcomes and other players' act
       expect(carry.look.carried).toContainEqual(
         expect.objectContaining({ id: "beacon.lamp", name: "Lamp" }),
       );
+      const friend = await tool("play_join", {});
       const citation = crypto.randomUUID();
-      const text = `It is your turn in game-1. Take beacon.lamp (${citation}).`;
+      const text = `Take beacon.lamp (${citation}).`;
       await tool("play_act", {
         token: friend.token,
         action: { kind: "emote", text: "points at beacon.lamp." },
@@ -41,11 +41,43 @@ it("speaks the player's own names for handles in outcomes and other players' act
           )
           .toBeUndefined();
       const lines = mixes.flatMap(({ words }) => (words ? [words] : []));
-      expect(lines).toContain("You said: It is your turn. Take Lamp.");
+      expect(said.items).toContainEqual(
+        expect.objectContaining({ text: "It is your turn in game-1." }),
+      );
+      expect(lines).toContain("It is your turn.");
+      expect(lines).toContain("You said: Take Lamp.");
       expect(lines).toContainEqual(expect.stringMatching(/ points at Lamp\.$/u));
       expect(lines.join(" ")).not.toMatch(/game-1|beacon\.lamp|persona-guest-/u);
       expect(lines.join(" ")).not.toContain(citation);
     },
-    { factory, effects: true },
+    {
+      factory,
+      effects: true,
+      games: [
+        {
+          id: "table",
+          name: "Table",
+          about: "Take the hammer.",
+          start: { on: "world" },
+          players: { min: 2, max: 2 },
+          turns: {
+            acts: ["take"],
+            pieces: ["beacon.hammer"],
+            leaveOnExit: false,
+            phases: [{ id: "choose", first: 1, rule: "ordered", end: { count: 1 } }],
+          },
+          endings: [
+            {
+              id: "tower",
+              name: "Top",
+              how: "Climb.",
+              says: "Done.",
+              when: { is: "player-in", space: "beacon.tower" },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    },
   );
 });

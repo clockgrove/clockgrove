@@ -71,10 +71,12 @@ export function selectNarratorVoice(
  * written turn for actions and citations, never as a fallback for a missing name. */
 export function turnNarrator(
   seen: readonly ({ readonly id?: unknown; readonly name?: unknown } | undefined)[],
+  inventory: readonly unknown[] = [],
 ) {
   const names = new Map<string, string>();
+  for (const id of inventory) if (typeof id === "string") names.set(id, "something");
   for (const item of seen) {
-    if (typeof item?.id === "string" && typeof item.name === "string" && item.id !== item.name)
+    if (typeof item?.id === "string" && typeof item.name === "string")
       names.set(item.id, item.name);
   }
 
@@ -91,14 +93,14 @@ export function turnNarrator(
   }
 
   const tokens = /\b[\w-]+(?:[.:][\w-]+)*\b/gu;
-  return (text: string) => {
+  // A display name can itself contain a citation. Never expand names recursively.
+  function display(name: unknown, fallback: string) {
+    return (typeof name === "string" && clean(name, reference)) || fallback;
+  }
+  function clean(text: string, replace: (token: string) => string) {
     const words = text
       .replace(/\bIt is your turn in game-\d+\./gu, "It is your turn.")
-      .replace(tokens, (token) => {
-        const name = names.get(token);
-        // A display name can itself contain a citation. Never expand names recursively.
-        return name === undefined ? reference(token) : name.replace(tokens, reference);
-      });
+      .replace(tokens, replace);
     return words === text
       ? text
       : words
@@ -106,5 +108,12 @@ export function turnNarrator(
           .replace(/\s+(?=[.,!?])/gu, "")
           .replace(/ {2,}/gu, " ")
           .trim();
-  };
+  }
+  function spoken(text: string) {
+    return clean(text, (token) => {
+      const name = names.get(token);
+      return name === undefined ? reference(token) : display(name, "something");
+    });
+  }
+  return { spoken, display };
 }

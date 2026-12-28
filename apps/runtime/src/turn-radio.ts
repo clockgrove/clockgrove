@@ -44,16 +44,19 @@ export function radioRecord(look: Fields, result: Fields = {}) {
   const things = [...list(look.things), ...list(look.made)];
   const people = list(look.people);
   const items = list(result.items);
-  const spoken = turnNarrator([
-    place,
-    ...things,
-    ...things.map(({ container }) => message(container)),
-    ...list(look.carried),
-    ...people,
-    ...people.flatMap(({ carrying }) => list(carrying)),
-    ...list(look.residents),
-    ...items.map(({ speech }) => message(message(speech)?.speaker)),
-  ]);
+  const { spoken, display } = turnNarrator(
+    [
+      place,
+      ...things,
+      ...things.map(({ container }) => message(container)),
+      ...list(look.carried),
+      ...people,
+      ...people.flatMap(({ carrying }) => list(carrying)),
+      ...list(look.residents),
+      ...items.map(({ speech }) => message(message(speech)?.speaker)),
+    ],
+    Array.isArray(look.inventory) ? look.inventory : [],
+  );
   const outcomeText = outcome?.text ?? outcome?.reason;
   const told = typeof outcomeText === "string" && spoken(outcomeText);
   const lines: Fields[] = [];
@@ -63,7 +66,7 @@ export function radioRecord(look: Fields, result: Fields = {}) {
     const speech = message(item.speech);
     const speaker = message(speech?.speaker);
     if (typeof speech?.text === "string" && speaker) {
-      const name = spoken(String(speaker.name)) || "Someone";
+      const name = display(speaker.name, "Someone");
       const text = spoken(speech.text);
       if (text)
         lines.push(
@@ -77,22 +80,23 @@ export function radioRecord(look: Fields, result: Fields = {}) {
         Array.isArray(item.eventIds) && item.eventIds.some((id) => /^hearing:\d+$/u.test(id));
       const note = item.category === "hearing" && !listener ? item.text.lastIndexOf(" Why? ") : -1;
       const text = spoken(note < 0 ? item.text : item.text.slice(0, note));
-      if (text || item.change) lines.push({ text, change: item.change });
+      if (text || item.change)
+        lines.push({ text: text || "The sound changes.", change: item.change });
     }
   }
   const world = {
     place: place && {
       ...place,
-      name: spoken(String(place.name)) || "Somewhere",
+      name: display(place.name, "Somewhere"),
       description: spoken(String(place.description)) || "You are here.",
     },
-    people: people.map(({ name }) => spoken(String(name)) || "Someone"),
+    people: people.map(({ name }) => display(name, "Someone")),
     things: things.map(({ id, name, container }) => ({
       id,
-      name: spoken(String(name)) || "Something",
+      name: display(name, "Something"),
       ...(container !== undefined && {
         contained: true,
-        holder: spoken(String(message(container)?.name)) || "something",
+        holder: display(message(container)?.name, "something"),
       }),
     })),
     carried: look.inventory ?? [],
