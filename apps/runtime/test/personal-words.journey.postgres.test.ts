@@ -13,6 +13,8 @@ it("plays, shows and passes private pieces and names carried and distant propert
   const pass = "Hand them the token-one please.";
   const play = "Play the morning star.";
   const ambiguous = "Play either Silver Moon or Morning Star.";
+  const longerId = "Play token-one-extra.";
+  const prefixedId = "Play extra-token-one."
   const giveLeave = "Let my friend use my desk downstairs.";
   const drop = "Put down the hammer I'm carrying.";
   const objectId = "beacon.desk";
@@ -37,6 +39,8 @@ it("plays, shows and passes private pieces and names carried and distant propert
       [pass]: act("pass", { personId: "*" }),
       [play]: act("play"),
       [ambiguous]: act("play"),
+      [longerId]: act("play"),
+      [prefixedId]: act("play"),
       [giveLeave]: act("own-allow", { objectId, to: "*" }),
       [drop]: act("drop", { objectId: hammer }),
     },
@@ -54,6 +58,9 @@ it("plays, shows and passes private pieces and names carried and distant propert
   expect(await hand(token)).toEqual(["token-one", "token-two"]);
   expect(await say(play, other.token)).toMatchObject({ status: "refused" });
   expect(await say(ambiguous)).toMatchObject({ status: "refused" });
+  expect(await say(longerId)).toMatchObject({ status: "refused" });
+  expect(await say(prefixedId)).toMatchObject({ status: "refused" });
+  expect(await hand(token)).toEqual(["token-one", "token-two"]);
   expect(await say(show)).toMatchObject({
     ...committed,
     ruling: { act: { kind: "show", personId: other.personaId } },
