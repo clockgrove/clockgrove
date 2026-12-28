@@ -66,7 +66,10 @@ it.for(["visible", "covered", "remote"])(
     await play(friend.token, { kind: "carry", act: "pickup", thingId: toolId });
     await play(friend.token, { kind: "strike", toolId, targetId: personaId });
     if (hidden) await play(token, { kind: "hide", target: desk });
-    await look(friend);
+    const before = await look(friend);
+    expect((before.people ?? []).map((person: { id: string }) => person.id)).toEqual(
+      hidden ? [] : [personaId],
+    );
     const action = { kind: "fatal", agree: ["harm", "fatal"] };
     const confirmCommandId = await command(
       scope,
@@ -103,7 +106,10 @@ it.for(["visible", "covered", "remote"])(
           text: "What do you remember?",
         })
       ).value;
-      expect(answer.outcome.reply?.text).toContain(`I saw visitor ${personaId} fall.`);
+      expect(
+        answer.outcome.reply?.text,
+        JSON.stringify([answer.outcome.code, answer.outcome.reason, answer.outcome.status]),
+      ).toContain(`I saw visitor ${personaId} fall.`);
     }
   },
 );
