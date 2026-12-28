@@ -344,6 +344,31 @@ it("sends a character room by room to try a task, and tells the giver when they 
   ]);
 });
 
+it("shared light lets a messenger find the coin only with the lamp box open", async () => {
+  const report = async (fastened: boolean) => {
+    const play = new Play();
+    play.pack = {
+      ...policy,
+      entities: [...policy.entities, label("box")],
+      fastenings: [{ id: "lid", kind: "lock", on: { entityId: "box" }, withstands: 5, fastened }],
+    };
+    play.state = createWorldState({
+      ...world,
+      entities: [
+        ...world.entities.filter((item) => item.objectId !== "lamp"),
+        thing("box", "cellar"),
+        thing("lamp", "cellar", { burning: true, containment: { kind: "object", capacity: 1, containerId: "box" } }),
+      ],
+    } as never);
+    play.burning = ["lamp"];
+    await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
+    await play.until(200);
+    return play.words();
+  };
+  expect(await report(true)).toEqual(["The keeper says: it was too dark to see in the cellar."]);
+  expect(await report(false)).toEqual(["The keeper says: the coin is in the cellar."]);
+});
+
 it("judges the task by how things are there, not by what the giver believed", async () => {
   const result = async (
     place: string,
