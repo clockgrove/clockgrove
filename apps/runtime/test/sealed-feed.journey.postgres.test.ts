@@ -8,11 +8,18 @@ import {
   type PostgreSqlClient,
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlFlashbackReader } from "../src/flashback.js";
 import { readVisitorPage } from "../src/guest-perceptions.js";
-import { PostgreSqlSceneStreamReader } from "../src/observation.js";
+import { PostgreSqlCausalInspector } from "../src/inspector.js";
+import {
+  EntitySelectionUnavailableError,
+  PostgreSqlEntitySelectionReader,
+  PostgreSqlSceneStreamReader,
+} from "../src/observation.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 
 import { testPlayerCaller } from "./trusted-context.js";
@@ -115,6 +122,41 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
     await edit("withdraw");
     expect(await read(speaking)).toEqual(speaking);
     await submit("again", { text: "Second" }, null, finder, "visitor.say");
+    await withClient(fixture.environment, async (client: PostgreSqlClient) => {
+      const flashbacks = new PostgreSqlFlashbackReader(
+        client,
+        new PostgreSqlCausalInspector(client),
+        {
+          artifacts: new PostgreSqlArtifactStore(client),
+          decodeResource,
+        },
+      );
+      const latest = await read();
+      for (const [key, snapshot] of [
+        ["speak", speaking],
+        ["again", latest],
+      ] as const) {
+        const replay = await flashbacks.read(
+          { version: 1, ...scope, commandId: decodeOpaqueId(key, "CommandId") },
+          context,
+        );
+        expect(replay.moment.partitionSequence).toBe(snapshot.projection.feedCursor);
+      }
+      const selection = new PostgreSqlEntitySelectionReader(client);
+      const { entities, revision, feedCursor } = latest.projection;
+      const request = { version: 1 as const, ...scope, objectId: entities[0]!.objectId };
+      const cursor = (offset: bigint) => ({
+        observedRevision: String(revision),
+        beforeSequence: String(BigInt(feedCursor) + offset),
+      });
+      const current = await selection.select(request, context, 0n);
+      expect(
+        (await selection.select({ ...request, cursor: cursor(1n) }, context, 0n)).history,
+      ).toEqual(current.history);
+      await expect(
+        selection.select({ ...request, cursor: cursor(2n) }, context, 0n),
+      ).rejects.toBeInstanceOf(EntitySelectionUnavailableError);
+    });
     const first = await read(before);
     expect(first.events.map((e) => e.data.text)).toEqual(["First"]);
     expect(first.hasMore).toBe(true);
