@@ -140,6 +140,7 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
           { version: 1, ...scope, commandId: decodeOpaqueId(key, "CommandId") },
           context,
         );
+        expect(replay.replay.status).toBe("not-visible");
         expect(replay.moment.partitionSequence).toBe(snapshot.projection.feedCursor);
       }
       const selection = new PostgreSqlEntitySelectionReader(client);

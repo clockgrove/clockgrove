@@ -86,19 +86,20 @@ export class PostgreSqlFlashbackMarksReader {
         : undefined;
     const visible = (sequence: bigint) => positions?.visible(sequence) ?? sequence;
     const publicHead = visible(head);
-    const from =
-      publicHead > BigInt(FLASHBACK_MARK_BOUNDS.scanEvents)
-        ? publicHead - BigInt(FLASHBACK_MARK_BOUNDS.scanEvents) + 1n
-        : 1n;
+    const waiting = games?.open.some((game) => game.turn?.waits);
+    const limit = BigInt(FLASHBACK_MARK_BOUNDS.scanEvents);
+    const start = head > limit ? head - limit + 1n : 1n;
+    // Withheld scans describe only the public window. A real scan still
+    // counts every raw event against its work bound.
+    const from = waiting
+      ? publicHead > limit
+        ? publicHead - limit + 1n
+        : 1n
+      : visible(start - 1n) + 1n;
     const found = new Map<string, FlashbackMarkMoment[]>(listed.map(({ zone }) => [zone.id, []]));
     let status: FlashbackMarks["status"] = "read";
     if (listed.length > 0 && publicHead > 0n) {
-      const start = positions ? positions.sequence(from - 1n) + 1n : from;
-      if (
-        games?.open.some((game) => game.turn?.waits) ||
-        head - start >= BigInt(FLASHBACK_MARK_BOUNDS.scanEvents)
-      )
-        status = "not-visible";
+      if (waiting) status = "not-visible";
       else
         try {
           const events = await new PostgreSqlObjectHistoryReader(this.client, cut).readRange(
@@ -142,7 +143,7 @@ export class PostgreSqlFlashbackMarksReader {
       bounds: FLASHBACK_MARK_BOUNDS,
       status,
       scanned:
-        listed.length === 0 || publicHead === 0n
+        listed.length === 0 || from > publicHead
           ? null
           : { from: from.toString(), to: publicHead.toString() },
       reachesStart: listed.length === 0 || from === 1n,

@@ -44,7 +44,9 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 `round-closed` reports the player's own outcome.
 
 Submissions, replacements, withdrawals and early closure leave physical revisions,
-scene cursors and visitor replay windows unchanged.
+scene cursors and visitor replay windows unchanged. Public history uses scene positions.
+Until settlement, flashback frames and surface scans stay `not-visible` so a private
+event cannot give itself away by interrupting replay.
 
 Only opening seats order. New players and replacement leaders wait until next round.
 Leaving withdraws pending orders. All remaining submissions or the deadline close
@@ -55,7 +57,7 @@ to the next request or alarm. Settlement uses scheduled time even when late.
 A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
-[word-budget]: # (125)
+[word-budget]: # (152)
 
 ## Settling
 
