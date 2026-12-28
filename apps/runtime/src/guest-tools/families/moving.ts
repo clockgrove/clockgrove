@@ -33,7 +33,10 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
   id: "moving",
   look: {
     fields: {
-      moves: { order: 19, value: (seen) => seen.moves },
+      moves: {
+        order: 19,
+        value: (seen) => (typeof seen.moves === "number" ? seen.moves : undefined),
+      },
       exits: {
         order: 20,
         value(seen) {

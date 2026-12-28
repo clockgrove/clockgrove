@@ -155,6 +155,9 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         "SELECT outcome FROM clockgrove.authority_decisions WHERE authority_decision_id='authority:north'",
       ),
     ).toBe("allow");
+    expect(
+      (await client.readVisitorLook(owner.token, scope, new AbortController().signal)).moves,
+    ).toBe(1);
     expect((await look()).body).toEqual({
       ok: true,
       inventory: [],

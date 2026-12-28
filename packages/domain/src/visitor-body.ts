@@ -66,7 +66,7 @@ export interface VisitorBody extends VisitorIdentity {
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
   readonly turn: number;
-  /** Actual changes of room, including repeated journeys and involuntary moves. Absent at rest on entry. */
+  /** Actual changes of room, including repeated journeys and involuntary moves. Absent until the first move. */
   readonly moves?: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
