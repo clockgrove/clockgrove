@@ -11,8 +11,9 @@ const light = { kind: "light", target: lamp };
 const chest = "beacon.chest";
 const minute = { kind: "sleep", minutes: 1 };
 
-function start(ctx: TestContext) {
+function start(ctx: TestContext, soundOnly?: true) {
   return journey(ctx, {
+    ...(soundOnly && { soundOnly }),
     stacks: { hammer: ["oil", 2, { lowAt: 1, low, out }] },
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
@@ -99,4 +100,15 @@ it("ends the light in the pour before the next burn", async (ctx) => {
   expect((await see("play_look", witness.token)).perceived).toContain(out);
   expect(poured.items).toContainEqual(expect.objectContaining({ text: out }));
   await replays();
+});
+
+it("withholds anonymous dimming and darkness when the pack admits only sound", async (ctx) => {
+  const { act, run, see } = await start(ctx, true);
+  const bo = await run("play_join", { name: "Bo" });
+  await act(light);
+  await act({ kind: "go", exit: "north" }, undefined, bo.token);
+  await act({ kind: "sleep", allowSkip: true }, undefined, bo.token);
+  expect((await act(minute)).light).toBe("lantern");
+  expect((await act(minute)).light).toBe("dark");
+  expect((await see("play_look", bo.token)).perceived).toEqual([]);
 });

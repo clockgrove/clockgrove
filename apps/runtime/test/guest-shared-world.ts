@@ -20,7 +20,7 @@ import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/win
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import type { GuestFixture } from "./guest-background.js";
 import { guestTool } from "./guest-world-probe.js";
-import { comeInAmounts } from "./visitor-fixture.js";
+import { comeInAmounts, visitorSource } from "./visitor-fixture.js";
 
 export function eventClient(name: string) {
   const feed = new EventsClientExtension();
@@ -121,6 +121,7 @@ export async function startWorld(
     clashes?: Parameters<typeof comeInAmounts>[3];
     behavior?: object;
     tellDeeds?: boolean;
+    soundOnly?: true;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -139,7 +140,7 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
-    const source = await buildVisitorWorldSource(extra.tellDeeds);
+    const source = extra.soundOnly ? await visitorSource("sound") : await buildVisitorWorldSource(extra.tellDeeds);
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
