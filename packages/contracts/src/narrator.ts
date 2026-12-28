@@ -80,7 +80,9 @@ export function turnNarrator(
       names.set(item.id, item.name);
   }
 
-  function reference(token: string): string {
+  function reference(token: string, offset: number, source: string): string {
+    // The tokenizer leaves the final period of abbreviations like p.m. in the prose.
+    if (source[offset + token.length] === "." && /^[a-z](?:\.[a-z])+$/iu.test(token)) return token;
     if (/^game-\d+$/u.test(token)) return "the game";
     if (/^persona-guest-/u.test(token)) return "someone";
     if (/^visitor-object-\d+$/u.test(token)) return "something";
@@ -97,7 +99,7 @@ export function turnNarrator(
   function display(name: unknown, fallback: string) {
     return (typeof name === "string" && clean(name, reference)) || fallback;
   }
-  function clean(text: string, replace: (token: string) => string) {
+  function clean(text: string, replace: typeof reference) {
     const words = text
       .replace(/\bIt is your turn in game-\d+\./gu, "It is your turn.")
       .replace(tokens, replace);
@@ -110,9 +112,9 @@ export function turnNarrator(
           .trim();
   }
   function spoken(text: string) {
-    return clean(text, (token) => {
+    return clean(text, (token, offset, source) => {
       const name = names.get(token);
-      return name === undefined ? reference(token) : display(name, "something");
+      return name === undefined ? reference(token, offset, source) : display(name, "something");
     });
   }
   return { spoken, display };

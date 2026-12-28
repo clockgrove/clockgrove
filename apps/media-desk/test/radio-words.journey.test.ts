@@ -29,7 +29,11 @@ it("speaks a place, refusal, turn notice and emote without their ids", async () 
       { category: "act", text: `${speaker.id} opens gate.` },
       {
         category: "say",
-        speech: { speaker, kind: "say", text: `Bring supplies, e.g. rope. Take ${id} (${crypto.randomUUID()}).` },
+        speech: {
+          speaker,
+          kind: "say",
+          text: `Bring supplies, e.g. rope. Take ${id} (${crypto.randomUUID()}).`,
+        },
       },
     ],
   });
