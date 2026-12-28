@@ -24,6 +24,8 @@ declare module "../family.js" {
       unitPrice: number;
       money: string;
       goods?: string;
+      service?: string;
+      targetId?: string;
     }[];
     readonly saleStories: readonly { id: string; words: string }[];
     readonly quotes: readonly {
@@ -46,10 +48,12 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           "stall-withdraw",
           ...(policy.shops?.listings.length ? ["shop-buy"] : []),
           ...new Set(
-            policy.shops?.playerOffers?.map(
-              (row) =>
-                ({ rent: "shop-rent", purchase: "shop-sell", wages: "shop-work" })[row.purpose],
-            ),
+            policy.shops?.playerOffers
+              ?.filter((row) => !("service" in row))
+              .map(
+                (row) =>
+                  ({ rent: "shop-rent", purchase: "shop-sell", wages: "shop-work" })[row.purpose],
+              ),
           ),
         )
       : [],
@@ -79,6 +83,8 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shops = policy.shops;
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
+          const targetId = "service" in row ? known(row.targetId) : undefined;
+          if ("service" in row && !targetId) return [];
           const goods = amountKind(policy, row.kind)?.one ?? row.kind;
           const money = amountKind(policy, row.money);
           const unit = (row.unitPrice === 1 ? money?.one : money?.many) ?? row.money;
@@ -90,7 +96,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           const residentId = known(row.actorId);
           if (!residentId) return [];
           const goods =
-            row.purpose !== "rent"
+            "receiveId" in row
               ? state.entities.find((e) => e.objectId === row.receiveId)?.resource?.kind
               : undefined;
           return [
@@ -101,6 +107,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               name: row.name,
               money: shops.money,
               unitPrice: row.amount,
+              ...("service" in row && { service: row.service, targetId }),
               ...(goods && { goods }),
             },
           ];

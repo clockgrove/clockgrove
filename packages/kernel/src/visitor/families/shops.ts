@@ -24,7 +24,7 @@ import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { canCarry } from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
-import type { InstalledMap, MobilityState } from "../possessions.js";
+import { type InstalledMap, type MobilityState, visitorInventory } from "../possessions.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -80,7 +80,8 @@ export function standingStall(
   });
 }
 
-type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+type ServicePayment = { kind: "shop-service"; offerId: string; purseId: string; unitPrice: number };
+type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] | "shop-service" }>;
 const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
   fromObjectId: from as ObjectId,
   toObjectId: to as ObjectId,
@@ -117,6 +118,7 @@ function receivingPile(fact: Purchase) {
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   if (fact.action !== "stall-buy") {
     const { purseId, tillId, money, unitPrice } = fact;
+    if (fact.action === "shop-service") return [move(tillId, purseId, money, unitPrice)];
     const pays = move(purseId, tillId, money, unitPrice);
     if (fact.action === "shop-rent") return [pays];
     const { goodsId, residentGoodsId, kind } = fact;
@@ -156,7 +158,12 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
       (at, payload) => changeAmounts(at, { type: "resource.transferred", payload }),
       state,
     );
-    if (fact.action === "shop-rent" || fact.action === "shop-work") return after;
+    if (
+      fact.action === "shop-rent" ||
+      fact.action === "shop-work" ||
+      fact.action === "shop-service"
+    )
+      return after;
     const { actorId, kind, money, unitPrice } = fact;
     const prior = state.saleStories?.filter((row) => row.actorId !== actorId) ?? [];
     return {
@@ -217,7 +224,7 @@ function residentPayment(
   { state }: MobilityState,
   spaceId: SpaceId,
   personaId: WorldPersonaId,
-  action: PlayerPayment,
+  action: PlayerPayment | ServicePayment,
   shopQuoteSalt: string | undefined,
 ): PaymentFact | string {
   const missing = "Those terms are no longer available.";
@@ -269,7 +276,11 @@ function residentPayment(
   } else {
     if (
       action.kind !==
-      ({ purchase: "shop-sell", wages: "shop-work", rent: "shop-rent" } as const)[terms.purpose]
+      ("service" in terms
+        ? "shop-service"
+        : ({ purchase: "shop-sell", wages: "shop-work", rent: "shop-rent" } as const)[
+            terms.purpose
+          ])
     )
       return missing;
     if (terms.amount !== unitPrice)
@@ -291,6 +302,8 @@ function residentPayment(
   if (!tillId || usable(tillId, false)?.kind !== shops.money)
     return "Use a held purse and an available till.";
   const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
+  if (action.kind === "shop-service")
+    return { ...base, action: action.kind, offerId: action.offerId };
   if (action.kind === "shop-rent") return { ...base, action: action.kind, offerId: action.offerId };
   const residentGoodsId =
     "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;
@@ -304,6 +317,63 @@ function residentPayment(
     : { ...goods, action: action.kind, offerId: action.offerId };
 }
 
+const refuse = (reason: string) => ({ ok: false, code: "stall-unavailable", reason }) as const;
+function settlePayment(
+  policy: WorldBehaviorPolicy,
+  map: InstalledMap,
+  current: MobilityState,
+  personaId: WorldPersonaId,
+  fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>,
+) {
+  const { state } = current;
+  for (const move of legs(fact)) {
+    if (!canTransfer(policy, state, move))
+      return refuse("The goods or payment cannot be transferred.");
+  }
+  if (fact.action !== "shop-rent") {
+    const receipt = receiptTitle(state, policy, receivingPile(fact), {
+      kind: "persona",
+      personaId,
+    });
+    if (receipt) fact = { ...fact, receipt };
+  }
+  const decision = { ok: true, fact, state: applyStallFact(state, fact) } as const;
+  if ("actorId" in fact && !carries(map, decision.state, characterHolder(fact.actorId as ObjectId)))
+    return refuse("They cannot carry that much.");
+  return canCarry(map, { ...current, state: decision.state }, personaId)
+    ? decision
+    : refuse("You cannot carry that much.");
+}
+
+/** Only the work handler can supply a completed service. No shop command can claim it. */
+export function payForService(
+  policy: WorldBehaviorPolicy,
+  map: InstalledMap,
+  current: MobilityState,
+  { personaId, spaceId }: { personaId: WorldPersonaId; spaceId: SpaceId },
+  service: "mend" | "plot-water",
+  targetId: string,
+) {
+  const offer = policy.shops?.playerOffers?.find(
+    (row) => "service" in row && row.service === service && row.targetId === targetId,
+  );
+  if (!offer) return { ok: true, state: current.state } as const;
+  for (const purseId of visitorInventory(current.possessions, personaId)) {
+    const fact = residentPayment(
+      policy,
+      current,
+      spaceId,
+      personaId,
+      { kind: "shop-service", offerId: offer.id, purseId, unitPrice: offer.amount },
+      undefined,
+    );
+    if (typeof fact === "string") continue;
+    const payment = settlePayment(policy, map, current, personaId, fact);
+    if (payment.ok) return { ok: true, state: payment.state, wage: payment.fact } as const;
+  }
+  return refuse("The wage cannot be paid. Check the till and hold a purse with room.");
+}
+
 export function decideStall(
   policy: WorldBehaviorPolicy,
   map: InstalledMap,
@@ -315,32 +385,11 @@ export function decideStall(
   const { state } = current;
   const { shops } = policy;
   const rows = state.stalls ?? [];
-  const refuse = (reason: string) => ({ ok: false, code: "stall-unavailable", reason }) as const;
   const accept = (fact: StallFact) =>
     ({ ok: true, fact, state: applyStallFact(state, fact) }) as const;
   if (!shops) return refuse("There are no shops here.");
-  function settle(fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) {
-    for (const move of legs(fact)) {
-      if (!canTransfer(policy, state, move))
-        return refuse("The goods or payment cannot be transferred.");
-    }
-    if (fact.action !== "shop-rent") {
-      const receipt = receiptTitle(state, policy, receivingPile(fact), {
-        kind: "persona",
-        personaId,
-      });
-      if (receipt) fact = { ...fact, receipt };
-    }
-    const decision = accept(fact);
-    if (
-      "actorId" in fact &&
-      !carries(map, decision.state, characterHolder(fact.actorId as ObjectId))
-    )
-      return refuse("They cannot carry that much.");
-    return canCarry(map, { ...current, state: decision.state }, personaId)
-      ? decision
-      : refuse("You cannot carry that much.");
-  }
+  const settle = (fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) =>
+    settlePayment(policy, map, current, personaId, fact);
   if ("goodsId" in action || action.kind === "shop-rent") {
     const terms = residentPayment(policy, current, spaceId, personaId, action, shopQuoteSalt);
     return typeof terms === "string" ? refuse(terms) : settle(terms);

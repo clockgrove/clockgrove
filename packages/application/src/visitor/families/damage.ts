@@ -34,6 +34,9 @@ import { tooTired, worked } from "../working.js";
 export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
 
 type Strike = Extract<DamageAct, { toolId: ObjectId }>;
+
+import { completedService, replayWage } from "../service.js";
+
 declare module "../family.js" {
   interface VisitorFamilies {
     damage:
@@ -211,7 +214,13 @@ export const damageFamily: VisitorFamily<"damage"> = {
             notices,
           );
     if (warning) return warning;
-    const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
+    const paid =
+      action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
+    if (paid && !paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" };
+    const next = createWorldState({
+      ...(paid?.state ?? result.state),
+      revision: act.state.revision + 1n,
+    });
     // Resident blows use hit on the wire but have their own injury witnesses.
     const residentBlow =
       action.kind === "hit" &&
@@ -225,6 +234,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       use: action.kind,
       spaceId: act.spaceId,
       personaId: act.personaId,
+      ...(paid && "wage" in paid && { wage: paid.wage }),
       damage: recordedDamage(result.effects, act),
       revision: String(next.revision),
       simulationTime: String(next.simulationTime),
@@ -260,7 +270,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
         simulationTime: BigInt(simulationTime) as typeof state.simulationTime,
       };
       return createWorldState({
-        ...(restoration ? applyRestoration(at, restoration) : applyDamage(at, at, damage!)),
+        ...(restoration
+          ? applyRestoration(at, restoration)
+          : replayWage(applyDamage(at, at, damage!), payload)),
         revision: state.revision + 1n,
       });
     },

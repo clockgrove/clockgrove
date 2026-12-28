@@ -1751,13 +1751,25 @@ export async function validateWorldPackSource(
       tills.add(tillId);
       if (receiveId !== undefined) receiving.add(receiveId);
     }
-    for (const [index, offer] of behaviorPolicy?.shops?.playerOffers?.entries() ?? [])
+    for (const [index, offer] of behaviorPolicy?.shops?.playerOffers?.entries() ?? []) {
+      if (
+        "service" in offer &&
+        (!placed.has(offer.targetId) ||
+          (offer.service === "plot-water" &&
+            !behaviorPolicy?.plots?.entries.some((plot) => plot.plantId === offer.targetId)))
+      )
+        fail(
+          "INVALID_POLICY",
+          `policy.shops.playerOffers.${index}.targetId`,
+          "expected a placed service target and a plot plant for watering",
+        );
       playerTerms(
         `policy.shops.playerOffers.${index}`,
         offer.actorId,
         offer.tillId,
-        offer.purpose === "rent" ? undefined : offer.receiveId,
+        "receiveId" in offer ? offer.receiveId : undefined,
       );
+    }
     for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
       shopResidents.add(listing.actorId);
       if (listing.tillId !== undefined)
