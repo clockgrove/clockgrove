@@ -304,7 +304,7 @@ export function decodePerceptionRecorded(
         input.modality === "sound" &&
         detailLevel === "full"
       )) ||
-      input.sourceEventType !== handlingSource(perceived.handling.act))
+      !isHandlingSource(perceived.handling.act, input.sourceEventType))
   )
     throw new ContractDecodeError(path, "expected witnessed handling");
   if (
@@ -382,12 +382,14 @@ const HANDLING_ACTS = [
   ...FASTENING,
 ] as const;
 
-function handlingSource(act: (typeof HANDLING_ACTS)[number]) {
-  if (FASTENING.some((value) => value === act)) return "visitor.fastening";
-  if (TOOL_USE.some((value) => value === act)) return "visitor.use";
+function isHandlingSource(act: (typeof HANDLING_ACTS)[number], source: unknown) {
+  // Placing a held bar commits a drop. A loose bar commits a fastening.
+  if (act === "barred" && source === "visitor.mobility") return true;
+  if (FASTENING.some((value) => value === act)) return source === "visitor.fastening";
+  if (TOOL_USE.some((value) => value === act)) return source === "visitor.use";
   if (act === "called back" || act === "offered" || CONTACT.some((value) => value === act))
-    return "visitor.commons";
-  return "visitor.mobility";
+    return source === "visitor.commons";
+  return source === "visitor.mobility";
 }
 
 function decodeHandling(value: unknown, parent: string, reduced: boolean) {
