@@ -277,23 +277,14 @@ export async function readGuestPerceptions(
     if (!again && frames.some((frame) => frame.type === "perception_gap"))
       perceived.unshift("Some of what happened here passed you by.");
   }
-  if (history) {
-    const selected = history.result();
-    const look =
-      selected &&
-      (await new PostgreSqlCommandOwner(client, undefined, undefined, reader).pastLook(
-        scope,
-        context,
-        selected,
-      ));
-    return {
-      version: 1 as const,
-      perceived,
-      speech: heard,
-      items,
-      ...(look && selected && { past: { ...look, speech: selected.speech } }),
-    };
-  }
+  const selected = history?.result();
+  const look =
+    selected &&
+    (await new PostgreSqlCommandOwner(client, undefined, undefined, reader).pastLook(
+      scope,
+      context,
+      selected,
+    ));
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
     !again &&
@@ -301,7 +292,8 @@ export async function readGuestPerceptions(
     (consumed < head || (consumed === head && !isWorldWatcher(context)))
   )
     await advanceGuestScenePosition(client, authorization, place, head);
-  let opening = page && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
+  let opening =
+    page && !history && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
   if (
     query &&
@@ -316,6 +308,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(look && selected && { past: { ...look, speech: selected.speech } }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
     ...(change && { change }),

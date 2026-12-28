@@ -36,9 +36,11 @@ it("remembers the room before leaving and the names known at a recap event", asy
     "committed",
   );
   expect((await play("shared_attempt", { token, text: scratch })).outcome.status).toBe("committed");
+  const live = (await play("play_look", { token })).look;
   await say("After");
   const earlier = await recall(at);
   expect(earlier.look.speech.map((line: { text: string }) => line.text)).toEqual(["Before"]);
+  expect(earlier.look.things).toContainEqual(expect.objectContaining({ name: "driftwood" }));
   expect(JSON.stringify(earlier)).not.toContain("Axe");
   expect(JSON.stringify(earlier)).not.toContain("mark.");
   expect((await call("play_recap", { token: host.token, at })).error).toBe(true);
@@ -50,7 +52,8 @@ it("remembers the room before leaving and the names known at a recap event", asy
   });
   const past = await recall("last");
   expect(Object.keys(past).sort()).toEqual(["games", "historical", "latest", "look"]);
-  expect(past.look).toMatchObject({
+  expect(past.look.things).toMatchObject(live.things);
+  expect(past.look, JSON.stringify(past.look)).toMatchObject({
     place: { id: "beacon.hall" },
     people: [{ id: host.personaId, name: "Ada" }],
     things: expect.arrayContaining([
