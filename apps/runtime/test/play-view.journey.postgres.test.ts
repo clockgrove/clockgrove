@@ -95,6 +95,16 @@ it("lets only the app follow its player and choose a current act once", {
       await call("play_view_act", { ...player, action: { ...sleep, minutes: 2 } }),
     ).toMatchObject(refused);
     const back = await call("play_view_act", { ...player, action });
-    expect(back.value.look.place.id).toBe("beacon.hall");
+    expect({
+      action,
+      error: back.value.error,
+      status: back.value.outcome?.status,
+      place: back.value.look?.place.id,
+    }).toMatchObject({
+      action,
+      error: undefined,
+      status: expect.stringMatching(/^(committed|waited)$/),
+      place: "beacon.hall",
+    });
   }
 });
