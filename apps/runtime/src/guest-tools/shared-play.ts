@@ -594,6 +594,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const named = action?.target ?? payload?.target;
         const operands = () => {
           switch (outcome.code) {
+            case "not-present":
+              if (
+                action?.help ||
+                ["lift", "steady", "leg-up", "hold-open"].includes(String(action?.kind))
+              )
+                return [action?.personId];
+              return [object, target, tool, way, container, named];
             case "cannot-help":
               return [action?.personId];
             case "full":

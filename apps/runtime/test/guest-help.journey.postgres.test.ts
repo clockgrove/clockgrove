@@ -82,18 +82,20 @@ it("shows both sides, visible requests and answers, and ends help on release, mo
     ],
   });
   await ada.act({ ...steady, personId: cy.id });
-  await ada.act(release);
-  expect((await bo.look()).perceived).toContain(
-    "Ada withdraws the request. The request to lift Chest has ended.",
-  );
-  expect((await cy.look()).perceived).toContain(
-    "Ada withdraws. The request to steady rope has ended.",
-  );
-  expect((await ada.look()).lifts).toBeUndefined();
-  expect((await ada.look()).wayHelp).toBeUndefined();
+  const released = await ada.act(release);
+  expect((await bo.look()).perceived).toContain("Ada withdraws the request to lift Chest.");
+  expect((await cy.look()).perceived).toContain("Ada withdraws the request to steady rope.");
+  expect(released.look.lifts).toBeUndefined();
+  expect(released.look.wayHelp).toBeUndefined();
 
   await ada.act(ask);
   await bo.go("north");
+  const absent = await ada.act(ask);
+  expect(absent.outcome).toMatchObject({
+    status: "refused",
+    code: "not-present",
+    reason: "That person is not here. Bo left Lighthouse hall.",
+  });
   const ended = await ada.look();
   expect(ended.lifts).toBeUndefined();
   expect(ended.perceived).toContain("Bo leaves. The request to lift Chest has ended.");

@@ -10,6 +10,7 @@ import {
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
+import { recognisesVisitorsAt } from "../../scene-perceptions.js";
 import { actsOf, type LookFamily } from "../family.js";
 
 type Participant = { readonly id: string; readonly name: string };
@@ -101,12 +102,22 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
   looks: [
     {
       order: 74,
-      show({ view, state, person, visitor: { personaId }, sight: { policy, observer } }) {
+      show({
+        view,
+        state,
+        resources,
+        person,
+        visitor: { personaId },
+        sight: { policy, observer },
+      }) {
+        if (!state.lifts && !state.waySupport) return {};
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
         const lit =
           visitorBodySenses(policy).includes("sight") &&
           !visitorDark(policy, view.spaceId, state, observer.senses);
+        const recognise =
+          lit && recognisesVisitorsAt(state, resources, view.spaceId, personaId, "sight");
         const seen = (id: string) => {
           const item = visitorItemById(policy, id);
           return item && visitorItem(policy, observer, item, lit);
@@ -114,9 +125,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         const participant = (one: Holder): Participant | undefined => {
           if (one.kind === "persona") {
             const { id, name } = person(one.personaId);
-            return { id, name: lit || isSelf(one) ? name : "Someone" };
+            return { id, name: recognise || isSelf(one) ? name : "Someone" };
           }
-          const character = seen(one.objectId);
+          const character = identifiableItem(policy, observer, one.objectId, lit);
           return character && { id: character.id, name: character.name };
         };
         const participants = (people: readonly Holder[]) =>
@@ -134,7 +145,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
             (one) => one.objectId === objectId && one.spaceId === view.spaceId,
           );
           // A request gives a way to answer. Only bearers have a hand on the load.
-          if (!here || !thing || !(inIt || (up && lit))) return [];
+          if (!here || !thing || !(inIt || (up && recognise))) return [];
           return [
             {
               objectId: thing.id,

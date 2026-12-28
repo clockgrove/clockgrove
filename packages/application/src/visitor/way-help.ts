@@ -87,7 +87,7 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
     spaceId,
     { kind: "move", exit },
     act,
-    guided ? "guided" : undefined,
+    guided ? action.exit : undefined,
   );
   if (!move.ok)
     return refused(guided ? { code: move.code, reason: "You cannot help at that way now." } : move);

@@ -114,7 +114,8 @@ export function decideVisitorAction(
     | { readonly kind: "leave" }
     | { readonly kind: "move"; readonly exit: string },
   visitor?: Walker,
-  guidance?: "guided",
+  /** Only a matching invitation can guide its helper to an unseen way. */
+  reply?: string,
 ):
   | VisitorRefusal
   | {
@@ -138,8 +139,19 @@ export function decideVisitorAction(
   const exit = current.exits.find(({ name }) => name === action.exit);
   const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses);
   if (
-    !guidance &&
     dark &&
+    !(
+      reply &&
+      visitor?.state.waySupport?.some(
+        (one) =>
+          !one.agreed &&
+          one.reply === reply &&
+          one.spaceId === anchor &&
+          one.exit === action.exit &&
+          one.helper.kind === "persona" &&
+          one.helper.personaId === visitor.personaId,
+      )
+    ) &&
     !exit?.lit &&
     !(visitor && exit && remembersVisitorExit(policy, visitor, current, exit))
   )

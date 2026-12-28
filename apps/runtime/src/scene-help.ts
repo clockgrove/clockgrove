@@ -89,29 +89,33 @@ export function helpChanges(
       const left = [asker, one.helper].find(
         (person) => standsIn(before, person, one.spaceId) && !standsIn(after, person, one.spaceId),
       );
-      const by =
-        left ??
-        (event?.type === "way.released"
-          ? one.helper
-          : actor && actor === one.by
-            ? asker
-            : one.helper);
-      const verb = left
-        ? mine(by)
-          ? "leave"
-          : "leaves"
-        : one.agreed
-          ? mine(by)
-            ? "let go"
-            : "lets go"
-          : mine(by)
-            ? "withdraw"
-            : "withdraws";
-      const what = one.agreed ? "help" : "request";
-      tell(
-        sentence(`${name(by)} ${verb}. The ${what} to ${task(one, exit(one))} has ended.`),
-        true,
-      );
+      const job = task(one, exit(one));
+      if (left) {
+        tell(
+          sentence(
+            `${name(left)} ${mine(left) ? "leave" : "leaves"}. The ${one.agreed ? "help" : "request"} to ${job} has ended.`,
+          ),
+          true,
+        );
+      } else if (one.agreed) {
+        const by = actor === one.by && event?.type !== "way.released" ? asker : one.helper;
+        tell(
+          sentence(`${name(by)} ${mine(by) ? "let" : "lets"} go. The help to ${job} has ended.`),
+          true,
+        );
+      } else if (fact?.action === "way-answer" && fact.support.agreed) {
+        tell(
+          sentence(`${name(asker)} no longer ${mine(asker) ? "need" : "needs"} help to ${job}.`),
+          true,
+        );
+      } else {
+        tell(
+          sentence(
+            `${name(asker)} ${mine(asker) ? "withdraw" : "withdraws"} the request to ${job}.`,
+          ),
+          true,
+        );
+      }
     }
   if (before.lifts === after.lifts) return;
   for (const lift of before.lifts ?? []) {
@@ -134,12 +138,22 @@ export function helpChanges(
       )
         continue;
       const left = [...lift.bearers, ask.helper].find((person) => !standsIn(after, person, room));
-      const why = left
-        ? `${name(left)} ${mine(left) ? "leave" : "leaves"}`
-        : next?.up
-          ? "the load is up"
-          : `${name(ask.by)} ${mine(ask.by) ? "withdraw" : "withdraws"} the request`;
-      tell(sentence(`${why}. The request to lift ${load(lift.objectId)} has ended.`), true);
+      const job = "lift " + load(lift.objectId);
+      if (left)
+        tell(
+          sentence(
+            `${name(left)} ${mine(left) ? "leave" : "leaves"}. The request to ${job} has ended.`,
+          ),
+          true,
+        );
+      else if (next?.up) tell(sentence(`The load is up. The request to ${job} has ended.`), true);
+      else
+        tell(
+          sentence(
+            `${name(ask.by)} ${mine(ask.by) ? "withdraw" : "withdraws"} the request to ${job}.`,
+          ),
+          true,
+        );
     }
     if (!next && lift.bearers.length > 1 && lift.bearers.some(mine)) {
       const left = lift.bearers.find((person) => !standsIn(after, person, room));
