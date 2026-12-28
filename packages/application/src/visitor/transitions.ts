@@ -174,9 +174,10 @@ const observations = visitedPlace.array().max(2);
 /** Game placement and recovery move the body as part of their own journal fact. */
 export function rememberPlacement(state: WorldState, by: GamePerson, places: unknown) {
   if (places === undefined) return state;
-  const views = observations.parse(places);
+  const views = observations.safeParse(places);
+  if (!views.success) throw new PartitionStateIntegrityError("malformed-document");
   const visitors = state.visitors?.map((body) =>
-    samePerson(body, by) ? { ...body, ...rememberedPlaces(body, views) } : body,
+    samePerson(body, by) ? { ...body, ...rememberedPlaces(body, views.data) } : body,
   );
   return createWorldState({ ...state, ...(visitors && { visitors }) });
 }
