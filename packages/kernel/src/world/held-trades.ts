@@ -30,6 +30,7 @@ import { bodyKind, bodyOf, carriedLoad } from "../visitor/loads.js";
 import { keptFromTrade } from "../visitor/owning.js";
 import { sharedBy } from "../visitor/possession-acts.js";
 import { ceilingOf, givingDenial, type InstalledMap } from "../visitor/possessions.js";
+import { visitorItemById } from "../visitor/things.js";
 import { passAmountPath } from "./amount-rules.js";
 import { executing } from "./executing.js";
 import { active, carriedHolder, heldBy } from "./things.js";
@@ -344,7 +345,10 @@ export function settleByHand(
   );
   const moves: TradeMoves = {
     changes,
-    hands: given.map(({ objectId, to }) => ({ objectId, to })),
+    hands: given.map(({ objectId, to }) => {
+      const item = map && visitorItemById(map, objectId);
+      return { objectId, to, ...((item?.discoverBy || item?.group) && { learn: true as const }) };
+    }),
     ...(passes.length > 0 && { passes }),
   };
   const next = applyTradeMoves(state, moves);

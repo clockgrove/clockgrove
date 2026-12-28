@@ -301,8 +301,9 @@ export function visitorItem(
   item: Item,
   lit: boolean,
   entity?: WorldEntity,
+  carriedOpenly = false,
 ) {
-  if (!exposedFind(policy, item, entity, lit)) {
+  if (!(lit && carriedOpenly && item.discoverBy) && !exposedFind(policy, item, entity, lit)) {
     if (item.group && lit && !shownLit(visitor, item.id, lit)) return groupView(policy, item.group);
     if (item.discoverBy && !seenHidden(visitor, item.id, lit)) return;
   }

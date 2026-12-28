@@ -12,10 +12,12 @@ import {
   BROUGHT_ARCHETYPES,
   evaluateRules,
   LiveWorld,
+  lookAsVisitor,
   recordDiscovery,
   sensesOf,
   serializeNamedRandomState,
   standingIn,
+  type VisitorMap,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -183,7 +185,10 @@ class Place {
     const request = fixtureRequest({ ...partition, timelineId: this.born.timelineId }, id, []);
     const grants = ["runtime:world-command"];
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
-    const view = by && visitorView(this.state, by, []);
+    const brought = this.journal
+      .filter((e) => e.type === "visitor.brought")
+      .map((e) => e.payload as unknown as { objectId: ObjectId });
+    const view = by && visitorView(this.state, by, brought);
     const attribution = {
       ...request.command.attribution,
       effectiveActorId: by?.personaId ?? actor,
@@ -230,6 +235,14 @@ class Place {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
               document: live.document,
+              brought,
+              ...(type === "visitor.bring" && {
+                bringing: {
+                  item: "12345678-1234-1234-1234-123456789abc",
+                  kind: "photo",
+                  wordsSha256: "a".repeat(64),
+                },
+              }),
               live,
               schedules: [],
               coveredHeadSequence: this.head,
@@ -641,4 +654,87 @@ it("checks same-room recall bindings and remembers the floor before a direct put
     expect(hammer.heldBy).toBeUndefined();
     expect(hammer.containment).toEqual({ kind: "object", capacity: 4 });
   }
+});
+
+it("calls a brought photograph and a bag's contents back independently", async () => {
+  const place = new Place("bag", birth, {
+    ...policy,
+    carrying: true,
+    bringing: { level: "words", photograph: { becomes: "a print" } },
+  });
+  for (const who of [ada, bob]) await place.act("visitor.join", {}, who);
+  const move = async (by: VisitorIdentity, action: object) => {
+    const result = await place.act("visitor.mobility", { action }, by);
+    expect(result.stableResult).not.toHaveProperty("refusal");
+  };
+  expect(
+    (await place.act("visitor.bring", { item: "12345678-1234-1234-1234-123456789abc" }, ada))
+      .outcome,
+  ).toBe("committed");
+  await move(bob, { kind: "recall", objectId: "Print" });
+  await move(ada, { kind: "placeInContainer", objectId: "hammer", containerId: "bag" });
+  await move(ada, { kind: "pickup", objectId: "bag" });
+  expect((await place.act("visitor.move", { exit: "north" }, ada)).outcome).toBe("committed");
+  await move(bob, { kind: "recall", objectId: "hammer" });
+  for (const state of [place.state, (await place.replay()).state]) {
+    expect(state.entities.find((t) => t.objectId === "hammer")).toMatchObject({
+      spaceId: den.spaceId,
+      containment: { capacity: 4 },
+    });
+    expect(state.entities.find((t) => t.objectId === "bag")).toMatchObject({
+      spaceId: "yard",
+      heldBy: { personaId: ada.personaId },
+    });
+    expect(
+      state.entities.find((t) => t.archetypeId === BROUGHT_ARCHETYPES.photo)?.heldBy,
+    ).toBeUndefined();
+  }
+});
+
+it("shows a find in an open bag and by hand, then lets its recipient use it", async () => {
+  const map = {
+    ...policy,
+    carrying: true,
+    entities: policy.entities.map((e) => (e.id === "hammer" ? { ...e, discoverBy: "touch" } : e)),
+  } as unknown as VisitorMap;
+  const place = new Place("find", birth, map);
+  for (const who of [ada, bob]) await place.act("visitor.join", {}, who);
+  const move = async (by: VisitorIdentity, action: object) => {
+    const result = await place.act("visitor.mobility", { action }, by);
+    expect(result.stableResult).not.toHaveProperty("refusal");
+  };
+  const see = (visible: boolean, as = map) => {
+    const view = visitorView(place.state, bob, []);
+    for (const observer of [undefined, { ...bob, senses: view.senses }]) {
+      const look = lookAsVisitor(as, den.spaceId, place.state, view.possessions, observer);
+      expect(look.ok && look.entities.some((e) => e.name === "hammer")).toBe(visible);
+    }
+  };
+  see(false);
+  await place.act("visitor.sense", { action: { kind: "touch" } }, ada);
+  await move(ada, { kind: "pickup", objectId: "hammer" });
+  see(true);
+  await move(ada, { kind: "placeInContainer", objectId: "hammer", containerId: "bag" });
+  await move(ada, { kind: "pickup", objectId: "bag" });
+  see(true);
+  see(false, {
+    ...map,
+    mobility: {
+      ...map.mobility!,
+      archetypes: [{ id: "reference.weather", mobility: "world", container: { open: false } }],
+    },
+  });
+  expect(visitorView(place.state, bob, []).body?.discoveries).toEqual([]);
+  await move(ada, { kind: "removeFromContainer", objectId: "hammer", containerId: "bag" });
+  await move(ada, {
+    kind: "give",
+    objectId: "hammer",
+    recipient: { kind: "persona", personaId: bob.personaId },
+  });
+  await move(bob, { kind: "accept-gift", giftId: place.state.gifts![0]!.id });
+  expect(
+    (await place.act("visitor.use", { toolId: "hammer", targetId: "stone", use: "strike" }, bob))
+      .outcome,
+  ).toBe("committed");
+  expect(visitorView((await place.replay()).state, bob, []).body?.discoveries).toContain("hammer");
 });

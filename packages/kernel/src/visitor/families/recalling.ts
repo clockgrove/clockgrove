@@ -22,7 +22,7 @@ import { visitorMatches, visitorQuestion } from "../names.js";
 import { consentDenial } from "../owning.js";
 import { ceilingOf, type InstalledMap, resolve } from "../possessions.js";
 import { sharedGamesOf } from "../recall.js";
-import { visitorHandle } from "../things.js";
+import { visitorHandle, visitorItemById, visitorItemsOf } from "../things.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -81,10 +81,16 @@ export function recallChoices(
   const present = new Set(
     state.visitors?.filter((v) => v.spaceId || v.steppedOut).map((v) => v.personaId),
   );
-  return policy.entities.flatMap((item) => {
+  return visitorItemsOf(policy, entities.keys()).flatMap((item) => {
     const thing = entities.get(item.id);
     if (!thing?.carriage?.last || (item.discoverBy && !discovered(caller, item.id))) return [];
-    const holder = thing.heldBy;
+    let outer = thing;
+    while (outer.containment?.containerId) {
+      const parent = entities.get(outer.containment.containerId);
+      if (!parent) return [];
+      outer = parent;
+    }
+    const holder = outer.heldBy;
     if (games.length || (thing.carriage.witnesses && state.games?.open.length)) {
       if (
         !thing.carriage.witnesses?.includes(visitorKey(caller)) ||
@@ -112,7 +118,10 @@ export function recallChoices(
         : present.has(thing.carriage.last) || !loose(entities, thing)
     )
       return [];
-    if (bankPlacement(policy, item.id, thing.containment?.containerId) || isBorne(state, item.id))
+    if (
+      bankPlacement(policy, item.id, thing.containment?.containerId) ||
+      isBorne(state, outer.objectId)
+    )
       return [];
     return [{ thing, item, id: visitorHandle(policy, item) }];
   });
@@ -154,7 +163,7 @@ export function decideRecall(
   const matches = visitorMatches(visible, target);
   if (matches.length > 1) return { ok: false as const, ...visitorQuestion(matches) };
   target = matches[0]?.id ?? target;
-  const exact = policy.entities.find((item) => item.id === target);
+  const exact = visitorItemById(policy, target);
   const names = choices.filter(({ item }) => item.name.toLowerCase() === target.toLowerCase());
   const choice = exact
     ? choices.find(({ item }) => item === exact)

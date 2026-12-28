@@ -24,6 +24,7 @@ import {
 } from "./rooms.js";
 import {
   ASH_DESCRIPTION,
+  hidesVisitorItems,
   knownVisitorItem,
   nameReading,
   visitorHandle,
@@ -112,9 +113,20 @@ function look(
       : undefined;
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
+  const visible = visitorInView(
+    policy,
+    { state, possessions },
+    visitor,
+    anchor,
+    holders,
+    !sightless && hidesVisitorItems(policy),
+  );
   for (const [id, seen] of visible ?? [])
-    if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
+    if (
+      seen.carriedOpenly
+        ? visitorItemById(policy, id)?.discoverBy
+        : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
+    )
       local.set(id, seen.entity);
   const nameOf = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);
@@ -157,7 +169,14 @@ function look(
     // Only the items describing the things here, in pack order.
     entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
       const entity = local.get(item.id)!;
-      const view = visitorItem(policy, visitor, item, !sightless, entity);
+      const view = visitorItem(
+        policy,
+        visitor,
+        item,
+        !sightless,
+        entity,
+        visible?.get(item.id)?.carriedOpenly,
+      );
       if (!view) return [];
       if (item.group && view.id !== visitorHandle(policy, item)) {
         if (groups.has(item.group)) return [];

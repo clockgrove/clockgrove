@@ -13,7 +13,7 @@ import {
   withInside,
 } from "./ownership.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
-import { type Holder, holderSchema } from "./visitor-body.js";
+import { carriedFrom, type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 /** At most this many open offers in a world; a further `trade.offer` is refused. */
@@ -135,7 +135,11 @@ type Offerer = Readonly<{ offererActorId: ObjectId }> | Readonly<{ offererPerson
  */
 export interface TradeMoves {
   readonly changes: readonly AmountChange[];
-  readonly hands: readonly { readonly objectId: ObjectId; readonly to: Holder }[];
+  readonly hands: readonly {
+    readonly objectId: ObjectId;
+    readonly to: Holder;
+    readonly learn?: true;
+  }[];
   readonly passes?: readonly OwnershipPass[];
 }
 // Decision: a trade has two sides, and each moves one thing or amount. What passes with a thing is
@@ -147,7 +151,9 @@ const movesSchema = z.strictObject({
     .refine((changes) =>
       changes.every(({ type }) => type === "amount.divided" || type === "resource.transferred"),
     ),
-  hands: z.array(z.strictObject({ objectId: name, to: holderSchema })).max(2),
+  hands: z
+    .array(z.strictObject({ objectId: name, to: holderSchema, learn: z.literal(true).optional() }))
+    .max(2),
   passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });
 /** Why an offer ended unanswered: its time was up, or a side could no longer be delivered. */
@@ -287,28 +293,50 @@ export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldStat
     const thing = findEntity(things, objectId);
     if (thing === undefined)
       throw new EnvironmentValidationError("event.moves.hands", "no such thing");
-    const { containerId: _from, ...free } = thing.containment ?? {};
-    return withEntities(things, [
-      [
-        objectId,
-        {
-          ...thing,
-          heldBy: to,
-          ...(thing.containment && { containment: free as typeof thing.containment }),
-        },
-      ],
-    ]);
+    return withEntities(
+      things,
+      withInside({ entities: things }, objectId).map((id) => {
+        const part = findEntity(things, id)!;
+        const root = id === objectId;
+        const { containerId, ...free } = part.containment ?? {};
+        const carriage = carriedFrom(
+          part,
+          root || to.kind === "persona" ? to : undefined,
+          containerId,
+        );
+        return [
+          part.objectId,
+          {
+            ...part,
+            carriage,
+            ...(root && { heldBy: to }),
+            ...(root && part.containment && { containment: free as typeof part.containment }),
+          },
+        ] as const;
+      }),
+    );
   }, passed.entities);
   // Whoever hands a garment over no longer wears it.
   const handed = new Set<string>(moves.hands.map(({ objectId }) => objectId));
-  const visitors = passed.visitors?.map((body) =>
-    body.needs?.worn.some((id) => handed.has(id))
-      ? {
-          ...body,
-          needs: { ...body.needs, worn: body.needs.worn.filter((id) => !handed.has(id)) },
-        }
-      : body,
-  );
+  const visitors = passed.visitors?.map((body) => {
+    let next = body;
+    if (body.needs?.worn.some((id) => handed.has(id)))
+      next = {
+        ...body,
+        needs: { ...body.needs, worn: body.needs.worn.filter((id) => !handed.has(id)) },
+      };
+    for (const { objectId, to, learn } of moves.hands) {
+      if (
+        learn &&
+        to.kind === "persona" &&
+        body.personaId === to.personaId &&
+        body.spaceId === findEntity(entities, objectId)?.spaceId &&
+        !next.discoveries.includes(objectId)
+      )
+        next = { ...next, discoveries: [...next.discoveries, objectId] };
+    }
+    return next;
+  });
   return { ...passed, entities, ...(visitors && { visitors }) };
 }
 /** A visitor's decided trade action ([trades](../docs/trades.md#visitor-offers)); no fact names an actor's command. */

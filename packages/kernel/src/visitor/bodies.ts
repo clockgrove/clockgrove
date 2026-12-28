@@ -1,5 +1,6 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  carriedFrom,
   clearExposure,
   createWorldState,
   DomainValidationError,
@@ -502,11 +503,13 @@ export function recordHolder(
         if (!carried.has(thing.objectId)) return thing;
         const containerId =
           thing.objectId === objectId ? move?.fromContainer : thing.containment?.containerId;
-        const { gift: _gift, ...home } = thing.carriage ?? {
-          spaceId: thing.spaceId,
-          pose: thing.pose,
-          ...(containerId && { containerId }),
-        };
+        const home = carriedFrom(
+          thing,
+          thing.objectId === objectId || holder?.kind === "persona"
+            ? (holder ?? undefined)
+            : undefined,
+          containerId,
+        );
         return {
           ...thing,
           carriage:

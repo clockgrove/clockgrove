@@ -11,7 +11,7 @@ import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityAction, MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
-import { visitorHandle, visitorItem } from "./things.js";
+import { visitorHandle, visitorItem, visitorItemById } from "./things.js";
 
 type Observer = VisitorIdentity & { readonly spaceId: SpaceId };
 
@@ -47,7 +47,7 @@ export function recallWitnesses(
   if (!games.length && !mayStartSharedGame) return;
   const thing = findEntity(state.entities, objectId);
   if (!thing) return;
-  const item = policy.entities.find((item) => item.id === objectId);
+  const item = visitorItemById(policy, objectId);
   if (!item) return;
   const visitors = visitorsOf(state);
   const recipient =

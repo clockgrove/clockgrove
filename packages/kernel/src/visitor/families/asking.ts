@@ -27,13 +27,14 @@ import {
   onLead,
   personName,
   promisedDenial,
+  residentSenses,
   staysInRoom,
 } from "../characters.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
-import type { VisitorSenses } from "../knowledge.js";
+
 import { bearingDenial } from "../lifts.js";
 import { visitorDark } from "../light.js";
 import { bodyKind, thingName } from "../loads.js";
@@ -59,14 +60,6 @@ export type AskedAct =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     };
-
-/** `senses` with what `from` has found out known to `to`. */
-const knownTo = (senses: VisitorSenses, from: WorldPersonaId, to: WorldPersonaId) => ({
-  ...senses,
-  discoveries: senses.discoveries.flatMap((found) =>
-    found.personaId === from ? [{ ...found, personaId: to }] : [],
-  ),
-});
 
 /** Why a character could not do an act the world's rules refused it, in words about them. */
 const CANNOT: Readonly<Record<string, string>> = {
@@ -251,7 +244,7 @@ export function decideAskedAct(
         person,
         spaceId,
         asked: { by: personaId },
-        ...(senses && { senses: knownTo(senses, personaId, self) }),
+        senses: residentSenses(state, characterId, self, senses?.burning ?? []),
       },
       { toolId, targetId, use },
       eventId,
