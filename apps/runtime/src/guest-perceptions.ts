@@ -283,6 +283,7 @@ export async function readGuestPerceptions(
     (await new PostgreSqlCommandOwner(client, undefined, undefined, reader).pastLook(
       scope,
       context,
+      stored,
       selected,
     ));
   // A player coming back to a quiet room still visited. A watcher has no player history.
