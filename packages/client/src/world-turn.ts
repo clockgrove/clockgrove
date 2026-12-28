@@ -3,6 +3,7 @@
 import {
   ContractDecodeError,
   integer,
+  performedFastening,
   record,
   type ScenePerception,
   string,
@@ -299,12 +300,7 @@ function performedAct(
     case "fasten":
     case "unfasten":
     case "force":
-      if (
-        result.fastening === "fastened" ||
-        result.fastening === "open" ||
-        result.fastening === "forced"
-      )
-        return { kind: action.kind, target: action.target };
+      return performedFastening(action.kind, action.target, result.fastening);
   }
   return undefined;
 }

@@ -17,6 +17,10 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
         const act = message(message(receipt.ruling)?.act);
         if (!act) return;
         switch (act.kind) {
+          case "fasten":
+          case "unfasten":
+          case "force":
+            return { type: `visitor.${act.kind}`, payload: act };
           case "move":
             return { type: "visitor.move", payload: act };
           case "light":
@@ -41,17 +45,6 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
               },
             };
         }
-        return undefined;
-      },
-      performed(_sent, receipt) {
-        const act = message(message(receipt.ruling)?.act);
-        const result = receipt.fastening;
-        if (
-          (act?.kind === "fasten" || act?.kind === "unfasten" || act?.kind === "force") &&
-          typeof act.target === "string" &&
-          (result === "open" || result === "fastened" || result === "forced")
-        )
-          return { kind: act.kind, target: act.target };
         return undefined;
       },
       // Their words became writing on a thing, which goes when the thing is torn up or deleted.
