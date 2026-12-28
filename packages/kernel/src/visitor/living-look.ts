@@ -149,7 +149,7 @@ export function livingLook(read: Read): LivingScene {
       if (thing.lit !== undefined) existing.lit ||= thing.lit;
       continue;
     }
-    const entry = visible && seen.loose ? loose.get(thing.id)! : thing;
+    const entry = seen.loose && !touched?.has(seen.entity.objectId) ? loose.get(thing.id)! : thing;
     placements.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),
