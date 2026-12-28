@@ -12,7 +12,7 @@ function fasteningCommand(kind: "fasten" | "unfasten" | "force"): GuestCommand {
   return {
     partitionRevision: true,
     performed: ({ payload }, receipt) =>
-      performedFastening(kind, payload.target, receipt.fastening),
+      performedFastening(kind, payload?.target, receipt.fastening),
   };
 }
 
