@@ -212,8 +212,21 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       return existing === undefined || existing.cognitionHash === cognition.cognitionHash;
     };
     const stored = await this.transaction(authorization, "BEGIN", async () => {
+      // An undo deletes snapshots of the discarded history. Hold its shared lock through
+      // publication so it cannot finish that deletion between our check and the insert.
+      // Empty command bytes select the non-undo path. The next statement sees any undo
+      // we waited for, even if the snapshot was read and uploaded before it.
+      await this.client.query("SELECT clockgrove.lock_undo_line($1, $2, ''::bytea)", [
+        ref.scope.tenantId,
+        ref.scope.timelineId,
+      ]);
       const inserted = await this.client.query(
-        `INSERT INTO clockgrove.snapshots (${COLUMNS}) VALUES (${placeholders})
+        `INSERT INTO clockgrove.snapshots (${COLUMNS})
+         SELECT ${placeholders}
+          WHERE NOT EXISTS (
+            SELECT FROM clockgrove.taken_back
+             WHERE tenant_id = $1 AND timeline_id = $3 AND partition_id = $4
+               AND after_sequence < $8 AND through_sequence >= $8)
          ON CONFLICT (tenant_id, snapshot_id) DO NOTHING RETURNING snapshot_id`,
         values(ref),
       );
