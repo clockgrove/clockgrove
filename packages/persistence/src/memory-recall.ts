@@ -242,8 +242,6 @@ export function recalledEpisodeHow(recall: RecallRow): Sensed | Told | undefined
   if (perception === undefined || ownerId === undefined) return undefined;
   const source = object(recall.source);
   const sourceEventType = String(recall.source_event_type);
-  // Remembering that I gave an answer is no evidence for the claim I made.
-  if (sourceEventType === "VisitorSpeech" && source?.speakerActorId === ownerId) return undefined;
   const full = perception.detailLevel === "full";
   const speakerId = full
     ? (text(source?.speakerActorId) ?? text(source?.speakerPersonaId))
