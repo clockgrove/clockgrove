@@ -1,11 +1,12 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: Mending pays from a resident's till only on completion, including journal replay.
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+
 import { expect, it } from "vitest";
 import { chairInputs, chairSource } from "../../simulator/test/damage-inputs.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { living } from "./living-lighthouse.js";
 
 async function workshop() {

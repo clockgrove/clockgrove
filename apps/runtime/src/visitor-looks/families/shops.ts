@@ -83,8 +83,6 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shops = policy.shops;
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
-          const targetId = "service" in row ? known(row.targetId) : undefined;
-          if ("service" in row && !targetId) return [];
           const goods = amountKind(policy, row.kind)?.one ?? row.kind;
           const money = amountKind(policy, row.money);
           const unit = (row.unitPrice === 1 ? money?.one : money?.many) ?? row.money;
@@ -95,6 +93,8 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shopOffers = shops?.playerOffers?.flatMap((row) => {
           const residentId = known(row.actorId);
           if (!residentId) return [];
+          const targetId = "service" in row ? known(row.targetId) : undefined;
+          if ("service" in row && !targetId) return [];
           const goods =
             "receiveId" in row
               ? state.entities.find((e) => e.objectId === row.receiveId)?.resource?.kind
