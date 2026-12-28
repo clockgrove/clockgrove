@@ -45,6 +45,7 @@ import { decodeVisitorTransition } from "./transitions.js";
 /** The visitor a recorded event is of. */
 export function visitorOf(
   attribution:
+    | import("@clockgrove/domain").GamePerson
     | Pick<AttributionEnvelope, "principalId" | "worldMembershipId" | "personaId">
     | undefined,
 ): VisitorIdentity {

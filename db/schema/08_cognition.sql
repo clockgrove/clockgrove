@@ -226,8 +226,8 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
        AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
        AND i.actor_sequence <= scope.through_sequence
      WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ clockgrove.actor_memory_query('mobility commons use fastening')
-       AND (i.content LIKE 'episode visitor.mobility %' OR i.content LIKE 'episode visitor.commons %' OR i.content LIKE 'episode visitor.use %' OR i.content LIKE 'episode visitor.fastening %')
+       AND i.search_vector @@ clockgrove.actor_memory_query('mobility commons use fastening brought')
+       AND (i.content LIKE 'episode visitor.mobility %' OR i.content LIKE 'episode visitor.commons %' OR i.content LIKE 'episode visitor.use %' OR i.content LIKE 'episode visitor.fastening %' OR i.content LIKE 'episode visitor.brought %')
      ORDER BY i.actor_sequence DESC LIMIT 512
   ), handling AS MATERIALIZED (
     -- A pack prefix shared by every room is not evidence of interest in a handled
@@ -240,12 +240,14 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
              r.perception #>> '{perceived,handling,tool}',
              r.perception #>> '{perceived,handling,container}',
              r.perception #>> '{perceived,handling,recipient}',
-             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted' END)) AS words
+             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted'
+                  WHEN r.perception #>> '{perceived,handling,act}' IN ('showed','passed') THEN 'hidden piece' END)) AS words
       FROM (SELECT array_agg(source_id) AS ids FROM handled HAVING count(*) > 0) batch
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN handled h USING (source_id)
-     WHERE r.source_event_type IN ('visitor.mobility', 'visitor.commons', 'visitor.use', 'visitor.fastening')
-       AND (r.source_event_type = 'visitor.use' OR r.perception ->> 'modality' = 'sight') AND r.perception #> '{perceived,handling}' IS NOT NULL
+     WHERE r.source_event_type IN ('visitor.mobility', 'visitor.commons', 'visitor.use', 'visitor.fastening', 'visitor.brought')
+       AND (r.source_event_type = 'visitor.use' OR r.perception ->> 'modality' = 'sight'
+            OR r.perception #>> '{perceived,handling,act}' IN ('showed','passed')) AND r.perception #> '{perceived,handling}' IS NOT NULL
   ), witnessed AS (
     SELECT p.event_id, clockgrove.cognitive_search_vector(format('%s %s %s',
              CASE r.perception #>> '{perceived,passage,direction}'

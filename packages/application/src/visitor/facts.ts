@@ -159,6 +159,7 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
   return miss === undefined &&
+    _handling === undefined &&
     deeds === undefined &&
     did === undefined &&
     besidePartOf === undefined

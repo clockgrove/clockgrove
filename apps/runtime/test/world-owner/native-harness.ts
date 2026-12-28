@@ -125,6 +125,7 @@ const OWN_RUNTIME: Readonly<Record<string, string>> = {
   "apps/runtime/test/reply-governance.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/research.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/resident-handling.journey.postgres.test.ts": LOSES_STORAGE,
+  "apps/runtime/test/resident-media.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/resident-passages.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/resident-tools.journey.postgres.test.ts": LOSES_STORAGE,
   "apps/runtime/test/rule-controls.postgres.test.ts": LOSES_STORAGE,

@@ -30,6 +30,9 @@ BEGIN
       VALUES (sha256(convert_to(hostile,'UTF8') || '\x00'::bytea || convert_to(hostile,'UTF8')), 'search-fixture');
     INSERT INTO clockgrove.referee_budgets VALUES (hostile, hostile, false, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 0);
+    INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 1, 1, 'media');
+    INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
+      VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
     INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)

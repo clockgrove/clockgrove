@@ -70,6 +70,8 @@ export interface RecordedActs {
   readonly work?: Work;
   readonly handling?: ReturnType<typeof moveDetail>;
   readonly exchange?: {
+    readonly heard?: readonly string[];
+    readonly recipientSeen?: readonly string[];
     readonly spaceId: string;
     readonly seen: readonly string[];
     readonly reduced: readonly string[];
@@ -440,7 +442,8 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
 function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
   const { handling, exchange } = acts;
-  if (handling && exchange)
+  if (handling && exchange) {
+    const recipientSeen = exchange.recipientSeen && new Set(exchange.recipientSeen);
     return (state, policy, options) =>
       perceiveVisitorSpeech(
         state,
@@ -450,16 +453,25 @@ function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined
           commandId: event.commandId,
           spaceId: exchange.spaceId,
           handling,
-          observers: [...exchange.seen, ...exchange.reduced].map((observerId, index) => ({
-            reducedSight: index >= exchange.seen.length,
-            observerId,
-            modality: "sight",
-            reasonCode: "space-contents",
-          })),
+          observers: [
+            ...[...exchange.seen, ...exchange.reduced].map((observerId, index) => ({
+              reducedSight: index >= exchange.seen.length,
+              recipientUnseen: !!recipientSeen && !recipientSeen.has(observerId),
+              observerId,
+              modality: "sight" as const,
+              reasonCode: "space-contents" as const,
+            })),
+            ...(exchange.heard ?? []).map((observerId) => ({
+              observerId,
+              modality: "sound" as const,
+              reasonCode: "space-contents" as const,
+            })),
+          ],
         },
         policy,
         options,
       );
+  }
   const { action, fact, prior } = event.payload as {
     readonly prior?: readonly unknown[];
     /** What a move moved. */
@@ -529,7 +541,12 @@ export function perceivingActs(
 ): WorldCommandAppend {
   const { commandId, attribution } = act;
   const seen = append.events.flatMap((event) => {
-    if (event.type !== VISITOR_MOBILITY && event.type !== VISITOR_COMMONS) return [];
+    if (
+      event.type !== VISITOR_MOBILITY &&
+      event.type !== VISITOR_COMMONS &&
+      event.type !== "visitor.brought"
+    )
+      return [];
     const perceive = recoverActs({ ...event, commandId, attribution });
     return perceive ? [{ perceive, payload: event.payload as { readonly revision: string } }] : [];
   });

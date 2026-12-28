@@ -2,6 +2,7 @@ import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   BranchRefusedError,
+  broughtReceipt,
   CanonicalNodeError,
   commonsReceipt,
   computePayloadHash,
@@ -34,6 +35,7 @@ import {
   speechReceipt,
   VISITOR_ANSWER,
   VISITOR_BRING,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_DECISION,
   VISITOR_EXAMINED,
@@ -2193,6 +2195,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
     }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
+    if (event.type === VISITOR_BROUGHT) return broughtReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type === VISITOR_FASTENING) return fasteningReceipt(event);

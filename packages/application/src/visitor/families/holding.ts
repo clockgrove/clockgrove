@@ -12,8 +12,9 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { checkActRules } from "../../world-command/game-turns.js";
 import { holdingFacts, visitorOf } from "../bodies.js";
 import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
-import { recordFact, replayFact } from "../facts.js";
+import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { display } from "../handling.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -73,7 +74,10 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   // An offer goes to the model that reads a player's own words, and a hand is for its holder alone:
   // only the named act shows, passes or plays a piece.
   offers: () => [],
-  reads: () => ({}),
+  reads({ payload }) {
+    const recipient = isRecord(payload.action) ? payload.action.personId : undefined;
+    return typeof recipient === "string" ? { personas: [recipient] } : {};
+  },
   run(act, { commons }) {
     const { policy, state, spaceId, locked } = act;
     if (commons.kind === "lay" || commons.kind === "draw-card") {
@@ -128,7 +132,19 @@ export const holdingFamily: VisitorFamily<"holding"> = {
             spaceId,
           }
         : { action: commons.kind, to: commons.personId, spaceId };
-    const append = recordFact(act, { ok: true, state, fact: told }, { holding: fact });
+    const append = recordFact(
+      act,
+      { ok: true, state, fact: told },
+      {
+        holding: fact,
+        ...(fact.action !== "played" && {
+          acts: display(act, {
+            act: fact.action === "shown" ? "showed" : "passed",
+            to: visitorOf(fact.to),
+          }),
+        }),
+      },
+    );
     // Who hears a play is worked out from the journal after the commit, as for a game's ending.
     return commons.kind === "play" && act.perception
       ? { ...append, perceptions: act.perception }
@@ -142,7 +158,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     [VISITOR_HOLDING]: (state, event) =>
       event.payload === undefined ? state : holdingFacts(state, event.payload),
   },
-  /** A play is perceived as words said aloud there are; a show or a pass is the visitors' own. */
+  /** A play is perceived as words said aloud there are; recoverActs handles the gesture of a show or pass. */
   recover(event) {
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
@@ -178,6 +194,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     });
   },
   receipt(event) {
+    if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type !== VISITOR_HOLDING) return event;
     const payload = { action: (event.payload as { readonly action?: unknown }).action };
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

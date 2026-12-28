@@ -11,6 +11,12 @@ SELECT set_config(
 DO $$
 BEGIN
   BEGIN
+    PERFORM clockgrove.begin_world_media('tenant-a','world-a','player','picture','turn',
+      '00000000-0000-0000-0000-000000000001',1000,1,false);
+    RAISE EXCEPTION 'player admitted media directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.retire_physical_branch('tenant-a','world-a','timeline-a');
     RAISE EXCEPTION 'person retired physical history';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -262,6 +268,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'hint_rulings', 'none'),
   ('clockgrove', 'referee_budgets', 'none'),
   ('clockgrove', 'rerun_budgets', 'none'),
+  ('clockgrove', 'world_media', 'none'),
   ('clockgrove', 'visitor_moderation_settings', 'none'),
   ('clockgrove', 'game_writings', 'none'),
   ('clockgrove', 'visitor_reviews', 'none'),
