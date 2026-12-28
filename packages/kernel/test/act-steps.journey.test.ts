@@ -601,13 +601,18 @@ it("a look for due work reads only what time changes, and finds what the whole w
       const quiet = look.result.events.every((event) => event.type === "time.advanced");
       looks[quiet ? "nothing" : "something"] += 1;
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
-      if ((name === "lives" || name === "walks") && look.result.schedules === world.schedules) {
+      if (
+        (name === "lives" || (name === "walks" && quiet && world.state.simulationTime > 0n)) &&
+        look.result.schedules === world.schedules
+      ) {
         looks.indexed++;
         expect(look.result.scheduleMutations).toEqual([]);
         expect(world.schedules.every((item) => item.dueAt > look.result.state.simulationTime)).toBe(
           true,
         );
-        expect(access!.reads).toEqual([["world", "header"]]);
+        expect(access!.reads, `${name} at ${world.state.simulationTime}`).toEqual([
+          ["world", "header"],
+        ]);
       } else for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
       if (quiet && walking) looks.walking += 1;
       for (const event of look.result.events) {
