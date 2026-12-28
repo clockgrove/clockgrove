@@ -1,11 +1,15 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
-import type { VisitorBody, WorldState, WorldBehaviorPolicy } from "@clockgrove/domain";
+import type { VisitorBody, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import {
   type CarryingFact,
   FACT_SENSES,
   indexVisitorMap,
-  visitorBodySenses, observedPlace, type VisitorMap,type VisitorObserver, visitorRoute,
+  observedPlace,
+  type VisitorMap,
+  type VisitorObserver,
+  visitorBodySenses,
+  visitorRoute,
 } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
@@ -131,15 +135,26 @@ export function installedVisitors(
 }
 
 /** A map read sees only the local room afresh. The rest comes from the visitor's own history. */
-export function visitorPlaces(policy: VisitorMap, state: WorldState, body: VisitorBody | undefined, observer: VisitorObserver) {
-  const places = new Map(body?.places?.map(place => [place.spaceId,place]));
+export function visitorPlaces(
+  policy: VisitorMap,
+  state: WorldState,
+  body: VisitorBody | undefined,
+  observer: VisitorObserver,
+) {
+  const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
   if (body?.spaceId) {
-    const here = observedPlace(policy,body.spaceId,state,observer);
-    if (here) places.set(here.spaceId,here);
+    const here = observedPlace(policy, body.spaceId, state, observer);
+    if (here) places.set(here.spaceId, here);
   }
   const route = visitorRoute(body);
-  return [...places.values()].map(({spaceId,name,light,exits})=>({
-    spaceId,name,light,
-    exits: exits.map(({name,to})=>({name,taken:route.get(spaceId)?.has(name) ?? false,...(places.has(to) && {to})})),
+  return [...places.values()].map(({ spaceId, name, light, exits }) => ({
+    spaceId,
+    name,
+    light,
+    exits: exits.map(({ name, to }) => ({
+      name,
+      taken: route.get(spaceId)?.has(name) ?? false,
+      ...(places.has(to) && { to }),
+    })),
   }));
 }

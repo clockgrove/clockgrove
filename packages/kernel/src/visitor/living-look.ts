@@ -119,9 +119,7 @@ export function livingLook(read: Read): LivingScene {
   const ways = sight
     ? base.exits
     : (room?.exits ?? []).flatMap((exit) =>
-        room && remembersVisitorExit(policy, observer, room, exit)
-          ? [{ name: exit.name }]
-          : [],
+        room && remembersVisitorExit(policy, observer, room, exit) ? [{ name: exit.name }] : [],
       );
   const made =
     visible && policy.commons

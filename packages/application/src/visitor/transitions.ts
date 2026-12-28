@@ -12,14 +12,14 @@ import {
 import {
   commonsVisitorMap,
   observedPlace,
-  sensesOf,
-  visitorsOf,
   type PlaceHalf,
   placeAfter,
   placeBefore,
+  sensesOf,
   type VisitorTransition,
   visitorAudience,
   visitorInventory,
+  visitorsOf,
   visitorWitnesses,
   walkMarks,
 } from "@clockgrove/kernel";
@@ -29,17 +29,18 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 
 import type { VisitorAct } from "./act.js";
 
-type WitnessedVisit = VisitorTransition & Pick<VisitorBody,"places"> & {
-  readonly arrivalWay?: string;
-  readonly tracks?: readonly Track[];
-  readonly playerNeeds?: true;
-  /** How they were when they left the world from another of its places. */
-  readonly from?: PersonAsLeft;
-  readonly heardArrivals?: readonly string[];
-  readonly heardDepartures?: readonly string[];
-  readonly arrivals: readonly string[];
-  readonly departures: readonly string[];
-};
+type WitnessedVisit = VisitorTransition &
+  Pick<VisitorBody, "places"> & {
+    readonly arrivalWay?: string;
+    readonly tracks?: readonly Track[];
+    readonly playerNeeds?: true;
+    /** How they were when they left the world from another of its places. */
+    readonly from?: PersonAsLeft;
+    readonly heardArrivals?: readonly string[];
+    readonly heardDepartures?: readonly string[];
+    readonly arrivals: readonly string[];
+    readonly departures: readonly string[];
+  };
 
 export function witnessedVisit(
   transition: VisitorTransition,
@@ -101,18 +102,29 @@ export function witnessedVisit(
           ));
     const observe = (id: SpaceId | null, world: WorldState) => {
       if (!id) return [];
-      const policy = commonsVisitorMap(act.policy, world.commons, act.personaId, world.simulationTime, id);
+      const policy = commonsVisitorMap(
+        act.policy,
+        world.commons,
+        act.personaId,
+        world.simulationTime,
+        id,
+      );
       const senses = act.senses ?? sensesOf(visitorsOf(world), act);
-      const place = observedPlace(policy,id,world,{personaId:act.personaId,senses});
+      const place = observedPlace(policy, id, world, { personaId: act.personaId, senses });
       return place ? [place] : [];
     };
     const places = [
-      ...observe(transition.kind === "moved" && transition.crossing && transition.crossing !== "departs" ? null : placeBefore(transition),state),
-      ...observe(placeAfter(transition),after),
+      ...observe(
+        transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
+          ? null
+          : placeBefore(transition),
+        state,
+      ),
+      ...observe(placeAfter(transition), after),
     ];
     return {
       ...transition,
-      ...(places.length && {places}),
+      ...(places.length && { places }),
       ...(arrivalWay && { arrivalWay }),
       ...(transition.kind === "moved" &&
         transition.exit &&

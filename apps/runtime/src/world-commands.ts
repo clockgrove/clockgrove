@@ -127,7 +127,6 @@ import {
   sha256Hex,
   standingIn,
   type VisitorMap,
-
   visitorsOf,
   withAmounts,
   worldContinuousAt,
@@ -1198,7 +1197,10 @@ export class PostgreSqlCommandOwner {
     const { commons, simulationTime } = state.document.state;
     const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
     const senses = sensesOf(visitors, { ...visitor, principalId });
-    const places = visitorPlaces(policy,state.document.state,body,{personaId:visitor.personaId,senses});
+    const places = visitorPlaces(policy, state.document.state, body, {
+      personaId: visitor.personaId,
+      senses,
+    });
     return { version: 1, ...scope, places };
   }
 

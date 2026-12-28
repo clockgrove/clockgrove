@@ -207,7 +207,7 @@ function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
 export function placeBody(
   state: WorldState,
   visitor: VisitorIdentity,
-  transition: VisitorTransition & Pick<VisitorBody,"places">,
+  transition: VisitorTransition & Pick<VisitorBody, "places">,
   placedBy: EventId,
   policy?: Pick<VisitorMap, "playerNeeds">,
   /** How they were when they left the world from another of its places. */
@@ -228,7 +228,7 @@ export function placeBody(
     state = dropHeldFor(state, visitor.personaId);
   const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
-  const places = new Map(body?.places?.map(place => [place.spaceId, place]));
+  const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
   for (const place of transition.places ?? []) places.set(place.spaceId, place);
   const crossing = transition.kind === "moved" ? transition.crossing : undefined;
   // The place they come to remembers the way they came; whoever is turned back went none.
@@ -306,7 +306,7 @@ export function placeBody(
       ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
-      ...(places.size && {places: [...places.values()]}),
+      ...(places.size && { places: [...places.values()] }),
       crossings: gone ? crossings : [...crossings, way],
     },
   );

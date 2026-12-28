@@ -37,7 +37,9 @@ export async function wayBack(read: SightedRead, backTo: string) {
   } as const;
   if (!anchor) return refused;
   const body = visitorsOf(state).body({ ...visitor, principalId: authorization.principalId });
-  const visited = new Map(visitorPlaces(policy,state,body,sight.observer).map(place => [place.spaceId,place]));
+  const visited = new Map(
+    visitorPlaces(policy, state, body, sight.observer).map((place) => [place.spaceId, place]),
+  );
   if (!visited.has(backTo) || !visited.has(anchor)) return refused;
   function answer(steps: Step[]) {
     const exits = steps.map((step) => step.exit);
