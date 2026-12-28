@@ -86,7 +86,8 @@ export function applyBeliefAct(
   if (outcome !== "taken" && outcome !== "put") return entities;
   const containerId = outcome === "taken" ? actorId : placeId;
   const thing = findEntity(entities, objectId)!;
-  const held = { ...thing, containment: { ...thing.containment!, containerId } };
+  const { leftOnDeparture: _left, ...moved } = thing;
+  const held = { ...moved, containment: { ...thing.containment!, containerId } };
   return withEntities(entities, [
     [
       objectId,

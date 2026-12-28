@@ -424,7 +424,11 @@ describe("acting on a belief", () => {
     const world = await village({ want: "take" }, "shed");
     const entities = world.state.entities.map((entity) =>
       entity.objectId === thing
-        ? { ...entity, containment: { kind: "object" as const, capacity: 1 }, leftOnDeparture: true as const }
+        ? {
+            ...entity,
+            containment: { kind: "object" as const, capacity: 1 },
+            leftOnDeparture: true as const,
+          }
         : entity,
     );
     const life = new Life({ ...world, state: { ...world.state, entities } }).tell("shed").live(12);
