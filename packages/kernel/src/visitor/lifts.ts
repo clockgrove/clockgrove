@@ -326,6 +326,7 @@ function liftHelperDenial(
     handsOnWays(current.state, person),
   );
   if (why) return refuse("cannot-help", "The helper " + why + ".");
+  return undefined;
 }
 
 /** A character's own answer when asked to lift: its manner says whether it does such things. */

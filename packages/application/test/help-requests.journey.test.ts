@@ -62,12 +62,12 @@ it("replaces only this pair's pending request and describes the replacement on a
   });
   expect((await ask(lift)).types).toEqual(["lift.asked"]);
   expect(world.state().waySupport).toMatchObject([{ helper: { personaId: PLAYERS.cal } }]);
-  expect((await answer({ help: "leg-up", exit: "wall" }, "decline")).reason).toBe(
+  expect((await answer({ help: "leg-up", exit: "wall" }, "decline")).refusal?.reason).toBe(
     "They are now asking you to lift Chest.",
   );
   const previous = world.state().revision;
   expect((await ask({ ...lift, objectId: hammer })).types).toEqual(["lift.asked"]);
-  expect((await answer({ help: "lift", objectId: chest })).reason).toBe(
+  expect((await answer({ help: "lift", objectId: chest })).refusal?.reason).toBe(
     "They are now asking you to lift Hammer.",
   );
   expect((await answer({ help: "lift", objectId: "pending-lift-" + previous })).code).toBe(
@@ -75,7 +75,7 @@ it("replaces only this pair's pending request and describes the replacement on a
   );
   expect((await ask(steady)).types).toEqual(["visitor.commons"]);
   expect(world.lifts()).toBeUndefined();
-  expect((await answer({ help: "lift", objectId: hammer })).reason).toBe(
+  expect((await answer({ help: "lift", objectId: hammer })).refusal?.reason).toBe(
     "They are now asking you to steady gate.",
   );
   expect((await answer({ help: "steady", exit: "gate" })).types).toEqual(["visitor.commons"]);
@@ -84,13 +84,15 @@ it("checks shared loads and full hands before asking and names a capable replace
   const { world, ask, act, answer } = await hall();
   await ask(lift);
   expect((await answer({ help: "lift", objectId: chest })).types).toContain("lift.raised");
-  expect((await act("cal", { ...steady, personId: PLAYERS.bo })).reason).toBe(
-    "The helper is already carrying something with others. Try asking Master.",
+  expect((await act("cal", { ...steady, personId: PLAYERS.bo })).refusal?.reason).toBe(
+    "The helper is already carrying something with others. Try asking The keeper.",
   );
   await act("ada", { kind: "let-go" });
   await ask(wall);
   await answer({ help: "leg-up", exit: "wall" });
-  expect((await ask(lift)).reason).toBe("The helper has no hand free. Try asking Master.");
+  expect((await ask(lift)).refusal?.reason).toBe(
+    "The helper has no hand free. Try asking The keeper.",
+  );
   expect(world.lifts()).toBeUndefined();
 });
 it("distinguishes a handless helper from one too weak for their share", async () => {
@@ -99,7 +101,7 @@ it("distinguishes a handless helper from one too weak for their share", async ()
     ["strength", "weak", "could not bear the weight of it"],
   ] as const) {
     const { world, ask } = await hall([{ subject: "beacon.keeper-kind", fact, value }]);
-    expect((await ask(lift, keeper)).reason).toBe("The helper " + why + ".");
+    expect((await ask(lift, keeper)).refusal?.reason).toBe("The helper " + why + ".");
     expect(world.lifts()).toBeUndefined();
   }
 });
