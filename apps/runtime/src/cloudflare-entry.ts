@@ -233,6 +233,7 @@ import { storeLivingReport } from "./living-reports.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import {
   carriesAsset,
   type MediaDeskPort,
@@ -435,6 +436,7 @@ export function withCommandOwner<T>(
   activation?: OwnerActivation,
   model?: ReturnType<typeof refereeModel>,
   utility?: UtilityDriver,
+  historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
   return withHyperdrivePostgreSqlClient(connectionString, (client) =>
     operation(
@@ -445,6 +447,7 @@ export function withCommandOwner<T>(
         undefined,
         model,
         utility,
+        historyArtifacts,
       ),
     ),
   );
@@ -581,22 +584,54 @@ function personalDetailsPort<
   };
 }
 
-function worldFactory(
-  service: { fetch: typeof fetch },
-  raw: string,
+function mediaStore(
   connection: string,
-): import("./world-media.js").WorldMedia {
-  const settings = JSON.parse(raw) as import("./world-media.js").WorldMediaSettings;
+  settings: import("./world-media.js").WorldMediaSettings,
+): import("./world-media.js").WorldMedia["store"] {
+  return (scope) =>
+    worldMediaStore(
+      (run) => withHyperdrivePostgreSqlClient(connection, run),
+      scope,
+      settings.paid?.allowanceMicrousd ?? 0,
+    );
+}
+
+export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
+  private readonly handle;
+  constructor(
+    state: { container: FactoryState["container"]; waitUntil(work: Promise<unknown>): void },
+    env: RuntimeEnvironment,
+  ) {
+    super(state, env);
+    const settings = JSON.parse(env.WORLD_MEDIA ?? "{}");
+    this.handle = mediaSlot(
+      { container: state.container, retain: (work) => state.waitUntil(work) },
+      settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
+      mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings),
+      env.ASSETS_BUCKET,
+    );
+  }
+  fetch(request: Request): Promise<Response> {
+    return this.handle(request);
+  }
+}
+
+function worldFactory(env: RuntimeEnvironment): import("./world-media.js").WorldMedia | undefined {
+  if (!env.WORLD_MEDIA) return;
+  const settings = JSON.parse(env.WORLD_MEDIA) as import("./world-media.js").WorldMediaSettings & {
+    maxInstances: number;
+  };
+  const store = mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings);
+  if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, settings, store, retain: waitUntil };
+  const slots = env.MEDIA_CONTAINERS;
+  if (!slots) return;
   return {
-    service,
     settings,
+    store,
     retain: waitUntil,
-    store: (scope) =>
-      worldMediaStore(
-        (run) => withHyperdrivePostgreSqlClient(connection, run),
-        scope,
-        settings.paid?.allowanceMicrousd ?? 0,
-      ),
+    ...containerFactory(() =>
+      durableObject(env, slots, String(Math.floor(Math.random() * settings.maxInstances))),
+    ),
   };
 }
 
@@ -2038,6 +2073,7 @@ async function lookFromOwner(
   env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION">,
   scope: RuntimeScope,
   context: TrustedContext,
+  remember: boolean,
 ) {
   const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
@@ -2047,6 +2083,7 @@ async function lookFromOwner(
         context,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        remember,
       ),
     ),
   );
@@ -2499,6 +2536,9 @@ export interface RuntimeEnvironment {
   /** Private one-job command binding and world-owned policy. */
   readonly MEDIA_FACTORY?: { fetch: typeof fetch };
   readonly WORLD_MEDIA?: string;
+  readonly MEDIA_CONTAINERS?: DurableObjectNamespace<{
+    fetch(request: Request): Promise<Response>;
+  }>;
   /** Upload service credentials stay separate from generated media. */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
@@ -3242,13 +3282,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       privateGamePersonalDetailsPort(environment),
       privateGameTalkPort(environment),
       privateGameRefereePort(environment),
-      environment.MEDIA_FACTORY && environment.WORLD_MEDIA
-        ? worldFactory(
-            environment.MEDIA_FACTORY,
-            environment.WORLD_MEDIA,
-            environment.HYPERDRIVE?.connectionString ?? "",
-          )
-        : undefined,
+      worldFactory(environment),
     );
   }
 
@@ -4110,6 +4144,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
+  const worldMedia = worldFactory(env);
   // One Settings read asks for media and bringing under the same context: read the pack once.
   const policyReads = new WeakMap<TrustedContext, Promise<readonly unknown[]>>();
   const installedPolicies = (scope: RuntimeScope, context: TrustedContext) => {
@@ -4284,10 +4319,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         const ports = mediaGonePorts(env);
         if (ports) await finishDue(ports, thing);
       },
-      ...(env.MEDIA_FACTORY &&
-        env.WORLD_MEDIA && {
-          worldMedia: worldFactory(env.MEDIA_FACTORY, env.WORLD_MEDIA, connection),
-        }),
+      ...(worldMedia && { worldMedia }),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -4706,23 +4738,28 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller) => {
+        look: async (asked, caller, remember) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (!scope.timelineId.startsWith("branch:"))
             try {
-              const { look, rested } = await lookFromOwner(env, scope, context);
+              const { look, rested } = await lookFromOwner(env, scope, context, remember);
               if (!rested) return look;
               await privateWorlds.arrive(scope, context);
-              return (await lookFromOwner(env, scope, context)).look;
+              return (await lookFromOwner(env, scope, context, remember)).look;
             } catch (error) {
-              // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
+              // Repeating a look is safe. Its cursor only advances.
               if (!(error instanceof WorldOwnerUnavailableError)) throw error;
             }
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context, true);
-          return withCommandOwner(
-            env.HYPERDRIVE?.connectionString ?? "",
-            async (owner) => (await owner.lookWithState(scope, context, hasMemberPlay(env))).look,
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
+            owner.look(
+              scope,
+              context,
+              undefined,
+              hasMemberPlay(env),
+              remember ? owner.lookCheckpoint(scope, context) : undefined,
+            ),
           );
         },
         visitorContext: async (asked, caller, revision) => {
@@ -4924,6 +4961,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 ...(home.scope.spaceId !== scope.spaceId && { room: scope.spaceId }),
               },
               home.context,
+              (client) => composeArtifactStore(env, client),
             ),
           );
         },

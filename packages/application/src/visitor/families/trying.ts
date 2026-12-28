@@ -186,6 +186,12 @@ export const tryingFamily: VisitorFamily<"trying"> = {
       return "refused" in decision
         ? decision.refused
         : { ...refused(decision), visitorDenial: "policy-denied" };
+    const game = state.games?.open.find(({ gameId }) => gameId === claim.gameId);
+    if (policy.games?.find(({ id }) => id === game?.game)?.score?.ranks?.length)
+      return refused({
+        code: "policy-denied",
+        reason: "A ranked game takes no claimed result. Do the act directly.",
+      });
     const { fact, words } = decision;
     const denial = missingPiece(act, { kind: "skill", ...fact });
     if (denial) return denial;

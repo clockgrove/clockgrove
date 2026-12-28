@@ -28,6 +28,10 @@ GRANT SELECT, INSERT ON clockgrove_birth.pack_births TO clockgrove_runtime;
 ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN birth_key text
   CONSTRAINT world_birth_states_birth_key_check CHECK (birth_key ~ '^[0-9a-f]{64}$');
 
+-- One private deal sequence per town. Birth streams stay fixed when the town deals again.
+ALTER TABLE clockgrove.worlds ADD COLUMN private_deal_cursor text;
+ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN deal_streams jsonb;
+
 -- The operator's rule for the tenant's kept worlds. No row: nobody may start one. The idle days
 -- default to what private games have (apps/runtime/src/private-game-store.ts).
 CREATE TABLE clockgrove_birth.world_start_rules (

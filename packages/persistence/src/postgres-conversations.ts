@@ -2623,8 +2623,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const { tenantId, worldId, timelineId } = scope;
     const found = await this.client.query(
       `SELECT decoded.policy -> 'policy' -> 'stances' AS policy,
-              jsonb_path_query_first(decoded.policy, '$.entities[*] ? (@.id == $actor).manner.promise',
-                jsonb_build_object('actor', $3::text)) AS promise
+              jsonb_path_query_first(decoded.policy, '$.entities[*] ? (@.id == $actor).manner',
+                jsonb_build_object('actor', $3::text)) AS manner
          FROM clockgrove_birth.pack_installations AS installation
          JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
          CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
@@ -2635,11 +2635,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const declarations = found.rows as Row[];
     const policy = declarations.find((row) => row.policy)?.policy;
-    const promise = declarations.find((row) => row.promise)?.promise as
-      | { ask: string; kept: string }
+    const manner = declarations.find((row) => row.manner)?.manner as
+      | { promise?: { ask: string; kept: string }; knew?: { question: string; answer: string }[] }
       | undefined;
+    const promise = manner?.promise;
+    const answer = manner?.knew?.find(
+      ({ question }) => question.trim().toLowerCase() === text.trim().toLowerCase(),
+    )?.answer;
     if (!policy && !promise)
-      return { hearing: stancesOnMessage(undefined, [], actorId, text), line: undefined };
+      return { hearing: stancesOnMessage(undefined, [], actorId, text), line: answer };
     // Only this resident's own fulfilled promise informs their answer.
     const { rows } = await this.client.query(
       `SELECT field
@@ -2660,7 +2664,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       );
     return {
       hearing: stancesOnMessage(policy, states, actorId, text),
-      line: kept ? promise?.kept : promise?.ask,
+      line: answer ?? (kept ? promise?.kept : promise?.ask),
     };
   }
 

@@ -1,7 +1,7 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
 import { fail } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
-import { exact, text } from "../validation/shape.js";
+import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -40,7 +40,10 @@ const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 /** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
-  /** What the resident asks for and says when they first receive it. */
+  /** Background before the first encounter. */
+  readonly home?: string;
+  readonly knew?: readonly { readonly question: string; readonly answer: string }[];
+  readonly trusts?: readonly { readonly resident: string; readonly amount: number }[];
   readonly promise?: {
     readonly want: string;
     readonly ask: string;
@@ -59,7 +62,7 @@ function manner(value: unknown, path: string): VisitorManner {
   const raw = exact(
     value,
     [],
-    ["wants", "keeps", "heeds", "declines", "promise"],
+    ["wants", "keeps", "heeds", "declines", "promise", "home", "knew", "trusts"],
     path,
     "INVALID_POLICY",
   );
@@ -73,7 +76,31 @@ function manner(value: unknown, path: string): VisitorManner {
         }
       : {};
   };
+  const questions = new Set<string>();
+  const people = new Set<string>();
   return {
+    ...(Object.hasOwn(raw, "home") && { home: text(raw.home, path + ".home", "INVALID_POLICY") }),
+    ...(Object.hasOwn(raw, "knew") && {
+      knew: list(raw.knew, path + ".knew").map((item, i) => {
+        const at = path + ".knew[" + i + "]";
+        // Same memory allowance as the private character declaration.
+        if (i >= 16) fail("INVALID_POLICY", at, "expected at most 16 answers");
+        const fact = exact(item, ["question", "answer"], [], at, "INVALID_POLICY");
+        const question = spokenLine(fact.question, at + ".question");
+        unique(question.trim().toLowerCase(), at + ".question", questions);
+        return { question, answer: spokenLine(fact.answer, at + ".answer") };
+      }),
+    }),
+    ...(Object.hasOwn(raw, "trusts") && {
+      trusts: list(raw.trusts, path + ".trusts").map((item, i) => {
+        const at = path + ".trusts[" + i + "]";
+        const tie = exact(item, ["resident", "amount"], [], at, "INVALID_POLICY");
+        const amount = nonNegativeInteger(tie.amount, at + ".amount", "INVALID_POLICY");
+        if (amount > 10000)
+          fail("INVALID_POLICY", at + ".amount", "expected at most 10000 basis points");
+        return { resident: unique(tie.resident, at + ".resident", people), amount };
+      }),
+    }),
     ...(Object.hasOwn(raw, "declines") && {
       declines: readDecline(raw.declines, path + ".declines"),
     }),
@@ -111,9 +138,23 @@ function readDecline(value: unknown, path: string) {
   };
 }
 
-function checkManners({ policy, path, entityIds }: PolicyReading): void {
+function checkManners({ policy, path, entityIds, spaceIds }: PolicyReading): void {
+  const homes = new Set<string>();
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
   policy.entities.forEach(({ id, manner }, i) => {
+    if (manner?.home !== undefined) {
+      const at = path + ".entities[" + i + "].manner.home";
+      if (!spaceIds.has(manner.home)) fail("INVALID_POLICY", at, "expected a visitor space");
+      unique(manner.home, at, homes);
+    }
+    manner?.trusts?.forEach(({ resident }, j) => {
+      if (resident === id || !entityIds.has(resident))
+        fail(
+          "INVALID_POLICY",
+          path + ".entities[" + i + "].manner.trusts[" + j + "].resident",
+          "expected another resident",
+        );
+    });
     if (manner?.promise) {
       const { want, unfasten } = manner.promise;
       const at = path + ".entities[" + i + "].manner.promise";

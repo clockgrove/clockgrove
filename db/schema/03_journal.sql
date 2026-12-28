@@ -2281,6 +2281,9 @@ ALTER TABLE ONLY clockgrove.streams
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space_i_key UNIQUE (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
+CREATE INDEX command_receipts_fatal_idx ON clockgrove.command_receipts
+  (tenant_id, (result #>> '{value,refusal,fatalScene}'), committed_at DESC, command_id)
+  WHERE result #>> '{value,refusal,fatalScene}' IS NOT NULL;
 CREATE INDEX command_receipts_answered_idx ON clockgrove.command_receipts USING btree (tenant_id, committed_at) WHERE ((status = 'rejected'::text) AND ((result -> 'projectionDelta'::text) ? 'answered'::text));
 
 CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING btree (channel, status, next_attempt_at);
