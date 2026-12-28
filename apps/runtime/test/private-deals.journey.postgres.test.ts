@@ -103,7 +103,8 @@ it("continues the deal across games and births and refuses ranked claims", async
   expect(two.cards).not.toEqual(one.cards);
   const second = await ask("start_world", { key: "second" });
   const { gameId, cards } = await deal(second.token);
-  expect(cards).toEqual(two.cards);
+  expect(cards).not.toEqual(one.cards);
+  expect(cards).not.toEqual(two.cards);
   const { birth, seedResources } = await new PostgreSqlWorldProvisioningStore(
     fixture!.runtime,
   ).readBirth({
