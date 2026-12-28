@@ -328,10 +328,14 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         const revision = BigInt(
           await owner.sql("SELECT revision FROM clockgrove.partition_states"),
         );
+        if(key==="break"){
+          const warning=await owner.submit({...advanceCommand(owner.world,"warn",0n,revision),type:"visitor.use",payload:{schemaVersion:1,action}});
+          expect(decodeCanonicalNode(warning.body)).toMatchObject({value:{refusal:{code:"confirmation-required"}},events:[]});
+        }
         const answer = await owner.submit({
           ...advanceCommand(owner.world, key, 0n, revision),
           type: "visitor.use",
-          payload: { schemaVersion: 1, action },
+          payload: { schemaVersion: 1, action,...(key==="break"&&{confirmCommandId:"warn"}) },
         });
         expect(answer.status, JSON.stringify(answer.body)).toBe(200);
         const { events } = decodeCanonicalNode(answer.body) as { events: { payload: unknown }[] };
@@ -394,8 +398,9 @@ async function strikeWithHammer(
     const eventId = `${key}:event:0`;
     const before = perceptions.length;
     const remote = adjacent.length;
+    if(targetId===glass) expect(await issue("warning","visitor.use",fields,409)).toMatchObject({value:{refusal:{code:"confirmation-required"}}});
     if (late) await owner.request(`/scene/hold?${query}&authorization`, null);
-    expect(await issue(key, "visitor.use", fields)).toMatchObject({
+    expect(await issue(key, "visitor.use", {...fields,...(targetId===glass&&{confirmCommandId:"warning"})})).toMatchObject({
       events: [
         {
           type: "visitor.use",
@@ -478,7 +483,7 @@ async function strikeWithHammer(
     expect(decodeRecordedWhy(why.body).visitorUse).toEqual({
       eventId,
       toolId,
-      targetId,
+      targetId,...(targetId===glass&&{confirmed:true}),
       use: "strike",
     });
   }

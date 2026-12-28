@@ -112,7 +112,7 @@ it("plays the p3 recording through the warning and the gallery collapse", async 
   const warning = await world.act("ana", "visitor.use", { action: second });
   expect(warning.refusal).toMatchObject({
     code: "confirmation-required",
-    reason: "This will bring down beam b, beam a.",
+    reason: "This will permanently break post p3. This will bring down beam b, beam a.",
   });
   expect(world.thing("beacon.p3")?.damage?.step).toBe("cracked");
   const fell = await world.act("ana", "visitor.use", {
@@ -257,7 +257,7 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     const warning = await attempt();
     expect(warning.refusal).toMatchObject({
       code: "confirmation-required",
-      reason: "This will bring down Desk.",
+      reason: kind==="strike"?"This will permanently break Glass. This will bring down Desk.":"This will bring down Desk.",
     });
     expect(warning.events).toEqual([]);
     const result = await attempt({ confirmCommandId: warning.commandId });

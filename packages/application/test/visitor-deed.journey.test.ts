@@ -198,9 +198,11 @@ async function lived(
   const live: PerceivedCognition[] = [];
   let state: WorldState = start;
   for (const [index, [type, payload, held]] of steps.entries()) {
+    let warningActHash: string|undefined;
+    const submit = async (confirmCommandId?:string) => {
     const request = fixtureRequest(
       { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
-      `act-${index}`,
+      `act-${index}${confirmCommandId ? "-yes" : ""}`,
       [],
     );
     const identity = { ...visitor, worldMembershipId: "member" };
@@ -224,7 +226,7 @@ async function lived(
           type,
           expected: { partitionRevision: state.revision },
           attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
-          payload: { schemaVersion: 1, ...payload },
+          payload: { schemaVersion: 1, ...payload,...(confirmCommandId&&{confirmCommandId}) },
         },
       } as never,
       {
@@ -236,7 +238,7 @@ async function lived(
         perception: { policyFor: async () => perception },
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-            append = step({
+            append = step({warningActHash,
               document: { state, randomState: "untouched", schedules: [] },
               schedules: [],
               coveredHeadSequence: 0n,
@@ -259,6 +261,15 @@ async function lived(
         },
       } as never,
     );
+    return {request,append};
+    };
+    let {request,append}=await submit();
+    const warning=(append.stableResult as {refusal?:{code:string;actHash:string}}).refusal;
+    if(warning?.code==="confirmation-required"){
+      expect(append.events).toEqual([]);
+      warningActHash=warning.actHash;
+      ({request,append}=await submit(request.command.commandId));
+    }
     expect(append.stableResult, JSON.stringify([type, append.stableResult])).toMatchObject({
       status: "committed",
     });
