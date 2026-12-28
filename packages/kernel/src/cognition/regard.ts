@@ -128,7 +128,7 @@ function afterForgiveness(input: RegardInput): BeliefRevisedPayload[] {
 /**
  * What `holderId` makes of `personId` at a time: its relationship then, moved by each deed it
  * believes that person did. Nothing here is stored. A deed weighs what the world's policy gives its
- * kind, by how sure the holder is both that it happened and who did it, and fades by world time
+ * kind, scaled by certainty except for authored kindnesses, and fades by world time
  * from when the holder came to believe it of them. So a correction, or the time, changes regard with
  * no record to put right. A holder whose policy keeps no relationships regards everyone alike.
  */
@@ -158,7 +158,11 @@ export function regardFor(input: RegardInput): Regard {
     )
       continue;
     const rule = deeds.regard[proposition.relation];
-    const sure = Math.min(confidence, doer.confidence);
+    const wrong = rule.trust < 0 || rule.fear > 0;
+    const certainty = Math.min(confidence, doer.confidence);
+    if (certainty === 0) continue;
+    // A stronger account revises the same belief without restarting the doer's clock.
+    const sure = rule.authored && !wrong ? 10_000 : certainty;
     let weight = 0;
     for (const type of RELATIONSHIP_TYPES) {
       const moved = weightOf(rule[type], sure, at - doer.since, rule.fadesOverMs);
@@ -166,8 +170,7 @@ export function regardFor(input: RegardInput): Regard {
       if (type === "trust") distrust -= moved;
       weight += Math.abs(moved);
     }
-    if (weight > 0)
-      (rule.trust < 0 || rule.fear > 0 ? wrongs : kindnesses).push({ belief, weight });
+    if (weight > 0) (wrong ? wrongs : kindnesses).push({ belief, weight });
   }
   for (const type of RELATIONSHIP_TYPES)
     regard[type] = Math.min(policy.types[type].cap, Math.max(0, regard[type]));

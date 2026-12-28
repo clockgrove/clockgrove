@@ -344,20 +344,22 @@ function deedOfMove(
     to === undefined || to === doerId
       ? undefined
       : recorded(act, { kind: to === ownerId ? "returned" : "gave", ownerId: to, thingId });
+  const setDown = () =>
+    !own && at(act, ownerId)?.spaceId === act.spaceId
+      ? recorded(act, { kind: "returned", ownerId, thingId })
+      : undefined;
   switch (action.kind) {
     case "pickup":
     case "removeFromContainer":
       return taken();
     case "drop":
-      // Set down before its owner, it is given back; anywhere else, it is only left.
-      return !own && at(act, ownerId)?.spaceId === act.spaceId
-        ? recorded(act, { kind: "returned", ownerId, thingId })
-        : undefined;
-    case "placeInContainer":
-      // What goes into anything the doer carries is with the doer, whosever the bag is.
-      return onDoer(act, held, action.containerId, asked)
-        ? taken()
-        : handedTo(ownerIn(act, action.containerId, asked).ownerId);
+      return setDown();
+    case "placeInContainer": {
+      // What goes into anything the doer carries is still with the doer.
+      if (onDoer(act, held, action.containerId, asked)) return taken();
+      const to = ownerIn(act, action.containerId, asked).ownerId;
+      return to === undefined && onDoer(act, held, thingId, asked) ? setDown() : handedTo(to);
+    }
     case "amount.joined": {
       const { ownerId: to } = ownerIn(act, action.into, asked);
       if (to === undefined || onDoer(act, held, action.into, asked)) return taken();
