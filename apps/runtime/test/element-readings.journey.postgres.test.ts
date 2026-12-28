@@ -5,7 +5,7 @@
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 
-it("sees softened wax and an empty holder, smells char and senses rain and depth", async ({
+it("sees softened wax and an empty holder, smells char, senses rain and depth and feels contents in hand", async ({
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
@@ -60,13 +60,8 @@ it("sees softened wax and an empty holder, smells char and senses rain and depth
     }
     expect(JSON.stringify(look)).not.toContain("damp");
   }
-});
-
-it("feels dampness and contents in hand without seeing how many measures", async ({
-  onTestFinished,
-}) => {
-  const cup = "beacon.axe-01";
-  const { call } = await (await guestWorlds(onTestFinished))("touch", true, undefined, {
+  // A different pack gives the visitor touch alone. Reuse the Worker build.
+  const touch = await start("touch", true, undefined, {
     time: "play",
     steadyWeather: true,
     facts: [
@@ -77,8 +72,8 @@ it("feels dampness and contents in hand without seeing how many measures", async
       { subject: "visitor", fact: "senses", value: ["touch"] },
     ],
   });
-  const { token } = (await call("shared_join")).value;
-  const act = async (action: object) => (await call("play_act", { token, action })).value;
+  const { token } = (await touch.call("shared_join")).value;
+  const act = async (action: object) => (await touch.call("play_act", { token, action })).value;
   const { look } = await act({ kind: "carry", act: "pickup", thingId: cup });
   const { examined } = (await act({ kind: "examine", target: cup })).outcome;
   for (const [fact, value, words] of [
