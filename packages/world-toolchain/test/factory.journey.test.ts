@@ -94,7 +94,6 @@ it("draws a private turn with the release factory and refuses a different engine
   const path = "shared-lighthouse/resources/" + visitors.path;
   const policy = JSON.stringify({
     ...(await json(path)),
-    game: { win: { kind: "moved", spaceId: (await json(path)).entrySpaceId } },
     allowedMedia: ["picture"],
     guestMedia: ["picture"],
   });
