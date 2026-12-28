@@ -107,7 +107,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               name: row.name,
               money: shops.money,
               unitPrice: row.amount,
-              ...("service" in row && { service: row.service, targetId }),
+              ...(targetId && "service" in row && { service: row.service, targetId }),
               ...(goods && { goods }),
             },
           ];

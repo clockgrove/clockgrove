@@ -19,7 +19,7 @@ async function workshop() {
     schemaVersion: 1,
     kinds: [
       {
-        kind: "food",
+        kind: "cake",
         one: "cake",
         many: "cakes",
         mass: 1,
@@ -30,7 +30,7 @@ async function workshop() {
   };
   policy.shops = {
     schemaVersion: 1,
-    money: "food",
+    money: "cake",
     listings: [],
     playerOffers: [
       {
@@ -48,6 +48,13 @@ async function workshop() {
   resources[path] = encodeResource({ ...read(path), policy });
   manifest.policies.find((row: Json) => row.path === path).sha256 = await sha256Hex(
     resources[path],
+  );
+  const purse = "archetypes/larder.json";
+  const definition = read(purse);
+  definition.components["clockgrove.resource"].state.kind = "cake";
+  resources[purse] = encodeResource(definition);
+  manifest.archetypes.find((row: Json) => row.path === purse).sha256 = await sha256Hex(
+    resources[purse],
   );
   const till = "actors/till.json";
   resources[till] = encodeResource({

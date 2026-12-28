@@ -15,6 +15,8 @@ declare module "../family.js" {
       money: unknown;
       unitPrice: unknown;
       goods?: unknown;
+      service?: unknown;
+      targetId?: unknown;
     }[];
     readonly quotes?: readonly {
       stockTag?: unknown;
@@ -42,13 +44,25 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
         value: ({ shopOffers }) =>
           Array.isArray(shopOffers)
             ? list(shopOffers).map(
-                ({ residentId, offerId, purpose, name, money, unitPrice, goods }) => ({
+                ({
                   residentId,
                   offerId,
                   purpose,
                   name,
                   money,
                   unitPrice,
+                  goods,
+                  service,
+                  targetId,
+                }) => ({
+                  residentId,
+                  offerId,
+                  purpose,
+                  name,
+                  money,
+                  unitPrice,
+                  ...(typeof service === "string" &&
+                    typeof targetId === "string" && { service, targetId }),
                   ...(typeof goods === "string" && { goods }),
                 }),
               )
