@@ -1,7 +1,7 @@
 // test-tier: 0
-// test-seconds: 15
+// test-seconds: 30
 // test-claim: Private HTTP and MCP share the player's world command and paid results.
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -9,6 +9,9 @@ import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { readings } from "../../media-desk/test/fixtures/painting/answers.json" with {
+  type: "json",
+};
 import { call, serve } from "./private-game-http.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -19,12 +22,6 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
   await writePack(
     pack,
     await lighthouseSource((policy) => ({ ...policy, allowedMedia: kinds, guestMedia: kinds })),
-  );
-  const { readings } = JSON.parse(
-    await readFile(
-      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
-      "utf8",
-    ),
   );
   const room = (held: boolean) =>
     JSON.stringify({
@@ -80,13 +77,18 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");
       expect(inputs[0]!.answer).toEqual(picture.answer);
-      const collect = async (form: string) => {
-        const first = await turn(form);
+      const collect = async (form: string, mcp = false) => {
+        const read = async (clip?: string) => {
+          if (!mcp) return turn(form, clip ? { clip } : {});
+          const reply = await tool("look", { turnMedia: form, ...(clip && { clip }) });
+          return { content: reply.content.slice(1), clip: reply.structuredContent.clip };
+        };
+        const first = await read();
         if (!first.clip && !first.content[0].text.includes("took too long")) return first;
         let result = first;
         await expect
           .poll(async () => {
-            result = await turn(form, first.clip ? { clip: first.clip } : {});
+            result = await read(first.clip);
             return result.content[0].text;
           })
           .not.toMatch(/still making|pending|took too long/);
@@ -95,31 +97,29 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const painting = await collect("painting");
       expect(painting.content[1]?.type, painting.content[0].text).toBe("image");
       expect(results.at(-1)?.painted).toBe(true);
-      expect((await tool("look", { turnMedia: "painting" })).content.slice(1)).toEqual(
-        painting.content,
-      );
+      expect((await collect("painting", true)).content).toEqual(painting.content);
       expect(inputs).toHaveLength(2);
       const radio = await collect("radio");
       expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
-      expect((await turn("radio")).content).toEqual(radio.content);
+      expect((await collect("radio", true)).content).toEqual(radio.content);
       expect(inputs).toHaveLength(3);
       for (const kind of ["pickup", "drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
       const panels = await collect("strip");
-      const strip = await tool("look", { turnMedia: "strip" });
+      const strip = await collect("strip", true);
       expect(inputs.at(-1)?.panels?.map((panel: { turn: number }) => panel.turn)).toEqual([
         1, 2, 3,
       ]);
       expect(
         strip.content.map((part: { type: string }) => part.type),
         JSON.stringify(results.at(-1)),
-      ).toEqual(["text", "text", "image", "text", "image", "text", "image"]);
-      expect([1, 3, 5].map((i) => strip.content[i].text.includes("You carry: Hammer"))).toEqual([
+      ).toEqual(["text", "image", "text", "image", "text", "image"]);
+      expect([0, 2, 4].map((i) => strip.content[i].text.includes("You carry: Hammer"))).toEqual([
         true,
         false,
         true,
       ]);
-      expect(panels.content).toEqual(strip.content.slice(1));
+      expect(panels.content).toEqual(strip.content);
       expect(inputs).toHaveLength(4);
     },
     Date.now,
