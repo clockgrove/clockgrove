@@ -41,7 +41,12 @@ const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
   /** What the resident asks for and says when they first receive it. */
-  readonly promise?: { readonly want: string; readonly ask: string; readonly kept: string };
+  readonly promise?: {
+    readonly want: string;
+    readonly ask: string;
+    readonly kept: string;
+    readonly unfasten?: string;
+  };
   /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
   readonly wants?: readonly string[];
   /** What it holds and won't part with when asked: entity or mobility archetype ids. */
@@ -82,13 +87,20 @@ function manner(value: unknown, path: string): VisitorManner {
 }
 
 function readPromise(value: unknown, path: string) {
-  const raw = exact(value, ["want", "ask", "kept"], [], path, "INVALID_POLICY");
+  const raw = exact(value, ["want", "ask", "kept"], ["unfasten"], path, "INVALID_POLICY");
   const want = text(raw.want, path + ".want", "INVALID_POLICY");
   const ask = spokenLine(raw.ask, path + ".ask");
   const kept = spokenLine(raw.kept, path + ".kept");
   if (ask.trim() === kept.trim())
     fail("INVALID_POLICY", path + ".kept", "expected a different line after the gift");
-  return { want, ask, kept };
+  return {
+    want,
+    ask,
+    kept,
+    ...(Object.hasOwn(raw, "unfasten") && {
+      unfasten: text(raw.unfasten, path + ".unfasten", "INVALID_POLICY"),
+    }),
+  };
 }
 
 function readDecline(value: unknown, path: string) {
@@ -103,8 +115,18 @@ function checkManners({ policy, path, entityIds }: PolicyReading): void {
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
   policy.entities.forEach(({ id, manner }, i) => {
     if (manner?.promise) {
-      const { want } = manner.promise;
+      const { want, unfasten } = manner.promise;
       const at = path + ".entities[" + i + "].manner.promise";
+      if (unfasten !== undefined) {
+        const latch = policy.fastenings?.find((item) => item.id === unfasten);
+        if (
+          !latch ||
+          !("exit" in latch.on) ||
+          latch.keyId !== undefined ||
+          latch.word !== undefined
+        )
+          fail("INVALID_POLICY", at + ".unfasten", "expected an exit fastening that opens by hand");
+      }
       if (!policy.mobility?.acceptsGifts.includes(id))
         fail("INVALID_POLICY", at, "expected a resident who accepts gifts");
       if (

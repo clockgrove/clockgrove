@@ -1,5 +1,12 @@
 import { findEntity } from "@clockgrove/domain";
-import { bodyKind, mannerOf, spokenFastenings, witnessedSpeech } from "@clockgrove/kernel";
+import {
+  bodyKind,
+  changeFastening,
+  livingDoor,
+  mannerOf,
+  spokenFastenings,
+  witnessedSpeech,
+} from "@clockgrove/kernel";
 import type { ControlRecord } from "../world-command/record.js";
 import type { VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
@@ -7,7 +14,7 @@ import { dialogue } from "./handling.js";
 
 /** Only a gift the resident perceived earns the return. A requested pickup also
  * records a give, but the recipient is then the one who picked the thing up. */
-export function keepPromise(act: VisitorAct, record: ControlRecord): ControlRecord {
+export function keepPromise(act: VisitorAct, record: ControlRecord): ControlRecord | undefined {
   const movement = record.movement;
   if (!movement) return record;
   const { action, witnesses, feltBy, asked } = movement.payload;
@@ -32,7 +39,23 @@ export function keepPromise(act: VisitorAct, record: ControlRecord): ControlReco
     act.perception?.policy,
     act,
   );
-  const opening = spokenFastenings(act.policy, state, act.spaceId, speech);
+  const spoken = spokenFastenings(act.policy, state, act.spaceId, speech);
+  const ids = [...(spoken?.payload.ids ?? [])];
+  if (promise.unfasten) {
+    const latch = act.policy.fastenings?.find((item) => item.id === promise.unfasten);
+    if (!latch || !("exit" in latch.on) || latch.on.spaceId !== act.spaceId) return;
+    const hold = livingDoor(act.policy, state, act.spaceId, latch.on.exit);
+    if (hold?.fastening?.id !== latch.id) return;
+    if (hold.condition !== "open") {
+      const change = changeFastening(hold, "unfasten", {
+        carries: () => false,
+        liesHere: () => false,
+      });
+      if (!change.ok) return;
+      ids.push(change.fasteningId);
+    }
+  }
+  const opening = ids.length ? { type: "fastenings.opened" as const, payload: { ids } } : undefined;
   const events = opening && causedEvents(act, state, [opening]);
   return {
     ...record,

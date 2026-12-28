@@ -133,6 +133,7 @@ it("sends a character that walks on into another place out of this one", async (
     place: { placeId: "inside", first: true },
     exchanges: [{ actorId: GOER, personaId: "player", until: 60_000n as SimTimeMs }],
     stances: { ended: [heardTrue(GOER), heardTrue("stayer")], closed: [heardFalse(GOER)] },
+    keptPromises: [GOER, "stayer"],
     residentRounds: [{ actorId: GOER, index: 1, nextAt: tiredUntil }],
     pursuits: [trail(GOER, "zone", base.partition.state.simulationTime)],
   });
@@ -169,6 +170,7 @@ it("sends a character that walks on into another place out of this one", async (
   expect(openExchanges(left.state)).toEqual([]);
   expect(left.state.elements).toMatchObject({ fuels: [], things: {} });
   expect(left.state.stances).toEqual({ ended: [heardTrue("stayer")], closed: [] });
+  expect(left.state.keptPromises).toEqual(["stayer"]);
   expect(left.state.pursuits).toEqual([]);
   expect(left.state.residentRounds).toEqual([]);
 
@@ -184,6 +186,7 @@ it("sends a character that walks on into another place out of this one", async (
     stances: _stances,
     pursuits: _pursuits,
     residentRounds: _rounds,
+    keptPromises: _promises,
     ...empty
   } = here;
   const there = createWorldState({
@@ -207,6 +210,7 @@ it("sends a character that walks on into another place out of this one", async (
     ["lamp", "yard", undefined],
   ]);
   expect(came.state.elements).toEqual(soaked("lamp"));
+  expect(came.state.keptPromises).toEqual([GOER]);
   expect(came.state.stances).toEqual({ ended: [heardTrue(GOER)], closed: [heardFalse(GOER)] });
   const later = (came.state.simulationTime - here.simulationTime) as bigint;
   expect(came.state.entities[0]!.tiredUntil).toBe(tiredUntil + later);
@@ -359,8 +363,14 @@ it("takes back whoever was turned away, however full it is, and lets no more in"
   const depart = (objectId: string) => ({ objectId, toSpaceId: "yard", reason: "To the yard." });
   // The world's own command, as a rule's, is given by the place's first room and holds in every other.
   const from = { otherRooms: [yard], authorizedSpaceId: "first-room" };
-  const left = step(inside, "place.depart", depart(GOER), from);
+  const left = step(
+    createWorldState({ ...inside, keptPromises: [GOER] }),
+    "place.depart",
+    depart(GOER),
+    from,
+  );
   if (!left.ok) throw new Error(JSON.stringify(left.error));
+  expect(left.result.state.keptPromises).toBeUndefined();
   const departure = left.result.events.at(-1)!.payload as unknown as PlaceDeparture;
   const departureEventId = "left" as EventId;
   const crossing = { departureEventId, departedAt: inside.simulationTime, departure };
@@ -384,6 +394,7 @@ it("takes back whoever was turned away, however full it is, and lets no more in"
   const told = { ...crossing, refusal: { eventId: "refused" as EventId, check } };
   const back = step(full(inside.place!), "place.return", answer, { crossing: told });
   if (!back.ok) throw new Error(JSON.stringify(back.error));
+  expect(back.result.state.keptPromises).toEqual([GOER]);
   expect(back.result.state.entities).toHaveLength(LIFECYCLE_MAX_ENTRIES + 1);
   // It goes on as before, and a world that is one place still holds no more than its limit.
   expect(step(back.result.state, "place.depart", depart("actor-7"), from).ok).toBe(true);

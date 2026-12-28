@@ -322,7 +322,10 @@ export function runVisit(
           const denial = missingPiece(act, doneBy({ type, payload, record }));
           if (denial) return denial;
         }
-        record = keepPromise(act, record);
+        const promised = keepPromise(act, record);
+        if (!promised)
+          return refused({ code: "declined", reason: "They cannot keep their promise here." });
+        record = promised;
         return appendControl(
           request,
           locked,

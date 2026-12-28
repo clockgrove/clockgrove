@@ -29,13 +29,14 @@ it("asks for the hammer, says the promised word at handover and remembers withou
   if (!isNativeWorldOwnerChild()) {
     const fixture = await buildVisitorWorldSource(true);
     // Talk is scoped to the gallery, the membership's space.
-    const path = "actors/master.json";
-    const actor = decodeResource(fixture.resources[path]!, path) as Json;
-    actor.placement.space.id = "beacon.gallery";
-    fixture.resources[path] = encodeResource(actor);
-    fixture.manifest.actors.find((entry: Json) => entry.path === path).sha256 = await sha256Hex(
-      fixture.resources[path],
-    );
+    for (const path of ["actors/master.json", "actors/chest.json"]) {
+      const actor = decodeResource(fixture.resources[path]!, path) as Json;
+      actor.placement.space.id = "beacon.gallery";
+      fixture.resources[path] = encodeResource(actor);
+      fixture.manifest.actors.find((entry: Json) => entry.path === path).sha256 = await sha256Hex(
+        fixture.resources[path],
+      );
+    }
     const pack = await editVisitorPolicy(fixture, (policy) => ({
       ...policy,
       livingOnly: true,
@@ -44,6 +45,12 @@ it("asks for the hammer, says the promised word at handover and remembers withou
           id: "beacon.gate",
           kind: "lock",
           on: { spaceId: "beacon.gallery", exit: "up" },
+          withstands: 30,
+        },
+        {
+          id: "beacon.lid",
+          kind: "lock",
+          on: { entityId: "beacon.chest" },
           word: "Mariner",
           withstands: 30,
         },
@@ -58,6 +65,7 @@ it("asks for the hammer, says the promised word at handover and remembers withou
                   want: hammer,
                   ask: "Bring me the hammer and I'll open the gate.",
                   kept: "Mariner",
+                  unfasten: "beacon.gate",
                 },
               },
             },
@@ -116,6 +124,11 @@ it("asks for the hammer, says the promised word at handover and remembers withou
         `SELECT payload->>'speakerActorId',payload->>'text' FROM clockgrove.events WHERE command_id='gift' AND event_type='VisitorSpeech'`,
       ),
     ).toBe("beacon.master|Mariner");
+    expect(
+      await sql(
+        `SELECT payload->'ids' FROM clockgrove.events WHERE command_id='gift' AND event_type='fastenings.opened'`,
+      ),
+    ).toBe('["beacon.lid", "beacon.gate"]');
     expect(await talk("after")).toBe("Mariner");
     await act("through", "visitor.move", { exit: "up" });
     await expectHistoryReplayInert(owner);
