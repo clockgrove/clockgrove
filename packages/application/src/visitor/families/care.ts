@@ -14,7 +14,7 @@ import {
   decideBodyAction,
   fallPossessions,
   type HarmChoice,
-  knownVisitorItem,
+  identifiableItem,
   localPlayer,
   observePlayer,
   PLAIN_FEEDS,
@@ -24,6 +24,7 @@ import {
   type Serving,
   sha256Hex,
   type VisitorMap,
+  visitorDark,
   visitorHandle,
   visitorInView,
   visitorInventory,
@@ -138,7 +139,8 @@ export function fatalScene(state: WorldState, player: VisitorIdentity, head: big
 
 function consequence(act: VisitorAct, setback?: Setback) {
   const { policy, state, spaceId } = act;
-  const here = policy.spaces.find((room) => room.id === spaceId)!.name;
+  const lit = !visitorDark(policy, spaceId, state, act.senses);
+  const here = lit ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name : "here";
   const history = policy.playerNeeds?.finalDeath
     ? "Everyone’s saved points will be erased. You cannot undo this death."
     : "No saved points will be erased.";
@@ -146,7 +148,7 @@ function consequence(act: VisitorAct, setback?: Setback) {
   if (!setback)
     return [
       "This will end your body's life permanently.",
-      "Your possessions stay with your body in " + here + ".",
+      "Your possessions stay with your body " + here + ".",
       history,
       ask,
     ].join(" ");
@@ -154,18 +156,24 @@ function consequence(act: VisitorAct, setback?: Setback) {
   const { dropped } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
   const visible = visitorInView(policy, act.current, act, spaceId);
   const names = [...dropped].sort().flatMap((id) => {
-    const item = visible?.has(id) && visitorItemById(policy, id);
-    const known = item && knownVisitorItem(policy, act, item);
+    const seen = visible?.get(id);
+    const known = seen && identifiableItem(policy, act, id, lit, seen.held, seen.entity);
     return known ? [known.name] : [];
   });
   return [
     "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
     setback.drop === "all"
-      ? "You will drop everything you carry in " + here + "."
+      ? "You will drop everything you carry " +
+        here +
+        (names.length ? ", including " + names.join(", ") : "") +
+        "."
       : setback.drop.length
-        ? "Designated possessions stay in " + here + ". You keep the rest."
+        ? "You will leave " +
+          (names.length ? names.join(", ") : "any designated belongings") +
+          " " +
+          here +
+          " and keep the rest."
         : "You keep everything you carry.",
-    names.length && "You will leave " + names.join(", ") + " there.",
     setback.extinguish && "Your lights will go out.",
     history,
     ask,

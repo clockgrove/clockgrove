@@ -61,7 +61,7 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   const step = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const warning = await step({ kind: "fatal" });
   const question =
-    "Smoke! You will die and wake in Chart gallery with 8300 health. You will drop everything you carry in Lighthouse hall. You will leave Hammer there. Everyone’s saved points will be erased. You cannot undo this death. Take the fatal step?";
+    "Smoke! You will die and wake in Chart gallery with 8300 health. You will drop everything you carry in Lighthouse hall, including Hammer. Everyone’s saved points will be erased. You cannot undo this death. Take the fatal step?";
   expect(warning).toMatchObject({
     code: "confirmation-required",
     reason: question,

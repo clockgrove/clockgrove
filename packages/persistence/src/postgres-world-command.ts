@@ -1973,6 +1973,7 @@ export async function readFatalQuestion(
       `SELECT command_id, result #>> '{value,refusal,reason}' AS question
  FROM clockgrove.command_receipts
  WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
+ AND attribution->>'principalId'=clockgrove.runtime_principal_id()
  AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
  ORDER BY committed_at DESC, command_id LIMIT 1`,
       [authorization.tenantId, scene],
