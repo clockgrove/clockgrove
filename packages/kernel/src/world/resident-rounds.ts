@@ -42,6 +42,7 @@ export function nextRound(
   through: bigint,
   busy: (id: string) => boolean,
   blocked: ReadonlyMap<ObjectId, { at: bigint; revision: bigint }>,
+  settledThrough: bigint,
 ) {
   let due: Due | undefined;
   if (!map?.residentRounds && !state.residentRounds?.length) return;
@@ -61,8 +62,10 @@ export function nextRound(
     if (round && cursor?.retryAt !== undefined) {
       const interval = BigInt(round.intervalMs);
       if (last) at = last.at + interval;
-      if (at < state.simulationTime)
-        at += ((state.simulationTime - at + interval - 1n) / interval) * interval;
+      // Never replay the last completed tick when a later command unblocks the way.
+      const earliest =
+        state.simulationTime > settledThrough ? state.simulationTime : settledThrough + 1n;
+      if (at < earliest) at += ((earliest - at + interval - 1n) / interval) * interval;
       if (at > through) continue;
     }
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;

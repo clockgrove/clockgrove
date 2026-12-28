@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 35
+// test-seconds: 51
 // test-claim: Resident rounds continue across places, wait quietly and meet guests in the room they reach.
 // test-reason: Requires the live guest tools, PostgreSQL place dispatch and replay.
 import { decodeCanonicalNode } from "@clockgrove/contracts";

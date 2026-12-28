@@ -563,13 +563,18 @@ export function runWorld(
     return true;
   }
   const blockedRounds = new Map<ObjectId, { at: bigint; revision: bigint }>();
+  const roundDue = (through: bigint) =>
+    nextRound(
+      current(),
+      input.search?.map,
+      through,
+      busy,
+      blockedRounds,
+      input.continuation ? startState.simulationTime - 1n : startState.simulationTime,
+    );
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
-    for (
-      let due = nextRound(current(), map, at, busy, blockedRounds);
-      due;
-      due = nextRound(current(), map, at, busy, blockedRounds)
-    ) {
+    for (let due = roundDue(at); due; due = roundDue(at)) {
       const step = due;
       const plan = () =>
         roundStep(context, { ...current(), simulationTime: at }, map, step, schedules, mover);
@@ -2382,7 +2387,7 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = nextRound(current(), input.search?.map, target, busy, blockedRounds)?.at;
+      const roundTime = roundDue(target)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;
