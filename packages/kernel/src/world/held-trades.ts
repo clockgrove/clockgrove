@@ -9,6 +9,7 @@ import {
   heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
+  isVisitorTradeOffer,
   offererStore,
   passedAlong,
   sameHolder,
@@ -164,6 +165,7 @@ export interface HandsRefusal {
 }
 
 export interface HandsTradeAsked {
+  readonly recipientKey?: string | undefined;
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
   readonly open: TradeOffer;
@@ -347,7 +349,13 @@ export function settleByHand(
     changes,
     hands: given.map(({ objectId, to }) => {
       const item = map && visitorItemById(map, objectId);
-      return { objectId, to, ...((item?.discoverBy || item?.group) && { learn: true as const }) };
+      const learn =
+        to === offerer && isVisitorTradeOffer(open) && objectId === open.want.objectId
+          ? open.learnWant
+          : to === self && (item?.discoverBy || item?.group)
+            ? asked.recipientKey
+            : undefined;
+      return { objectId, to, ...(learn && { learn }) };
     }),
     ...(passes.length > 0 && { passes }),
   };

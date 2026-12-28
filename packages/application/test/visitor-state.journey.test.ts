@@ -13,6 +13,7 @@ import {
   evaluateRules,
   LiveWorld,
   lookAsVisitor,
+  lookAsVisitorOnLiveWorld,
   recordDiscovery,
   sensesOf,
   serializeNamedRandomState,
@@ -661,12 +662,35 @@ it("calls a brought photograph and a bag's contents back independently", async (
     ...policy,
     carrying: true,
     bringing: { level: "words", photograph: { becomes: "a print" } },
+    games: [
+      {
+        id: "race",
+        name: "Race",
+        about: "Reach the cellar.",
+        players: { min: 2, max: 2 },
+        start: { on: "players" },
+        endings: [
+          {
+            id: "end",
+            name: "Done",
+            how: "Walk.",
+            says: "Done.",
+            result: "win",
+            when: { is: "player-in", space: "cellar" },
+          },
+        ],
+      },
+    ],
   });
   for (const who of [ada, bob]) await place.act("visitor.join", {}, who);
   const move = async (by: VisitorIdentity, action: object) => {
     const result = await place.act("visitor.mobility", { action }, by);
     expect(result.stableResult).not.toHaveProperty("refusal");
   };
+  expect(
+    (await place.act("visitor.commons", { action: { kind: "game-start", game: "race" } }, ada))
+      .outcome,
+  ).toBe("committed");
   expect(
     (await place.act("visitor.bring", { item: "12345678-1234-1234-1234-123456789abc" }, ada))
       .outcome,
@@ -707,6 +731,10 @@ it("shows a find in an open bag and by hand, then lets its recipient use it", as
     const view = visitorView(place.state, bob, []);
     for (const observer of [undefined, { ...bob, senses: view.senses }]) {
       const look = lookAsVisitor(as, den.spaceId, place.state, view.possessions, observer);
+      const holders = new Map(view.possessions.map((p) => [p.objectId, p.holder]));
+      expect(
+        lookAsVisitorOnLiveWorld(as, den.spaceId, LiveWorld.from(place.state), holders, observer),
+      ).toEqual(look);
       expect(look.ok && look.entities.some((e) => e.name === "hammer")).toBe(visible);
     }
   };

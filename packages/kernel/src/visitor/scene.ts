@@ -251,7 +251,13 @@ export function lookAsVisitorOnLiveWorld(
   const place =
     anchor === null
       ? undefined
-      : live.place({ spaces: lookSpaces(policy, anchor), fastenings: policy.fastenings });
+      : live.place({
+          spaces: lookSpaces(policy, anchor),
+          fastenings: policy.fastenings,
+          ...(hidesVisitorItems(policy) && {
+            personas: live.visitors.standing(anchor).map((body) => body.personaId),
+          }),
+        });
   if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
   try {
     return look(policy, anchor, place.state, [], holders, visitor);

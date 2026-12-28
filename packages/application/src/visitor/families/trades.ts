@@ -6,6 +6,7 @@ import {
   isVisitorTradeOffer,
   parseVisitorTradeFact,
   type TradeSide,
+  visitorKey,
   visitorTradeHolder,
 } from "@clockgrove/domain";
 import {
@@ -58,6 +59,7 @@ function tradeField(field: string, value: unknown): boolean {
 function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
   const { personaId, spaceId, current, state } = act;
   const visitor = {
+    visitorKey: visitorKey(act),
     personaId,
     spaceId,
     policy: handsMap(act.installed),

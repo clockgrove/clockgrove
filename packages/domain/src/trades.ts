@@ -13,7 +13,7 @@ import {
   withInside,
 } from "./ownership.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
-import { carriedFrom, type Holder, holderSchema } from "./visitor-body.js";
+import { carriedFrom, type Holder, holderSchema, visitorKey } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 /** At most this many open offers in a world; a further `trade.offer` is refused. */
@@ -48,6 +48,8 @@ const actorFields = {
   want: side,
 };
 const visitorFields = {
+  // A shared persona has several private sets of discoveries. Remember who made this offer.
+  learnWant: z.string().min(1).optional(),
   tradeId: name,
   personaId: name,
   give: side,
@@ -138,7 +140,7 @@ export interface TradeMoves {
   readonly hands: readonly {
     readonly objectId: ObjectId;
     readonly to: Holder;
-    readonly learn?: true;
+    readonly learn?: string;
   }[];
   readonly passes?: readonly OwnershipPass[];
 }
@@ -152,7 +154,9 @@ const movesSchema = z.strictObject({
       changes.every(({ type }) => type === "amount.divided" || type === "resource.transferred"),
     ),
   hands: z
-    .array(z.strictObject({ objectId: name, to: holderSchema, learn: z.literal(true).optional() }))
+    .array(
+      z.strictObject({ objectId: name, to: holderSchema, learn: z.string().min(1).optional() }),
+    )
     .max(2),
   passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });
@@ -330,7 +334,7 @@ export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldStat
         learn &&
         to.kind === "persona" &&
         body.personaId === to.personaId &&
-        body.spaceId === findEntity(entities, objectId)?.spaceId &&
+        visitorKey(body) === learn &&
         !next.discoveries.includes(objectId)
       )
         next = { ...next, discoveries: [...next.discoveries, objectId] };
