@@ -101,6 +101,7 @@ import {
   remembersVisitorExit,
   resolveAnchoredPerception,
   resolveVisitorSoundAudience,
+  screenedByCover,
   senseSubject,
   sensesOf,
   sha256Hex,
@@ -1569,6 +1570,7 @@ export async function readScenePerceptions(
         !fallen?.spaceId ||
         visitorKey(actor) === visitorKey(identity) ||
         fallen.spaceId !== spaceId ||
+        screenedByCover(before, spaceId, fallen.coverId) ||
         (event.payload as { action: { kind: string } }).action.kind !== "fatal" ||
         !(await sees())
       )
@@ -1648,11 +1650,13 @@ export async function readScenePerceptions(
       description: string,
       modality: "sight" | "sound" | "social",
       personId?: string,
+      category?: "handling",
     ) =>
       emit(
         event.partitionSequence,
         event,
-        modality === "sound" ? "footsteps" : modality === "social" ? "together" : "light",
+        category ??
+          (modality === "sound" ? "footsteps" : modality === "social" ? "together" : "light"),
         {
           protocolVersion: 1,
           type: "perception",
@@ -1675,6 +1679,26 @@ export async function readScenePerceptions(
         hasFullDetail(senseSubject(at, policy, anchor, subject, event.eventId, "sight"), observerId)
       );
     };
+    if (kernelEvent?.type === "resident.stepped" && kernelEvent.payload.gesture && visitors) {
+      const { actorId, gesture } = kernelEvent.payload;
+      if (seenPerson({ kind: "character", objectId: actorId }) && (await seesChange(undefined))) {
+        const who = identifiableItem(visitors, visitor, actorId, true);
+        const why = {
+          inspect: "looks around for loose things on their rounds.",
+          habit: "checks for loose things, pointing out where visitors keep leaving them.",
+          reserved: "passes something by, signalling that it is waiting for a visitor to return.",
+          "no-offer": "passes something by, unable to leave the intended trade in return.",
+          "cannot-lift": "passes something by after trying unsuccessfully to pick it up.",
+          swap: "shows they took one thing because they could leave another in exchange.",
+        };
+        await tellChange(
+          clipped((who?.name ?? "Someone") + " " + why[gesture]),
+          "sight",
+          who?.id,
+          "handling",
+        );
+      }
+    }
     if (
       (entry.before.waySupport || at.waySupport || entry.before.lifts) &&
       (entry.before.waySupport !== at.waySupport || entry.before.lifts !== at.lifts)
@@ -2407,6 +2431,8 @@ export async function readScenePerceptions(
         }
       } else if (event.attribution.personaId) {
         const visit = decodeVisitorTransition(event);
+        // The fall above is the only observable event at a remote wake's origin.
+        if (visit.kind === "moved" && visit.crossing === "departs" && !visit.exit) continue;
         const action =
           placeAfter(visit) === spaceId
             ? visit.kind === "joined"

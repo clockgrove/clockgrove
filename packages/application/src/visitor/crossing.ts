@@ -182,7 +182,11 @@ export function crossPlaces(
   }
   const { events, state: changed, schedules: remaining } = left.result;
   const transition = { ...moved, crossing: "departs", ...(laden && { laden }) } as const;
-  const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, act.state, act), {
+  // A remote wake has a witnessed fall, but no walk out of the room.
+  const visit = recovery
+    ? { ...transition, arrivals: [], departures: [] }
+    : witnessedVisit(transition, act.state, act);
+  const append = act.append(VISITOR_TRANSITION, visit, {
     ...(recovery && { beforeDeparture: recovery.payload }),
     ...{ lifecycle: events, changed, remaining },
     // From now on they act by the membership that this room of the other place knows them by.

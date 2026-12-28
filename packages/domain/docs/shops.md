@@ -23,7 +23,14 @@ A pack may add `shops` to its world behaviour policy. For example, a world that 
 
 ## Terms for players
 
-A listing can name a placed money pile as its `tillId` for player purchases. The resident
+A listing can name a placed money pile as its `tillId` for player purchases.
+Without one, place the stock and a money pile beside the seller at the same
+coordinates. Assign the money pile to that character in
+[`ownership.belongings`](ownership.md). The pack must have room for the highest
+price including any premium in such a pile. At sale time the first available pile in declaration
+order that still belongs to the seller and fits the payment receives it.
+
+The resident
 can also post up to 64 `playerOffers` under `shops`, the same bound as listings.
 
 ```json

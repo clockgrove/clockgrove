@@ -53,11 +53,12 @@ Ask `play_look` for `turnMedia: "available"` to see the player's choices. On `pl
 `play_act`, send `turnMedia` each time and set `presents` to what the app can show.
 Choose `pictures` for a drawing, `sound` for a place clip or `both`. On request, use
 `painting`, `strip` or `radio`. The [world](../media-desk.md#pictures) makes the media
-from that player's answer. Keep the files and words private.
+from that player's answer. Keep files and words private. Refused acts make no pictures
+or sound, even on replay.
 
-For a pending radio play, call `play_look {token, clip, presents?}` with the returned
-`clip`. Collection consumes no perceptions. Expect a transcript and, when supported,
-audio, or a notice if the play is unavailable.
+For a pending radio play, call `play_look {token, clip, presents?}` until ready.
+Collection leaves perceptions unread. Apps get a transcript and, where supported,
+audio. A refused or expired clip gets one line instead.
 
 [word-budget]: # (110)
 

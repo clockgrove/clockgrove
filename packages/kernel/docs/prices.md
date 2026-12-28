@@ -58,7 +58,7 @@ stay out of the look.
 
 ## Buying and working for residents
 
-A quote with a till includes a `stockTag`. A private random UUID from the world
+Each quote includes a `stockTag`. A private random UUID from the world
 installation salts the stock identifier and quantity. Only the tag leaves the
 visitor read. Without the salt, buying from that listing is unavailable. Use `play_act` with `kind: "shop-buy"`,
 `stockId`, `stockTag` and `unitPrice` from that quote, plus your held `purseId` and
