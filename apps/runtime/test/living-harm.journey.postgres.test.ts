@@ -18,6 +18,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     modelsOff: true,
     time: "play",
     steadyWeather: true,
+    tellDeeds: mode==="guard" || mode==="resident",
     behavior:{wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
       ["beacon.axe-01", 1500, "wood"],
@@ -161,7 +162,7 @@ it("entry 1 asks on start and join and requires everyone", async ({ onTestFinish
 it("entry 2 perceives blows, falling things, collapse, battle loss and deep water", async ({
   onTestFinished,
 }) => {
-  const { ada, join, play, ask } = await game(onTestFinished);
+  const { ada, join, play, ask, act } = await game(onTestFinished);
   const ben = await join();
   const { token } = ada;
   await play(token, present);
@@ -174,17 +175,20 @@ it("entry 2 perceives blows, falling things, collapse, battle loss and deep wate
   await play(token, pickup);
   const hit = { kind: "hit", toolId, targetId: desk };
   await play(token, hit);
-  felt(await play(token, hit), "A collapse", 9500, 8600);
+  const warning=await act(token,hit);
+  expect(warning.outcome.reason).toContain("bring down Chest");
+  felt(await play(token, {...hit,confirm:warning.outcome.confirm}), "A collapse", 9500, 8600);
   felt(await play(token, { kind: "game-start", game: "siege" }), "A lost battle", 8600, 7500);
   felt(await play(token, { kind: "go", exit: "north" }), "Deep water", 7500, 6200);
 });
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
-  const { ada, play, state } = await game(onTestFinished, "guard");
+  const { ada, play, state, sql } = await game(onTestFinished, "guard");
   await play(ada.token, present);
   const rest=await play(ada.token, { kind: "rest", minutes: 2 });
   const world=await state();
   expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
   expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toBeDefined();
+  expect(await sql("SELECT payload->'kernelEvent' FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1")).toContain("blow");
   felt(rest, "A blow", 10000, 8500);
 });
 it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation", async ({
@@ -230,7 +234,7 @@ it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation",
 it("entry 6 records the injured keeper's memory of the visible attacker", async ({
   onTestFinished,
 }) => {
-  const { ada, play, state, sql } = await game(onTestFinished);
+  const { ada, play, state, sql } = await game(onTestFinished,"resident");
   await play(ada.token, pickup);
   await play(ada.token, { kind: "hit", toolId, targetId: keeper });
   expect((await state()).wellbeing?.entries.find((e) => e.objectId === keeper)?.health).toBe(8500);
