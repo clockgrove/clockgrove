@@ -201,19 +201,20 @@ export const damageFamily: VisitorFamily<"damage"> = {
     if (!result.ok) return refused(result);
     const notices = damageNotices(map, act.state, result.state, result.changes, act.senses, act);
     // A held tool can give way even when the target survives the blow.
-    const toolBreaks=result.changes.some(c=>c.objectId===toolId && c.to==="broken");
+    const toolBreaks = result.changes.some((c) => c.objectId === toolId && c.to === "broken");
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
-    const warning =
-      toolBreaks ? confirm.warning(toolId,{broken:true},{use:action.kind},notices) :
-      action.kind==="mend" && action.materialId!==targetId ? confirm.warning(action.materialId,{consumed:true},{use:action.kind},notices) :
-      action.kind === "strike"
-        ? confirm.falls(notices)
-        : confirm.warning(
-            targetId,
-            broken ? { broken: true } : undefined,
-            { use: action.kind },
-            notices,
-          );
+    const warning = toolBreaks
+      ? confirm.warning(toolId, { broken: true }, { use: action.kind }, notices)
+      : action.kind === "mend" && action.materialId !== targetId
+        ? confirm.warning(action.materialId, { consumed: true }, { use: action.kind }, notices)
+        : action.kind === "strike"
+          ? confirm.falls(notices)
+          : confirm.warning(
+              targetId,
+              broken ? { broken: true } : undefined,
+              { use: action.kind },
+              notices,
+            );
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
     // Resident blows use hit on the wire but have their own injury witnesses.

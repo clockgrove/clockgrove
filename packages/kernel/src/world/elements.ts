@@ -118,7 +118,10 @@ function compileElements(
       id,
       ...(rules.materials.has(id) && { material: rules.materials.get(id)! }),
       ...(rules.capacity.has(id) && { capacity: rules.capacity.get(id)! }),
-      sealed: (["wetness", "heat", "contents"] as const).filter((key) => rules.sealed[key].has(id) || (key !== "contents" && source.protectedThings?.has(id))),
+      sealed: (["wetness", "heat", "contents"] as const).filter(
+        (key) =>
+          rules.sealed[key].has(id) || (key !== "contents" && source.protectedThings?.has(id)),
+      ),
       declared: rules.declared.has(id),
       unburnable: rules.unburnable.has(id),
     })),

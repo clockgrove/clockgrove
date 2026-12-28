@@ -33,9 +33,12 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
       ]),
     },
   });
-  const warning = await world.act("ada","visitor.use",{action:chairInputs[1]});
+  const warning = await world.act("ada", "visitor.use", { action: chairInputs[1] });
   expect(warning.code).toBe("confirmation-required");
-  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1],confirmCommandId:warning.commandId });
+  const broke = await world.act("ada", "visitor.use", {
+    action: chairInputs[1],
+    confirmCommandId: warning.commandId,
+  });
   expect(broke.refusal).toBeUndefined();
   expect(world.thing("beacon.chair")).toBeUndefined();
   expect(world.thing("beacon.chair.piece-1")?.physics?.mass).toBe(2400);
@@ -46,9 +49,12 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
     targetId: "beacon.desk",
     materialId: "beacon.chair.piece-1",
   };
-  const spend=await world.act("ada","visitor.use",{action:mend});
+  const spend = await world.act("ada", "visitor.use", { action: mend });
   expect(spend.code).toBe("confirmation-required");
-  expect((await world.act("ada", "visitor.use", { action: mend,confirmCommandId:spend.commandId })).refusal).toBeUndefined();
+  expect(
+    (await world.act("ada", "visitor.use", { action: mend, confirmCommandId: spend.commandId }))
+      .refusal,
+  ).toBeUndefined();
   expect(world.thing(mend.targetId)?.damage).toMatchObject({ mended: true, mass: 32400 });
   expect(world.thing(mend.materialId)).toBeUndefined();
   const glass = "beacon.glass";
@@ -93,9 +99,12 @@ it("uncovers whoever a broken shelter covered, dry until then, to choose again",
     ),
   }));
   world.later(60_000n);
-  const warning = await world.act("ada","visitor.use",{action:chairInputs[1]});
+  const warning = await world.act("ada", "visitor.use", { action: chairInputs[1] });
   expect(warning.code).toBe("confirmation-required");
-  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1],confirmCommandId:warning.commandId });
+  const broke = await world.act("ada", "visitor.use", {
+    action: chairInputs[1],
+    confirmCommandId: warning.commandId,
+  });
   expect(broke.refusal).toBeUndefined();
   expect(broke.told.map(({ type }) => type)).toContain("needs.changed");
   const master = world.thing("beacon.master")!;
@@ -259,7 +268,10 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     const warning = await attempt();
     expect(warning.refusal).toMatchObject({
       code: "confirmation-required",
-      reason: kind==="strike"?"This will permanently break Glass. This will bring down Desk.":"This will bring down Desk.",
+      reason:
+        kind === "strike"
+          ? "This will permanently break Glass. This will bring down Desk."
+          : "This will bring down Desk.",
     });
     expect(warning.events).toEqual([]);
     const result = await attempt({ confirmCommandId: warning.commandId });

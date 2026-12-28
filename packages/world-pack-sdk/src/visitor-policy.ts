@@ -323,13 +323,14 @@ function deliveryThings(policy: VisitorPolicy) {
   const needed = new Set<string>();
   for (const game of policy.games ?? []) {
     type Condition = (typeof game.endings)[number]["when"];
-    const points = new Map(game.score?.points.map(p => [p.id, p.when]));
+    const points = new Map(game.score?.points.map((p) => [p.id, p.when]));
     const visited = new Set<Condition>();
     function collect(condition: Condition, atPlace = false) {
       switch (condition.is) {
         case "all":
         case "any": {
-          const placed = atPlace || (condition.is === "all" && condition.of.some(c => c.is === "player-in"));
+          const placed =
+            atPlace || (condition.is === "all" && condition.of.some((c) => c.is === "player-in"));
           for (const child of condition.of) collect(child, placed);
           break;
         }

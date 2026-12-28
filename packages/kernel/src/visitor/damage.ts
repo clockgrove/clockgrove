@@ -1,4 +1,3 @@
-import { visitorItemById } from "./things.js";
 // package-export: *
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
@@ -70,6 +69,7 @@ import {
 } from "./possessions.js";
 import { holdView, visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
+import { visitorItemById } from "./things.js";
 import { type BodyLimits, bodyLimits, residentUses } from "./witnesses.js";
 
 type DamageVisitor = Visitor & {
@@ -547,7 +547,11 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const struck = substance(policy, target);
     const unknown = refuse("no-matter", "The mass and material must be known.");
     if (!weight || !struck) return unknown;
-    if ((action.kind === "hit" && visitorItemById(policy, targetId)?.protected) || sealed(policy, targetId, "condition")) return refuse("sealed", "That condition is final.");
+    if (
+      (action.kind === "hit" && visitorItemById(policy, targetId)?.protected) ||
+      sealed(policy, targetId, "condition")
+    )
+      return refuse("sealed", "That condition is final.");
     if (action.kind === "hit") {
       const denied = strain(target, blowSteps(weight, struck), "blow", toolId);
       if (denied) return denied;

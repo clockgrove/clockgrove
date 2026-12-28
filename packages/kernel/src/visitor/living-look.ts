@@ -9,10 +9,19 @@ import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { remembersVisitorExit, visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN } from "./scene.js";
-import { nameReading,visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
+import {
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
-type Thing = Room["entities"][number] & { lit?: boolean; container?: Pick<Room["entities"][number],"id"|"name"|"proper"|"article"> };
+type Thing = Room["entities"][number] & {
+  lit?: boolean;
+  container?: Pick<Room["entities"][number], "id" | "name" | "proper" | "article">;
+};
 export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
@@ -76,7 +85,13 @@ export function livingLook(read: Read): LivingScene {
           description:
             view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
         }
-      : { id: view.id, name: view.name,...(individual && (seen.entity.made ? (item.proper && {proper:true as const}) : nameReading(item))), description: UNSEEN };
+      : {
+          id: view.id,
+          name: view.name,
+          ...(individual &&
+            (seen.entity.made ? item.proper && { proper: true as const } : nameReading(item))),
+          description: UNSEEN,
+        };
     if (!policy.secretElements?.has(id)) {
       const fire = state.elements?.things[id]?.heat === "burning";
       if (lamp || (visible && (item.light || fire))) thing.lit = fire || burning.has(id);
@@ -104,7 +119,7 @@ export function livingLook(read: Read): LivingScene {
     placements.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),
-      ...(holder && { container: { id: holder.id, name: holder.name,...nameReading(holder) } }),
+      ...(holder && { container: { id: holder.id, name: holder.name, ...nameReading(holder) } }),
     });
   }
 

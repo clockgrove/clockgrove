@@ -1,4 +1,3 @@
-import {handlingName} from "./scene-damage.js";
 import {
   AuthorizationRefusedError,
   beforeDamage,
@@ -143,7 +142,13 @@ import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
-import { personalHarm, soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
+import {
+  handlingName,
+  personalHarm,
+  soundOfUse,
+  visibleDamage,
+  visibleNotice,
+} from "./scene-damage.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import {
   claimedThing,
@@ -1449,7 +1454,10 @@ export async function readScenePerceptions(
         const helper =
           hold.helper.kind === "persona"
             ? person(hold.helper.personaId, entry.before).name
-            : handlingName(await shownThing(entry.before, visitor, hold.helper.objectId),"Someone");
+            : handlingName(
+                await shownThing(entry.before, visitor, hold.helper.objectId),
+                "Someone",
+              );
         const thing = handlingName(await shownThing(entry.before, visitor, hold.objectId));
         const description = {
           asked: mine
@@ -1759,7 +1767,7 @@ export async function readScenePerceptions(
         const who =
           left.kind === "persona"
             ? person(left.personaId, entry.before).name
-            : handlingName(await shownThing(entry.before, visitor, left.objectId),"Someone");
+            : handlingName(await shownThing(entry.before, visitor, left.objectId), "Someone");
         const load = visible && (await shownThing(entry.before, visitor, lift.objectId));
         await tellChange(
           `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? handlingName(load) : "the load"} is set down.`,
@@ -1786,7 +1794,9 @@ export async function readScenePerceptions(
           (await seesChange(light)) &&
           (await shownThing(at, visitor, id));
         await tellChange(
-          who ? `${handlingName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}` : light,
+          who
+            ? `${handlingName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}`
+            : light,
           "sight",
           who ? who.id : undefined,
         );
@@ -1806,7 +1816,7 @@ export async function readScenePerceptions(
           (mover
             ? person(mover.personaId, incoming ? at : entry.before).name
             : objectId &&
-              handlingName(await shownThing(incoming ? at : entry.before, visitor, objectId),""));
+              handlingName(await shownThing(incoming ? at : entry.before, visitor, objectId), ""));
         await tellChange(
           who ? `${who} carries a light ${incoming ? "in" : "away"}. ${light}` : light,
           "sight",
@@ -2197,7 +2207,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${caller ? person(caller).name : "Someone"} called back ${handlingName(item,"something you held")}.`,
+          description: `${caller ? person(caller).name : "Someone"} called back ${handlingName(item, "something you held")}.`,
           ...(item && { targetId: item.id }),
         });
         continue;

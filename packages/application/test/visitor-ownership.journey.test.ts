@@ -182,7 +182,11 @@ class World {
     const who = by !== null && typeof by === "object" ? by : undefined;
     const { live, behavior, state, map: policy } = this;
     const { revision } = live.head;
-    const request = fixtureRequest(partition, `act-${this.journal.length}-${type}${"confirmCommandId" in payload ? "-yes" : ""}`, []);
+    const request = fixtureRequest(
+      partition,
+      `act-${this.journal.length}-${type}${"confirmCommandId" in payload ? "-yes" : ""}`,
+      [],
+    );
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
     const view = who?.personaId ? visitorView(state, who, []) : undefined;
     const attribution = {
@@ -226,7 +230,13 @@ class World {
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
-              ...{ warningActHash:this.warningActHash,document: live.document, live, schedules: [], revision },
+              ...{
+                warningActHash: this.warningActHash,
+                document: live.document,
+                live,
+                schedules: [],
+                revision,
+              },
               coveredHeadSequence: BigInt(this.journal.length),
               packContentHash: behavior.contentHash,
               holdings: {
@@ -241,11 +251,16 @@ class World {
       } as never,
     );
     live.settle(append.outcome === "committed");
-    this.warningActHash=undefined;
-    this.warningId=undefined;
+    this.warningActHash = undefined;
+    this.warningId = undefined;
     if (append.outcome !== "committed") {
-      const { refusal } = append.stableResult as { refusal: { code: string; reason?: string;actHash?:string } };
-      if(refusal.actHash){this.warningActHash=refusal.actHash;this.warningId=request.command.commandId;}
+      const { refusal } = append.stableResult as {
+        refusal: { code: string; reason?: string; actHash?: string };
+      };
+      if (refusal.actHash) {
+        this.warningActHash = refusal.actHash;
+        this.warningId = request.command.commandId;
+      }
       return `${refusal.code}: ${refusal.reason ?? JSON.stringify(refusal)}`;
     }
     for (const event of append.events)
@@ -259,9 +274,14 @@ class World {
 
   readonly hand = (by: VisitorIdentity, kind: string, objectId: string, more: object = {}) =>
     this.act(by, "visitor.mobility", { action: { kind, objectId, ...more } });
-  async confirmedStrike(targetId:string) {
-    expect(await this.strike(ada,targetId)).toContain("confirmation-required");
-    return this.act(ada,"visitor.use",{toolId:"hammer",targetId,use:"strike",confirmCommandId:this.warningId});
+  async confirmedStrike(targetId: string) {
+    expect(await this.strike(ada, targetId)).toContain("confirmation-required");
+    return this.act(ada, "visitor.use", {
+      toolId: "hammer",
+      targetId,
+      use: "strike",
+      confirmCommandId: this.warningId,
+    });
   }
   readonly strike = (by: VisitorIdentity, targetId: string) =>
     this.act(by, "visitor.use", { toolId: "hammer", targetId, use: "strike" });
@@ -355,7 +375,13 @@ it("asks the yes of a visitor and of the character they ask, whose is what it ta
   expect(await world.ask(ada, strike)).toContain("not-yours: The jar belongs to Keeper");
   expect(await yes(persona(ada))).toBe("");
   expect(await world.ask(ada, strike)).toContain("confirmation-required");
-  expect(await world.act(ada,"visitor.ask",{characterId:"porter",action:strike,confirmCommandId:world.warningId})).toBe("");
+  expect(
+    await world.act(ada, "visitor.ask", {
+      characterId: "porter",
+      action: strike,
+      confirmCommandId: world.warningId,
+    }),
+  ).toBe("");
   // What it takes up is nobody's no longer, until it puts it down again.
   expect(world.owner("stone")).toBeUndefined();
   expect(await world.ask(ada, { kind: "take", objectId: "stone" })).toBe("");

@@ -350,7 +350,10 @@ interface SourceFacts {
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "protectedThings" | "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"> {
+): Pick<
+  SourceFacts,
+  "protectedThings" | "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"
+> {
   let structure: WorldState["structure"];
   const protectedThings = new Set<string>();
   let fire = false;
@@ -396,7 +399,16 @@ function readVisitorFacts(
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, protectedThings, fire, waters, latches, ties, covers, ...(structure && { structure }) };
+  return {
+    known,
+    protectedThings,
+    fire,
+    waters,
+    latches,
+    ties,
+    covers,
+    ...(structure && { structure }),
+  };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {

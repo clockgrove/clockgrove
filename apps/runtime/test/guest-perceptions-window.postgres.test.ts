@@ -97,9 +97,11 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
     ]);
     // Another visitor's strike is heard from the record, once; the guest's own is their outcome.
     const strike = (targetId: string) => ({ toolId: "beacon.hammer", targetId, use: "strike" });
-    const glass=strike("beacon.glass");
-    expect((await submit("warning",glass,0n,alice,"visitor.use")).value).toMatchObject({refusal:{code:"confirmation-required"}});
-    await submit("theirs", {...glass,confirmCommandId:"warning"}, 0n, alice, "visitor.use");
+    const glass = strike("beacon.glass");
+    expect((await submit("warning", glass, 0n, alice, "visitor.use")).value).toMatchObject({
+      refusal: { code: "confirmation-required" },
+    });
+    await submit("theirs", { ...glass, confirmCommandId: "warning" }, 0n, alice, "visitor.use");
     const { items, perceived } = await readGuest();
     expect(perceived).toEqual(["You hear a crash here."]);
     expect(items).toMatchObject([{ category: "sound", eventIds: ["theirs:event:0"] }]);

@@ -45,9 +45,9 @@ it("Explains refusals with witnessed changes to things, containers and exits", {
     axe = "beacon.axe-01";
   const take = { kind: "carry", act: "pickup", thingId: hammer };
   const strike = { kind: "use", use: "strike", toolId: hammer, targetId: "beacon.glass" };
-  const warning=(await call("play_act",{token:a.token,action:strike})).value.outcome;
+  const warning = (await call("play_act", { token: a.token, action: strike })).value.outcome;
   expect(warning.code).toBe("confirmation-required");
-  await act({...strike,confirm:warning.confirm});
+  await act({ ...strike, confirm: warning.confirm });
   await refused(strike, "strikes Glass with Hammer. It breaks.");
   await act(take);
   await refused(take, "takes Hammer.");

@@ -198,77 +198,87 @@ async function lived(
   const live: PerceivedCognition[] = [];
   let state: WorldState = start;
   for (const [index, [type, payload, held]] of steps.entries()) {
-    let warningActHash: string|undefined;
-    const submit = async (confirmCommandId?:string) => {
-    const request = fixtureRequest(
-      { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
-      `act-${index}${confirmCommandId ? "-yes" : ""}`,
-      [],
-    );
-    const identity = { ...visitor, worldMembershipId: "member" };
-    const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
-    let append!: WorldCommandAppend;
-    await executeWorldCommand(
-      {
-        ...request,
-        authorization: { ...request.authorization, ...caller },
-        authorityDecision: {
-          ...request.authorityDecision,
-          inputs: {
-            ...request.authorityDecision.inputs,
-            ...caller,
-            ...identity,
-            grants: ["runtime:world-command"],
+    let warningActHash: string | undefined;
+    const submit = async (confirmCommandId?: string) => {
+      const request = fixtureRequest(
+        { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
+        `act-${index}${confirmCommandId ? "-yes" : ""}`,
+        [],
+      );
+      const identity = { ...visitor, worldMembershipId: "member" };
+      const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
+      let append!: WorldCommandAppend;
+      await executeWorldCommand(
+        {
+          ...request,
+          authorization: { ...request.authorization, ...caller },
+          authorityDecision: {
+            ...request.authorityDecision,
+            inputs: {
+              ...request.authorityDecision.inputs,
+              ...caller,
+              ...identity,
+              grants: ["runtime:world-command"],
+            },
           },
-        },
-        command: {
-          ...request.command,
-          type,
-          expected: { partitionRevision: state.revision },
-          attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
-          payload: { schemaVersion: 1, ...payload,...(confirmCommandId&&{confirmCommandId}) },
-        },
-      } as never,
-      {
-        visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
-        behavior: {
-          behaviorFor: async () =>
-            ({ contentHash: "pack", policy: { ...rates, ownership, ...rules } }) as never,
-        },
-        perception: { policyFor: async () => perception },
-        journal: {
-          async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-            append = step({warningActHash,
-              document: { state, randomState: "untouched", schedules: [] },
-              schedules: [],
-              coveredHeadSequence: 0n,
-              revision: state.revision,
-              packContentHash: "pack",
-              visitorAnchor: hall,
-              visitorSenses: { ...emptyVisitorSenses, burning },
-              holdings: {
-                possessions: held.map((each) => {
-                  const [objectId, by] = each.split("@");
-                  const ada = { kind: "persona", personaId: "ada" };
-                  const holder = by ? { kind: "character", objectId: by } : ada;
-                  return { objectId, holder } as Possession;
-                }),
-                presentPersonas: [],
-              },
-            } as never);
-            return { value: append.stableResult, events: [], projectionDelta: null };
+          command: {
+            ...request.command,
+            type,
+            expected: { partitionRevision: state.revision },
+            attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
+            payload: {
+              schemaVersion: 1,
+              ...payload,
+              ...(confirmCommandId && { confirmCommandId }),
+            },
           },
-        },
-      } as never,
-    );
-    return {request,append};
+        } as never,
+        {
+          visitors: {
+            policy: { ...visitors(dark), ...more },
+            contentHash: "pack",
+            spaceDefinitions,
+          },
+          behavior: {
+            behaviorFor: async () =>
+              ({ contentHash: "pack", policy: { ...rates, ownership, ...rules } }) as never,
+          },
+          perception: { policyFor: async () => perception },
+          journal: {
+            async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
+              append = step({
+                warningActHash,
+                document: { state, randomState: "untouched", schedules: [] },
+                schedules: [],
+                coveredHeadSequence: 0n,
+                revision: state.revision,
+                packContentHash: "pack",
+                visitorAnchor: hall,
+                visitorSenses: { ...emptyVisitorSenses, burning },
+                holdings: {
+                  possessions: held.map((each) => {
+                    const [objectId, by] = each.split("@");
+                    const ada = { kind: "persona", personaId: "ada" };
+                    const holder = by ? { kind: "character", objectId: by } : ada;
+                    return { objectId, holder } as Possession;
+                  }),
+                  presentPersonas: [],
+                },
+              } as never);
+              return { value: append.stableResult, events: [], projectionDelta: null };
+            },
+          },
+        } as never,
+      );
+      return { request, append };
     };
-    let {request,append}=await submit();
-    const warning=(append.stableResult as {refusal?:{code:string;actHash:string}}).refusal;
-    if(warning?.code==="confirmation-required"){
+    let { request, append } = await submit();
+    const warning = (append.stableResult as { refusal?: { code: string; actHash: string } })
+      .refusal;
+    if (warning?.code === "confirmation-required") {
       expect(append.events).toEqual([]);
-      warningActHash=warning.actHash;
-      ({request,append}=await submit(request.command.commandId));
+      warningActHash = warning.actHash;
+      ({ request, append } = await submit(request.command.commandId));
     }
     expect(append.stableResult, JSON.stringify([type, append.stableResult])).toMatchObject({
       status: "committed",

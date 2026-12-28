@@ -172,7 +172,7 @@ function look(
           {
             id: view.id,
             name: view.name,
-            ...(entity.made ? (item.proper && {proper:true as const}) : nameReading(item)),
+            ...(entity.made ? item.proper && { proper: true as const } : nameReading(item)),
             description:
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },

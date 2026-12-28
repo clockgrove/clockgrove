@@ -38,7 +38,13 @@ function journey(owner: NativeWorldOwner) {
         (await owner.request(`/scene/${pass}?${new URLSearchParams(owner.scope)}`, null)).status,
       ).toBe(200);
   };
-  const act = async (key: string, type: string, fields: object, credential?: string,status=200) => {
+  const act = async (
+    key: string,
+    type: string,
+    fields: object,
+    credential?: string,
+    status = 200,
+  ) => {
     const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
     const command = advanceCommand(owner.world, key, 0n, revision);
     const result = await owner.submit(
@@ -122,9 +128,11 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
 
     // The keeper turns at a voice in the hall, and calls out at the glass; the pilot hears that next door.
     await act("hello", "visitor.say", { text: "Good evening." });
-    const strike={toolId:hammer,targetId:"beacon.glass",use:"strike"};
-    expect(await act("warning","visitor.use",strike,RINGER,409)).toMatchObject({value:{refusal:{code:"confirmation-required"}}});
-    await act("smash","visitor.use",{...strike,confirmCommandId:"warning"},RINGER);
+    const strike = { toolId: hammer, targetId: "beacon.glass", use: "strike" };
+    expect(await act("warning", "visitor.use", strike, RINGER, 409)).toMatchObject({
+      value: { refusal: { code: "confirmation-required" } },
+    });
+    await act("smash", "visitor.use", { ...strike, confirmCommandId: "warning" }, RINGER);
     expect(await events("character.turned", "character.called")).toMatchObject([
       {
         actor: keeper,

@@ -47,10 +47,12 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   expect(await held()).toEqual([ROPE, HAM].sort());
 
   await act("visitor.move", { exit: "north" });
-  const feed={toolId:HAM,targetId:DOG,use:"feed"};
-  const warning=decodeCanonicalNode((await command("visitor.use",feed,PERSON,409)).body) as {commandId:string};
-  expect(warning).toMatchObject({value:{refusal:{code:"confirmation-required"}}});
-  await act("visitor.use",{...feed,confirmCommandId:warning.commandId});
+  const feed = { toolId: HAM, targetId: DOG, use: "feed" };
+  const warning = decodeCanonicalNode((await command("visitor.use", feed, PERSON, 409)).body) as {
+    commandId: string;
+  };
+  expect(warning).toMatchObject({ value: { refusal: { code: "confirmation-required" } } });
+  await act("visitor.use", { ...feed, confirmCommandId: warning.commandId });
   expect(await use(HAM, "feed", 409)).toMatchObject({ refusal: { code: "unusable" } });
   await use(ROPE, "lead");
   // A receipt says nothing of the lead itself, which another visitor may never have found.

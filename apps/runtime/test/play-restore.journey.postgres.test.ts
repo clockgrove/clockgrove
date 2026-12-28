@@ -111,11 +111,13 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   const board = chair + ".piece-1";
   const hitBoard = { ...hit, targetId: board };
   await act(hitBoard);
-  const destroy=async (targetId:string,by=token)=>{
-    const action={...hit,targetId};
-    const warning=(await play(action,by)).outcome;
+  const destroy = async (targetId: string, by = token) => {
+    const action = { ...hit, targetId };
+    const warning = (await play(action, by)).outcome;
     expect(warning.code).toBe("confirmation-required");
-    expect((await play({...action,confirm:warning.confirm},by)).outcome.status).toBe("committed");
+    expect((await play({ ...action, confirm: warning.confirm }, by)).outcome.status).toBe(
+      "committed",
+    );
   };
   await destroy(board);
   const returnBoard = (await play(restore(board))).outcome;
@@ -240,7 +242,7 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect((await owner("visitor.join", {})).value.status).toBe("committed");
   const carry = await play({ kind: "carry", act: "pickup", thingId: hammer }, town.token);
   expect(carry.outcome.status).toBe("committed");
-  await destroy(chest,town.token);
+  await destroy(chest, town.token);
   const action = restore(chest);
   expect((await play(action, town.token)).outcome.code).toBe("policy-denied");
   const allowed = await owner("visitor.use", { action });

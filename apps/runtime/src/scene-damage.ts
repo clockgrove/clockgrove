@@ -43,10 +43,8 @@ export function personalHarm(
   );
 }
 
-export function handlingName(thing: ReturnType<typeof visitorItem>,fallback="something") {
-  return thing && "article" in thing
-    ? `${thing.article} ${thing.name}`
-    : (thing?.name ?? fallback);
+export function handlingName(thing: ReturnType<typeof visitorItem>, fallback = "something") {
+  return thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? fallback);
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
@@ -93,7 +91,7 @@ export async function visibleDamage(
       continue;
     if (change.spaceId !== here || change.to === "broken" || change.to === "fallen") continue;
     const item = await shown(change.objectId);
-    const name = handlingName(item,"Something");
+    const name = handlingName(item, "Something");
     if (change.how === "mend") {
       if (change.made && change.made !== change.objectId) {
         const made = await shown(change.made);
@@ -129,15 +127,14 @@ export async function visibleUse(
   const target = kind === "strike" ? undefined : await shown(targetId);
   const tool = toolId ? await shown(toolId) : undefined;
   const material = materialId ? await shown(materialId) : undefined;
-  const what = kind === "strike" ? person(targetId).name : (handlingName(target));
+  const what = kind === "strike" ? person(targetId).name : handlingName(target);
   const withTool = toolId ? ` with ${handlingName(tool)}` : "";
-  const using =
-    materialId && materialId !== targetId ? `, using up ${handlingName(material)}` : "";
+  const using = materialId && materialId !== targetId ? `, using up ${handlingName(material)}` : "";
   let text = `${who} ${actions[use]} ${what}${withTool}${using}.`;
   if (use === "show") text = `${who} shows ${handlingName(tool)} to ${what}.`;
   if (condition?.broken && use !== "tear") text += " It breaks.";
   else if (condition?.mark && (use === "strike" || use === "pry")) text += " It bears a mark.";
-  if (toolCondition?.broken) text += ` ${handlingName(tool,"The tool")} breaks.`;
+  if (toolCondition?.broken) text += ` ${handlingName(tool, "The tool")} breaks.`;
   text += await visibleDamage(damage, here, shown, use === "hit" ? targetId : undefined);
   return { text, targetId: target?.id, related: tool?.id };
 }
@@ -150,7 +147,7 @@ interface Notice {
 
 export async function visibleNotice(notice: Notice, atLanding: boolean, shown: Shown) {
   const { change, spilled } = notice;
-  const name = handlingName(await shown(change.objectId),"Something");
+  const name = handlingName(await shown(change.objectId), "Something");
   const on = atLanding && change.on && (await shown(change.on));
   if (change.to === "fallen") {
     const impact =

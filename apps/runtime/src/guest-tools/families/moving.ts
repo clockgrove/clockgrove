@@ -9,7 +9,9 @@ declare module "../family.js" {
     readonly moves?: number;
     readonly exits: readonly {
       readonly id: unknown;
-      readonly name?: unknown;readonly article?:unknown;readonly proper?:unknown;
+      readonly name?: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly to?: unknown;
     }[];
   }
@@ -23,10 +25,10 @@ const enterable = (seen: Fields) => [
 /** Named as the reply names it: the place it shows, else an exit's destination. */
 const arrive: GuestCommand["seen"] = (_sent, { placeId }, { place, exits }) => {
   const destination =
-    placeId === place.id
-      ? place
-      : exits.find(({ to }) => to !== undefined && to === placeId);
-  const name=destination?.name && (destination.article ? `${destination.article} ${destination.name}` : destination.name);
+    placeId === place.id ? place : exits.find(({ to }) => to !== undefined && to === placeId);
+  const name =
+    destination?.name &&
+    (destination.article ? `${destination.article} ${destination.name}` : destination.name);
   return name ? `You arrive in ${name}.` : "You arrive.";
 };
 
@@ -44,7 +46,15 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
           const exits = list(seen.exits);
           const visible = new Set(exits.map(({ name }) => name));
           return [
-            ...exits.map(({ name, destination, to,destinationArticle:article,destinationProper:proper }) => ({ id: name, name: destination, to,proper,article })),
+            ...exits.map(
+              ({
+                name,
+                destination,
+                to,
+                destinationArticle: article,
+                destinationProper: proper,
+              }) => ({ id: name, name: destination, to, proper, article }),
+            ),
             ...enterable(seen)
               .filter((id) => !visible.has(id))
               .map((id) => ({ id })),

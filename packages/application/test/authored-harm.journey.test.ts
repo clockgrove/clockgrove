@@ -66,10 +66,13 @@ it("shows the worse injury and mends from it even after an earlier repair", asyn
     expect(examined.facts.filter((f) => f.fact === "condition").map((f) => f.value)).toEqual([
       value,
     ]);
-    const action={kind:"mend",toolId,targetId,materialId};
-    const warning=await world.act("ada","visitor.use",{action});
+    const action = { kind: "mend", toolId, targetId, materialId };
+    const warning = await world.act("ada", "visitor.use", { action });
     expect(warning.code).toBe("confirmation-required");
-    const mend = await world.act("ada", "visitor.use", {action,confirmCommandId:warning.commandId});
+    const mend = await world.act("ada", "visitor.use", {
+      action,
+      confirmCommandId: warning.commandId,
+    });
     expect(mend.refusal).toBeUndefined();
     expect(world.thing(targetId)?.damage?.step).toBe("whole");
     expect(world.thing(targetId)?.useCondition?.mark).toBeUndefined();

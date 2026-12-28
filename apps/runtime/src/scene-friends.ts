@@ -28,7 +28,7 @@ import {
 } from "@clockgrove/domain";
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
-import { handlingName,visibleUse } from "./scene-damage.js";
+import { handlingName, visibleUse } from "./scene-damage.js";
 
 /** Explicit answers and releases, plus involuntary endings caused by other acts. */
 export function* holdChanges(
@@ -261,7 +261,7 @@ export async function describeHandling(
     if (!id && !exit) return;
     const target = id ? await shown(id) : undefined;
     const tool = change.toolId ? await shown(change.toolId) : undefined;
-    const what = exit ? `the way ${exit}` : (handlingName(target));
+    const what = exit ? `the way ${exit}` : handlingName(target);
     const withTool = change.toolId ? ` with ${handlingName(tool)}` : "";
     const verb =
       change.outcome === "held"
@@ -274,7 +274,7 @@ export async function describeHandling(
     let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
     for (const displaced of change.displaced ?? []) {
       if (before.entities.some((e) => e.objectId === displaced && e.spaceId === here)) {
-        text += ` ${handlingName(await shown(displaced),"Something")} shifts aside.`;
+        text += ` ${handlingName(await shown(displaced), "Something")} shifts aside.`;
       }
     }
     return { text, targetId: target?.id, related: exit ?? tool?.id };
@@ -362,7 +362,9 @@ export async function describeHandling(
       if (asked && to.kind === "character" && to.objectId === asked)
         return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
       const name =
-        to.kind === "persona" ? person(to.personaId).name : handlingName(await shown(to.objectId),"someone");
+        to.kind === "persona"
+          ? person(to.personaId).name
+          : handlingName(await shown(to.objectId), "someone");
       return {
         text: `${who} gives ${what} to ${name ?? "someone"}.`,
         targetId,
