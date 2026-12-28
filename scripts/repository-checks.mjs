@@ -4,10 +4,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import "./feature-lists.mjs";
 import { baseCommit } from "./check-test-budget.mjs";
+import { writeSourceLists } from "./source-lists.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const standalone = {
+  kinds: ["./check-world-kinds.mjs", "checkWorldKinds"],
   browser: ["./check-browser-tests.mjs", "checkBrowserTests"],
   determinism: ["./check-determinism.mjs", "checkDeterminism"],
   terms: ["./check-doc-terms.mjs", "checkDocumentTerms"],
@@ -33,11 +36,12 @@ const graph = [
   ...lists,
   "tsconfig.base.json",
   manifests,
-  ...[code, "**/*.json"].map((pattern) => "{apps,packages,tests,scripts,templates}/" + pattern),
+  ...[code, "**/*.json"].map((pattern) => "{apps,packages,tests/dependency-boundaries}/" + pattern),
 ];
 const infra = [
   "infra/check-configuration.mjs",
   "infra/environment-schema.ts",
+  "infra/mcp-apps-schema.ts",
   "scripts/world/repository.mjs",
   "scripts/check-secrets.mjs",
   "apps/runtime/src/cloudflare-entry.ts",
@@ -52,6 +56,12 @@ const schema = "db/schema/**";
 const runtime = "apps/runtime/src/" + code;
 const contracts = ["scripts/contract-drift.mjs", budget];
 const sources = ["packages/*/src/" + code, manifests, "tsconfig.base.json", ...lists];
+const pure = [
+  "packages/{contracts,domain,kernel,world-pack-sdk,simulator}/src/" + code,
+  manifests,
+  "tsconfig.base.json",
+  ...lists,
+];
 const pass = ["TMPDIR", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"];
 const tasks = {
   accounting: [[runtime, browser]],
@@ -86,7 +96,7 @@ const tasks = {
     [base],
   ],
   dependencies: [graph],
-  determinism: [[...sources, "packages/kernel/test/negative-boundaries/*.txt"]],
+  determinism: [[...pure, "packages/kernel/test/negative-boundaries/*.txt"]],
   environment: [
     [
       ...infra,
@@ -112,6 +122,7 @@ const tasks = {
     [code, "**/*.{json,jsonc}", "pnpm-workspace.yaml", "docs/protocols/realtime-projection.md"],
     [names],
   ],
+  kinds: [["{apps,packages}/*/src/**/*.ts", browser, schema]],
   links: [["$TURBO_DEFAULT$"], [names]],
   manifests: [[manifests, ...supply]],
   membership: [[schema]],
@@ -128,7 +139,15 @@ const tasks = {
   ],
   pages: [["**/*.md"]],
   provenance: [["provenance.json", ...supply], [names]],
-  providers: [graph],
+  providers: [
+    [
+      "packages/contracts/src/" + code,
+      "packages/contracts/**/*.json",
+      "dependency-cruiser.config.mjs",
+      "tsconfig.base.json",
+      ...lists,
+    ],
+  ],
   releases: [
     [
       "scripts/database/**/*.mjs",
@@ -150,7 +169,7 @@ const tasks = {
     ],
     ["CHECK_LICENSE"],
   ],
-  scripts: [["pnpm-workspace.yaml", "**/package.json", "**/*.mjs", "**/*.test.*"], [names]],
+  scripts: [["pnpm-workspace.yaml", "**/package.json", "**/*.mjs", "**/*.test.*"]],
   secrets: [["$TURBO_DEFAULT$"], ["CHECK_TREE", "CHECK_INDEX", names]],
   syntax: [[code, "**/*.{json,css,txt}", schema], [base]],
   terms: [["**/*.md"]],
@@ -225,6 +244,7 @@ function configuration() {
 }
 
 export function runChecks(selected = Object.keys(tasks)) {
+  writeSourceLists(root);
   const directory = mkdtempSync(path.join(tmpdir(), "repository-checks-"));
   try {
     const config = path.join(directory, "turbo.json");

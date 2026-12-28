@@ -25,6 +25,7 @@
     "repo:infrastructure": "node scripts/repository-checks.mjs infrastructure",
     "repo:inpage": "node scripts/repository-checks.mjs inpage",
     "repo:inputs": "node scripts/repository-checks.mjs inputs",
+    "repo:kinds": "node scripts/repository-checks.mjs kinds",
     "repo:links": "node scripts/repository-checks.mjs links",
     "repo:manifests": "node scripts/repository-checks.mjs manifests",
     "repo:membership": "node scripts/repository-checks.mjs membership",

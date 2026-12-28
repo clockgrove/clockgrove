@@ -30,7 +30,6 @@ import { checkTestFileLimit } from "./check-test-file-limit.mjs";
 import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkVisitorFamilies } from "./check-visitor-families.mjs";
 import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
-import { checkWorldKinds } from "./check-world-kinds.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
@@ -1272,7 +1271,6 @@ const checks = {
     await checkTestTimeouts(repositoryRoot);
     await checkTestFileLimit(repositoryRoot);
     await checkWorldBoundaries(repositoryRoot);
-    await checkWorldKinds(repositoryRoot);
     await checkGameSubjects(repositoryRoot);
     await checkVisitorFamilies(repositoryRoot);
     await checkFeatureModules(repositoryRoot);
