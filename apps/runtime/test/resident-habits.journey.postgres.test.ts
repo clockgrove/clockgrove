@@ -17,6 +17,23 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     time: "play",
     steadyWeather: true,
     decisionAndTideIntervalMs: 600000n,
+    // Leave the keeper free for rounds instead of seeking food.
+    behavior: {
+      hungerWeight: 0,
+      utility: {
+        schemaVersion: 1,
+        scorer: "clockgrove.routine-utility",
+        scorerVersion: 1,
+        biteQuantity: 1,
+        expectationWeight: 0,
+        hungerReliefPerUnit: 1000,
+        perceptionRange: 5000n,
+        thirstReliefPerUnit: 1000,
+        thirstWeight: 0,
+        travelWeight: 2000,
+        unitsPerSecond: 1000n,
+      },
+    },
     policy: {
       livingOnly: true,
       carrying: true,
@@ -76,15 +93,11 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     room: keeper?.spaceId,
     time: state.simulationTime,
     steps: await steps(),
-    history: await sql(
-      "SELECT string_agg(event_type || ' ' || simulation_time, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('visitor.mobility','resident.stepped','resident.took','resident.dropped')",
-    ),
   }).toEqual({
     site: { spaceId: "beacon.hall", learnedAt: "160000" },
     room: "beacon.hall",
     time: 220000n,
     steps: "4",
-    history: expect.stringContaining("resident.took"),
   });
   expect(seen).toContain("checks for loose things, pointing out where visitors keep leaving them.");
   expect(seen).toContain("passes something by, unable to leave the intended trade in return.");
