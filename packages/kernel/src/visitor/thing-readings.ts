@@ -132,7 +132,7 @@ function factsOf(
 export function readThing(
   policy: CarryingMap,
   state: WorldState,
-  visitor: Here,
+  visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
   thing: WorldEntity,
   inHand: boolean,
   senses: readonly FactSense[],
@@ -143,7 +143,10 @@ export function readThing(
   }: { description?: string; sense: ExaminationSense | undefined; sounds?: readonly string[] },
 ) {
   const { objectId } = thing;
-  const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
+  const own =
+    visitor.person?.kind === "character"
+      ? policy.bodySenses
+      : (visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses);
   const canTaste =
     (sense === undefined || sense === "taste") &&
     !hasCharacter(thing) &&
@@ -167,7 +170,7 @@ export function readThing(
   }
   const seen = senses.includes("sight") && !reading?.ash;
   const writing = seen
-    ? examinedWriting(policy, state, personaHolder(visitor.personaId), objectId)
+    ? examinedWriting(policy, state, visitor.person ?? personaHolder(visitor.personaId), objectId)
     : undefined;
   if (writing?.words)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });

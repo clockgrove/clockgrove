@@ -5,6 +5,7 @@ import {
   type GameDeclaration,
   type GamePerson,
   gamePhase,
+  isCharacter,
   MAX_GAME_CONDITIONS,
   type OpenGame,
   samePerson,
@@ -30,12 +31,13 @@ const commons = (kind: string, fields: object): Move => ({
   payload: { schemaVersion: 1, action: { kind, ...fields } },
 });
 
-// Only a position for the visitor rules. No membership, persistent body or borrowed roles.
+// The seat anchors visitor rules at the character. It never creates a visitor body.
 export function residentBody(state: WorldState, who: GamePerson) {
   const identity = characterSeat(who.personaId);
   if (!samePerson(identity, who)) return undefined;
-  const spaceId = findEntity(state.entities, who.personaId)?.spaceId;
-  if (!spaceId) return undefined;
+  const entity = findEntity(state.entities, who.personaId);
+  if (!isCharacter(entity) || !entity.spaceId) return undefined;
+  const { spaceId } = entity;
   return { ...(identity as VisitorIdentity), spaceId };
 }
 

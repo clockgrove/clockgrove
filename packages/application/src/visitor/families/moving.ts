@@ -2,13 +2,13 @@ import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/c
 import {
   borneBy,
   guestLabel,
-  personaHolder,
   placeOfSpace,
   playerNameSchema,
   visitorNameKey,
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   commonsVisitorMap,
   decideVisitorAction,
   forbiddenHolds,
@@ -357,17 +357,18 @@ export const movingFamily: VisitorFamily<"moving"> = {
       });
       return perceivingActs(act, append, putDown?.next ?? state);
     }
+    const person = actingHolder(act);
+    const resident = person.kind === "character";
     const moved = transition?.kind === "moved" ? transition : undefined;
     const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
-      const denied = moveDenial(act, moved, inventory);
+      const denied = moveDenial(act, moved, inventory, person);
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
     }
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
-    if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
-      return carryTogether(act, moved);
+    if (moved && borneBy(state, person, moved.fromSpaceId)) return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
-    if (moved && inventory.length > 0) {
+    if (moved && (resident || inventory.length > 0)) {
       const held = heldBy(act);
       if (!held.ok) return held.refusal;
       const crossed = movePossessions(act, held, spaceId, moved.exit);
@@ -379,7 +380,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const water =
       moved && act.policy.playerNeeds?.harmSteps?.deepWater && criticalHealth !== undefined
         ? settleHarm(
-            placeBody(movement?.next ?? state, act, moved, act.eventId),
+            resident ? movement!.next : placeBody(movement?.next ?? state, act, moved, act.eventId),
             act.policy,
             { kind: "deepWater", before: state },
             act.eventId,

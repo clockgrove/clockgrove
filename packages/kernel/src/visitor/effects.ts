@@ -155,6 +155,7 @@ export function visitorUseLimit(
     readonly asked?: { readonly by: WorldPersonaId };
     /** Whoever does it, when that is a character acting as a persona of its own. */
     readonly person?: Holder;
+    readonly resident?: boolean;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
