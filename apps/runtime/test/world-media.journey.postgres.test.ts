@@ -1,0 +1,118 @@
+// test-tier: 0
+// test-seconds: 15
+// test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
+
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+
+it("draws and paints the authenticated lighthouse turn and keeps play open on overload", async () => {
+  const factory = new URL("../../media-factory/", import.meta.url);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const jobs: string[] = [];
+  const making = {
+    painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
+    reader: { maxMicrousd: 5000 },
+    sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
+    speech: { maxMicrousd: 5000 },
+    check: { maxMicrousd: 544 },
+  };
+  await lighthouseWorld(
+    "",
+    async ({ tool, client, answers, post, live, sql }) => {
+      const { token, personaId } = await tool("play_join", { name: "Ada" });
+      const scope = { version: 1, ...live.scope };
+      const route = "/v1/runtime/visitors/turn";
+      const request = { turnMedia: "pictures", presents: "pictures" };
+      const content = () => (JSON.parse(answers.at(-1)!) as Body).content.slice(1);
+      const png = (part: Body) => {
+        expect(part.mimeType).toBe("image/png");
+        expect(Buffer.from(part.data, "base64").subarray(0, 8).toString("hex")).toBe(
+          "89504e470d0a1a0a",
+        );
+      };
+      const draw = await post(route, { scope, ...request }, token);
+      expect(draw.status).toBe(200);
+      const body = (await draw.json()) as Body;
+      expect(body.answer.guestId).toBe(personaId);
+      expect(body.content[0].text).toContain("Lighthouse hall");
+      png(body.content[1]);
+      await tool("play_look", { token, ...request });
+      expect(content()).toEqual(body.content);
+      const paint = { ...request, turnMedia: "painting" };
+      await tool("play_look", { token, ...paint });
+      expect(content()[0].text).toContain("Made by AI");
+      png(content()[1]);
+      const paid = await post(route, { scope, ...paint }, token);
+      expect(((await paid.json()) as Body).content).toEqual(content());
+      const charge = () =>
+        sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
+      expect(await charge()).toBe("84000");
+      expect(jobs).toEqual(["draw", "draw", "paint"]);
+      const friend = await tool("play_join", { name: "Bo" });
+      const forged = { ...request, answer: body.answer };
+      expect((await post(route, { scope, ...forged }, friend.token)).status).toBe(400);
+      const refused = await client.callTool({
+        name: "play_look",
+        arguments: { token: friend.token, ...forged },
+      });
+      expect(refused.isError).toBe(true);
+      expect(jobs).toHaveLength(3);
+      const occupying = post(route, { scope, ...request }, friend.token);
+      try {
+        await Promise.race([
+          started.promise,
+          occupying.then(() => {
+            throw new Error("Expected an occupied slot");
+          }),
+        ]);
+        const busy = await post(route, { scope, ...paint }, token);
+        const words = (await busy.json()) as Body;
+        expect(words.answer.guestId).toBe(personaId);
+        expect(words.content).toEqual([
+          { type: "text", text: "Painting unavailable. The world is busy." },
+        ]);
+        const look = await tool("play_look", { token, ...request });
+        expect(look.look.place.name).toBe("Lighthouse hall");
+        expect(content()).toEqual([
+          { type: "text", text: "Picture unavailable. The world is busy." },
+        ]);
+        expect(await charge()).toBe("84000");
+      } finally {
+        release.resolve();
+      }
+      const other = (await (await occupying).json()) as Body;
+      expect(other.answer.guestId).toBe(friend.personaId);
+      png(other.content[1]);
+    },
+    {
+      art: true,
+      factory: {
+        spendCapMicrousd: 300000,
+        mediaFactory: { paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } },
+        mediaCommand: async (verb, frame, options) => {
+          jobs.push(verb);
+          if (jobs.length === 4) {
+            started.resolve();
+            await release.promise;
+          }
+          return execFileSync(
+            process.execPath,
+            [fileURLToPath(new URL("clockgrove-media", factory)), verb],
+            {
+              env: {
+                NODE_OPTIONS: "--import=" + new URL("test/preload.mjs", factory).href,
+                RECORDING: "lighthouse",
+                AI_GATEWAY_API_KEY: options.gatewayKey,
+              },
+              input: frame,
+              maxBuffer: 32 * 1024 * 1024,
+            },
+          );
+        },
+      },
+    },
+  );
+});

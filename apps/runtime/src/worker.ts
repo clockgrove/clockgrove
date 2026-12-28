@@ -348,6 +348,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
   /** Erases the file and words of a thing just torn up; what fails is tried again by the cron. */
   readonly eraseTorn?: (thing: string) => Promise<void>;
   /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
+  readonly worldMedia?: import("./world-media.js").WorldMedia;
   readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
     observe(scope: BrowserScope, context: TrustedContext): Promise<LivingScene>;
