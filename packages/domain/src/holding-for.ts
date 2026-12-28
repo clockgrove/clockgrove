@@ -62,7 +62,7 @@ export function withHolds(state: WorldState, holds: readonly HoldFor[]): WorldSt
   return holds.length ? { ...rest, holdsFor: holds } : rest;
 }
 export function waitingToReturn(state: WorldState, id: string) {
-  return state.holdsFor?.some(
+  return state.holdsFor?.find(
     (h) => h.agreed && h.helper.kind === "character" && h.helper.objectId === id,
   );
 }

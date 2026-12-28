@@ -245,7 +245,12 @@ export const careFamily: VisitorFamily<"care"> = {
     }
     const { utility, wellbeing } = act.behavior.policy;
     const meal = care.kind === "eat" || care.kind === "drink";
-    if (meal && heldForSomeone(state, care.objectId)) return refused(keptDenial);
+    if (
+      (care.kind === "eat" || care.kind === "drink") &&
+      visitorInventory(act.current.possessions, act.personaId).includes(care.objectId) &&
+      heldForSomeone(state, care.objectId)
+    )
+      return refused(keptDenial);
     const serving =
       meal && wellbeing
         ? {

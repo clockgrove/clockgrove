@@ -112,7 +112,16 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
       });
     const found = findOperands(act, decodeOpaqueId(action.objectId, "ObjectId"));
     if (!found.ok) return refused(found);
-    if (state.holdsFor?.some((h) => h.objectId === found.first)) return refused(keptDenial);
+    if (
+      current.possessions.some(
+        (p) =>
+          p.objectId === found.first &&
+          p.holder.kind === "persona" &&
+          p.holder.personaId === personaId,
+      ) &&
+      state.holdsFor?.some((h) => h.objectId === found.first)
+    )
+      return refused(keptDenial);
     hold = {
       id: computePayloadHash(act.eventId),
       objectId: found.first,

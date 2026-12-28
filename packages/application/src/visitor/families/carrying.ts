@@ -129,7 +129,16 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
-    if (action.kind === "give" && heldForSomeone(act.state, found.first))
+    if (
+      action.kind === "give" &&
+      held.holdings.possessions.some(
+        (p) =>
+          p.objectId === found.first &&
+          p.holder.kind === "persona" &&
+          p.holder.personaId === act.personaId,
+      ) &&
+      heldForSomeone(act.state, found.first)
+    )
       return refused(keptDenial);
     if (action.kind === "give" && action.recipient.kind === "persona")
       return offerGift(act, held, { ...action, objectId: found.first });

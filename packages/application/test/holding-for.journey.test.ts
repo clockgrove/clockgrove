@@ -134,3 +134,35 @@ it("lets a resident resume walking only after returning the thing", async () => 
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
   expect((await walk()).types).toContain("character.arrived");
 });
+
+it("sets the thing down when a resident rule orders release", async () => {
+  const { world, ask, holder } = await hall();
+  await world.act("ada", "visitor.move", { exit: "north" });
+  await ask("beacon.pilot");
+  expect((await world.act("beacon.pilot", "character.let-go", {})).types).toEqual([
+    "resident.dropped",
+  ]);
+  expect(world.state().holdsFor).toBeUndefined();
+  expect(holder()).toBeUndefined();
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.gallery");
+});
+
+it("protects a serving until the holding ends", async () => {
+  const { world, ask, answer } = await hall();
+  world.set((s) => ({
+    ...s,
+    entities: s.entities.map((e) =>
+      e.objectId === objectId ? { ...e, resource: { kind: "food", quantity: 2 } } : e,
+    ),
+    visitors: s.visitors!.map((b) => ({ ...b, needs: { ...b.needs!, hunger: 5000 } })),
+  }));
+  const id = await ask();
+  await answer("bo", "accept-hold", id);
+  const eat = (who: Player) =>
+    world.act(who, "visitor.care", { action: { kind: "eat", objectId } });
+  expect((await eat("bo")).refusal?.reason).toContain("End the holding first");
+  expect(world.thing(objectId)?.resource?.quantity).toBe(2);
+  await answer("bo", "end-hold", id);
+  expect((await eat("ada")).refusal).toBeUndefined();
+  expect(world.thing(objectId)?.resource?.quantity).toBe(1);
+});
