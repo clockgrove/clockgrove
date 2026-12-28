@@ -159,13 +159,13 @@ export async function living(
 
   let warningActHash: string | undefined;
   async function act(
-    who: Player | "beacon.pilot",
+    who: Player | "beacon.pilot" | "beacon.master",
     type: string,
     payload: object,
     clockPolicy?: TimelineClockPolicy,
     wallTime = 1000n,
   ) {
-    const byCharacter = who === "beacon.pilot";
+    const byCharacter = who === "beacon.pilot" || who === "beacon.master";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
     const identity = {
       principalId: `${persona}-player`,
