@@ -2618,7 +2618,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return rows.length > 0;
   }
 
-  /** What the installed pack's stances make of a message to the actor, by the world as it stands. */
+  /** What the resident can say from their stances and the gift they remember receiving. */
   private async residentAnswers(scope: BrowserScope, actorId: string, text: string) {
     const { tenantId, worldId, timelineId } = scope;
     const found = await this.client.query(

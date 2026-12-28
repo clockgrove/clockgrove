@@ -43,14 +43,23 @@ export function damageReceipt<
     work?: unknown;
     learnedBy?: unknown;
     offered?: unknown;
+    keptPromise?: true;
   };
   if (!record.restoration && !record.damage && !record.notice && !record.barTarget) {
-    if (!record.work && !record.handling && !record.learnedBy && !record.offered) return event;
+    if (
+      !record.work &&
+      !record.handling &&
+      !record.learnedBy &&
+      !record.offered &&
+      !record.keptPromise
+    )
+      return event;
     const {
       work: _work,
       handling: _handling,
       learnedBy: _,
       offered: _offered,
+      keptPromise: _kept,
       ...payload
     } = record;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

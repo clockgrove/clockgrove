@@ -13,6 +13,7 @@ import {
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { advanceCommand } from "./world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerJourney,
@@ -81,6 +82,7 @@ it("asks for the hammer, says the promised word at handover and remembers withou
         payload: { schemaVersion: 1, ...fields },
       });
       expect(result.status, key + JSON.stringify(result.body)).toBe(200);
+      expect(JSON.stringify(result.body)).not.toContain("keptPromise");
     };
     const talk = async (messageId: string) => {
       const result = await owner.request("/v1/runtime/guests/talk", {
@@ -116,5 +118,6 @@ it("asks for the hammer, says the promised word at handover and remembers withou
     ).toBe("beacon.master|Mariner");
     expect(await talk("after")).toBe("Mariner");
     await act("through", "visitor.move", { exit: "up" });
+    await expectHistoryReplayInert(owner);
   });
 });

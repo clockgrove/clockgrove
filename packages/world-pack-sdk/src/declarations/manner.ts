@@ -40,8 +40,9 @@ const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 /** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
-  /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
+  /** What the resident asks for and says when they first receive it. */
   readonly promise?: { readonly want: string; readonly ask: string; readonly kept: string };
+  /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
   readonly wants?: readonly string[];
   /** What it holds and won't part with when asked: entity or mobility archetype ids. */
   readonly keeps?: readonly string[];
