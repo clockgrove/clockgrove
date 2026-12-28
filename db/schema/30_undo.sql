@@ -559,7 +559,7 @@ DECLARE
   acted text;
   begun text;
   acts integer;
-  pending jsonb;
+  sealed boolean;
 BEGIN
   SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (NEW.tenant_id, NEW.timeline_id);
   IF NOT FOUND THEN RETURN NULL; END IF;
@@ -595,29 +595,13 @@ BEGIN
         AND p.persona_id IS NOT DISTINCT FROM persona) THEN
     RETURN NULL;
   END IF;
-  -- Edits to one seat replace its undo target. Preserve the snapshot of an
-  -- outstanding question until answered, but never offer it as a new target.
-  IF said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]' THEN
-    SELECT jsonb_build_array(e.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
-      INTO pending FROM clockgrove.journal_events e
-     WHERE (e.tenant_id, e.command_id) = (line.tenant_id, acted)
-       AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders';
-    IF pending IS NOT NULL THEN
-      UPDATE clockgrove.undo_points p SET entry = true
-        FROM clockgrove.undo_requests r
-       WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) = (line.tenant_id,line.timeline_id,who,pending)
-         AND (r.tenant_id,r.timeline_id,r.point_id) = (p.tenant_id,p.timeline_id,p.point_id);
-      DELETE FROM clockgrove.undo_points p
-       WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) = (line.tenant_id,line.timeline_id,who,pending)
-         AND NOT p.entry;
-    END IF;
-  END IF;
-  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen, pending_round)
+  sealed := coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false);
+  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen)
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
       coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
-      coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false), pg_current_xact_id(), pg_current_snapshot(), pending);
-  -- A secret submission must never push someone else's act out of the window.
-  IF pending IS NOT NULL THEN RETURN NULL; END IF;
+      sealed, pg_current_xact_id(), pg_current_snapshot());
+  -- A secret submission must never trigger trimming, even before its event exists.
+  IF sealed THEN RETURN NULL; END IF;
   -- While pinned, another act cannot advance the trim boundary. Avoid scanning the pinned history.
   IF EXISTS (SELECT FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND p.saved)
     THEN RETURN NULL; END IF;
@@ -631,6 +615,43 @@ CREATE TRIGGER authority_decisions_undo_point AFTER INSERT ON clockgrove.authori
   FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
 CREATE TRIGGER conversation_turn_fibers_undo_point AFTER INSERT ON clockgrove.conversation_turn_fibers
   FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
+
+-- append_command writes the decision first. A place batch writes both rows in
+-- one statement, so either AFTER trigger can run first. Only the first match
+-- claims the point, keeping its original pre-act snapshot.
+CREATE FUNCTION clockgrove.link_undo_order() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  edit clockgrove.undo_points;
+BEGIN
+  UPDATE clockgrove.undo_points p
+     SET pending_round = jsonb_build_array(e.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
+    FROM clockgrove.journal_events e
+   WHERE (p.tenant_id,p.timeline_id,p.command_id) = (NEW.tenant_id,NEW.timeline_id,NEW.command_id)
+     AND p.secret AND NOT p.entry AND p.pending_round IS NULL
+     AND (e.tenant_id,e.timeline_id,e.command_id) = (p.tenant_id,p.timeline_id,p.command_id)
+     AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders'
+  RETURNING p.* INTO edit;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  -- Preserve the snapshot of an outstanding question, but never offer it again.
+  UPDATE clockgrove.undo_points p SET entry = true
+    FROM clockgrove.undo_requests r
+   WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) =
+         (edit.tenant_id,edit.timeline_id,edit.principal_id,edit.pending_round)
+     AND p.point_id < edit.point_id
+     AND (r.tenant_id,r.timeline_id,r.point_id) = (p.tenant_id,p.timeline_id,p.point_id);
+  DELETE FROM clockgrove.undo_points p
+   WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) =
+         (edit.tenant_id,edit.timeline_id,edit.principal_id,edit.pending_round)
+     AND p.point_id < edit.point_id AND NOT p.entry;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.link_undo_order() FROM PUBLIC;
+CREATE TRIGGER points_link_undo_order AFTER INSERT ON clockgrove.undo_points
+  FOR EACH ROW WHEN (NEW.secret AND NOT NEW.entry) EXECUTE FUNCTION clockgrove.link_undo_order();
+CREATE TRIGGER events_link_undo_order AFTER INSERT ON clockgrove.journal_events
+  FOR EACH ROW WHEN (NEW.event_type = 'visitor.commons' AND NEW.payload #>> '{fact,action}' = 'game-orders')
+  EXECUTE FUNCTION clockgrove.link_undo_order();
 
 -- The last edit of each seat counts toward history retention only once the round closes.
 CREATE FUNCTION clockgrove.close_undo_round() RETURNS trigger
