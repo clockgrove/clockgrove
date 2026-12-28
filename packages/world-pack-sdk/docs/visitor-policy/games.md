@@ -19,8 +19,12 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?}` and is earned once per
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?, group?, bank?}` and is earned once per
   player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
+  Set `group: true` to pay only the first acting player who meets the condition in this game.
+  A `thing-inside` point with `bank: true` implies group credit. Carry the thing and put it directly
+  in that container to score. The pair stays locked even outside play. Neither option combines with
+  `repeat` or `undo: "kept"`.
   The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.

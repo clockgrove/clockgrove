@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { bankPlacement } from "../banking.js";
 import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { carriedLoad, fitDenial } from "../loads.js";
@@ -70,7 +71,11 @@ function placeInContainer(
     parent ||
     (!inventory.includes(object.objectId) &&
       // A tied thing cannot first be picked up. Its destination was checked for movement.
-      !((policy.carrying || act.tied) && !held.has(object.objectId)))
+      !(
+        !bankPlacement(policy, action.objectId, action.containerId) &&
+        (policy.carrying || act.tied) &&
+        !held.has(object.objectId)
+      ))
   )
     return refuse("not-held", "You are not carrying that object.");
   const denied = inaccessible(act);
@@ -126,6 +131,8 @@ function removeFromContainer(
     return refuse("wrong-placement", "That object is not available at that location.");
   const denied = inaccessible(act) ?? tooMuchToLift(object.objectId);
   if (denied) return denied;
+  if (bankPlacement(act.policy, action.objectId, parent))
+    return refuse("inaccessible", "That deposit is permanent.");
   return settled(object, base, [
     ...possessions.filter((p) => p.objectId !== object.objectId),
     { objectId: object.objectId, holder: { kind: "persona", personaId: visitor.personaId } },

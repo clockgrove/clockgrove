@@ -22,7 +22,10 @@ moves, so an ending on elapsed time falls at that act, not between two.
 - A game whose players have all left the world makes way for a new one when no more may run at once. It
   ends `abandoned`, and counts toward no carried score.
 
+A group point records its id on the open game and credits only the performer. Leaving a side
+does not release the point. A bank point also requires evidence of the matching placement.
+
 A carried score belongs to one game and one set of players. It is complete after so many games or at so
 many points, and the next game between them starts another.
 
-[word-budget]: # (293)
+[word-budget]: # (327)

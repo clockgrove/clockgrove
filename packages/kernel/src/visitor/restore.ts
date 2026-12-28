@@ -30,6 +30,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { withAmounts } from "./amounts.js";
+import { bankPlacement } from "./banking.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
@@ -313,6 +314,15 @@ export function decideRestore(
   } else if (hasCharacter(live) || live.containment?.kind === "persona-inventory") {
     return unavailable;
   } else if (state.elements?.things[objectId]?.ash) {
+    // Restoring ash spills the container's entire contents.
+    if (
+      live.containment?.containerId &&
+      bankPlacement(policy, objectId, live.containment.containerId)
+    )
+      return unavailable;
+    for (const id of entitiesInside(state.entities, objectId))
+      if (bankPlacement(policy, id, findEntity(state.entities, id)?.containment?.containerId))
+        return unavailable;
     const { burning: _, useCondition, damage, ...rest } = live;
     const thing = {
       ...rest,
@@ -322,6 +332,7 @@ export function decideRestore(
     };
     effect = { cause, personaId, from: "ash", thing, removed: [] };
   } else if (live.damage?.fallen) {
+    if (bankPlacement(policy, objectId, live.containment?.containerId)) return unavailable;
     const site = state.structure?.find((p) => p.id === objectId)?.standingAt;
     if (!site) return no("missing-site", "The standing place is missing.");
     const { heldBy: _, containment, ...rest } = live;

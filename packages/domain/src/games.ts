@@ -138,6 +138,8 @@ export interface OpenGame {
   /** When its time began, for a game that starts with the world, whoever has come since. */
   readonly from?: bigint;
   readonly players: readonly GamePlayer[];
+  /** Once per game, even if the earner later leaves a side. */
+  readonly groupAwards?: readonly string[];
   readonly invited: readonly GameSeat[];
 }
 
@@ -236,6 +238,7 @@ export type GameFact =
   | (GamePerson & { readonly gameId: string } & GameOptionFacts[keyof GameOptionFacts])
   | (GamePerson & {
       readonly action: "game-points";
+      readonly group?: true;
       readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
@@ -295,6 +298,7 @@ const gamesSchema = z.strictObject({
       .strictObject({
         gameId: id,
         game: id,
+        groupAwards: ids(MAX_GAME_POINTS).optional(),
         since: z.bigint().min(0n).optional(),
         from: z.bigint().min(0n).optional(),
         players: distinct(
@@ -377,6 +381,7 @@ const factSchema = z.discriminatedUnion("action", [
   ...optionFacts.map((fact) => fact.schema),
   z.strictObject({
     action: z.literal("game-points"),
+    group: z.literal(true).optional(),
     ending: z.literal(true).optional(),
     ...person,
     points: id,
@@ -609,8 +614,9 @@ export function applyGameFact(
     ) ??
     // No such fact changes a player's own seat (`became`, `leave`).
     (handler?.whoever ? player(fact, time) : refuse("personaId", "not playing the game"));
-  const became = (next: Partial<GamePlayer>) =>
+  const became = (next: Partial<GamePlayer>, gameChange?: Partial<OpenGame>) =>
     changed({
+      ...gameChange,
       players: open.players.map((one) => (one === playing ? { ...playing, ...next } : one)),
     });
 
@@ -657,8 +663,12 @@ export function applyGameFact(
       return leave();
     case "game-agree":
       return became({ agrees: true });
-    case "game-points":
-      return became(award(playing, fact));
+    case "game-points": {
+      if (!fact.group) return became(award(playing, fact));
+      const paid = open.groupAwards ?? [];
+      if (paid.includes(fact.points)) return refuse("points", "already earned by the group");
+      return became(award(playing, fact), { groupAwards: [...paid, fact.points] });
+    }
 
     default: {
       if (!handler) return refuse("action", "unknown game fact");

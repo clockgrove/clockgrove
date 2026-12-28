@@ -111,6 +111,8 @@ declare module "../games.js" {
         readonly id: string;
         readonly worth: number;
         readonly repeat?: true;
+        readonly group?: true;
+        readonly bank?: true;
         readonly says?: string;
         readonly when: GameCondition;
         /** `kept`: a player who takes back the act that brought the points still has them. */
@@ -451,7 +453,7 @@ export const option: GameOption = {
                   point,
                   inner,
                   ["id", "worth", "when"],
-                  ["undo", "says", "repeat"],
+                  ["undo", "says", "repeat", "group", "bank"],
                 );
                 const loss = typeof given.worth === "number" && given.worth < 0;
                 const worth = loss
@@ -459,6 +461,18 @@ export const option: GameOption = {
                   : whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH);
                 const id = text(given.id, `${inner}.id`, CODE);
                 const when = condition(given.when, `${inner}.when`, counted);
+                if (
+                  given.bank !== undefined &&
+                  (given.bank !== true ||
+                    when.is !== "thing-inside" ||
+                    when.thing === when.container)
+                )
+                  fail(CODE, `${inner}.bank`, "expected true on a deposit into another thing");
+                if (given.group !== undefined && given.group !== true)
+                  fail(CODE, `${inner}.group`, "expected true");
+                const group = given.group === true || given.bank === true;
+                if (group && (given.repeat !== undefined || given.undo !== undefined))
+                  fail(CODE, inner, "a group point is earned once and follows undo");
                 earned.add(id);
                 if (
                   given.repeat !== undefined &&
@@ -470,6 +484,8 @@ export const option: GameOption = {
                   worth,
                   ...(given.says !== undefined && { says: told(given.says, `${inner}.says`) }),
                   when,
+                  ...(group && { group: true as const }),
+                  ...(given.bank === true && { bank: true as const }),
                   ...(given.repeat === true && { repeat: true as const }),
                   ...(given.undo !== undefined && {
                     undo: oneOf(given.undo, `${inner}.undo`, ["kept"]),

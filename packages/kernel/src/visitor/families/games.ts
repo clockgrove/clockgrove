@@ -749,10 +749,24 @@ export function settleGames(
           holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
-    for (const { id, worth, when, says, repeat } of game.score?.points ?? [])
-      for (const player of holding(when))
+    for (const { id, worth, when, says, repeat, group, bank } of game.score?.points ?? []) {
+      if (group && current().groupAwards?.includes(id)) continue;
+      for (const player of holding(when)) {
+        if (group && (!actor || !samePerson(player, actor))) continue;
+        if (
+          bank &&
+          (when.is !== "thing-inside" ||
+            world.thing(when.thing)?.containment?.containerId !== when.container ||
+            !matchingActs(
+              { is: "acted", act: "placeInContainer", thing: when.thing },
+              world,
+              player,
+            ))
+        )
+          continue;
         if (repeat || !player.awarded.includes(id))
           record({
+            ...(group && { group }),
             action: "game-points",
             ...personOf(player),
             gameId,
@@ -761,6 +775,8 @@ export function settleGames(
               repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
             credit: credit(player, says ?? id, game.score?.shared),
           });
+      }
+    }
     for (const ending of game.endings) {
       const named = holding(ending.when);
       if (named.length < (ending.who === "all" ? stillPlaying(current()).length : 1)) continue;
