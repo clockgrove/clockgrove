@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 40
 // test-claim: The first read past a sealed deadline gives the same orders, leavings, reminders and next deadline as timely delivery.
 // test-reason: Only the native owner has a real alarm, a warm place and the PostgreSQL journal.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -29,7 +29,11 @@ it("settles before the first read when the alarm misses both reminder and deadli
     remindMs: deadlineMs / 2,
     orders: { most: 2, kinds },
   });
-  const games = [{ ...game, players: { min: 2, max: 2 }, turns: { ...game.turns, acts: kinds } }];
+  const night = game.turns.phases[0]!;
+  const phases = [night, { ...night, id: "dawn" }, { ...night, id: "day", missing: "leave" }];
+  const games = [
+    { ...game, players: { min: 2, max: 2 }, turns: { ...game.turns, phases, acts: kinds } },
+  ];
   const source = await lighthouseSource((policy) => ({ ...policy, games }));
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
@@ -63,21 +67,21 @@ it("settles before the first read when the alarm misses both reminder and deadli
       const news = () =>
         town.sql(`SELECT string_agg(payload #>> '{fact,news}', ',' ORDER BY partition_sequence)
         FROM clockgrove.events WHERE world_id = '${world.scope.worldId}' AND payload #>> '{fact,news}' IS NOT NULL`);
+      // Advance wall time only. Workerd still has the original platform alarm.
+      const delay = async (until: number) => {
+        const moved = await town.request("/test/clock", {
+          offsetMs: until + 10_000 - Date.now(),
+          shiftMs: 0,
+        });
+        expect(moved.status).toBe(200);
+      };
       if (delivery === "alarm") {
         await town.clock.set(deadline - deadlineMs / 2);
         await expect.poll(news).toBe("opened,reminder");
         await town.clock.set(deadline);
         await expect.poll(news).toBe("opened,reminder,opened");
       } else {
-        // Advance wall time only. The platform alarm is still a minute away.
-        expect(
-          (
-            await town.request("/test/clock", {
-              offsetMs: deadline + 10_000 - Date.now(),
-              shiftMs: 0,
-            })
-          ).status,
-        ).toBe(200);
+        await delay(deadline);
         expect(await news()).toBe("opened");
         if (delivery === "look") {
           const look = await world.post("visitors/look", {}, PERSON);
@@ -116,6 +120,28 @@ it("settles before the first read when the alarm misses both reminder and deadli
         closed: "everyone",
         outcomes: [{ kind: "take", result: "done" }],
       });
+      // In the third phase a missed deadline takes the player out of the game.
+      await world.act(
+        "visitor.commons",
+        {
+          action: { kind: "game-orders", gameId: "game-1", round: 3, orders: [] },
+        },
+        PERSON,
+      );
+      const departures = () =>
+        town.sql(`SELECT count(*) FROM clockgrove.events WHERE world_id='${world.scope.worldId}'
+        AND payload #>> '{fact,action}' = 'game-give-up'`);
+      const last = Number(next.turn.deadline);
+      if (delivery === "alarm") {
+        await town.clock.set(last);
+        await expect.poll(departures).toBe("1");
+      } else {
+        await delay(last);
+        expect(await departures()).toBe("0");
+      }
+      const ended = await world.post("visitors/games", {}, PERSON);
+      expect(ended.body).toMatchObject({ playing: [] });
+      expect(await departures()).toBe("1");
       results.push([first.lastRound, other.lastRound, next.lastRound]);
     }
     expect(results[1]).toEqual(results[0]);

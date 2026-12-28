@@ -1849,11 +1849,15 @@ export class SpaceDO extends OwnerAdapter {
     )
       return;
 
-    await this.lived();
-    await this.admit({ kind: "alarm" }, scope, async () => {
-      const generation = await this.claimAlarmGeneration(scope);
-      const plan = await this.withOwner(async (owner) => {
-        for (let count = 0; ; count++) {
+    // Each wake gets its own turn. A native alarm can arrive between two, so
+    // re-read after admission. Never join the alarm's mailbox slot: one alarm
+    // might only send a reminder, or might be waiting for played time.
+    let previous: bigint | undefined;
+    for (;;) {
+      await this.lived();
+      const more = await this.admit({ kind: "resume", scope }, scope, async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        const plan = await this.withOwner(async (owner) => {
           let read: ClockOwnerState | undefined;
           const next = await owner.clockAlarmPlan(
             scope,
@@ -1864,16 +1868,23 @@ export class SpaceDO extends OwnerAdapter {
               read = clock;
             },
           );
-          if (!read || !due(read)) return next;
-          if (count === 0) await this.retainAlarm(scope, generation);
-          if (next.gameDeadline === undefined || count >= this.activationBudget().maxCommands)
+          if (!read || !due(read)) return;
+          await this.retainAlarm(scope, generation);
+          // A fixed horizon and strictly advancing deadlines bound the work.
+          const at = next.gameDeadline;
+          if (at === undefined || (previous !== undefined && at <= previous))
             throw new WorldCatchingUpError();
+          previous = at;
           this.hydrated([await owner.expireGames(scope, read, generation)]);
-        }
-      }, true);
-      if (plan.played) this.livePlayed(scope);
-      else await this.reconcile(scope, generation, plan);
-    });
+          return owner.clockAlarmPlan(scope, through, generation);
+        }, true);
+        if (!plan) return false;
+        if (plan.played) this.livePlayed(scope);
+        else await this.reconcile(scope, generation, plan);
+        return plan.gameDeadline !== undefined && plan.gameDeadline <= through;
+      });
+      if (!more) break;
+    }
     await this.lived();
     this.waiting.wake(scope);
   }
