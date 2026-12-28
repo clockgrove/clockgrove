@@ -52,6 +52,8 @@ async function workshop() {
   const purse = "archetypes/larder.json";
   const definition = read(purse);
   definition.components["clockgrove.resource"].state.kind = "cake";
+  definition.components["clockgrove.containment"] =
+    read("archetypes/hammer.json").components["clockgrove.containment"];
   resources[purse] = encodeResource(definition);
   manifest.archetypes.find((row: Json) => row.path === purse).sha256 = await sha256Hex(
     resources[purse],
