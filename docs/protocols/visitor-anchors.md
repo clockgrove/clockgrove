@@ -280,10 +280,11 @@ the transition for [talk](conversations.md#talk-and-say).
 
 For a pickup, drop or gift, identifying the visitor requires full sight both of
 the visitor and of the handling. A recipient with touch can feel a gift without
-identifying its giver. Other unseen handling is quiet. A break has its own sound.
+identifying its giver. These acts are otherwise quiet. A break has its own sound.
 The conversation recalls the last perceived handling at the observed cut, without
 object, recipient or witness names. Separately, a resident with full sight remembers
-each pickup, drop, stowing, removal, offer, accepted gift and call back in order.
+each pickup, drop, stowing, removal, offer, accepted gift, call back and newly brought
+photo or recording in order. A hidden show or pass can be heard anonymously.
 The resident recalls the visible names at the time, including the recipient, and
 only the public appearance of a thing. Another visitor's discovery stays private.
 Body senses and the installed audience policy
