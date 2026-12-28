@@ -763,14 +763,16 @@ export function settleGames(
             fact.thing === when.thing &&
             fact.container === when.container,
         );
-      } else if (group && when.is === "acted") {
-        earner = world.evidence?.find(
-          (fact) =>
-            fact.is === "acted" &&
-            fact.act === when.act &&
-            (when.thing === undefined || fact.thing === when.thing) &&
-            eligible.some((player) => samePerson(player, fact)),
-        );
+      } else if (group) {
+        earner =
+          world.evidence?.find(
+            (fact) =>
+              fact.is === "acted" &&
+              (when.is !== "acted" ||
+                (fact.act === when.act &&
+                  (when.thing === undefined || fact.thing === when.thing))) &&
+              eligible.some((player) => samePerson(player, fact)),
+          ) ?? actor;
       }
       for (const player of eligible) {
         if (group && (!earner || !samePerson(player, earner))) continue;
