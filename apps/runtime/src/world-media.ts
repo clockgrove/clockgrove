@@ -79,18 +79,22 @@ function unpack(frame: Uint8Array, audio: boolean) {
   >;
   const bytes = frame.subarray(end + 1);
   const panels = header.panels;
-  let content;
+  let content: ReturnType<typeof blocksFor>;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
+    // A refused panel has a valid bill but no verified strip to keep.
+    const refused = panels.find((panel) => panel.why);
+    if (refused)
+      return {
+        spentMicrousd:
+          typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const),
+        why: refused.why,
+        content: undefined,
+      };
     let offset = 0;
     content = panels.flatMap((panel) => {
       const length = panel.length;
-      if (
-        !Number.isSafeInteger(length) ||
-        length <= 0 ||
-        offset + length > bytes.length ||
-        panel.why
-      )
+      if (!Number.isSafeInteger(length) || length <= 0 || offset + length > bytes.length)
         throw new Error("Invalid strip panel");
       const blocks = blocksFor(panel, bytes.subarray(offset, offset + length), false);
       if (!blocks) throw new Error("Missing strip panel");

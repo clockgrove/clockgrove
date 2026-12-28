@@ -88,22 +88,21 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
             result = await turn(form, first.clip ? { clip: first.clip } : {});
             return result.content[0].text;
           })
-          .not.toMatch(/still making|pending/);
+          .not.toMatch(/still making|pending|took too long/);
         return result;
       };
       const painting = await collect("painting");
-      expect(
-        painting.content[1]?.type,
-        [picture.content[0].text, painting.content[0].text, JSON.stringify(results.at(-1))].join(
-          " ",
-        ),
-      ).toBe("image");
+      expect(painting.content[1]?.type, painting.content[0].text).toBe("image");
+      expect(results.at(-1)?.painted).toBe(true);
       expect((await tool("look", { turnMedia: "painting" })).content.slice(1)).toEqual(
         painting.content,
       );
       expect(inputs).toHaveLength(2);
       const radio = await collect("radio");
-      expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
+      expect(
+        radio.content[1]?.mimeType,
+        radio.content[0].text + JSON.stringify(results.at(-1)),
+      ).toBe("audio/mpeg");
       expect((await turn("radio")).content).toEqual(radio.content);
       expect(inputs).toHaveLength(3);
       for (let n = 0; n < 3; n++)

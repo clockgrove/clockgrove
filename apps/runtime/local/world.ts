@@ -670,7 +670,8 @@ export async function runLocalWorld(
           if (media && options.mediaFactory) {
             const settings: WorldMedia["settings"] =
               options.mediaFactory === true ? {} : options.mediaFactory;
-            const url = connection(fixture.environment, port, "clockgrove_runtime");
+            // Node can use the runtime login directly, without the Worker loopback bridge.
+            const url = adminConnection(fixture.environment);
             privateMedia = {
               settings,
               service: { fetch: (input, init) => media(new Request(input, init)) },
