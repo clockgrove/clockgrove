@@ -2,7 +2,9 @@
 // test-seconds: 2
 // test-claim: Living visitors need local consent and free hands for marked ways. Their acts replay,
 //   residents give authored answers and an ordinary crossing records just its transition.
+import { placeBody, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { replayVisitorEvent } from "../src/index.js";
 import { living, PLAYERS, type Player, type Policy } from "./living-lighthouse.js";
 
 const keeper = "beacon.master";
@@ -85,13 +87,23 @@ it("supports crossings only with consent, for one leg up or while a helper stays
 });
 it("spends a leg up even when another body of the asker stays", async () => {
   const { world, ask, answer, go } = await yard();
-  await world.join("ana");
   await ask("leg-up", "wall");
   await answer("leg-up", "wall");
-  expect((await go("wall")).types).toEqual(["VisitorTransition"]);
-  expect(world.body("ana")?.spaceId).toBe("beacon.hall");
-  expect(world.state().waySupport).toBeUndefined();
-  expect((await go("wall", "ana")).code).toBe("out-of-reach");
+  expect(world.state().waySupport).toMatchObject([{ agreed: true, help: "leg-up" }]);
+  const ada = world.body("ada")!;
+  const second = { ...world.body("bo")!, personaId: ada.personaId };
+  const together = placeBody(
+    world.state(),
+    second,
+    { kind: "joined", spaceId: ada.spaceId! },
+    second.placedBy,
+  );
+  const crossing = await go("wall");
+  expect(crossing.types).toEqual(["VisitorTransition"]);
+  const after = replayVisitorEvent(together, crossing.events[0]!);
+  expect(visitorsOf(after).body(ada)?.spaceId).toBe("beacon.gallery");
+  expect(visitorsOf(after).body(second)?.spaceId).toBe("beacon.hall");
+  expect(after.waySupport).toBeUndefined();
 });
 it("keeps a steady hand on the exit used to depart for another place", async () => {
   const { world, ask, answer, go } = await yard({}, true);
