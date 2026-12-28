@@ -4,8 +4,9 @@ In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orde
 and searches in resident id order. Blocked walks retry the named exit next
 interval. Missed handling steps pass silently. Completed rounds stop unless repeated.
 
-An agreed lift, way or temporary hold pauses the helper’s round. The first
-advance after release runs an overdue step once, then resumes normal spacing.
+An agreed lift, way or temporary hold pauses the helper’s round. Release
+runs an overdue step once at the next opportunity, even within the same advance,
+then normal spacing resumes.
 
 The kernel checks character passage and visitor mobility using the resident's
 body, inventory and sight. Both swap actions must pass in order and fit the

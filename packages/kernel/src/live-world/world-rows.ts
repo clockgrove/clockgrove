@@ -406,7 +406,7 @@ export interface PlaceSeeds {
 }
 
 /** The place indexes that list the things time alone changes. */
-const TIMED_INDEXES = ["heldFor", "plant", "perishable", "water"] as const;
+const TIMED_INDEXES = ["plant", "perishable", "water"] as const;
 
 /** A place's changed rows, written but not yet kept, and the whole state they make, on demand. */
 export interface StagedPlace<TState> extends StagedRows {
@@ -1606,8 +1606,9 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (elements?.fire)
         for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
     }
-    for (const persona of seeds.personas ?? [])
-      for (const id of this.#indexes.keys("heldFor", "for:" + persona)) want(id, true);
+    if (this.#indexes.hasTemporaryHolds)
+      for (const persona of seeds.personas ?? [])
+        for (const id of this.#indexes.keys("heldFor", "for:" + persona)) want(id, true);
     const pursued = new Set<string>();
     if (seeds.allVisitors)
       for (const body of this.visitors.all()) {
@@ -1644,6 +1645,8 @@ export class LiveWorld implements LiveRows<WorldState> {
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")
           walked.add(spaceId);
       for (const space of walked) for (const id of this.#indexes.keys("cover", space)) want(id);
+      if (this.#indexes.hasTemporaryHolds)
+        for (const id of this.#indexes.keys("heldFor", "timed")) want(id);
       for (const name of TIMED_INDEXES)
         for (const id of this.#indexes.keys(name, "timed")) want(id);
     }

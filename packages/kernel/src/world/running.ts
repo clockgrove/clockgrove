@@ -172,7 +172,7 @@ export function runWorld(
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { input } = context;
   const startState = context.state;
-  const helpers: ReadonlySet<string> = helpingResidents(startState);
+  let helpers: ReadonlySet<string> = helpingResidents(startState);
   const startRevision = startState.revision;
   const pack = input.pack.pack;
   const policy = pack.policy;
@@ -393,6 +393,13 @@ export function runWorld(
     const before = current();
     context.emit(event);
     const after = current();
+    // A departure or death can free other bearers before the next deadline in this run.
+    if (
+      before.lifts !== after.lifts ||
+      before.waySupport !== after.waySupport ||
+      before.holdsFor !== after.holdsFor
+    )
+      helpers = helpingResidents(after);
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }

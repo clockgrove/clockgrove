@@ -183,6 +183,7 @@ export class PlaceIndexes {
   );
   /** The keys of everything sought in ascending order, kept so as each one joins or leaves. */
   readonly #sought: string[] = [];
+  #hasTemporaryHolds = false;
   #lookups = 0;
   #updates = 0;
 
@@ -210,8 +211,13 @@ export class PlaceIndexes {
         if (keys === undefined) entries.set(value, (keys = new Set()));
         keys.add(key);
       }
+      if (name === "heldFor") this.#hasTemporaryHolds = entries.size > 0;
     }
   };
+
+  get hasTemporaryHolds(): boolean {
+    return this.#hasTemporaryHolds;
+  }
 
   /** The keys of the rows whose indexed field is `value`, in no particular order. */
   keys(name: PlaceIndexName, value: string): string[] {
