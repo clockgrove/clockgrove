@@ -379,6 +379,7 @@ export async function living(
   return {
     act,
     policy,
+    decisionIntervalMs: pack.policy.decisionIntervalMs,
     state: () => state,
     separate(spaceId: string) {
       pack.policy.places = [

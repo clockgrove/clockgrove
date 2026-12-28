@@ -2,7 +2,7 @@
 // test-seconds: 0.1
 // test-claim: Validates compiled-policy utility proposals and reuses seek and stop movement plans
 
-import { createWorldState, reduceWorldEvent } from "@clockgrove/domain";
+import { characterHolder, createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/index.js";
 import { food, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
@@ -28,6 +28,25 @@ it("validates a policy proposal before reusing the utility movement plan", async
   };
   const attempt = { ...input, attribution, input: { kind: "command" as const, command } };
   expect(executeWorldKernel(attempt).ok).toBe(false);
+  const helper = characterHolder(actorId);
+  const bin = world.state.entities.find((item) => item.objectId === "bin")!;
+  const holding = createWorldState({
+    ...world.state,
+    entities: world.state.entities.map((item) => item === bin ? { ...item, heldBy: helper } : item),
+    holdsFor: [{
+      id: "hold-bin",
+      objectId: bin.objectId,
+      spaceId: bin.spaceId,
+      asker: { principalId: "pat", worldMembershipId: "member", personaId: "player" },
+      helper,
+      agreed: true,
+    }],
+  } as typeof world.state);
+  expect(executeWorldKernel({
+    ...attempt,
+    partition: { ...attempt.partition, state: holding },
+    policyProposalAuthorized: true,
+  })).toMatchObject({ ok: false, error: { code: "precondition-failed", path: "input.attribution.effectiveActorId" } });
   const committed = applyCommand(world, { ...attempt, policyProposalAuthorized: true });
   const outcome = committed.calls[0]!.outcome;
   expect(outcome.ok && outcome.result.decisionDrafts[0]?.decision).toMatchObject({

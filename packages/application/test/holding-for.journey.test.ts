@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { living, PLAYERS, type Player } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
-async function hall(forbid = false) {
+async function hall(forbid = false, separate = false) {
   const world = await living(
     (policy) => ({
       ...policy,
@@ -41,6 +41,7 @@ async function hall(forbid = false) {
     undefined,
     true,
   );
+  if (separate) world.separate("beacon.gallery");
   for (const who of ["ada", "bo", "cal"] as const) await world.join(who);
   const move = (who: Player, kind: string, extra = {}) =>
     world.act(who, "visitor.mobility", { action: { kind, objectId, ...extra } });
@@ -86,6 +87,20 @@ it("keeps consent specific to the request, protects the thing and returns it to 
   expect(holder()).toEqual({ kind: "character", objectId: "beacon.master" });
   await answer("ada", "end-hold", resident);
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+});
+
+it("keeps a player holding for a friend from taking the thing into another place", async () => {
+  const { world, ask, answer, holder } = await hall(false, true);
+  const id = await ask();
+  await answer("bo", "accept-hold", id);
+  const cross = () => world.act("bo", "visitor.move", { exit: "north" });
+  expect((await cross()).refusal?.reason).toBe("End the holding before taking the thing to another place.");
+  expect(world.body("bo")?.spaceId).toBe("beacon.hall");
+  expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.bo });
+  await answer("ada", "end-hold", id);
+  expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+  expect((await cross()).refusal).toBeUndefined();
+  expect(world.body("bo")?.spaceId).toBeNull();
 });
 
 it.each(["remote", "helper moved", "leave", "drop", "holder leaves"])(
@@ -135,8 +150,9 @@ it("defers the keeper's scheduled choice until release", async () => {
       maxEvents: 1024,
     });
     expect(step.refusal).toBeUndefined();
+    return step.append.state?.schedules.find((s) => s.tieBreakKey === keeper)?.dueAt;
   };
-  await advance();
+  expect(await advance()).toBe(world.now() + world.decisionIntervalMs);
   expect(world.thing(keeper)?.selectedAction).toBeUndefined();
   expect(holder()).toEqual({ kind: "character", objectId: keeper });
   await answer("ada", "end-hold", id);
