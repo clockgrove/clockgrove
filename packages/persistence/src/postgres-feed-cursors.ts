@@ -234,8 +234,9 @@ export async function advanceGuestScenePosition(
   scope: GuestSceneScope,
   through: bigint,
   watching = false,
-): Promise<void> {
-  await withClientTransaction(client, { authorization }, async () => {
+  seat?: { personaId: string; worldMembershipId: string },
+) {
+  return withClientTransaction(client, { authorization }, async () => {
     await client.query(
       `INSERT INTO clockgrove.member_feed_cursors
         (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,
@@ -251,6 +252,42 @@ export async function advanceGuestScenePosition(
          OR member_feed_cursors.guest_partition_sequence <= excluded.guest_partition_sequence`,
       [scope.worldId, scope.timelineId, scope.partitionId, through.toString(), watching],
     );
+    if (!seat || watching) return [];
+    // The upsert locked this player's cursor. Read and advance all places at one snapshot,
+    // never past the local scene that was actually read.
+    const { rows } = await client.query(
+      `WITH bounds AS MATERIALIZED (
+         SELECT p.partition_id,
+                coalesce((c.guest_game_positions ->> p.partition_id)::bigint,0) AS prior,
+                CASE WHEN p.partition_id=$3 THEN $4::bigint ELSE p.covered_head_sequence END AS head
+           FROM clockgrove.partition_states p
+           JOIN clockgrove.member_feed_cursors c USING (tenant_id,world_id,timeline_id)
+          WHERE p.tenant_id=clockgrove.runtime_tenant_id() AND p.world_id=$1 AND p.timeline_id=$2
+            AND c.principal_id=clockgrove.runtime_principal_id()
+       ), advanced AS (
+         UPDATE clockgrove.member_feed_cursors
+            SET guest_game_positions=(SELECT jsonb_object_agg(partition_id,greatest(prior,head)) FROM bounds)
+          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+            AND principal_id=clockgrove.runtime_principal_id() AND EXISTS (SELECT FROM bounds WHERE head>prior)
+       )
+       SELECT e.event_id, e.payload->'fact' AS fact
+         FROM bounds b JOIN clockgrove.events e USING (partition_id)
+        WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=$1 AND e.timeline_id=$2
+          AND e.partition_sequence>b.prior AND e.partition_sequence<=b.head
+          AND e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-ended'
+          AND e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
+            'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',$5::text,'personaId',$6::text))
+        ORDER BY e.journal_position`,
+      [
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        through.toString(),
+        seat.worldMembershipId,
+        seat.personaId,
+      ],
+    );
+    return rows as readonly { event_id: string; fact: unknown }[];
   });
 }
 

@@ -104,6 +104,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  gameEndingFor,
   gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
@@ -3457,19 +3458,26 @@ export class PostgreSqlCommandOwner {
     const authorization = await this.clockAuthorization(scope);
     const clock = await this.reader.waitedClock(authorization, scope, commandId);
     if (!clock) return;
-    const points = await this.reader.waitedPoints(
+    const facts = await this.reader.waitedGameFacts(
       authorization,
       scope,
       commandId,
       clock.simulationAnchor,
     );
-    const scoreChanges = points.flatMap((value) => {
-      const fact = gameFactOf(value);
-      if (fact?.action !== "game-points" || !fact.credit) return [];
+    const endings = [];
+    const scoreChanges = [];
+    for (const value of facts) {
+      const fact = gameFactOf(value.fact);
+      if (fact?.action === "game-ended") {
+        const ending = gameEndingFor(fact, value.player);
+        if (ending) endings.push(ending);
+      }
+      if (fact?.action !== "game-points" || !fact.credit) continue;
       const { at, act, says } = fact.credit;
-      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
-    });
+      scoreChanges.push({ gameId: fact.gameId, worth: fact.worth, at, act, says });
+    }
     return {
+      endings,
       scoreChanges,
       waited: {
         simulationTime: clock.simulationAnchor.toString(),
