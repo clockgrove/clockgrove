@@ -17,7 +17,7 @@ CREATE TABLE clockgrove.world_media (
   -- leaving time for a late settlement after the replacement was dispatched.
   expires_at timestamptz,
   PRIMARY KEY (tenant_id,world_id,dispatch),
-  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds ON DELETE CASCADE
+  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );
 ALTER TABLE clockgrove.world_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.world_media FORCE ROW LEVEL SECURITY;

@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { startPrivateWorld } from "./private-world-fixture.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -107,5 +108,30 @@ it("serializes world spending and only releases the current holder's painting", 
       "100000",
     );
     expect(calls).toBe(1);
+    const { scope } = await startPrivateWorld(owner);
+    const privateStore = worldMediaStore(
+      (run) => withClient(owner.fixture.environment, run),
+      scope,
+      200000,
+    );
+    expect(await privateStore(winner, lost)).toEqual({ status: "spent" });
+    expect(
+      await privateStore({ ...winner, limitMicrousd: 40000 }, async () => ({
+        frame: original.frame,
+        spentMicrousd: 1000,
+      })),
+    ).toMatchObject({ status: "made" });
+    await owner.sql(`BEGIN;
+      SET LOCAL ROLE clockgrove_migrator;
+      UPDATE clockgrove_birth.kept_worlds SET expiring=true
+      WHERE tenant_id='${scope.tenantId}' AND world_id='${scope.worldId}';
+      SELECT clockgrove.delete_kept_worlds('${scope.tenantId}',ARRAY['${scope.worldId}']);
+      COMMIT`);
+    expect(
+      await owner.sql(
+        `SELECT count(*) FROM clockgrove.world_media WHERE world_id='${scope.worldId}'`,
+      ),
+    ).toBe("0");
+    expect(await charged()).toBe("155000");
   });
 });
