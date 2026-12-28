@@ -19,6 +19,7 @@ import {
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { jwtVerify, SignJWT } from "jose";
 import { now, nowDate } from "./clock.js";
+import type { ModelPlayer } from "./model-players.js";
 import type { RuntimeScope } from "./types.js";
 import type { SpaceAdmissionGrant, SpendAdmission } from "./usage-admission.js";
 
@@ -76,7 +77,11 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
   /** Counts a judge call admission did not let through, by its closed cause. */
   count?(scope: RuntimeScope, cause: UsageRefusalCause): void;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
-  decider(scope: RuntimeScope, context: Caller): ShadowDecider | undefined;
+  decider(
+    scope: RuntimeScope,
+    context: Caller,
+    players?: readonly ModelPlayer[],
+  ): ShadowDecider | undefined;
   readonly policy: PersonalDetailsPolicy | undefined;
   /** The world lets the confirmable kinds through (`PERSONAL_DETAILS=opt-out`). */
   readonly optOut: boolean;
@@ -116,6 +121,7 @@ export type PersonalDetailsAnswer =
 
 /** What the act's one question already read and admitted for the judge (issue 2051). */
 export interface PreparedJudgement {
+  readonly players?: readonly ModelPlayer[];
   readonly call: string;
   /** Throws when the world could not be read, as `PersonalDetailsPort.world` does. */
   readonly world: () => PersonalDetailsSpace;
@@ -152,10 +158,10 @@ interface Judge<Caller extends PersonalDetailsCaller> {
 /** The judge and its policy, or undefined when models are on but no judge can be reached. */
 function bound<Caller extends PersonalDetailsCaller>(
   port: PersonalDetailsPort<Caller>,
-  door: Pick<Door<Caller>, "scope" | "context">,
+  door: Pick<Door<Caller>, "scope" | "context" | "prepared">,
 ): Judge<Caller> | undefined {
   if (port.policy === undefined) return undefined;
-  const decider = port.decider(door.scope, door.context);
+  const decider = port.decider(door.scope, door.context, door.prepared?.players);
   return decider === undefined ? undefined : { port, policy: port.policy, decider };
 }
 

@@ -526,7 +526,7 @@ function personalDetailsPort<
     // Models are off for this check without a configured judge or the gateway's key. A branch
     // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
     judges: () => policy !== undefined && !!worldModelGateway(env).key,
-    decider: (scope, context) => {
+    decider: (scope, context, players) => {
       if (policy === undefined) return undefined;
       const { principalId, personaId } = context;
       const decider = personalDetailsDecider(
@@ -537,7 +537,7 @@ function personalDetailsPort<
         connect,
       );
       return personaId
-        ? privateDecision(decider, account, scope, { principalId, personaId })
+        ? privateDecision(decider, account, scope, { principalId, personaId }, players)
         : decider;
     },
     world,

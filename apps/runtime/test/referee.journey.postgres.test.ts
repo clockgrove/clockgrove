@@ -87,7 +87,7 @@ it(
         });
         expect(decodeCanonicalNode(impossible.body)).toMatchObject({
           events: [],
-          value: { refusal: { code: "no-effect" } },
+          value: { refusal: { code: "invalid_output" } },
         });
         expect(prompts).toHaveLength(0);
         expect(await reserved()).toBe(0);

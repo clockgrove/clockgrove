@@ -116,6 +116,7 @@ export function privateDecision(
   connect: Connection,
   scope: Scope,
   speaker?: ModelPlayer,
+  prepared?: readonly ModelPlayer[],
 ): ShadowDecider | undefined {
   if (!decider) return;
   return {
@@ -128,9 +129,11 @@ export function privateDecision(
         ),
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       } as const;
-      const players = await connect((client) =>
-        withClientTransaction(client, { authorization }, () => playerMentions(client, scope)),
-      );
+      const players =
+        prepared ??
+        (await connect((client) =>
+          withClientTransaction(client, { authorization }, () => playerMentions(client, scope)),
+        ));
       const { mask, framed } = modelPlayers(speaker ? [speaker, ...players] : players);
       return decider.pick({
         ...request,

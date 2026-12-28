@@ -687,7 +687,10 @@ function prepare(
   const { offers, menu } = prepared.request;
   if (offers?.length === 0 && !menu?.acts.length)
     return {
-      ...refused({ code: "no-effect", reason: "That action has no supported effect here." }),
+      ...refused({
+        code: onlyNamed ? "invalid_output" : "no-effect",
+        reason: "That action has no supported effect here.",
+      }),
       visitorDenial: "policy-denied",
     };
   throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);

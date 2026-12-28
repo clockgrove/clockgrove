@@ -30,7 +30,7 @@ RETURNS TABLE(tenant_member boolean, standing text, status text, result jsonb, a
     command_bytes bytea, needed_status text, needed_command_bytes bytea, ready boolean, mode text,
     reason text, partition_id text, space_id text, stream_id text, routing_epoch text, revision text,
     timeline_kind text, branch_member jsonb, admission jsonb, resource_kinds text[],
-    resource_paths text[], resource_contents bytea[], invited_players boolean)
+    resource_paths text[], resource_contents bytea[], invited_players boolean, player_mentions jsonb)
     LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO pg_catalog AS $$
 #variable_conflict use_column
 DECLARE
@@ -53,7 +53,7 @@ BEGIN
     RETURN QUERY SELECT false, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::bytea,
       NULL::text, NULL::bytea, false, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
       NULL::text, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[],
-      NULL::bytea[], NULL::boolean;
+      NULL::bytea[], NULL::boolean, NULL::jsonb;
     RETURN;
   END IF;
   IF p_external_identity_id IS NOT NULL THEN
@@ -81,7 +81,7 @@ BEGIN
     RETURN QUERY SELECT true, v_standing, v_answered.status, v_answered.result,
       v_answered.attribution, v_answered.command_bytes, v_needed.status, v_needed.command_bytes,
       NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[], NULL::boolean;
+      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[], NULL::boolean, NULL::jsonb;
     RETURN;
   END IF;
   SELECT EXISTS (SELECT 1 FROM clockgrove.worlds world
@@ -126,7 +126,18 @@ BEGIN
            p_tenant_id, p_world_id, p_timeline_id, p_space_id, p_principal_id),
          v_admission, installed.kinds, installed.paths, installed.contents,
          CASE WHEN p_judge_call IS NOT NULL THEN clockgrove.invited_players(
-           p_tenant_id, p_world_id, p_timeline_id, p_space_id) END
+           p_tenant_id, p_world_id, p_timeline_id, p_space_id) END,
+         CASE WHEN p_judge_call IS NOT NULL AND v_answered.status IS NULL AND v_act.ready THEN (
+           SELECT coalesce(jsonb_agg(DISTINCT (
+             SELECT jsonb_object_agg(field->>0, field#>>'{1,1}')
+               FROM jsonb_array_elements(body.value->1) AS field
+              WHERE field->>0 IN ('principalId','personaId','worldMembershipId','playerName')
+           )), '[]'::jsonb)
+             FROM clockgrove.partition_state_rows body
+             JOIN clockgrove.timeline_partitions home USING (tenant_id,timeline_id,partition_id)
+            WHERE body.tenant_id = p_tenant_id AND home.world_id = p_world_id
+              AND body.timeline_id = p_timeline_id AND body.collection = 'visitor'
+         ) END
     FROM (SELECT array_agg(resource.resource_kind ORDER BY resource.path) AS kinds,
                  array_agg(resource.path ORDER BY resource.path) AS paths,
                  array_agg(resource.content ORDER BY resource.path) AS contents
