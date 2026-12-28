@@ -312,7 +312,7 @@ function voice(value: unknown, path: string): LookVoice {
       .join("; ");
     fail(
       path,
-      `use a bare name for ${SPEECH_MODEL} or { "model", "voice" }. Stock voices: ${choices}`,
+      `must be one of the voice styles of ${SPEECH_MODEL} by name or { "model", "voice" }. Stock voices: ${choices}`,
     );
   }
   const source = object(value, path);

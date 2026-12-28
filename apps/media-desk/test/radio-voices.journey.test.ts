@@ -85,7 +85,7 @@ it("speaks in every stock voice, each with its delivery, and another in the dark
 
 it("refuses any voice that is no stock voice, and a delivery its model takes none of, saying why", async () => {
   const styles =
-    'use a bare name for deepgram/aura-2 or { "model", "voice" }. Stock voices: deepgram/aura-2: luna, thalia, orion, apollo; google/gemini-3.8-flash-tts: Charon, Kore, Puck, Zephyr';
+    'must be one of the voice styles of deepgram/aura-2 by name or { "model", "voice" }. Stock voices: deepgram/aura-2: luna, thalia, orion, apollo; google/gemini-3.8-flash-tts: Charon, Kore, Puck, Zephyr';
   const none = `can't be given, because deepgram/aura-2 takes no delivery; ${GEMINI} does`;
   const tts = { model: "deepgram/aura-2", voice: "luna" };
   for (const [narrator, why] of [
