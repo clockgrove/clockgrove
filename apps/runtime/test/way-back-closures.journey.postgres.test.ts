@@ -51,13 +51,12 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   ]) {
     expect(await act(action)).toMatchObject({ status: "committed" });
   }
-  const backTo = gallery;
   const blocked = async (words: string) => {
     const denied = await act({ kind: "go", exit: "north" });
     expect(denied).toMatchObject({ status: "refused", code: "fastened" });
     expect(denied.reason).toContain(words);
-    const hint = (await call("play_hint", { token, backTo })).value.hint;
-    expect(hint).toEqual({ backTo, exits: ["north"], text: `north (${denied.reason})` });
+    const hint = (await call("play_hint", { token, backTo: gallery })).value.hint;
+    expect(hint).toEqual({ backTo: gallery, exits: ["north"], text: `north (${denied.reason})` });
   };
   await blocked("keyhole");
   expect(await act({ kind: "unfasten", target: "north" })).toMatchObject({ status: "committed" });
@@ -138,7 +137,6 @@ it("Reports a missing span, a bar and high water on the known way back", async (
 
 it("Reports the actual closing hours refusal", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const backTo = gallery;
   const { call } = await start("hours", true, undefined, {
     time: "play",
     modelsOff: true,
@@ -161,7 +159,7 @@ it("Reports the actual closing hours refusal", async ({ onTestFinished }) => {
           {
             id: "hours",
             name: "Hours",
-            spaceId: backTo,
+            spaceId: gallery,
             initial: "day",
             dayLengthMs: 86400000,
             closedReason: "The gallery is closed until dawn.",
@@ -187,9 +185,6 @@ it("Reports the actual closing hours refusal", async ({ onTestFinished }) => {
     code: "entry-denied",
     reason: "The gallery is closed until dawn.",
   });
-  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
-    backTo,
-    exits: ["north"],
-    text: `north (${denied.reason})`,
-  });
+  const hint = (await call("play_hint", { token, backTo: gallery })).value.hint;
+  expect(hint).toEqual({ backTo: gallery, exits: ["north"], text: `north (${denied.reason})` });
 });
