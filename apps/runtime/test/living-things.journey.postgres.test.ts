@@ -42,7 +42,6 @@ it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
       ],
     },
   });
-  const witness = await run("play_join", { name: "Bo" });
   const minute = { kind: "sleep", minutes: 1 };
   await act({ kind: "carry", act: "pickup", thingId: lamp });
   expect((await act(minute)).counted).toContainEqual(
@@ -52,6 +51,7 @@ it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
   expect((await act(minute)).counted).toContainEqual(
     expect.objectContaining({ id: lamp, count: 2 }),
   );
+  const witness = await run("play_join", { name: "Bo" });
   await act({ kind: "hold", objectId: lamp, targetId: desk });
   expect((await run("play_look", { token: witness.token })).perceived).toContain(
     "Ada lights Desk.",
