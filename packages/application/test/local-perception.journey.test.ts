@@ -26,7 +26,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
   for (const size of [128, 12800]) {
     const start = await town(size, "market");
     const residents = start.state.entities;
-    const [owner, blocked] = residents;
+    const [owner, blocked, distant] = residents;
     const { spaceId, pose } = owner!;
     const scope = {
       ...FIXTURE_SCOPE,
@@ -51,7 +51,8 @@ it("reads local witnesses for pickup and speech independently of distant househo
         ...residents.map((r, i) => ({
           ...r,
           conversationMode: "cognitive",
-          spaceId: i < 2 ? spaceId : "far",
+          spaceId: i < 3 ? spaceId : "far",
+          ...(i === 2 && { pose: { ...pose, coordinates: pose.coordinates.map(() => 30000n) } }),
         })),
         stone,
       ],
@@ -104,6 +105,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
             ],
             // Exercise distant access rules within the resolver list bound.
             access: residents
+              .filter((r) => r !== distant)
               .slice(1, 4097)
               .map(({ objectId }) => ({ observerId: objectId, effect: "deny" })),
             attention: [],
@@ -215,6 +217,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
               expect(consolidationCadenceOf(req, append)?.present).toEqual([
                 owner!.objectId,
                 blocked!.objectId,
+                distant!.objectId,
               ]);
               return { value: append.stableResult, events: [], projectionDelta: null };
             },
@@ -232,8 +235,8 @@ it("reads local witnesses for pickup and speech independently of distant househo
     expect(asked).toEqual([[owner!.objectId]]);
     expect(inspected).toBe(0);
     expect(steps).toEqual([
-      [25, 0],
-      [30, 2],
+      [11, 0],
+      [19, 2],
     ]);
     expect(live.document.state.lifecycle?.households).toEqual(state.lifecycle?.households);
     counts.push(steps);

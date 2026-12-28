@@ -95,7 +95,7 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   {
     table: "household",
     path: ["lifecycle", "households"],
-    key: (item) => (typeof item === "string" && item.length ? item : undefined),
+    key: (item: unknown) => (typeof item === "string" && item.length ? item : undefined),
     of: "household",
   },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
@@ -382,6 +382,8 @@ export interface PlaceSeeds {
   readonly [beforeDeadline]?: boolean;
   /** A room interaction outside the executor, with no queue or scripted decision checks. */
   readonly localInteraction?: true;
+  /** A visitor speaking at the canonical room origin. Weather can only reduce this radius. */
+  readonly speechRange?: bigint;
   /** Policy ties may exist even when the world has no material rules. */
   readonly fastenings?: readonly Fastening[] | undefined;
   /** Things read with their whole space. */
@@ -1600,7 +1602,22 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (named?.portal !== undefined)
         for (const mover of this.#indexes.keys("crossing", id)) want(mover);
     }
-    for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id, true);
+    for (const space of spaces) {
+      if (seeds.speechRange === undefined) {
+        for (const id of this.#indexes.keys("space", space)) want(id, true);
+        continue;
+      }
+      const index = this.#indexes.observers;
+      const first = index.rooms.get(space)?.[0];
+      if (!first) continue;
+      // The resolver uses the first occupant's frame and the room origin. Its
+      // exact distance, weather and body tests still decide who hears the words.
+      want(first, true);
+      const pose = things.get(first)!.pose as WorldState["entities"][number]["pose"];
+      const origin = { ...pose, coordinates: pose.coordinates.map(() => 0n) };
+      for (const id of index.near(origin, seeds.speechRange, space)) want(id, true);
+      for (const id of index.shelters.get(space) ?? []) want(id, true);
+    }
     for (const id of seeds.named ?? []) want(id, true);
     for (const id of seeds.referenced ?? []) want(id);
     for (const id of seeds.bindings ?? []) {

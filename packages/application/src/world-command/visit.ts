@@ -168,11 +168,21 @@ export function visitorPlace(
   const { receivers: _, referenced, ...seeds } = place;
   // A drop or a load can spill hidden contents. Record discoveries for every witness.
   const action = actionOf(payload)?.kind;
+  const modalities = perceiver?.policy.modalities;
+  const sound =
+    type === "visitor.say" && !seeds.timed && Array.isArray(modalities)
+      ? modalities.find((entry) => entry?.modality === "sound")?.range
+      : undefined;
+  if (sound !== undefined) {
+    for (const exchange of locked.live?.head.exchanges ?? [])
+      if (exchange.personaId === personaId) referenced.add(exchange.actorId);
+  }
   const canReveal =
     (action === "drop" || action === "placeInContainer") && hidesVisitorItems(policy);
   return {
     ...seeds,
     ...(!seeds.timed && { localInteraction: true as const }),
+    ...(Number.isSafeInteger(sound) && sound >= 0 && { speechRange: BigInt(sound) }),
     ...(canReveal && { allVisitors: true }),
     fastenings: policy.fastenings,
     named: [...named],
