@@ -77,6 +77,8 @@ export function decideVisitorSense(
       rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
     );
     if (!applicable.length) {
+      // Listening and feeling around can answer each other with the pack's hint.
+      // A scent or flavour must not suppress an unrelated sound or discovery.
       const refusal = candidates.find(
         ({ item, rule }) =>
           rule &&

@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 18
+// test-seconds: 28
 // test-claim: Town and private looks offer actual discoveries and audible sounds, and distinguish authored refusals.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";

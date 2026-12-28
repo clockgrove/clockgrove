@@ -58,7 +58,7 @@ const SEEN = {
   taste: "pauses to taste.",
 } as const;
 
-function otherSenses(act: VisitorAct) {
+function smellAndTaste(act: VisitorAct) {
   if (!hidesVisitorItems(act.policy)) return [];
   const local = visitorDiscoveryCandidates(act.policy, act.current, act);
   return (["smell", "taste"] as const).flatMap((kind) =>
@@ -83,7 +83,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     offer({ kind: "touch" }, "feel around here for something hidden", VISITOR_SENSE, {
       action: { kind: "touch" },
     }),
-    ...otherSenses(act),
+    ...smellAndTaste(act),
     ...things
       .filter(({ item, loose, held, entity }) => item.cover && loose && !held && !entity.heldBy)
       .map(({ id, name, item }) => {

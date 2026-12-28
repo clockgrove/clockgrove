@@ -19,6 +19,9 @@ Private `light-seen` evidence fixes the witnesses for recovery. A physical
 placement without an attributed persona names no doer.
 
 Listening, touching, smelling and tasting find local things marked with the matching `discoverBy`.
+Living looks suggest a search when it would find something, and listening also
+when a standing sound is audible. An authored refusal goes in `may.refused`
+without the reason or any hidden identity. Trying it gives the sentence.
 A found condition can override that sense with explicit actions. Free text
 requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
 opening or consumption checks the acting room's darkness and the named sound's

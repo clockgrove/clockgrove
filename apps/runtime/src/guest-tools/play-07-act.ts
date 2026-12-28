@@ -16,19 +16,9 @@ for (const kind of ["light", "extinguish"])
       shared.act(String(token), "sense", { action: { kind, target } }),
   });
 
-definePlayedAct("listen", {
-  description: "Listen for sounds here.",
-  properties: {},
-  optional: [],
-  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "listen" } }),
-});
-definePlayedAct("touch", {
-  description: "Feel for things here.",
-  properties: {},
-  optional: [],
-  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "touch" } }),
-});
 for (const [kind, description] of [
+  ["listen", "Listen for sounds here."],
+  ["touch", "Feel for things here."],
   ["smell", "Smell for things here."],
   ["taste", "Taste for things here."],
 ] as const)
