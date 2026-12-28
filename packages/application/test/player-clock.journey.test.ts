@@ -4,6 +4,7 @@
 
 import { LiveWorld, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { shop } from "../../kernel/test/shop.scenario.js";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import { withoutPlayerVitals } from "../src/belief-privacy.js";
 import {
@@ -22,25 +23,26 @@ import {
   WorldTimeWorkPendingError,
   withoutBeliefs,
 } from "../src/index.js";
-import { plainValue } from "../src/partition-state.js";
+import { encodePartitionCognition, plainValue } from "../src/partition-state.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
-const { template, state, schedules } = await wellbeingWorld({
+const comfort = await wellbeingWorld({
   ...COMFORT_SPEC,
   hunger: 0,
   wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst: 5 },
 });
-const behavior = template.pack.pack;
-const scope = {
-  ...FIXTURE_SCOPE,
-  tenantId: state.tenantId,
-  worldId: state.worldId,
-  timelineId: state.timelineId,
-  partitionId: state.partitionId,
-  spaceId: "zone",
-};
+function world(enabled: boolean, hot: boolean, maxInputs = 1000, scenario = comfort) {
+  const { template, state, schedules } = scenario;
+  const behavior = template.pack.pack;
+  const scope = {
+    ...FIXTURE_SCOPE,
+    tenantId: state.tenantId,
+    worldId: state.worldId,
+    timelineId: state.timelineId,
+    partitionId: state.partitionId,
+    spaceId: "zone",
+  };
 
-function world(enabled: boolean, hot: boolean, maxInputs = 1000) {
   const policy = {
     entrySpaceId: "zone",
     spaces: [{ id: "zone", name: "Room", description: "Room", exits: [] }],
@@ -146,7 +148,9 @@ function world(enabled: boolean, hot: boolean, maxInputs = 1000) {
     expect(append.stableResult).toMatchObject({ status: "committed" });
     if (hot) live.settle(true);
     const before = document.state;
-    document = hot ? live.document : decodePartitionState(append.state!);
+    document = hot
+      ? live.document
+      : decodePartitionState(append.state!, encodePartitionCognition(before));
     if (lazy) {
       const rows = LiveWorld.from(before);
       for (const event of append.events) {
@@ -168,7 +172,12 @@ function world(enabled: boolean, hot: boolean, maxInputs = 1000) {
     continuation = open
       ? { commandId: open.commandId, record: decodeWorldContinuation(open) }
       : undefined;
-    return { more: !!open, needs: document.state.visitors![0]!.needs, events: append.events };
+    return {
+      more: !!open,
+      state: document.state,
+      needs: document.state.visitors![0]!.needs,
+      events: append.events,
+    };
   }
   return run;
 }
@@ -250,4 +259,23 @@ it("keeps what a character has heard on its stances out of receipts of its cross
   const plain = crossing({ entities: [] });
   expect(withoutBeliefs(crossing({ entities: [], stances }))).toEqual(plain);
   expect(withoutBeliefs(plain)).toBe(plain);
+});
+
+it("resumes a stopped advance after a seller premium changes the quote", async () => {
+  const market = await shop({ beliefAt: 1000n });
+  for (const hot of [true, false]) {
+    const run = world(true, hot, 1, market);
+    await run();
+    let chunk = await run(12000n);
+    let steps = 1;
+    for (; steps < 64 && chunk.more && !chunk.state.quoteRevisions; steps++)
+      chunk = await run(12000n);
+    expect(chunk.state.quoteRevisions).toEqual([
+      { stockId: "stock", revision: chunk.state.revision.toString() },
+    ]);
+    expect(chunk.more).toBe(true);
+    for (; steps < 64 && chunk.more; steps++) chunk = await run(12000n);
+    expect(chunk.more).toBe(false);
+    expect(chunk.state.simulationTime).toBe(12000n);
+  }
 });

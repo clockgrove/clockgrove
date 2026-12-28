@@ -16,6 +16,7 @@ import {
   type Holder,
   leaveTracks,
   type OwnershipPass,
+  quoteChangesOf,
   remainingHolds,
   sealedFactOf,
   type VisitorIdentity,
@@ -99,9 +100,11 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       : recordFlame(state, fact.objectId, fact.burning);
   });
 
-/** `visitor.holding`: a start was assigned, a hand dealt or returned, or a piece moved. */
+/** `visitor.holding`: a private change to a quote, start, hand or piece. */
 export const holdingFacts = (state: WorldState, payload: unknown) =>
   recorded(() => {
+    const quoteRevisions = quoteChangesOf(payload);
+    if (quoteRevisions) return createWorldState({ ...state, quoteRevisions });
     const assignment = assignedStartOf(payload);
     if (assignment) {
       const next = applyPlayerStart(state, assignment);

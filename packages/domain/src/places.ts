@@ -280,6 +280,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.stalls ||
+    state.quoteRevisions ||
     state.visitors ||
     state.privateHoldings ||
     state.fastenings ||
