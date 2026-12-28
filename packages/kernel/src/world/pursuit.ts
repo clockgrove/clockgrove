@@ -188,11 +188,11 @@ export function pursuitSignals(
   return events;
 }
 
-export function nextPursuit(state: WorldState, through: bigint, busy: ReadonlySet<string>) {
+export function nextPursuit(state: WorldState, through: bigint, busy: (id: string) => boolean) {
   let next: Pursuit | undefined;
   for (const row of state.pursuits ?? [])
     if (
-      !busy.has(row.objectId) &&
+      !busy(row.objectId) &&
       row.nextAt !== null &&
       row.nextAt <= through &&
       (!next || row.nextAt < next.nextAt!)

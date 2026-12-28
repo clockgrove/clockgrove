@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 11
-// test-claim: Over /mcp a guest's sealed orders are marked private in their own answers and found in nobody else's until the round settles; each then hears what came of theirs and why, and one who agreed to messages is told that a round waits.
+// test-claim: Over /mcp a guest's sealed orders are marked private in their own answers and found in nobody else's until the round settles; each then hears what came of theirs and why, and one who agreed to messages is told that a round waits. A late guest orders from the next round.
 // test-reason: The tools, the account, the alarm that settles a round and the cron's sweep meet only in the served world.
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
@@ -15,7 +15,7 @@ const valleys = {
   name: "Valleys",
   about: "One set of orders a day.",
   start: { on: "world" },
-  players: { min: 1, max: 4 },
+  players: { min: 2, max: 4 },
   score: {
     name: "Tools",
     points: [
@@ -58,7 +58,7 @@ interface Item {
   readonly eventIds: readonly string[];
 }
 
-it("keeps a planted order out of every other guest's answers and tells each of the settlement", async ({
+it("keeps a planted order out of every other guest's answers and seats a late guest only next round", async ({
   onTestFinished,
 }) => {
   const town = await nightTown(onTestFinished, 3, undefined, [valleys]);
@@ -133,4 +133,13 @@ it("keeps a planted order out of every other guest's answers and tells each of t
   expect(JSON.stringify(bos)).not.toContain(PLANTED);
   const why = await call("play_why", { token: ada.token, eventIds: adas[1]!.eventIds });
   expect(why.value.events[0].why.causes).toMatchObject([{ category: "round", text: closing }]);
+
+  const { token } = (await call("shared_join")).value;
+  expect(await turnOf(token)).toMatchObject({ round: 2, asked: false, of: 2 });
+  expect(JSON.stringify(await give(token, [], 2))).toContain("not-ordering");
+  for (const player of [ada, bo])
+    expect((await give(player.token, [], 2)).outcome).toMatchObject({ status: "committed" });
+  await expect.poll(rounds).toBe("1,2,3");
+  expect(await turnOf(token)).toMatchObject({ round: 3, asked: true, of: 3 });
+  expect((await give(token, [], 3)).outcome).toMatchObject({ status: "committed" });
 });

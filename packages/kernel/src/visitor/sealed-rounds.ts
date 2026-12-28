@@ -81,7 +81,7 @@ export function closeLateRound(
 }
 
 /**
- * What follows for a sealed round from an act or a tick: it opens, asks someone more, its reminder
+ * What follows for a sealed round from an act or a tick: it opens, its reminder
  * falls due, or everyone has given theirs and it closes (`closeLateRound` closes it on time). The
  * world's own `world.game-deadline` alone settles a closed one (`game-closed`), after which
  * `settleTurn` goes on to the next phase.
@@ -96,36 +96,27 @@ export function settleRound(
 ): void {
   const { turn } = open;
   const turned = (
-    next: Pick<Extract<GameFact, { readonly action: "game-turn" }>, "turn" | "news" | "to">,
+    next: Pick<Extract<GameFact, { readonly action: "game-turn" }>, "turn" | "news">,
   ) => record({ action: "game-turn", gameId: open.gameId, ...personOf(by), ...next });
   if (!turn?.waits) {
     turned(openRound(game, open, phase, wallTime));
     return;
   }
   if (turn.closed) return;
-  // Someone who joined, or who leads now that another has left: the round is their turn too.
-  const asked = orderers(game, open, phase);
-  const seated = (who: GamePerson) => turn.seats.find((seat) => samePerson(seat, who));
-  const to = asked.filter((who) => !seated(who)).map(personOf);
-  // In the order they joined, so a new leader may come before others the round has asked already.
-  const seats = asked.map((who) => seated(who) ?? seatOf(who));
+  // Leaving removes a seat. Only openRound can add one, including a successor's.
   const { remindAt, ...rest } = turn;
-  if (seats.every(({ done }) => done)) {
+  if (turn.seats.every(({ done }) => done)) {
     // The deadline is now, so the world's alarm settles it as soon as this act is kept.
     turned({ turn: { ...rest, closed: "everyone", deadline: String(wallTime?.() ?? 0n) } });
     return;
   }
   if (wallTime && remindAt !== undefined && wallTime() >= BigInt(remindAt)) {
-    turned({ turn: { ...rest, seats }, news: "reminder" });
+    turned({ turn: rest, news: "reminder" });
     return;
   }
   // Its time begins once the world runs and somebody is there to give anything.
   const begun = turn.deadline === undefined ? waiting(phase, wallTime) : {};
-  if (to.length || begun.deadline)
-    turned({
-      turn: { ...turn, seats, ...begun },
-      ...(to.length && { news: "asked" as const, to }),
-    });
+  if (begun.deadline) turned({ turn: { ...turn, ...begun } });
 }
 
 /** Whether the world's own command settles this round now. */

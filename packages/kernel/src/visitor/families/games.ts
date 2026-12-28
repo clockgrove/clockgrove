@@ -568,7 +568,7 @@ export function settleGames(
     );
     const last = facts[index];
     if (last?.action === "game-turn") {
-      const { beginsTurn: _notice, news: _news, to: _to, ...progress } = last;
+      const { beginsTurn: _notice, news: _news, ...progress } = last;
       facts[index] = progress;
     }
     const table =

@@ -828,11 +828,11 @@ describe("regard", () => {
     ).toEqual(none);
   });
 
-  it("fetches the most trusted friend elsewhere while afraid", () => {
-    const edge = (toActorId: string, magnitude: number) =>
+  it("fetches the friend elsewhere who trusts the caller most while afraid", () => {
+    const edge = (fromActorId: string, magnitude: number) =>
       ({
-        fromActorId: "smith",
-        toActorId,
+        fromActorId,
+        toActorId: "smith",
         magnitude,
         type: "trust",
         simulationTime: 100,

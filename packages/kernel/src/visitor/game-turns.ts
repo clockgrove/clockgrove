@@ -237,7 +237,7 @@ export function settleMoves(
   const settle = (made: readonly GameMove[]) => {
     earned += settleTurn(game, now, made, present, wallTime, keep);
   };
-  // A sealed round asks whoever follows its leavers, or goes on to the next phase, once for them all.
+  // Check a sealed round for completion once after all departures.
   let asks = gamePhase(game, open)?.rule === "sealed";
   let over = false;
   for (const move of moves) {
@@ -253,16 +253,15 @@ export function settleMoves(
   }
   if (asks && !over) settle([]);
   const last = facts.findLast(({ action }) => action === "game-turn");
-  // Everyone hears of a round that opened, though a leaver's successor was asked right after.
+  // Preserve the opening announcement when a later move changes the turn.
   const opened = facts.some((fact) => fact.action === "game-turn" && fact.news === "opened");
   const began = facts.some((fact) => fact.action === "game-turn" && fact.beginsTurn);
   for (const fact of facts)
     if (fact.action !== "game-turn") record(fact);
     else if (fact === last) {
-      const { to, ...told } = fact;
       record({
-        ...told,
-        ...(opened ? { news: "opened" as const } : to && { to }),
+        ...fact,
+        ...(opened ? { news: "opened" as const } : {}),
         ...(began &&
           (fact.turn.holder || gamePhase(game, now)?.rule === "together") && {
             beginsTurn: true as const,
