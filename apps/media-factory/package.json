@@ -11,7 +11,8 @@
     "clockgrove-media": "./clockgrove-media"
   },
   "scripts": {
-    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json"
+    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",
@@ -26,5 +27,8 @@
     "openai": "7.80.0",
     "sharp": "0.35.6",
     "wavefile": "11.0.0"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
   }
 }

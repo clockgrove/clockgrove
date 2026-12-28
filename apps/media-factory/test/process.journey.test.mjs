@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 90
+// test-seconds: 18.2
 // test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit.
 // test-reason: Each case starts a fresh Node process and some load native codecs and mix audio.
 
@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
 import { promisify } from "node:util";
 import sharp from "sharp";
+import { test } from "vitest";
 import wavefile from "wavefile";
 import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
 
@@ -81,7 +81,7 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
 function fails(name) {
   return (error) => error.code !== 0 && error.stdout.length === 0 && error.stderr.includes(name);
 }
-await test("framing, timing and repeatable drawing", async () => {
+test("framing, timing and repeatable drawing", async () => {
   const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
   const guide = read("../README.md");
   for (const job of ["draw", "paint", "sound", "check"])
@@ -288,6 +288,4 @@ const cases = [
     },
   ],
 ];
-await test("media processes", { concurrency: 3 }, async (t) =>
-  Promise.all(cases.map(([name, run]) => t.test(name, run))),
-);
+for (const [name, run] of cases) test.concurrent(name, run);
