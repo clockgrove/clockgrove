@@ -584,10 +584,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     try {
       const look = await lookAt(token, scope);
       if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
+        const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
-        return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
+        return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
+      const report = await words?.report?.(observe, token, scope, payload);
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
@@ -596,7 +598,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)
           : undefined;
-      return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
+      return {
+        outcome: performed ? { ...outcome, performed } : outcome,
+        look,
+        ...report,
+        ...unread,
+      };
     } catch (error) {
       return {
         outcome,
