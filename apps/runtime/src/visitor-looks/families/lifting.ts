@@ -1,4 +1,4 @@
-import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
+import { type Holder, invitation, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
   identifiableItem,
   pendingLift,
@@ -10,7 +10,26 @@ import {
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
+import { recognisesVisitorsAt } from "../../scene-perceptions.js";
 import { actsOf, type LookFamily } from "../family.js";
+
+type Participant = { readonly id: string; readonly name: string };
+type HelpAction =
+  | { readonly kind: "let-go" }
+  | {
+      readonly kind: "accept" | "decline";
+      readonly help: string;
+      readonly personId: string;
+      readonly exit?: string;
+      readonly objectId?: string;
+    };
+const release = [{ kind: "let-go" }] as const;
+const replies = (
+  personId: string,
+  help: string,
+  target: { exit: string } | { objectId: string },
+): HelpAction[] =>
+  (["accept", "decline"] as const).map((kind) => ({ kind, personId, help, ...target }));
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -18,6 +37,7 @@ declare module "../family.js" {
   }
   interface LookFields {
     readonly wayHelp: readonly {
+      readonly actions: readonly HelpAction[];
       readonly help: string;
       readonly exit: string;
       readonly state: string;
@@ -34,7 +54,10 @@ declare module "../family.js" {
       readonly state: "carrying" | "asked" | "waiting";
       /** How many it takes. */
       readonly people: number;
-      readonly bearers: readonly { readonly id: string; readonly name: string }[];
+      readonly bearers: readonly Participant[];
+      readonly asked?: readonly Participant[];
+      readonly askedBy?: Participant;
+      readonly actions: readonly HelpAction[];
     }[];
   }
 }
@@ -48,7 +71,10 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
     const visitors = visitorsOf(state);
     const body = visitors.body({ ...visitor, principalId: authorization.principalId });
     const here = body?.spaceId;
-    const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
+    const support =
+      state.waySupport?.filter(
+        (one) => one.spaceId === here || one.by === personaId || one.agreed,
+      ) ?? [];
     const room = here ? policy.spaces.find((room) => room.id === here) : undefined;
     const ways =
       room?.exits.filter((exit) => {
@@ -79,28 +105,50 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
   looks: [
     {
       order: 74,
-      show({ view, state, person, visitor: { personaId }, sight: { policy, observer } }) {
+      show({
+        view,
+        state,
+        resources,
+        person,
+        visitor: { personaId },
+        sight: { policy, observer },
+      }) {
+        if (!state.lifts && !state.waySupport) return {};
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
         const lit =
           visitorBodySenses(policy).includes("sight") &&
           !visitorDark(policy, view.spaceId, state, observer.senses);
+        const recognise =
+          lit && recognisesVisitorsAt(state, resources, view.spaceId, personaId, "sight");
         const seen = (id: string) => {
           const item = visitorItemById(policy, id);
           return item && visitorItem(policy, observer, item, lit);
         };
+        const participant = (one: Holder): Participant | undefined => {
+          if (one.kind === "persona") {
+            const { id, name } = person(one.personaId);
+            return { id, name: recognise || isSelf(one) ? name : "Someone" };
+          }
+          const character = identifiableItem(policy, observer, one.objectId, lit);
+          return character && { id: character.id, name: character.name };
+        };
+        const participants = (people: readonly Holder[]) =>
+          people.flatMap((one) => participant(one) ?? []);
         const lifts = openLifts(state).flatMap((lift) => {
           const { objectId, people, bearers, asked, up } = lift;
-          const unknown = asked.some(isSelf) && !identifiableItem(policy, observer, objectId, lit);
+          const ask = invitation(lift, self);
+          const askedBy = ask && participant(ask.by);
+          const unknown = !identifiableItem(policy, observer, objectId, lit);
           const thing = unknown
-            ? { id: pendingLift(lift, self), name: "something" }
+            ? { id: ask ? pendingLift(lift, self) : "shared-load", name: "something" }
             : seen(objectId);
           const inIt = [...bearers, ...asked].some(isSelf);
           const here = state.entities.some(
             (one) => one.objectId === objectId && one.spaceId === view.spaceId,
           );
           // A request gives a way to answer. Only bearers have a hand on the load.
-          if (!here || !thing || !(inIt || (up && lit))) return [];
+          if (!here || !thing || !(inIt || (up && recognise))) return [];
           return [
             {
               objectId: thing.id,
@@ -111,28 +159,38 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
                   ? ("asked" as const)
                   : ("waiting" as const),
               people,
-              bearers: bearers.flatMap((one) => {
-                if (one.kind === "persona") {
-                  const { id, name } = person(one.personaId);
-                  return [{ id, name: unknown ? "Someone" : name }];
-                }
-                if (unknown) return [];
-                const character = seen(one.objectId);
-                return character ? [{ id: character.id, name: character.name }] : [];
-              }),
+              bearers: participants(bearers),
+              ...(askedBy && { askedBy }),
+              ...(bearers.some(isSelf) && asked.length && { asked: participants(asked) }),
+              actions: askedBy
+                ? replies(askedBy.id, "lift", { objectId: thing.id })
+                : bearers.some(isSelf)
+                  ? release
+                  : [],
             },
           ];
         });
+        const room = policy.spaces.find((one) => one.id === view.spaceId);
         const wayHelp = (state.waySupport ?? []).flatMap(
-          ({ spaceId, by, helper, help, exit, agreed }) => {
-            if (spaceId !== view.spaceId || !(by === personaId || isSelf(helper))) return [];
+          ({ spaceId, by, helper, help, exit: name, reply, agreed }) => {
+            if (by !== personaId && !(isSelf(helper) && (agreed || spaceId === view.spaceId)))
+              return [];
             const other = isSelf(helper) ? personaHolder(by) : helper;
-            const participant =
-              other.kind === "persona" ? person(other.personaId) : seen(other.objectId);
+            const who = participant(other);
+            const way = spaceId === view.spaceId && room?.exits.find((one) => one.name === name);
+            const known =
+              by === personaId ||
+              (room &&
+                way &&
+                (lit ||
+                  (way.lit && visitorBodySenses(policy).includes("sight")) ||
+                  remembersVisitorExit(policy, observer, room, way)));
+            const exit = known ? name : (reply ?? "a way");
             return [
               {
                 help,
                 exit,
+                actions: isSelf(helper) && !agreed ? replies(by, help, { exit }) : release,
                 state: isSelf(helper)
                   ? agreed
                     ? "helping"
@@ -140,7 +198,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
                   : agreed
                     ? "ready"
                     : "waiting",
-                ...(participant && { personId: participant.id, personName: participant.name }),
+                ...(who && { personId: who.id, personName: who.name }),
               },
             ];
           },

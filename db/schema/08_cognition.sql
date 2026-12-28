@@ -380,13 +380,22 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
   )
   SELECT DISTINCT ON (item.source_id)
          item.source_id, c.actor_id, c.payload ->> 'sourceEventType', p.payload,
-         CASE WHEN e.event_type = 'VisitorSpeech' THEN jsonb_build_object(
-           'kind', e.payload -> 'kind', 'speakerPersonaId', e.attribution ->> 'personaId',
-           'speakerActorId', e.payload -> 'speakerActorId',
-           'text', CASE WHEN (e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id)
-                          OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
-                              AND NOT e.payload ? 'recipientUnheard')
-                        THEN e.payload -> 'text' END)
+         CASE WHEN e.event_type IN ('VisitorSpeech', 'visitor.quiet') THEN
+           jsonb_strip_nulls(jsonb_build_object(
+             'kind', CASE WHEN e.event_type = 'visitor.quiet' THEN 'quiet'
+                          WHEN e.payload ? 'speakerActorId' THEN 'answer'
+                          WHEN e.payload ->> 'kind' = 'say' AND e.payload -> 'dialogue' ? 'residentId' THEN 'address'
+                          ELSE e.payload ->> 'kind' END,
+             'speakerPersonaId', CASE WHEN NOT e.payload ? 'speakerActorId' AND e.payload #> '{dialogue,seen}' ? c.actor_id THEN e.attribution ->> 'personaId' END,
+             'speakerActorId', CASE WHEN e.payload #> '{dialogue,recognized}' ? c.actor_id OR e.payload ->> 'speakerActorId' = c.actor_id THEN e.payload ->> 'speakerActorId' END,
+             'visitor', CASE WHEN e.payload #> '{dialogue,seen}' ? c.actor_id THEN e.payload #> '{dialogue,visitor}' END,
+             'participant', e.payload #>> '{dialogue,residentId}' = c.actor_id,
+             'resident', CASE WHEN e.payload #> '{dialogue,recognized}' ? c.actor_id THEN e.payload #>> '{dialogue,resident}' END,
+             'text', CASE WHEN e.payload ->> 'speakerActorId' = c.actor_id
+                          OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? c.actor_id
+                          OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
+                             AND NOT e.payload ? 'recipientUnheard'
+                          THEN e.payload -> 'text' END))
               WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}',
                 'action', e.payload #> '{fact,action}')
               -- Words a carrier was sent to say, for whom they were alone (#2196).
@@ -561,7 +570,7 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
   WITH scope AS MATERIALIZED (
     SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
   ), heard AS MATERIALIZED (
-    SELECT item.event_id, item.source_id, scope.*
+    SELECT item.event_id, item.source_id
       FROM scope
       JOIN clockgrove.cognitive_search AS item
         ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
@@ -578,29 +587,36 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
             AND ending.event_type = 'visitor.commons'
           WHERE c.tenant_id = row_tenant_id AND c.event_id = item.event_id) IS NOT NULL)
      ORDER BY item.actor_sequence DESC LIMIT 512
+  ), dialogue AS (
+    SELECT * FROM heard
+    UNION ALL
+    -- Visible silence requests cannot displace any of the newest 512 heard lines.
+    (SELECT item.event_id, item.source_id
+       FROM scope JOIN clockgrove.cognitive_search item
+         ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
+        AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
+        AND item.actor_sequence <= scope.through_sequence
+      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
+        AND item.search_vector @@ 'visitor & quiet'::tsquery
+        AND item.content LIKE 'episode visitor.quiet %'
+      ORDER BY item.actor_sequence DESC LIMIT 512)
+  ), recalled AS (
+    -- Rank the same redacted words and appearances a Talk may read. A bystander's
+    -- whisper has a gesture to find, but no text to match even indirectly.
+    SELECT h.event_id, to_tsvector('pg_catalog.english'::regconfig, format('%s %s %s %s',
+             r.source ->> 'text', r.source ->> 'visitor', r.source ->> 'resident',
+             CASE r.source ->> 'kind'
+               WHEN 'address' THEN 'asked question spoke'
+               WHEN 'answer' THEN 'answered reply'
+               WHEN 'quiet' THEN 'asked quiet silence'
+               WHEN 'whisper' THEN 'whisper' END)) AS words
+      FROM (SELECT array_agg(source_id) AS ids FROM dialogue HAVING count(*) > 0) batch
+      CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
+      JOIN dialogue h USING (source_id)
+     WHERE r.source_event_type IN ('order.told', 'visitor.commons', 'VisitorSpeech', 'visitor.quiet')
   )
-  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}', clockgrove.order_told_field(e.payload, 'text'))),
-           clockgrove.actor_memory_query(row_query)) * 1000000)::integer
-    FROM heard
-    JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
-    JOIN clockgrove.events AS e
-      ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
-     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('order.told', 'visitor.commons', 'VisitorSpeech')
-     AND e.privacy_class = 'public_scene'
-   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}', clockgrove.order_told_field(e.payload, 'text'))) @@ clockgrove.actor_memory_query(row_query)
-     AND (e.event_type = 'visitor.commons'
-       OR e.event_type = 'order.told' AND clockgrove.order_told_field(e.payload, 'recipientId') = heard.actor_id
-       OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
-       OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
-          AND NOT e.payload ? 'recipientUnheard')
-     AND NOT EXISTS (
-       SELECT 1 FROM clockgrove.cognitive_events AS accessibility
-        WHERE accessibility.tenant_id = row_tenant_id AND accessibility.world_id = heard.world_id
-          AND accessibility.timeline_id = heard.timeline_id AND accessibility.actor_id = heard.actor_id
-          AND accessibility.actor_sequence <= heard.through_sequence
-          AND accessibility.event_type = 'EpisodeAccessibilityChanged'
-          AND accessibility.payload ->> 'episodeId' = heard.source_id
-          AND accessibility.payload ->> 'accessibility' = 'inaccessible')
+  SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+    FROM recalled WHERE words @@ clockgrove.actor_memory_query(row_query)
 $$;
 
 CREATE FUNCTION clockgrove.actor_memory_matches(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(event_id text)

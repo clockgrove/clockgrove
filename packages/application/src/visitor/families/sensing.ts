@@ -11,6 +11,7 @@ import { settling } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -127,21 +128,25 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       act,
     );
     const heardSoundIds: string[] = [];
-    const append = act.append(VISITOR_SPEECH, seen, {
-      settlement,
-      ...(sense.kind === "listen" &&
-        policy.standingSounds?.length && {
-          receipt: {
-            sounds: heardStandingSounds(
-              policy,
-              spaceId,
-              new Set(burningSpaces(state, senses, policy)),
-              state,
-              policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
-            ).map((sound) => sound.text),
-          },
-        }),
-    });
+    const append = act.append(
+      VISITOR_SPEECH,
+      { ...seen, ...(act.perception && { dialogue: dialogue(act) }) },
+      {
+        settlement,
+        ...(sense.kind === "listen" &&
+          policy.standingSounds?.length && {
+            receipt: {
+              sounds: heardStandingSounds(
+                policy,
+                spaceId,
+                new Set(burningSpaces(state, senses, policy)),
+                state,
+                policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
+              ).map((sound) => sound.text),
+            },
+          }),
+      },
+    );
     return append.outcome === "committed"
       ? perceivedSpeech(act, seen, {
           ...append,

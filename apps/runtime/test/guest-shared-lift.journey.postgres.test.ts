@@ -52,8 +52,7 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
   expect(asked.outcome).toMatchObject({ status: "committed" });
   const look = (await world.call("shared_look", { token: bo.token })).value;
   expect(look.lifts).toMatchObject([{ state: "asked", people: 2 }]);
-  // Being asked is between them.
-  expect(await perceived(cy)).toEqual([]);
+  expect(await perceived(cy)).toEqual([`${name(ada)} asks ${name(bo)} to help lift Chest.`]);
 
   const lifted = await commons(bo, "accept", {
     personId: ada.personaId,
@@ -62,7 +61,10 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
   });
   expect(lifted.outcome).toMatchObject({ status: "committed" });
   const both = `${name(ada)} and ${name(bo)}`;
-  expect(await perceived(cy)).toEqual([`${both} lift Chest together.`]);
+  expect(await perceived(cy)).toEqual([
+    `${name(bo)} agrees to help ${name(ada)} lift Chest.`,
+    `${both} lift Chest together.`,
+  ]);
 
   expect((await go(ada, "north")).outcome).toMatchObject({
     status: "committed",

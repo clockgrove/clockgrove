@@ -171,6 +171,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     type !== "visitor.use" &&
     type !== "visitor.sound" &&
     type !== "visitor.examined" &&
+    type !== "visitor.quiet" &&
     type !== "VisitorSpeech" &&
     type !== "order.told"
   )
@@ -215,7 +216,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     const thing = policy.entities.find(({ id }) => id === event.targetId)?.name ?? "something";
     return looker ? `${indexed}. I saw visitor ${looker} look closely at ${thing}` : indexed;
   }
-  if (type === "VisitorSpeech") return speechText(indexed, source, named);
+  if (type === "VisitorSpeech" || type === "visitor.quiet") return speechText(indexed, source);
   if (type === "order.told") {
     const [carrier, words] = [text(source?.speakerActorId), text(source?.text)];
     return carrier === undefined || words === undefined
@@ -277,30 +278,34 @@ function soundText(
   return `${indexed}. I heard visitor ${maker} ${doing}${toMe ? " toward me" : ""}`;
 }
 
-const SPEECH_ACTS: Readonly<Record<string, (speaker: string) => string>> = {
-  say: (speaker) => `I heard visitor ${speaker} say`,
-  emote: (speaker) => `I saw visitor ${speaker} emote`,
-  whisper: (speaker) => `Visitor ${speaker} whispered to me`,
-};
-
-// The database returns text only for speech the actor itself heard; a whisper without it was only seen.
-function speechText(
-  indexed: string,
-  source: Json | undefined,
-  named: (actorId: string) => string,
-): string {
-  const kind = text(source?.kind);
-  const speaker = text(source?.speakerPersonaId);
-  if (!kind || !speaker || !Object.hasOwn(SPEECH_ACTS, kind)) return indexed;
-  const words = typeof source?.text === "string" ? source.text : undefined;
-  const resident = text(source?.speakerActorId);
-  if (resident !== undefined)
-    return words === undefined
-      ? indexed
-      : `${indexed}. I heard ${named(resident)} say; their words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
-  if (words === undefined)
-    return kind === "whisper" && source?.text === null
-      ? `${indexed}. I saw visitor ${speaker} whisper to someone and caught no words`
+// Speech, names and gestures stay out of stored search text. The actor-scoped
+// database projection supplies only the words and appearances this witness knew.
+function speechText(indexed: string, source: Json | undefined): string {
+  if (!source) return indexed;
+  const name = text(source.visitor);
+  const visitor =
+    name && name !== "a visitor"
+      ? `visitor ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`
+      : "a visitor";
+  const resident = source.participant ? "me" : (text(source.resident) ?? "someone");
+  if (source.kind === "quiet") return `${indexed}. I saw ${visitor} ask ${resident} to keep quiet`;
+  if (typeof source.text !== "string")
+    return source.kind === "whisper"
+      ? `${indexed}. I saw ${visitor} whisper to ${resident} and caught no words`
       : indexed;
-  return `${indexed}. ${SPEECH_ACTS[kind]!(speaker)}; their words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+  const words = `${QUOTED_WORDS_MARKER} ${JSON.stringify(source.text)}`;
+  switch (source.kind) {
+    case "address":
+      return `${indexed}. I heard ${visitor} speak to ${resident}; their words, ${words}`;
+    case "answer":
+      return `${indexed}. ${source.participant ? "I answered" : `I heard ${resident} answer`} ${visitor}; the answer, ${words}`;
+    case "say":
+      return `${indexed}. I heard ${visitor} say; their words, ${words}`;
+    case "emote":
+      return `${indexed}. I saw ${visitor} emote; their words, ${words}`;
+    case "whisper":
+      return `${indexed}. I heard ${visitor} whisper to me; their words, ${words}`;
+    default:
+      return indexed;
+  }
 }
