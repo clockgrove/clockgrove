@@ -44,7 +44,8 @@ Hands are settled after every committed act, in the same commit:
 - A piece shown is named to the one it is shown to. A piece passed is theirs from then on.
 - The others there learn that something hidden was shown or passed, and to whom.
 - A piece played leaves the hand and is named to everyone who perceives it. Characters there may
-  remember it. They notice nothing of a piece shown or passed.
+  remember it. They can remember a show or pass by sight or sound, never the piece.
+  Only clear sight identifies the people involved.
 - Only the named act moves a piece. A player's own words never do, so no hand is offered to the model
   that reads them.
 

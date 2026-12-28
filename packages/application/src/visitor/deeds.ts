@@ -70,6 +70,7 @@ export interface RecordedActs {
   readonly work?: Work;
   readonly handling?: ReturnType<typeof moveDetail>;
   readonly exchange?: {
+    readonly heard?: readonly string[];
     readonly spaceId: string;
     readonly seen: readonly string[];
     readonly reduced: readonly string[];
@@ -450,12 +451,19 @@ function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined
           commandId: event.commandId,
           spaceId: exchange.spaceId,
           handling,
-          observers: [...exchange.seen, ...exchange.reduced].map((observerId, index) => ({
-            reducedSight: index >= exchange.seen.length,
-            observerId,
-            modality: "sight",
-            reasonCode: "space-contents",
-          })),
+          observers: [
+            ...[...exchange.seen, ...exchange.reduced].map((observerId, index) => ({
+              reducedSight: index >= exchange.seen.length,
+              observerId,
+              modality: "sight" as const,
+              reasonCode: "space-contents" as const,
+            })),
+            ...(exchange.heard ?? []).map((observerId) => ({
+              observerId,
+              modality: "sound" as const,
+              reasonCode: "space-contents" as const,
+            })),
+          ],
         },
         policy,
         options,
@@ -529,7 +537,12 @@ export function perceivingActs(
 ): WorldCommandAppend {
   const { commandId, attribution } = act;
   const seen = append.events.flatMap((event) => {
-    if (event.type !== VISITOR_MOBILITY && event.type !== VISITOR_COMMONS) return [];
+    if (
+      event.type !== VISITOR_MOBILITY &&
+      event.type !== VISITOR_COMMONS &&
+      event.type !== "visitor.brought"
+    )
+      return [];
     const perceive = recoverActs({ ...event, commandId, attribution });
     return perceive ? [{ perceive, payload: event.payload as { readonly revision: string } }] : [];
   });

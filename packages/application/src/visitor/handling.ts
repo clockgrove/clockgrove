@@ -89,6 +89,39 @@ export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity
   return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
 }
 
+/** The visible medium or gesture is public. A hidden hand never contributes a piece id. */
+export function display(
+  act: VisitorAct,
+  detail: { act: "brought out"; thing: string } | { act: "showed" | "passed"; to: VisitorIdentity },
+) {
+  if (!act.perception) return {};
+  const { seen, reduced, heard } = visitorAudience(
+    act.state,
+    act.spaceId,
+    act,
+    act.perception.policy,
+  );
+  const eyes = new Set([...seen, ...reduced]);
+  const listeners = detail.act === "brought out" ? [] : heard.filter((id) => !eyes.has(id));
+  if (!eyes.size && !listeners.length) return {};
+  const handling: Handling = {
+    act: detail.act,
+    name: person(act, act),
+    ...(detail.act === "brought out"
+      ? { thing: detail.thing }
+      : { thing: "something hidden", recipient: person(act, detail.to) }),
+  };
+  return {
+    handling,
+    exchange: {
+      spaceId: act.spaceId,
+      seen,
+      reduced,
+      ...(listeners.length && { heard: listeners }),
+    },
+  };
+}
+
 export function placedDetail(
   act: VisitorAct,
   handling: Handling,

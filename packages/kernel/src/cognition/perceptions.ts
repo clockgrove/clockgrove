@@ -977,7 +977,11 @@ export function perceiveRecordedSpeech(
       reason: {
         observerId,
         code: reasonCode,
-        detailLevel: faintlyIn === undefined && !reducedSight ? "full" : "reduced",
+        // A hidden exchange heard without sight gives only the gesture.
+        detailLevel:
+          faintlyIn === undefined && !reducedSight && !(modality === "sound" && source.handling)
+            ? "full"
+            : "reduced",
       },
       modality,
       ...(standingSound && { standingSound }),

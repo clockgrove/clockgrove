@@ -80,13 +80,21 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     (type === "visitor.mobility" ||
       type === "visitor.commons" ||
       type === "visitor.use" ||
+      type === "visitor.brought" ||
       type === "visitor.fastening") &&
     handling &&
-    (type === "visitor.use" || object(recall.perception)?.modality === "sight")
+    (type === "visitor.use" ||
+      handling.act === "showed" ||
+      handling.act === "passed" ||
+      object(recall.perception)?.modality === "sight")
   ) {
     const act = text(handling.act);
-    const verb =
-      act === "put into"
+    const hidden = act === "showed" || act === "passed";
+    if (hidden && object(recall.perception)?.modality === "sound")
+      return `${indexed}. I heard someone who ${act} someone something hidden.`;
+    const verb = hidden
+      ? `${act} someone something hidden`
+      : act === "put into"
         ? "put something into a container"
         : act === "took out of"
           ? "took something out of a container"
@@ -108,7 +116,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
       : handling.container
         ? ` Container, ${quote(handling.container)}`
         : handling.recipient
-          ? ` ${handling.act === "gave" ? "Accepted by" : "Offered to"}, ${quote(handling.recipient)}`
+          ? ` ${handling.act === "gave" ? "Accepted by" : hidden ? "Recipient" : "Offered to"}, ${quote(handling.recipient)}`
           : "";
     return `${description} Person, ${quote(handling.name)} Thing, ${quote(handling.thing)}${other}`;
   }

@@ -14,6 +14,7 @@ import { holdingFacts, visitorOf } from "../bodies.js";
 import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { display } from "../handling.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -128,7 +129,16 @@ export const holdingFamily: VisitorFamily<"holding"> = {
             spaceId,
           }
         : { action: commons.kind, to: commons.personId, spaceId };
-    const append = recordFact(act, { ok: true, state, fact: told }, { holding: fact });
+    const append = recordFact(
+      act,
+      { ok: true, state, fact: told },
+      {
+        holding: fact,
+        ...(fact.action !== "played" && {
+          acts: display(act, { act: fact.action === "shown" ? "showed" : "passed", to: fact.to }),
+        }),
+      },
+    );
     // Who hears a play is worked out from the journal after the commit, as for a game's ending.
     return commons.kind === "play" && act.perception
       ? { ...append, perceptions: act.perception }
@@ -142,7 +152,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     [VISITOR_HOLDING]: (state, event) =>
       event.payload === undefined ? state : holdingFacts(state, event.payload),
   },
-  /** A play is perceived as words said aloud there are; a show or a pass is the visitors' own. */
+  /** A play is perceived as words said aloud there are; recoverActs handles the gesture of a show or pass. */
   recover(event) {
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
