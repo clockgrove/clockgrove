@@ -1,10 +1,19 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
-import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+
+import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
-import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
+import {
+  decideRecall,
+  emptyVisitorSenses,
+  executeWorldKernel,
+  LiveWorld,
+  recordHolder,
+  type WorldKernelInput,
+} from "../src/index.js";
 import { withSharedWorld } from "../src/world/executing.js";
 import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -338,4 +347,32 @@ it("lets a recipient drop, give and offer hidden gifts from their own hand", asy
       ...expected.map((type) => [type, "courier", type === "resident.took" ? "pin" : "secret"]),
     ]);
   }
+});
+
+it("calls the bell back to the yard where the courier first took it", async () => {
+  const { map, state } = await walk();
+  const visitors = ["ada", "bob"].map((personaId, i) => ({
+    personaId,
+    principalId: personaId,
+    worldMembershipId: "member",
+    spaceId: "zone",
+    turn: i + 1,
+    placedBy: personaId,
+    discoveries: [],
+    crossings: [],
+  }));
+  const held = recordHolder(createWorldState({ ...state, visitors } as never), "bell" as ObjectId, {
+    kind: "persona",
+    personaId: "ada" as WorldPersonaId,
+  });
+  const decision = decideRecall(
+    map as never,
+    held,
+    { ...held.visitors![1]!, spaceId: "zone" as SpaceId, senses: emptyVisitorSenses },
+    [],
+    "bell",
+  );
+  expect(decision.ok && decision.state.entities.find((e) => e.objectId === "bell")?.spaceId).toBe(
+    "yard",
+  );
 });

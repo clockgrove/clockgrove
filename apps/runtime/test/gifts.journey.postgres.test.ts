@@ -60,7 +60,8 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
   const ended = {
     status: "refused",
     code: "gift-refused",
-    reason: "That offer is no longer open.",
+    // What ended it follows, where the player perceived that since their last look.
+    reason: expect.stringMatching(/^That offer is no longer open\./u),
   };
   const name = (p: Player) => "Guest " + p.personaId.slice(14, 20);
   const giver = name(a),
@@ -75,7 +76,10 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
   const second = await offer(chest);
   expect(await carry(b, "accept", first)).toMatchObject(ended);
   expect(await carry(a, "withdraw", second)).toMatchObject(ok);
-  expect(await carry(b, "accept", second)).toMatchObject(ended);
+  expect(await carry(b, "accept", second)).toMatchObject({
+    ...ended,
+    reason: `That offer is no longer open. ${giver} withdraws the offer of Chest to ${receiver}.`,
+  });
   expect(await carry(b, "decline", await offer(chest))).toMatchObject(ok);
   expect((await look(c)).perceived).toContain(`${receiver} declines Chest from ${giver}.`);
   const dropped = await offer(chest);
@@ -104,7 +108,10 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
       (await run(a, "play_act", { action: { kind, objectId, containerId: chest } })).outcome,
     ).toMatchObject(ok);
   await put("put", hammer);
-  expect(await carry(b, "accept", empty)).toMatchObject(forbidden);
+  expect(await carry(b, "accept", empty)).toMatchObject({
+    ...forbidden,
+    reason: `${forbidden.reason} ${giver} puts Hammer in Chest.`,
+  });
   await put("take-out", hammer);
   expect(await carry(a, "drop", hammer)).toMatchObject(ok);
   expect(await carry(b, "pickup", chair)).toMatchObject(ok);
@@ -120,7 +127,8 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
   await put("put", handle);
   expect(await carry(b, "accept", empty)).toMatchObject({
     code: "too-much",
-    reason: "You cannot accept the gift because it is too heavy with what you already carry.",
+    // The axe is hidden from the receiver, so the reason names only "something".
+    reason: `You cannot accept the gift because it is too heavy with what you already carry. ${giver} puts something in Chest.`,
   });
   await put("take-out", handle);
   expect(await carry(b, "drop", hammer)).toMatchObject(ok);

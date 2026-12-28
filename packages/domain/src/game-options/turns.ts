@@ -72,6 +72,8 @@ const turn = z.strictObject({
   /** In a sealed round, everyone it asks, in the order they joined, each done once they gave theirs. */
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
   deadline: wall.optional(),
+  /** Original deadline while early settlement is due immediately. */
+  announcedDeadline: wall.optional(),
   /** The number of the game's latest sealed round. */
   round: count.min(1).optional(),
   /** That round is open, or closed and not yet settled. */
