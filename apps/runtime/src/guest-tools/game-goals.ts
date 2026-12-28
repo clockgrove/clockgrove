@@ -1,3 +1,4 @@
+import type { GuestPlay } from "./family.js";
 import { type Fields, list, message } from "./schema.js";
 
 // Describe the rule, never its private operands or the author's label for them.
@@ -64,7 +65,8 @@ export function ending({ by, who, fewerThan, when, how, result, others }: Fields
 }
 
 /** Only games this visitor plays, without seats, orders or private ending operands. */
-export function gameGoals(playing: unknown) {
+export async function gameGoals(observe: GuestPlay["observe"], token: string, scope: Fields) {
+  const { playing } = await observe("/v1/runtime/visitors/games", token, scope);
   const goals = list(playing).map(({ id, game, endsWhen }) => ({
     id,
     game,

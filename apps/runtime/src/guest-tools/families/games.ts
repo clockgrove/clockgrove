@@ -1,6 +1,7 @@
 import { gameActs, MAX_ROUND_ORDERS } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
-import { text } from "../schema.js";
+import { gameGoals } from "../game-goals.js";
+import { message, text } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -14,6 +15,14 @@ declare module "../family.js" {
 
 export const gamesGuestFamily: GuestFamily<"games"> = {
   id: "games",
+  commands: {
+    "visitor.commons": {
+      report(observe, token, scope, payload) {
+        const kind = message(payload?.action)?.kind;
+        if (kind === "game-start" || kind === "game-join") return gameGoals(observe, token, scope);
+      },
+    },
+  },
   look: {
     fields: {
       over: { order: 80, value: ({ over }) => (typeof over === "string" ? over : undefined) },

@@ -1,4 +1,5 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import { gameGoals } from "./game-goals.js";
 import type { GuestToolContext } from "./registry.js";
 import { message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
@@ -55,7 +56,7 @@ export async function join(
         ...(joined.retry !== undefined && { retry: joined.retry }),
       });
     const look = await lookAt(token, scope);
-    const playing = await shared.goals(token, scope);
+    const playing = await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;
     const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });
     return {
