@@ -12,9 +12,11 @@
 import type {
   EventId,
   ObjectId,
+  PrincipalId,
   ScheduleId,
   SimTimeMs,
   SpaceId,
+  WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
@@ -338,6 +340,70 @@ it("sends a character that walks on into another place out of this one", async (
   expect(leaving({ lifts })).toMatchObject(refused);
   expect(leaving({ stalls })).toMatchObject({ ...refused, check: "place.held-by-stall" });
   expect(leaving({ entities })).toMatchObject({ ...refused, check: "place.held-by-media" });
+});
+
+it("restores a worn thing to its wearer when a recall is turned away", async () => {
+  const coat = mover("coat", [0n, 0n], {
+    ...holds(1),
+    heldBy: { kind: "persona", personaId: "ada" as WorldPersonaId },
+  });
+  const base = await spatialFixture([mover(GOER, [0n, 0n]), coat]);
+  const step = stepOn(base);
+  const body = {
+    principalId: "ada" as PrincipalId,
+    worldMembershipId: "ada-member" as WorldMembershipId,
+    personaId: "ada" as WorldPersonaId,
+    spaceId: coat.spaceId,
+    placedBy: "joined" as EventId,
+    turn: 1,
+    discoveries: [],
+    crossings: [],
+    needs: {
+      hunger: 0,
+      thirst: 0,
+      wetness: 0,
+      health: 10_000,
+      hungerRemainder: 0n,
+      thirstRemainder: 0n,
+      wetnessRemainder: 0n,
+      healthRemainder: 0n,
+      integratedAt: base.partition.state.simulationTime,
+      worn: ["coat"],
+    },
+  };
+  const inside = createWorldState({
+    ...base.partition.state,
+    place: { placeId: "inside", first: true },
+    visitors: [body],
+  });
+  const left = step(
+    inside,
+    "place.depart",
+    { objectId: "coat", toSpaceId: "yard", reason: "Called home." },
+    { otherRooms: [yard], recall: true },
+  );
+  if (!left.ok) throw new Error(JSON.stringify(left.error));
+  expect(left.result.state.visitors![0]!.needs!.worn).toEqual([]);
+  const departure = left.result.events.at(-1)!.payload as unknown as PlaceDeparture;
+  const departureEventId = "left" as EventId;
+  const back = step(
+    left.result.state,
+    "place.return",
+    { departureEventId },
+    {
+      crossing: {
+        departureEventId,
+        departedAt: inside.simulationTime,
+        departure,
+        refusal: { eventId: "refused" as EventId, check: "place.no-room" },
+      },
+    },
+  );
+  if (!back.ok) throw new Error(JSON.stringify(back.error));
+  expect(back.result.state.visitors![0]!.needs!.worn).toEqual(["coat"]);
+  expect(back.result.state.entities.find((t) => t.objectId === "coat")?.heldBy).toEqual(
+    coat.heldBy,
+  );
 });
 
 it("takes back whoever was turned away, however full it is, and lets no more in", async () => {
