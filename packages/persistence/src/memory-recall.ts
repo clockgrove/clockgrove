@@ -77,9 +77,12 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   const experience = object(object(recall.perception)?.perceived);
   const handling = object(experience?.handling);
   if (
-    (type === "visitor.mobility" || type === "visitor.commons") &&
+    (type === "visitor.mobility" ||
+      type === "visitor.commons" ||
+      type === "visitor.use" ||
+      type === "visitor.fastening") &&
     handling &&
-    object(recall.perception)?.modality === "sight"
+    (type === "visitor.use" || object(recall.perception)?.modality === "sight")
   ) {
     const act = text(handling.act);
     const verb =
@@ -87,15 +90,26 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
         ? "put something into a container"
         : act === "took out of"
           ? "took something out of a container"
-          : `${act} something`;
-    const description = `${indexed}. I saw someone who ${verb}.`;
+          : act === "poured onto"
+            ? "poured something onto a surface"
+            : act === "held to"
+              ? "held something to another thing"
+              : act === "tried and failed"
+                ? "tried and failed"
+                : act === "tried to force"
+                  ? "tried to force something but it held"
+                  : `${act} something`;
+    const heard = object(recall.perception)?.modality === "sound" ? " I heard it." : "";
+    const description = `${indexed}.${heard} I saw someone who ${verb}.`;
     if (!handling.name) return description;
     const quote = (value: unknown) => `${QUOTED_WORDS_MARKER} ${JSON.stringify(text(value))}`;
-    const other = handling.container
-      ? ` Container, ${quote(handling.container)}`
-      : handling.recipient
-        ? ` ${handling.act === "gave" ? "Accepted by" : "Offered to"}, ${quote(handling.recipient)}`
-        : "";
+    const other = handling.tool
+      ? ` Tool, ${quote(handling.tool)}`
+      : handling.container
+        ? ` Container, ${quote(handling.container)}`
+        : handling.recipient
+          ? ` ${handling.act === "gave" ? "Accepted by" : "Offered to"}, ${quote(handling.recipient)}`
+          : "";
     return `${description} Person, ${quote(handling.name)} Thing, ${quote(handling.thing)}${other}`;
   }
   const passage = object(experience?.passage);

@@ -95,6 +95,7 @@ import {
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
+  hintHistory,
   ingestionArtifactStore,
   type OwnerMeasurement,
   openedMedia,
@@ -4744,6 +4745,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorGames(scope, context),
+          );
+        },
+        visitorHintHistory: async (asked, caller, before) => {
+          const { scope, context } = await atHome(env, asked, caller);
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-observe", true);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            hintHistory(
+              client,
+              worldAuthorization(context),
+              scope,
+              context.worldMembershipId,
+              context.personaId,
+              before,
+            ),
           );
         },
         visitorHint: async (asked, caller, level, gameId, backTo) => {

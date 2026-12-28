@@ -258,6 +258,8 @@ export const WORLD_KINDS = [
       "db/schema/21_visitor_moderation.sql:configure_visitor_moderation",
       "db/schema/28_world_entry.sql:governing_scope",
       "db/schema/28_world_entry.sql:governing_world",
+      "db/schema/38_hint_requests.sql:claim_hint",
+      "db/schema/38_hint_requests.sql:record_hint",
       "db/schema/38_world_media.sql:begin_world_media",
     ],
   ],

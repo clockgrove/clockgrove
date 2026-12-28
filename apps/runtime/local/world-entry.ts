@@ -110,10 +110,14 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   /** The script's ruling on these words: a proposal, a refusal, or nothing. */
   const ruling = (
     action: string,
+    words = false,
   ): { proposal: object } | { code: keyof typeof refusals; reason: string } | undefined => {
     const proposal = scripted(action);
     if (!proposal || typeof proposal !== "object") return undefined;
     if (!("refused" in proposal)) return { proposal };
+    if (words && "afterDispatch" in proposal && proposal.afterDispatch === true) {
+      return { proposal };
+    }
     const code = proposal.refused as keyof typeof refusals;
     return Object.hasOwn(refusals, code) ? { code, reason: refusals[code] } : undefined;
   };
@@ -121,7 +125,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   installLocalReferee({
     alias,
     words: decisionWords(wordsAlias, ({ action, proposal }) => {
-      const ruled = ruling(action);
+      const ruled = ruling(action, true);
       if (!ruled || "code" in ruled) return ruled;
       // A recorded act names its kind and operands; a strike or find is written as it is proposed.
       const written = ruled.proposal as {
@@ -135,6 +139,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
       return {
         scripted: true,
         async decide({ question, questions = {} }) {
+          if ("refused" in ruled.proposal) throw new Error("Scripted referee failure");
           const usage = {
             inputTokens: 0,
             outputTokens: 0,

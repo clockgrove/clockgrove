@@ -17,6 +17,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { type Work, work } from "../handling.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -44,6 +45,7 @@ export type VisitorUsePayload = RecordedUse & {
   readonly asked?: ObjectId;
   readonly confirmed?: true;
   readonly deed?: RecordedDeed;
+  readonly work?: Work;
   readonly revision: string;
   readonly simulationTime: string;
 };
@@ -66,7 +68,7 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
 function recordUse(
   act: VisitorAct,
   after: WorldState,
-  facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
+  facts: Omit<VisitorUsePayload, "work" | "deed" | "revision" | "simulationTime">,
   check?: (notices: readonly DamageNotice[]) => WorldCommandAppend | undefined,
 ): WorldCommandAppend {
   const result =
@@ -87,6 +89,9 @@ function recordUse(
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
     ...facts,
+    ...("toolId" in facts &&
+      facts.toolId &&
+      work(act, facts.use === "strike" ? "struck" : "used", facts.targetId, facts.toolId)),
     revision: next.revision.toString(),
     simulationTime: next.simulationTime.toString(),
   };
