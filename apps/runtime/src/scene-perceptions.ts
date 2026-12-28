@@ -1212,13 +1212,16 @@ export async function readScenePerceptions(
         placeIn(before) !== placeIn(at) ||
         before.entities !== at.entities ||
         before.elements !== at.elements ||
+        (policy && before.simulationTime !== at.simulationTime) ||
         before.weather !== at.weather ||
         before.fastenings !== at.fastenings);
-    if (!media && (boundary || changed) && (placeIn(at) || watching || (!visitors && boundary))) {
+    const present = placeIn(at) || watching;
+    const ordinaryScene = request.after === undefined && !request.notebook;
+    if (!media && (boundary || changed) && (present || ordinaryScene)) {
       const senses = await bodySensesOf();
       const listener = { map: visitors, observerId, senses };
       const previous =
-        !entering && at.elements?.fire && (placeIn(before) || watching)
+        !entering && at.elements?.fire && (placeIn(before) || watching || ordinaryScene)
           ? elementImpressions(before, policy, [], {
               ...listener,
               spaceId: anchorIn(before),
@@ -1249,7 +1252,13 @@ export async function readScenePerceptions(
           ),
           ...waterLevels.map((reading) => reading.description),
         ].join(" ");
-        const way = reducedFire.find((one) => one.modality === "sound" && one.exit)?.exit;
+        const ways = reducedFire.flatMap(({ modality, exit }) =>
+          modality === "sound" && exit ? [`You hear something through the ${exit} exit.`] : [],
+        );
+        const full =
+          words.length > CAPTION_LIMIT && waterLevels.length
+            ? "The water is at level " + waterLevels[0]!.level + "."
+            : clipped(words);
         await emit(event.partitionSequence, event, modality, {
           protocolVersion: 1,
           type: "perception",
@@ -1263,9 +1272,9 @@ export async function readScenePerceptions(
           ...(waterLevels.length && { waterLevels }),
           description:
             detailLevel === "full"
-              ? clipped(words)
-              : way
-                ? clipped(`You hear something through the ${way} exit.`)
+              ? full
+              : ways.length && modality === "sound"
+                ? clipped(ways.join(" "))
                 : describePerception(visitors, {
                     type: event.type,
                     modality,

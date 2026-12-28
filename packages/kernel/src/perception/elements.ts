@@ -90,7 +90,7 @@ export function elementImpressions(
         detailLevel,
         modality,
         fireCues: [],
-        reducedFire: [],
+        reducedFire: previous?.reducedFire ?? [],
         waterLevels: detailLevel === "full" && reading ? [reading] : [],
         cues: detailLevel === "full" ? [...cues] : [],
       });
@@ -105,7 +105,6 @@ export function elementImpressions(
       if (!impression.fireCues.some((old) => old.cue === flame.cue && old.exit === flame.exit))
         impression.fireCues.push(flame);
     } else if (
-      impression.detailLevel === "reduced" &&
       !impression.reducedFire.some((old) => old.modality === modality && old.exit === flame.exit)
     ) {
       impression.reducedFire.push({ modality, ...(flame.exit && { exit: flame.exit }) });

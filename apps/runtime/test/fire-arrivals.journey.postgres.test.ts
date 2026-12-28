@@ -11,6 +11,8 @@ it("locates fire through an exit and tells each arriving or waiting player only 
   const wood = "beacon.axe-01";
   const { call } = await (await guestWorlds(onTestFinished))("arrivals", true, undefined, {
     time: "play",
+    steadyWeather: true,
+    decisionAndTideIntervalMs: 60_000n,
     policy: { game: { fire: true }, actLengths: { move: 0, pickup: 0 } },
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
     facts: [
@@ -25,9 +27,11 @@ it("locates fire through an exit and tells each arriving or waiting player only 
     perceived.filter((line) => /flicker|smoke|crackling/i.test(line));
   const a = (await call("shared_join")).value;
   const look = async (token: string) => (await call("play_look", { token })).value;
-  expect([...fire(a), ...fire(await look(a.token))]).toEqual([here]);
+  expect(fire(a)).toEqual([here]);
+  expect(fire(await look(a.token))).toEqual([]);
   const b = (await call("shared_join")).value;
-  expect([...fire(b), ...fire(await look(b.token))]).toEqual([here]);
+  expect(fire(b)).toEqual([here]);
+  expect(fire(await look(b.token))).toEqual([]);
   expect(fire(await look(a.token))).toEqual([]);
   const act = async (token: string, action: object) => {
     const { value } = await call("play_act", { token, action });
@@ -44,8 +48,20 @@ it("locates fire through an exit and tells each arriving or waiting player only 
   ]);
   expect(fire(await act(b.token, { kind: "go", exit: "south" }))).toEqual([here]);
   expect(fire(await look(a.token))).toEqual([]);
-  await act(a.token, { kind: "carry", act: "pickup", thingId: wood });
-  await act(a.token, north);
+  expect(fire(await act(a.token, { kind: "carry", act: "pickup", thingId: wood }))).toEqual([]);
+  expect(fire(await act(a.token, north))).toEqual([]);
   expect(fire(await look(b.token))).toEqual([through("north")]);
   expect(fire(await look(b.token))).toEqual([]);
+
+  // A minute crosses an exposure boundary. The wood is still burning, but the
+  // unchanged fire is not news to the single player in this private world.
+  const solo = (await call("start_world", { entry: "one", time: "play" })).value;
+  expect(fire(solo)).toEqual([here]);
+  const later = await act(solo.token, { kind: "sleep", minutes: 1 });
+  expect(later.look.fireCues).toEqual([
+    { cue: "firelight" },
+    { cue: "smoke" },
+    { cue: "crackling" },
+  ]);
+  expect(fire(later)).toEqual([]);
 });
