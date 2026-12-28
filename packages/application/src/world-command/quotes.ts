@@ -1,10 +1,11 @@
 import type { WorldBehaviorPolicy } from "@clockgrove/domain";
-import { shopPrice } from "@clockgrove/kernel";
+import { settledContinuation, shopPrice } from "@clockgrove/kernel";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState } from "../partition-state.js";
 import { VISITOR_HOLDING } from "../visitor/events.js";
+import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { followingEvent } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
@@ -43,8 +44,21 @@ export function watchQuotes(locked: LockedPartitionState, shops: WorldBehaviorPo
     const commit = live?.amend({ quoteRevisions });
     const next =
       commit?.state ?? encodePartitionState({ ...act.after!, state: { ...state, quoteRevisions } });
+    const open = act.continuation && decodeWorldContinuation(act.continuation);
     return {
       ...act,
+      ...(open && {
+        continuation: encodeWorldContinuation({
+          ...open,
+          continuation: live
+            ? live.bindContinuation(open.continuation)
+            : settledContinuation(
+                open.continuation,
+                { ...state, quoteRevisions },
+                act.after!.schedules,
+              ),
+        }),
+      }),
       events,
       state: next,
       ...(commit && { rowChanges: commit.rowChanges }),
