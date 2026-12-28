@@ -12,18 +12,18 @@ const policy = { livingOnly: true, carrying: true, actLengths: { move: 10000 } }
 
 it("continues a round across places with models off and quiet blocked retries", async (ctx) => {
   const tower = "beacon.tower";
-  const { act, events, replays } = await journey(ctx, {
+  const { ada, act, run, events, replays } = await journey(ctx, {
     policy: {
       ...policy,
       residentRounds: [
-        { ...round, steps: [walk, { kind: "go", exit: "up" }, { kind: "go", exit: "down" }] },
+        { ...round, steps: [{ kind: "go", exit: "east" }] },
         {
           ...round,
           actorId: "beacon.pilot",
           startSpaceId: gallery,
           steps: [
-            { kind: "go", exit: "south" },
-            { kind: "go", exit: "east" },
+            { kind: "go", exit: "up" },
+            { kind: "go", exit: "down" },
           ],
         },
       ],
@@ -42,21 +42,25 @@ it("continues a round across places with models off and quiet blocked retries", 
         (e) =>
           decodeCanonicalNode(e.payload.kernelEvent) as {
             simulationTime: bigint;
-            payload: { spaceId?: string; actorId?: string };
+            payload: { objectId?: string; spaceId?: string; actorId?: string };
           },
       );
-  const arrivals = async () => (await records("place.arrived")).map((e) => e.payload.spaceId);
+  const arrivals = async () =>
+    (await records("place.arrived"))
+      .filter((e) => e.payload.objectId === "beacon.pilot")
+      .map((e) => e.payload.spaceId);
   await act(walk);
-  await act({ kind: "go", exit: "south" });
   await expect.poll(arrivals).toEqual([tower]);
-  await act(walk);
-  await act({ kind: "go", exit: "south" });
+  // Play time belongs to each place. Follow the pilot to advance the tower clock.
+  const crossing = await run("play_act", { token: ada.token, action: { kind: "go", exit: "up" } });
+  expect(crossing.outcome).toMatchObject({ status: "committed", crossing: { spaceId: tower } });
+  await act({ kind: "go", exit: "down" }, undefined, crossing.token);
   await expect.poll(arrivals).toEqual([tower, gallery]);
   expect(
     (await records("resident.stepped"))
-      .filter((e) => e.payload.actorId === "beacon.pilot")
+      .filter((e) => e.payload.actorId === keeper)
       .map((e) => e.simulationTime),
-  ).toEqual([100000n, 110000n]);
+  ).toEqual([100000n]);
   await replays(gallery);
   await replays(tower);
 });
