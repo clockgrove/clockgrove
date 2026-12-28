@@ -3,8 +3,8 @@ import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import {
   canAskDiscretion,
   decideDiscretion,
-  hidesVisitorItems,
   resolveVisitorTarget,
+  usesVisitorHandles,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { answeredNo, heldBy, refused, type VisitorAct } from "../act.js";
@@ -99,7 +99,7 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
   run(act, { askedResident: named }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
-    if (!hidesVisitorItems(act.policy)) return askDiscretion(act, named, named);
+    if (!usesVisitorHandles(act.policy)) return askDiscretion(act, named, named);
     const found = resolveVisitorTarget(act.policy, act.current, act, named);
     return found.ok ? askDiscretion(act, found.objectId, named) : refused(found);
   },

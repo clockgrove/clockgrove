@@ -935,6 +935,7 @@ function sightOf(
     identity,
     anchor,
     senses: observer.senses,
+    possessions: view.possessions,
     brought,
   });
   const { possessions, beside } = view;

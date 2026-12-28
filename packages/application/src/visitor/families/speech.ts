@@ -22,7 +22,7 @@ import { VISITOR_SPEECH } from "../events.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { type Named, offer, type VisitorOffer } from "../offers.js";
-import { joined } from "../reading.js";
+import { isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { perceivedSpeech, visitorSpeechSource } from "../speaking.js";
 import { characterPresent, witnessIds } from "../transitions.js";
@@ -157,10 +157,12 @@ export const speechFamily: VisitorFamily<"speech"> = {
     const whispers = kind === "whisper";
     const answers = type === VISITOR_ANSWER;
     const addresses = type === "visitor.say" && "actorId" in payload;
+    const clarify = addresses && payload.clarify === true;
     const sourced = answers && "sources" in payload;
     if (
       !validSpeechText(text) ||
-      Object.keys(payload).length !== (whispers || answers || addresses ? 3 : 2) + Number(sourced)
+      Object.keys(payload).length !==
+        (whispers || answers || addresses ? 3 : 2) + Number(sourced) + Number(clarify)
     )
       return undefined;
     const speech: Speech = {
@@ -214,6 +216,12 @@ export const speechFamily: VisitorFamily<"speech"> = {
   reads: ({ type, payload }) =>
     type === VISITOR_ANSWER ? undefined : { stops: type === "visitor.say" && "actorId" in payload },
   run(act, { speech, addressedId }) {
+    if (
+      addressedId &&
+      isRecord(act.request.command.payload) &&
+      act.request.command.payload.clarify === true
+    )
+      return refusedAt("payload.actorId", "unavailable", "Look again to see who is here.");
     const { state, spaceId, personaId } = act;
     const presentRecipient = act.locked.holdings?.presentRecipient;
     const recipient = speech.recipientPersonaId;

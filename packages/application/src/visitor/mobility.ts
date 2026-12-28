@@ -34,7 +34,6 @@ import {
   decideVisitorMobility,
   deedChoices,
   feltOnLift,
-  hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
@@ -46,6 +45,7 @@ import {
   settleSupports,
   spentDwells,
   thingsInside,
+  usesVisitorHandles,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -121,12 +121,12 @@ export function publicVisitorInventory(
   visitor: VisitorObserver,
 ) {
   const held = visitorInventory(current.possessions, visitor.personaId);
-  if (!held.length || !hidesVisitorItems(policy)) return held;
+  if (!held.length || !usesVisitorHandles(policy)) return held;
   const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
   const inventory = new Set(
     held.flatMap((id) => {
       const item = visitorItemById(policy, id);
-      if (!item?.discoverBy && !item?.group) return [id];
+      if (!item || (!item.discoverBy && !item.group && !policy.handles?.has(id))) return [id];
       const view = visitorItem(policy, visitor, item, lit);
       return view ? [view.id] : [];
     }),
