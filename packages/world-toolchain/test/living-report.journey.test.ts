@@ -50,7 +50,7 @@ it("explains living paths and their consequences", async () => {
     const note = mode === "note" || mode === "shared-note";
     const word = note || mode === "word" || mode === "hidden";
     const lock = word || mode === "lock" || mode === "sealed";
-    const seats = mode === "shared-note" ? 2 : 1;
+    const seats = mode === "shared-note" ? 3 : 1;
     const danger = mode === "danger";
     const source = await privateLighthouseSource();
     if (note)
@@ -240,7 +240,7 @@ it("explains living paths and their consequences", async () => {
   const say = { player: 1, kind: "offer", act: { kind: "say", text: "Mariner" } };
   const written = (await run()).result.routes.win[0];
   expect(written).toMatchObject({ turns: 3, ways: [{ past: "gate", by: "word" }] });
-  expect([read, look]).toContainEqual(written.walkthrough[0]);
+  expect(written.walkthrough).toEqual([look, say, north]);
   const replay = (...steps: object[]) => run({ "--steps": JSON.stringify(steps) });
   expect(await replay(look, say, north)).toMatchObject({ status: "ok" });
   await pack("shared-note");
@@ -251,6 +251,13 @@ it("explains living paths and their consequences", async () => {
     refusal: { code: "STEP_FAILED" },
   });
   expect(await replay(read, say, repeat, north)).toMatchObject({ status: "ok" });
+  const whisper = { ...say, act: { kind: "whisper", to: "guest-2", text: "Mariner" } };
+  expect(await replay(read, whisper, repeat, north)).toMatchObject({ status: "ok" });
+  expect(await replay(read, whisper, { ...say, player: 3 }, north)).toMatchObject({
+    status: "failed",
+    refusal: { code: "STEP_FAILED" },
+    result: { index: 2 },
+  });
   await pack("lucky");
   expect(await run()).toMatchObject({
     status: "failed",
