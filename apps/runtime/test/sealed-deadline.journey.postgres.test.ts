@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 63
 // test-claim: The first read past a sealed deadline gives the same orders, leavings, reminders and next deadline as timely delivery.
 // test-reason: Only the native owner has a real alarm, a warm place and the PostgreSQL journal.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -119,11 +119,20 @@ it("settles before the first read when the alarm misses both reminder and deadli
         await delay(deadline);
         expect(await news()).toBe("opened");
         if (delivery === "perceptions") {
-          const feed = await world.post("guests/perceptions", { latest: 10 }, PERSON);
+          // play_why asks for already consumed history. It must wake the round
+          // without consuming the new closing notice or the player's report.
+          const history = await world.post("guests/perceptions", { latest: 1 }, PERSON);
+          expect(history.status).toBe(200);
+          expect(await news()).toBe("opened,reminder,opened");
+          const feed = await world.post("guests/perceptions", {}, PERSON);
           expect(feed.status).toBe(200);
           expect(feed.body).toMatchObject({
             items: expect.arrayContaining([
               expect.objectContaining({ text: "Round 1 of Valleys closed: its time was up." }),
+              expect.objectContaining({
+                private: true,
+                text: expect.stringContaining("Round 1 closed"),
+              }),
             ]),
           });
         }
