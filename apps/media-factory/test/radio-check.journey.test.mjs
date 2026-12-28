@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5
+// test-seconds: 4.5
 // test-claim: Radio sends a split compound word but refuses a substituted word.
 // test-reason: Two sound processes run the speech check and the accepted play mixes audio.
 
