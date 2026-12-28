@@ -176,12 +176,8 @@ it.each([8000, 1000])(
         sql(
           `SELECT actor_id,payload->'deed'->>'ownerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE payload->'proposition'->>'relation'='forced' ORDER BY actor_id`,
         );
-      expect(
-        await accounts(),
-        await sql(
-          "SELECT actor_id,event_type,payload->>'sourceEventType',payload->>'detailLevel' FROM clockgrove.cognitive_events WHERE command_id='break'",
-        ),
-      ).toBe("beacon.master|beacon.master|reader-persona");
+      // The pilot heard the break from next door but saw neither owner nor breaker.
+      expect(await accounts()).toBe("beacon.master|beacon.master|reader-persona\nbeacon.pilot||");
       expect(
         (await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 1n)).value,
       ).toMatchObject({ status: "committed" });
