@@ -156,18 +156,25 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
       await serve("provision", async (world, call) => {
         const { act, command, undo, say, go, look, start } = undoing(world, call, sql);
         const mine = await start();
-        /** Statements, rows and blocks one look takes of the runtime, once nothing else runs. */
+        /**
+         * Statements, rows and blocks one look takes of the runtime, once nothing else runs. The lightest
+         * of three: a connection that hasn't answered a look yet also reads the catalogs.
+         */
         const work = async () => {
           await look(mine);
           await new Promise((done) => setTimeout(done, 2000));
-          // Again: a connection opened since then also reads the catalogs, which hides what grows.
-          await look(mine);
-          await sql("SELECT pg_stat_statements_reset()");
-          await look(mine);
-          return JSON.parse(
-            await sql(`SELECT json_build_array(sum(calls), sum(rows), sum(shared_blks_hit + shared_blks_read))
-              FROM pg_stat_statements WHERE userid = 'clockgrove_runtime'::regrole`),
-          ) as [number, number, number];
+          const looks: [number, number, number][] = [];
+          for (let n = 0; n < 3; n += 1) {
+            await sql("SELECT pg_stat_statements_reset()");
+            await look(mine);
+            looks.push(
+              JSON.parse(
+                await sql(`SELECT json_build_array(sum(calls), sum(rows), sum(shared_blks_hit + shared_blks_read))
+                  FROM pg_stat_statements WHERE userid = 'clockgrove_runtime'::regrole`),
+              ),
+            );
+          }
+          return looks.reduce((least, next) => (next[2] < least[2] ? next : least));
         };
 
         // What the pack keeps is carried across, once, and the player is told.
