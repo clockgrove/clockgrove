@@ -88,7 +88,7 @@ const tasks = {
     ["**/*.{ts,tsx,mjs,js,sql}", "scripts/test-budget.json", ".gitattributes"],
     [base, "CHECK_UNTRACKED"],
   ],
-  commands: [["scripts/ci/wave3-runtime-commands.json", "apps/runtime/test/**/*.test.ts"]],
+  commands: [["scripts/ci/wave3-runtime-commands.json"], ["CHECK_RUNTIME_TESTS"]],
   compiler: [[], [compiler]],
   contracts: [
     [
@@ -203,6 +203,12 @@ function environment() {
     pnpm_config_verify_deps_before_run: "false",
     [base]: baseCommit(root) ?? "",
     [names]: digest(files.sort().join("\0")),
+    CHECK_RUNTIME_TESTS: digest(
+      files
+        .filter((file) => file.startsWith("apps/runtime/test/") && file.endsWith(".test.ts"))
+        .sort()
+        .join("\0"),
+    ),
     CHECK_UNTRACKED: digest(
       git(
         "ls-files",
