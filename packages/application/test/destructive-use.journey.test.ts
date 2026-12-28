@@ -3,6 +3,7 @@
 // test-claim: Destructive blows and ignition of unmarked objects wait for confirmation of the same act.
 import { expect, it } from "vitest";
 import { chairInputs, chairSource } from "../../simulator/test/damage-inputs.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
 
 it("warns before an unmarked destructive use and binds the answer", async () => {
@@ -47,7 +48,7 @@ it("asks before a flame sets unmarked wood alight", async () => {
     class: "wood",
     status: "confirmed",
   }));
-  const world = await living(source);
+  const world = await living(await editVisitorPolicy(source, (policy) => policy));
   await world.join("ada");
   await world.play(["ada", chairInputs[0]]);
   const action = { kind: "hold", objectId, targetId };
