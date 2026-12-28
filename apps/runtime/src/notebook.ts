@@ -485,7 +485,7 @@ export async function readNotebook(
             const by: NotebookTeller | undefined = resident
               ? { id: resident.id, name: resident.name, kind: "inhabitant" }
               : spoken && spoken.kind !== "emote"
-                ? publicVisitor(state, spoken.speakerPersonaId)
+                ? (source.residentSpeaker ?? publicVisitor(state, spoken.speakerPersonaId))
                 : source.type === "character.called" || source.type === "exchange.ended"
                   ? known.teller(full?.actorId)
                   : undefined;

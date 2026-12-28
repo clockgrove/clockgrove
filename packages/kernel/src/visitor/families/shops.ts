@@ -3,6 +3,7 @@ import {
   amountKind,
   applyOwnershipPass,
   changeAmounts,
+  characterHolder,
   DomainValidationError,
   hasCharacter,
   MAX_STALLS,
@@ -16,7 +17,7 @@ import {
 import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
-import { receiptTitle } from "../../world/held-trades.js";
+import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopPrice } from "../../world/prices.js";
 import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
@@ -299,6 +300,11 @@ export function decideStall(
       if (receipt) fact = { ...fact, receipt };
     }
     const decision = accept(fact);
+    if (
+      "actorId" in fact &&
+      !carries(map, decision.state, characterHolder(fact.actorId as ObjectId))
+    )
+      return refuse("They cannot carry that much.");
     return canCarry(map, { ...current, state: decision.state }, personaId)
       ? decision
       : refuse("You cannot carry that much.");

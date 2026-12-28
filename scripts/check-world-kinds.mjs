@@ -230,6 +230,7 @@ export const WORLD_KINDS = [
       "apps/runtime/src/routes/groups/saying.ts",
       "apps/runtime/src/routes/visitor-read.ts",
       "apps/runtime/src/scene-perceptions.ts",
+      "apps/runtime/src/turn-recollections.ts",
       "apps/runtime/src/worker.ts",
       "db/schema/28_world_entry.sql:member_feed_cursors",
       "packages/persistence/src/postgres-feed-cursors.ts",

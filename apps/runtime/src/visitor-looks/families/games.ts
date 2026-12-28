@@ -15,6 +15,7 @@ import {
   gameHint,
   gamesView,
   lookAsVisitor,
+  visitorItemById,
   visitorRoute,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -118,7 +119,7 @@ declare module "../family.js" {
   }
   interface LookReads {
     /** The world's games as this visitor may read them (`shared_games`). */
-    visitorGames(): Promise<ReturnType<typeof gamesView>>;
+    visitorGames(): ReturnType<typeof withGameKnowledge>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
     visitorHint(
       level: GameHintLevel | undefined,
@@ -308,6 +309,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
         (id) => person(id).name,
         (key) => tables.get(key),
         await scoreWitnesses(read),
+        (id) => visitorItemById(installed.policy, id)?.name,
       );
       return withGameKnowledge(read, view);
     },

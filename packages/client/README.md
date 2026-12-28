@@ -257,3 +257,28 @@ Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11
 The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
 
 [word-budget]: # (132)
+
+## Pictures and sound
+
+Call `WorldClient.readTurnMedia(credential, scope, request, signal)` or
+`PrivateGameClient.readTurnMedia(gameId, token, request)` on the same world.
+Start with `{ turnMedia: "available" }` for the player's list. Choose
+`pictures`, `painting`, `strip`, `sound`, `both` (drawing and sound) or `radio`.
+Optional `presents` defaults to `both`. Read the current `answer` and ordered
+`content` with descriptions, transcripts, notices and inline base64 files.
+For pending radio, ask again with `{ turnMedia: "radio", clip }`.
+
+[word-budget]: # (74)
+
+For a shared visitor, `{ turnMedia: "board", gameId }` draws the notebook with
+any account the game released. Pass `before` for an earlier page. Use
+`memoryRequest(reply, sourceIndex)` or `reviewRequest(gameId, character, from, until)`
+to select a hearing. Skip the read on `null`. The latter uses simulation milliseconds
+and excludes `until`. `hearingWindow` also gives the timed transcript locally.
+
+Call `SoundVisits.returning()` on one instance per player for each message to
+choose a clip after a break. The default is 30 minutes. Pass `now` and
+`returnAfterMs` to the constructor to change it. Bound a read with
+`AbortSignal.timeout(ms)` as the shared signal or private `options.signal`.
+
+[word-budget]: # (106)

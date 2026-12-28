@@ -24,6 +24,7 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
+import { crossPlaces, outOfPlace } from "../crossing.js";
 import type { VisitorFamily } from "../family.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
@@ -265,7 +266,9 @@ export const careFamily: VisitorFamily<"care"> = {
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
     }
     const setback = care.kind === "fatal" ? policy.playerNeeds?.setback : undefined;
+    const departing = !!setback && outOfPlace(act.behavior.policy, state, setback.wakeSpaceId);
     const recovery = setback && {
+      ...(departing && { departing }),
       setback,
       wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
     };
@@ -278,6 +281,7 @@ export const careFamily: VisitorFamily<"care"> = {
         eventId,
         warning,
         serving ?? recovery?.wakeFrameId,
+        departing,
       );
     const result = decide();
     let warning: string | undefined;
@@ -300,6 +304,18 @@ export const careFamily: VisitorFamily<"care"> = {
       if (recovery) {
         const confirmed = decide(warning);
         if (!confirmed.ok) return unavailable(confirmed.code);
+        if (departing) {
+          const spaceId = recovery.setback.wakeSpaceId as SpaceId;
+          const fromSpaceId = visitorsOf(state).body(act)!.spaceId!;
+          return crossPlaces(
+            { ...act, spaceId },
+            { kind: "moved", fromSpaceId, spaceId, exit: "" },
+            {
+              state: confirmed.state,
+              payload: { action: care, ...recovery, warning, confirmCommandId },
+            },
+          );
+        }
       }
     }
     if (care.kind === "observe") {
@@ -379,6 +395,7 @@ export const careFamily: VisitorFamily<"care"> = {
           decodeOpaqueId(event.eventId, "EventId"),
           confirmed,
           recovery?.wakeFrameId ?? (isServing(serving) ? serving : undefined),
+          payload.departing === true,
         );
       // The warning was matched when the player confirmed it, before anything that followed the act.
       const asked = decide();
