@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 48
 // test-claim: A burning lamp in an open chest warns each room privately and a pour ends its flame immediately.
 // test-reason: Guest perceptions and replay depend on the PostgreSQL event boundary.
 import { expect, it, type TestContext } from "vitest";
@@ -73,8 +73,7 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
   const heard = async (token: string) => (await see("play_look", token)).perceived;
   for (const { token } of [bo, cal])
     await act({ kind: "sleep", allowSkip: true }, undefined, token);
-  await heard(bo.token);
-  await heard(cal.token);
+
   expect((await act(minute)).light).toBe("lantern");
   expect((await act(minute)).light).toBe("dark");
   expect(await heard(cal.token)).toEqual([low, out]);

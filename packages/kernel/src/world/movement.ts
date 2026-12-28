@@ -359,6 +359,7 @@ export function registerMovementChecks(
             for (const id of [poured.fromObjectId, poured.toObjectId]) {
               const set = released.get(id) ?? new Set<string>();
               set.add("resource");
+              if (id === poured.fromObjectId && initialById.get(id)?.burning) set.add("burning");
               released.set(id, set);
             }
           }

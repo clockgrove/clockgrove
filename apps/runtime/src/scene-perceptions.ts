@@ -1672,21 +1672,14 @@ export async function readScenePerceptions(
       }
     }
     if (media && event.type !== VISITOR_MOBILITY) continue;
-    if (
-      visitors &&
-      visitor &&
-      ((kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") ||
-        kernelEvent?.type === "amount.joined" ||
-        kernelEvent?.type === "resource.transferred" ||
-        event.type === VISITOR_COMMONS)
-    ) {
+    if (visitors && visitor && entry.fuelSources.length) {
       // A guest pour is nested in commons. Resolve both it and a scheduled burn
       // against the flame and lid as they were at the start of this journal step.
       const prior = observerIn(before, heard !== undefined)!;
-      for (const objectId of prior.senses.burning) {
+      for (const objectId of entry.fuelSources) {
         const lamp = findEntity(before.entities, objectId);
         const fuel = lamp?.resource;
-        if (!lamp || !fuel?.quantity) continue;
+        if (!lamp?.burning || !fuel?.quantity) continue;
         const next = findEntity(at.entities, objectId);
         const out = !next?.burning && !next?.resource?.quantity;
         const low = !fuel.lowReported && next?.resource?.lowReported;
