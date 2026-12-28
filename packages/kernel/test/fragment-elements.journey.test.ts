@@ -6,7 +6,9 @@ import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove
 import { expect, it } from "vitest";
 import { recordHolder } from "../src/visitor/bodies.js";
 import { decideDamage, replayDamage } from "../src/visitor/damage.js";
+import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { decideVisitorUse } from "../src/visitor/families/using.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { decideRestore, replayRestore } from "../src/visitor/restore.js";
 import { initialWorldElements, materialScene } from "../src/world/elements.js";
@@ -155,6 +157,23 @@ it("attributes exposed pieces and returned fuel to their latest placement", asyn
     );
   }
   const dry = await start("burning");
+  const returned = restore(smash(dry.state));
+  const lit = decideVisitorElement(
+    dry.template.pack.pack.policy,
+    policy,
+    live(returned),
+    { ...visitor, senses: { ...emptyVisitorSenses, burning: [hammer] } },
+    { kind: "hold", objectId: hammer, targetId: jug },
+  );
+  if (!lit.ok) throw new Error(lit.reason);
+  expect(lit.state.elements!.things.jug).toMatchObject({
+    heat: "burning",
+    by: "persona:ann",
+    burnt: 0,
+  });
+  expect(
+    runChain({ ...dry, state: lit.state }, "returned", 3000n).world.state.elements!.things.jug?.ash,
+  ).toBe(true);
   const piece = pieces[0] as ObjectId;
   const held = recordHolder(smash(dry.state), piece, {
     kind: "persona",

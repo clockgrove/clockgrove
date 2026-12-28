@@ -145,7 +145,9 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       ? placedMaterials(
           fitted,
           withContents(fitted.entities, [objectId]),
-          holderKey(moved.heldBy ?? characterHolder(actorId)),
+          holderKey(
+            characterHolder(event.type === "resident.gave" ? event.payload.recipientId : actorId),
+          ),
         )
       : fitted;
     return event.type === "resident.gave"
