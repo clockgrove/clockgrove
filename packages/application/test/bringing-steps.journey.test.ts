@@ -25,6 +25,7 @@ const policy = {
   entrySpaceId: spaceId,
   spaces: [{ id: spaceId, name: "Village", description: "A village.", exits: [] }],
   entities: [],
+  playerNeeds: { harmSteps: { deepWater: 2400 } },
   bringing: {
     level: "words",
     photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
@@ -42,7 +43,7 @@ async function bring(item: string, document: LivePartition["document"], live?: L
     partitionId: state.partitionId,
     spaceId,
   };
-  const request = fixtureRequest(scope, "picture", []);
+  const request = fixtureRequest(scope, `picture-${item}`, []);
   const person = { callerKind: "person", authentication: { method: "issuer-token" } };
   const visitor = { personaId, worldMembershipId: `${personaId}-member` };
   let append!: WorldCommandAppend;
@@ -147,6 +148,7 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
     expect(result.outcome).toBe("committed");
     live.settle(true);
     const after = live.steps()!;
+    expect(after.reads - before.reads).toBe(4);
     expect(after.materialized).toBe(before.materialized);
     counts.push(
       Object.entries(after).map(([key, n]) => [key, n - before[key as keyof typeof before]]),
