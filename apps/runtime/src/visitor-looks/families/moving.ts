@@ -27,7 +27,7 @@ export const movingLookFamily: LookFamily<"moving"> = {
         } = look;
         const walker = { ...observer, state, possessions, policy };
         const inventory = visitorInventory(possessions, observer.personaId);
-        // Darkness hides destinations, but a lit or remembered passage may still be usable.
+        // A known way can be tried in darkness without revealing whether it is held.
         const { ways, lighting } = livingLook(look);
         const enterable = ways
           .filter(({ name }) => {

@@ -92,7 +92,7 @@ export interface LivingInputs {
     answer?: "agree" | "decline" | "replace";
     key?: string;
   };
-  play_recap: Player & { before?: string };
+  play_recap: Player & { before?: string; at?: string };
   play_notebook: Player & { about?: string; before?: string };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
@@ -147,18 +147,19 @@ const action: ReadField<LivingAction> = fields({
   personId: maybe(string),
 });
 const named = fields({ id: string, name: maybe(string), description: maybe(string) });
-const look = fields({
-  place: named,
-  things: list(named),
-  people: list(named),
-  exits: list(named),
-  inventory: maybe(list(string)),
-});
 const speech = fields({
   kind: string,
   text: string,
   private: maybe(flag),
   speaker: fields({ id: string, name: string, kind: string }),
+});
+const look = fields({
+  place: named,
+  speech: maybe(list(speech)),
+  things: list(named),
+  people: list(named),
+  exits: list(named),
+  inventory: maybe(list(string)),
 });
 const item = fields({
   eventIds: maybe(list(string)),
@@ -351,6 +352,7 @@ export const livingAnswers = {
   play_games: fields({ ...state, playing: list(game), ended: list(game) }),
   play_undo: turn,
   play_recap: fields({
+    historical: maybe(flag),
     ...state,
     opening: maybe(string),
     look,

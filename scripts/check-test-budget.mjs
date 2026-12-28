@@ -35,6 +35,11 @@ export function baseCommit(root) {
 }
 
 export async function checkTestBudget(root) {
+  // A push to main can hold several merged changes, and each passed this budget on its own before it merged.
+  if (process.env.GITHUB_EVENT_NAME === "push") {
+    console.log("test budget: skipped; each change passed it before its merge");
+    return;
+  }
   const base = baseCommit(root);
   if (!base) {
     console.log("test budget: skipped; no base commit");

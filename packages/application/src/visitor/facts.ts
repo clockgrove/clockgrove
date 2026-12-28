@@ -10,6 +10,7 @@ import {
   parseWayFact,
   type StallFact,
   undoneFactOf,
+  type VisitedPlace,
   type WorldState,
 } from "@clockgrove/domain";
 import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
@@ -39,10 +40,12 @@ export function recordFact(
         readonly wage?: Extract<StallFact, { action: "shop-service" }>;
       },
   {
+    places,
     perceive = false,
     acts,
     ...record
   }: Pick<ControlRecord, "holding" | "randomState" | "receipt" | "settlement"> & {
+    readonly places?: readonly VisitedPlace[];
     readonly perceive?: boolean;
     readonly acts?: RecordedActs;
   } = {},
@@ -57,6 +60,7 @@ export function recordFact(
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
       ...(decision.wage && { wage: decision.wage }),
+      ...(places && { places }),
       ...acts,
     },
     { ...record, changed: next },
