@@ -12,10 +12,17 @@ import { answer } from "./fixture.mjs";
 
 test("local and private container jobs preserve the command frame", async () => {
   const input = Buffer.from(JSON.stringify({ answer }) + "\n");
+  const controller = new AbortController();
+  const cancelled = runMedia("draw", input, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled, /Media command failed/);
   const local = await runMedia("draw", input);
   const split = local.indexOf(10);
   const header = JSON.parse(local.subarray(0, split));
-  assert.equal(header.alt, "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.");
+  assert.equal(
+    header.alt,
+    "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+  );
   assert.equal(header.length, local.length - split - 1);
   assert.equal((await sharp(local.subarray(split + 1)).metadata()).format, "png");
   const server = mediaContainer();

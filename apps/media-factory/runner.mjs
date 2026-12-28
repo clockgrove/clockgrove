@@ -19,7 +19,14 @@ export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
     const child = execFile(
       process.execPath,
       [command, job],
-      { env, encoding: "buffer", timeout: jobTimeout, maxBuffer: frameLimit, killSignal: "SIGKILL", signal },
+      {
+        env,
+        encoding: "buffer",
+        timeout: jobTimeout,
+        maxBuffer: frameLimit,
+        killSignal: "SIGKILL",
+        signal,
+      },
       (error, stdout) => {
         // execFile's error can include stderr or a partial answer.
         if (error || !stdout.includes(10)) reject(new Error("Media command failed"));
