@@ -373,14 +373,21 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
     play.burning = ["lamp"];
     const senses = { ...emptyVisitorSenses, burning: play.burning } as never;
     const lookup = (id: string) => play.state.entities.find((thing) => thing.objectId === id);
-    for (const state of [play.state, lookup])
-      expect(burningSpaces(state, senses, play.pack as never)).toEqual(fastened ? [] : ["cellar"]);
+    const rooms = [play.state, lookup].map((state) =>
+      burningSpaces(state, senses, play.pack as never),
+    );
     await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
     await play.until(200);
-    return play.words();
+    return { rooms, words: play.words() };
   };
-  expect(await report(true)).toEqual(["The keeper says: it was too dark to see in the cellar."]);
-  expect(await report(false)).toEqual(["The keeper says: the coin is in the cellar."]);
+  expect(await report(true)).toEqual({
+    rooms: [[], []],
+    words: ["The keeper says: it was too dark to see in the cellar."],
+  });
+  expect(await report(false)).toEqual({
+    rooms: [["cellar"], ["cellar"]],
+    words: ["The keeper says: the coin is in the cellar."],
+  });
 });
 
 it("judges the task by how things are there, not by what the giver believed", async () => {
