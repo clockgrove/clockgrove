@@ -31,8 +31,8 @@ BEGIN
     INSERT INTO clockgrove.referee_budgets VALUES (hostile, hostile, false, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 1, 1, 'media');
-    INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling)
-      VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1);
+    INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
+      VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
     INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)

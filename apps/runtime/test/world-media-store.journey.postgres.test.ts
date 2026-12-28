@@ -89,6 +89,23 @@ it("serializes world spending and only releases the current holder's painting", 
     expect(older.status).toBe("superseded");
     expect(await store(0)({ ...winner, moment: "gate" }, lost)).toEqual({ status: "spent" });
     expect(await charged()).toBe("151000");
+    let permitted = true;
+    const revisit = {
+      ...winner,
+      moment: "garden",
+      automatic: true,
+      allowed: async () => permitted,
+    };
+    const revoked = await current(revisit, async () => {
+      expect(await current(revisit, lost)).toEqual({ status: "attempted" });
+      permitted = false;
+      return { frame: original.frame, spentMicrousd: 3000 };
+    });
+    expect(revoked).toEqual({ status: "refused" });
+    expect(await charged()).toBe("154000");
+    expect(await owner.sql("SELECT spent FROM clockgrove.world_media WHERE moment='hall'")).toBe(
+      "100000",
+    );
     expect(calls).toBe(1);
   });
 });
