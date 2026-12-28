@@ -11,6 +11,12 @@ type Drawing = { svg: string; alt: string };
 type Painting = { image: string; type: string; alt: string; madeBy: "ai" };
 export class MediaDeskPictures extends DeskFixture {
   pending?: AbortController;
+  turn(answer: Answer, before?: Answer): { answer: Answer; picture: Promise<Drawing | null> };
+  turn(
+    answer: Answer,
+    before: Answer | undefined,
+    asked: "look" | "return",
+  ): { answer: Answer; picture: Promise<Drawing | Painting | null> };
   turn(answer: Answer, before?: Answer, asked?: "look" | "return") {
     this.pending?.abort();
     const body = this.body(answer, before);
