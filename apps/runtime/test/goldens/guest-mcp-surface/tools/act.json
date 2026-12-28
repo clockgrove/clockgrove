@@ -782,6 +782,19 @@
           "text"
         ],
         "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
+      },
+      "turnMedia": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both",
+          "painting",
+          "strip",
+          "radio",
+          "available"
+        ],
+        "description": "Ask for available to list this player’s media options. With `presents`, ask for a painting, a private strip of three to six perceptions or a radio play. Sound is a clip of the place. For pictures, sound or both, pass it each time until the player says stop. The answer includes the media or explains why it is unavailable."
       }
     },
     "required": [

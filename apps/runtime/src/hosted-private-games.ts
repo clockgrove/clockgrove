@@ -141,6 +141,7 @@ export class PrivateGameHost {
      * undefined with models off, referee actions are refused `referee-off`.
      */
     private readonly referee?: (definition: PrivateGameDefinition) => RefereePort | undefined,
+    private readonly factory?: import("./world-media.js").WorldMedia | undefined,
   ) {
     this.desk = privateGameDesk(environment);
   }
@@ -228,6 +229,7 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       mediaDesk: this.desk,
+      worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
     // No identity links, owner inspection, live cave choices or hint judge are hosted: owner-only

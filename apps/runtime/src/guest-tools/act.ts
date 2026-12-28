@@ -20,6 +20,7 @@ import {
   presents,
   text,
   ticket,
+  turnMedia,
 } from "./schema.js";
 import { SharedRefusal } from "./shared-play.js";
 import { turnContent } from "./turn-content.js";
@@ -233,6 +234,7 @@ defineGuestTool({
             key,
             ticket,
             presents,
+            turnMedia,
           }) as object),
           required: ["gameId", "token", "action"],
         } as JsonSchemaType),
@@ -249,11 +251,24 @@ defineGuestTool({
         const body = result.structuredContent;
         const media = message(body.media);
         const opened = media && (await openPlay(call, gameId, token, presents, body, media));
-        const extra = await turnContent(shared, gameId, token, presents, opened?.turn ?? body);
+        const extra = await turnContent(
+          shared,
+          gameId,
+          token,
+          args as Fields,
+          opened?.turn ?? body,
+        );
         const reply = opened ? success(body, opened.presented) : result;
         return {
           ...reply,
-          content: [...reply.content, ...(opened?.shown ? [opened.shown] : []), ...extra],
+          ...((extra.available || extra.clip) && {
+            structuredContent: {
+              ...reply.structuredContent,
+              ...(extra.available && { available: extra.available }),
+              ...(extra.clip && { clip: extra.clip }),
+            },
+          }),
+          content: [...reply.content, ...(opened?.shown ? [opened.shown] : []), ...extra.content],
         };
       },
     );

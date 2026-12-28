@@ -55,19 +55,25 @@ export async function turnContent(
   shared: SharedPlay,
   gameId: string,
   token: string,
-  presents: unknown,
+  args: Fields,
   answer: Fields,
-): Promise<Block[]> {
-  if (answer.gameId !== gameId || typeof answer.guestId !== "string") return [];
+): Promise<{ content: Block[]; available?: string[]; clip?: string }> {
+  if (answer.gameId !== gameId || typeof answer.guestId !== "string") return { content: [] };
   try {
+    const { presents, turnMedia, clip } = args;
     const response = await shared.send("games", `/internal/turn-media/${gameId}/render`, token, {
       answer,
       presents,
+      turnMedia: clip ? "radio" : turnMedia,
+      clip,
     });
-    if (response.ok) {
-      const blocks = await response.json();
-      if (Array.isArray(blocks)) return blocks;
-    }
+    const body = response.ok ? message(await response.json()) : undefined;
+    if (Array.isArray(body?.content))
+      return {
+        content: body.content,
+        ...(Array.isArray(body.available) && { available: body.available }),
+        ...(typeof body.clip === "string" && { clip: body.clip }),
+      };
   } catch {}
-  return [UNAVAILABLE];
+  return { content: [UNAVAILABLE] };
 }

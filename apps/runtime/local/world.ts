@@ -43,6 +43,8 @@ import {
   withHyperdrivePostgreSqlClient,
 } from "../src/hyperdrive-postgres.js";
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import type { WorldMedia } from "../src/world-media.js";
+import { worldMediaStore } from "../src/world-media-store.js";
 import { caveDecisions } from "./cave-decisions.js";
 import { characterTalk } from "./character-talk.js";
 import {
@@ -435,6 +437,8 @@ export async function runLocalWorld(
   const testOwner = options.testOwner;
   let save: Awaited<ReturnType<typeof openLocalSave>> | undefined;
   let memberPlay = false;
+  let privateMedia: WorldMedia | undefined;
+  const settling = new Set<Promise<unknown>>();
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -531,6 +535,7 @@ export async function runLocalWorld(
           visitors.games
         );
       games = openPrivateGames({
+        worldMedia: () => privateMedia,
         ...settings,
         scope,
         spaces,
@@ -662,6 +667,25 @@ export async function runLocalWorld(
             )
           : undefined;
         const serve = async (port: number) => {
+          if (media && options.mediaFactory) {
+            const settings: WorldMedia["settings"] =
+              options.mediaFactory === true ? {} : options.mediaFactory;
+            const url = connection(fixture.environment, port, "clockgrove_runtime");
+            privateMedia = {
+              settings,
+              service: { fetch: (input, init) => media(new Request(input, init)) },
+              store: (target) =>
+                worldMediaStore(
+                  (run) => withHyperdrivePostgreSqlClient(url, run),
+                  target,
+                  settings.paid?.allowanceMicrousd ?? 0,
+                ),
+              retain(job) {
+                settling.add(job);
+                void job.finally(() => settling.delete(job));
+              },
+            };
+          }
           const managementUrl = connection(
             fixture.environment,
             port,
@@ -1041,6 +1065,7 @@ export async function runLocalWorld(
             clearInterval(catchUp);
             await syncing;
           } finally {
+            await Promise.allSettled(settling);
             await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }
         };

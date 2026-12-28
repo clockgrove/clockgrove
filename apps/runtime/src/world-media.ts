@@ -51,6 +51,7 @@ type Turn = {
   clip?: string;
   pending?(id: string): void;
   story(): Promise<readonly object[] | undefined>;
+  privateGame?: boolean;
   automatic: boolean;
 };
 
@@ -77,6 +78,36 @@ function unpack(frame: Uint8Array, audio: boolean) {
     unknown
   >;
   const bytes = frame.subarray(end + 1);
+  const panels = header.panels;
+  let content;
+  if (!audio && Array.isArray(panels)) {
+    if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
+    let offset = 0;
+    content = panels.flatMap((panel) => {
+      const length = panel.length;
+      if (
+        !Number.isSafeInteger(length) ||
+        length <= 0 ||
+        offset + length > bytes.length ||
+        panel.why
+      )
+        throw new Error("Invalid strip panel");
+      const blocks = blocksFor(panel, bytes.subarray(offset, offset + length), false);
+      if (!blocks) throw new Error("Missing strip panel");
+      offset += length;
+      return blocks;
+    });
+    if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
+  } else content = blocksFor(header, bytes, audio);
+  const spent = header.spentMicrousd;
+  return {
+    spentMicrousd: typeof spent === "number" ? spent : ("unknown" as const),
+    why: header.why ?? header.error,
+    content,
+  };
+}
+
+function blocksFor(header: Record<string, unknown>, bytes: Uint8Array, audio: boolean) {
   const mimeType = header.type;
   const words =
     audio && Array.isArray(header.transcript)
@@ -93,21 +124,16 @@ function unpack(frame: Uint8Array, audio: boolean) {
     words.trim() &&
     bytes.length > 0 &&
     bytes.length <= MAX_SHOWN_BYTES;
-  const spent = header.spentMicrousd;
-  return {
-    spentMicrousd: typeof spent === "number" ? spent : ("unknown" as const),
-    why: header.why ?? header.error,
-    content: valid
-      ? [
-          text((audio ? "Clip transcript: " : "Picture description: ") + words),
-          {
-            type: audio ? ("audio" as const) : ("image" as const),
-            mimeType,
-            data: Buffer.from(bytes).toString("base64"),
-          },
-        ]
-      : undefined,
-  };
+  return valid
+    ? [
+        text((audio ? "Clip transcript: " : "Picture description: ") + words),
+        {
+          type: audio ? ("audio" as const) : ("image" as const),
+          mimeType,
+          data: Buffer.from(bytes).toString("base64"),
+        },
+      ]
+    : undefined;
 }
 
 async function render(factory: WorldMedia, turn: Turn, form: Form, signal: AbortSignal) {
@@ -138,7 +164,9 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
       files,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(moments
-        ? { chain: { world: scope.worldId, visitor: holder, moments } }
+        ? turn.privateGame
+          ? { panels: moments }
+          : { chain: { world: scope.worldId, visitor: holder, moments } }
         : form === "radio" && turn.radio
           ? turn.radio
           : { answer }),
@@ -254,7 +282,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       if (clip && (controller.signal.aborted || turn.clip)) {
         content.push(
           text(
-            `Radio play pending. Call play_look with this player's token and clip "${clip}", or collect it on the turn route.`,
+            `Radio play pending. Call ${turn.privateGame ? "look" : "play_look"} with this player's token and clip "${clip}", or collect it on the turn route.`,
           ),
         );
         return { content, clip };
