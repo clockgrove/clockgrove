@@ -123,8 +123,23 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(named).toBe('["array",[]]');
     expect(await undo({ kind: "undo-agree", undoId })).toContain('"undone"');
     expect(await games()).toMatchObject({ turn: { round: 2, of: 2, done: false } });
-    // Given again, it settles again.
+    // With delivery suspended, a withdrawal must settle the early close before answering.
+    const control = { scope: world.scope, wallTime: "", commandLimit: 4 };
+    expect(
+      await town.request("/autonomous/configure", { ...control, schedule: false }),
+    ).toMatchObject({ status: 200 });
     await order(PERSON);
+    const pending = await news();
+    const withdrawal = await undo(
+      { kind: "game-withdraw", gameId: "game-1", round: 2 },
+      PERSON,
+      409,
+    );
+    expect(await news()).toBe(`${pending},opened`);
+    expect(withdrawal).not.toContain("is being settled");
+    expect(
+      await town.request("/autonomous/configure", { ...control, schedule: true }),
+    ).toMatchObject({ status: 200 });
     await expect.poll(async () => (await games()).turn.round, { timeout: 30_000 }).toBe(3);
     // PERSON alone has given orders and asks for them back: whoever agrees learns of it, and not from whom.
     const asker = await town.sql(`SELECT DISTINCT persona_id FROM clockgrove.world_memberships
