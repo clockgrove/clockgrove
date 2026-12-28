@@ -163,9 +163,10 @@ In a deed policy, `encounters` enables any subset of these independent choices.
   toward the caller rank by their own current trust in the caller (at least 5000),
   then smaller actor ID. Only a free resident who recognizes the voice and can walk
   the exit can answer. Agreed help and open conversations take priority. One arrival
-  suffices. While together and the caller still fears a wrong from before arrival
-  at command start, the respondent pauses rounds, searches and routines
-  and declines competing summons, orders and requests to go.
+  suffices. If the caller still fears a pre-arrival wrong at command start,
+  the respondent pauses rounds, searches and routines and declines competing
+  summons, orders and requests to go. Death or separation ends attendance
+  even within a single advance.
 - **Guard** protects property taken, forced or broken even by an unnamed doer.
   It lasts while that belief stands, regardless of forgiveness or fading distrust.
   Permission rules it out.
