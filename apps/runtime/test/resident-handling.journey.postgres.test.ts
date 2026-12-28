@@ -139,6 +139,9 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await pass();
       await expectHistoryReplayInert(owner);
       expect(await memories()).toEqual(expected);
+      await sql(
+        "UPDATE clockgrove.world_memberships SET space_id='beacon.hall' WHERE principal_id='principal-runtime'",
+      );
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, {
           version: 1,
