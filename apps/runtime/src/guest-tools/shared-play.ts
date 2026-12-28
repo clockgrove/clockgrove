@@ -10,7 +10,7 @@ import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
-import { guestRadio, type TurnRadio } from "../turn-radio.js";
+import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
@@ -230,7 +230,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     token?: string,
     body?: unknown,
     ticket?: string,
-    radio?: TurnRadio,
+    turn?: GuestTurn,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -251,7 +251,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
-    if (radio) guestRadio.set(request, radio);
+    if (turn) guestTurns.set(request, turn);
     const response = await handler(request);
     if (
       response.status === 401 &&
@@ -1083,11 +1083,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   )
                 : opened;
             const turn = await visitorTurn(context.shared, String(given.token), result, {
-              turnMedia: clip ? "sound" : turnMedia,
+              turnMedia: clip ? "radio" : turnMedia,
               clip,
               presents,
             });
-            const answer = turn.clip ? { ...result, clip: turn.clip } : result;
+            const answer = {
+              ...result,
+              ...(turn.clip && { clip: turn.clip }),
+              ...(turn.available && { available: turn.available }),
+            };
             if (!clip && Object.hasOwn(livingAnswers, name)) {
               livingAnswers[name as keyof LivingInputs](answer, name);
             }

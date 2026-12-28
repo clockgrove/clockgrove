@@ -1,13 +1,13 @@
 // test-tier: 1
 // test-seconds: 25
 // test-claim: A trusted issuer's player gets their own turn and only their credential can open their picture and clip.
-// test-reason: Real Worker, issuer verification, file route and radio desk with recorded providers and loopback picture service.
+// test-reason: Real Worker, issuer verification, file route and real media command with recorded providers.
 import { randomBytes } from "node:crypto";
 import { SignJWT } from "jose";
-import { expect, it, onTestFinished } from "vitest";
-import { closeRadioDesks, radioDesk } from "../../media-desk/test/radio-desk.js";
+import { expect, it } from "vitest";
 import { member } from "./account-tools.js";
 import { lighthouseWorld } from "./lighthouse-world.js";
+import { recordedFactory } from "./recorded-factory.js";
 
 it("serves a player's picture and sound only to that player", async () => {
   const issuer = {
@@ -25,12 +25,16 @@ it("serves a player's picture and sound only to that player", async () => {
     .setIssuedAt()
     .setExpirationTime("5m")
     .sign(key);
+  const { factory, inputs } = recordedFactory();
+  const release = Promise.withResolvers<void>();
+  const command = factory.mediaCommand;
+  factory.mediaCommand = async (...args) => {
+    if (args[0] === "sound") await release.promise;
+    return command(...args);
+  };
   await lighthouseWorld(
     "The lamp.",
-    async ({ live, desk, post, tool, answers }) => {
-      const radio = await radioDesk({ worldKey: desk.worldKey, providerReady: Promise.resolve() });
-      onTestFinished(closeRadioDesks);
-      desk.state.radio = radio.url;
+    async ({ live, post, tool, answers }) => {
       const play = await member(live.origin, credential);
       const { token, personaId } = await play("play_join", { name: "Ada" });
       const friend = await tool("play_join", { name: "Ben" });
@@ -41,16 +45,20 @@ it("serves a player's picture and sound only to that player", async () => {
       expect(seen.blocks).toContainEqual(
         expect.objectContaining({ type: "image", mimeType: "image/png" }),
       );
-      expect(desk.drawn[0]?.answer.guestId).toBe(personaId);
-      expect(seen.clip).toEqual(expect.any(String));
-      const collect = { clip: seen.clip, presents: "sound" };
+      expect(inputs[0]?.answer.guestId).toBe(personaId);
+      const heard = await play("play_look", { token, turnMedia: "radio", presents: "sound" });
+      release.resolve();
+      expect(heard.clip).toMatch(/^[a-f0-9]{64}$/u);
+      const collect = { clip: heard.clip, presents: "sound" };
       await expect
         .poll(async () => (await play("play_look", { ...collect, token })).blocks)
         .toContainEqual(expect.objectContaining({ type: "audio", mimeType: "audio/mpeg" }));
       await tool("play_look", { ...collect, token: friend.token });
       expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
-        { type: "text", text: "Sound clip unavailable. It isn't available just now." },
+        { type: "text", text: "Radio play unavailable. It isn't available just now." },
       ]);
+      expect(inputs.at(-1)?.world.place.name).toBe("Lighthouse hall");
+      expect(JSON.stringify(answers)).not.toContain(subject);
       const agree = (await play("play_media", { token })).notice.version;
       const sent = await play("play_media_send", {
         token,
@@ -69,6 +77,11 @@ it("serves a player's picture and sound only to that player", async () => {
       expect(await picture.text()).toBe("a photo");
       expect((await file(friend.token)).status).toBe(404);
     },
-    { hum: true, testOwner: { issuer, subject, key: key.toString("base64url") } },
+    {
+      factory,
+      uploads: true,
+      hum: true,
+      testOwner: { issuer, subject, key: key.toString("base64url") },
+    },
   );
 });
