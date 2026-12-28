@@ -139,6 +139,7 @@ import { advanceElements, elementScene, worldElementRules } from "./elements.js"
 import { handlerTypes, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import { tradesEnding } from "./held-trades.js";
+import { idleInputs } from "./idle.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -2373,7 +2374,9 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = nextRound(current(), input.search?.map, target, busy)?.at;
+      const roundTime = idleInputs.has(input)
+        ? undefined
+        : nextRound(current(), input.search?.map, target, busy)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;
@@ -3193,17 +3196,18 @@ export function runWorld(
     if (
       !complete ||
       !executing.place ||
+      idleInputs.has(input) ||
       !run?.residentDeadline ||
       !payload.lazy ||
       spec.type !== "world.advance" ||
       declared.ecology ||
       declared.surfaces ||
       declared.elements ||
-      declared.processes ||
-      declared.orders ||
-      declared.promises ||
-      declared.trades ||
-      declared.claims ||
+      declared.processes?.length ||
+      declared.orders?.length ||
+      declared.promises?.length ||
+      declared.trades?.length ||
+      declared.claims?.length ||
       schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
     )
       return;

@@ -69,7 +69,7 @@ import {
   withActivePolicy,
   withProcessVerdicts,
 } from "./world/executing.js";
-import { beforeDeadline, idleInputs, idleWindow, rememberDeadline } from "./world/idle.js";
+import { idleInputs, idleWindow, rememberDeadline } from "./world/idle.js";
 import {
   type AuthoringKernelInput,
   type ContainmentKernelInput,
@@ -693,15 +693,11 @@ export function executeWorldKernel(
               ? {}
               : {
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
-                    const place = placeOf(
-                      window
-                        ? { [beforeDeadline]: true }
-                        : {
-                            ...seeds,
-                            ...more,
-                            spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
-                          },
-                    );
+                    const place = placeOf({
+                      ...seeds,
+                      ...more,
+                      spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
+                    });
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
                     placeBefore = onPlace ? place.state : undefined;

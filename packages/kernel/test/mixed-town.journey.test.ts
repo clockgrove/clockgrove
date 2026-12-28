@@ -84,7 +84,10 @@ it.each([128, 12_800])(
     const template: WorldKernelInput = {
       ...start.template,
       policies: { ...start.template.policies, policy },
-      pack: { ...start.template.pack, pack: { ...pack, archetypes: [...pack.archetypes,"fixture.sheep@1"], policy } },
+      pack: {
+        ...start.template.pack,
+        pack: { ...pack, archetypes: [...pack.archetypes, "fixture.sheep@1"], policy },
+      },
       search: {
         map: {
           entrySpaceId: spaceId,
@@ -151,6 +154,16 @@ it.each([128, 12_800])(
       actorId: residentId,
       nextAt: 4n * hour,
     });
+    // Now the stored cursor, not the initial interval, determines the wake.
+    expect(advance(3n * hour).access?.reads).toEqual([["world", "header"]]);
+    if (size === 128) {
+      expect(
+        advance(4n * hour).events.find((event) => event.type === "resident.stepped")?.payload,
+      ).toMatchObject({
+        actorId: residentId,
+        nextAt: 6n * hour,
+      });
+    }
     expect(live.state.visitors).toEqual(state.visitors);
   },
 );

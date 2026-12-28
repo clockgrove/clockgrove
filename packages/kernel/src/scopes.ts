@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
+import { beforeDeadline, idleInputs } from "./world/idle.js";
 import type { OrderFacts, WorldKernelInput } from "./world/input.js";
 
 /**
@@ -318,6 +319,7 @@ export const dueChoiceScope: Scope = (payload, input) => {
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
+  if (idleInputs.has(input)) return { [beforeDeadline]: true };
   const target = payload.targetTime;
   const [maxInputs, maxEvents] = [payload.maxInputs, payload.maxEvents].map((bound) =>
     typeof bound === "number" && bound >= 0 ? bound : 0,
@@ -554,6 +556,7 @@ export const surfaceScope: Scope = (payload, input) => {
  * ask about. Every actor and portal, and the scripted cognition's targets, are read with any place.
  */
 export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSeeds {
+  if (seeds[beforeDeadline]) return seeds;
   if (input.passages?.fastenings) seeds = { ...seeds, fastenings: input.passages.fastenings };
   const policy: WorldBehaviorPolicy = input.pack.pack.policy;
   const referenced = [...(seeds.referenced ?? [])];
