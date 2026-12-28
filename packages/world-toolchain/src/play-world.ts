@@ -273,6 +273,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
           const visitors = visitorsOf(state);
           const bodies = visitors.all().filter(isPlaced);
           const anchor = visitors.body(identity)?.spaceId ?? null;
+          const to =
+            type === "visitor.whisper" && "recipient" in payload ? payload.recipient : undefined;
+          const local =
+            to && typeof to === "object" && "personaId" in to
+              ? bodies.filter((body) => body.spaceId === anchor && body.personaId === to.personaId)
+              : [];
+          const recipient = local.length === 1 ? local[0] : undefined;
           const append = step({
             ...(branches && { exploreOutcome: branches.pick }),
             document,
@@ -290,6 +297,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
             visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), roles])),
             visitorSenses: sensesOf(visitors, identity),
             holdings: {
+              ...(recipient && {
+                presentRecipient: {
+                  recipientPersonaId: recipient.personaId,
+                  recipientPrincipalId: recipient.principalId,
+                  recipientWorldMembershipId: recipient.worldMembershipId,
+                },
+              }),
               possessions: state.entities.flatMap(({ objectId, heldBy }) =>
                 heldBy ? [{ objectId, holder: heldBy }] : [],
               ),
