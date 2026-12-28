@@ -43,7 +43,9 @@ function played({ act, type, payload }: Candidate) {
 
 /**
  * Proposals made from the same placements and visible roster as this visitor's look, by whether the
- * rules take them now, and the kinds withheld from the menu. Undefined when none could be judged.
+ * rules take them now, and the kinds withheld from the menu. When the world moved on since `read`,
+ * none is in either list: what the look opens is then listed unjudged. Undefined when the world
+ * takes no act of theirs.
  */
 export async function choices(
   read: Pick<
@@ -171,11 +173,6 @@ export async function choices(
         { people, shown, extra, available },
       ),
   );
-  return (
-    judged && {
-      ready: judged.ready.map(played),
-      refused: judged.refused.map(played),
-      withheld,
-    }
-  );
+  const { ready = [], refused = [] } = judged ?? {};
+  return { ready: ready.map(played), refused: refused.map(played), withheld };
 }
