@@ -44,7 +44,7 @@ const name = scratch.names(scratch.harbour);
 const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 50_000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 50_000 },
-  reader: { maxMicrousd: 5_000 },
+  reader: { maxMicrousd: 20000 },
   speech: { maxMicrousd: 5_000 },
   check: { maxMicrousd: 1_000 },
 };

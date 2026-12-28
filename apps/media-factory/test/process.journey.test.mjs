@@ -15,7 +15,7 @@ import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
 
 const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
-  reader: { maxMicrousd: 5000 },
+  reader: { maxMicrousd: 20000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
   check: { maxMicrousd: 544 },
