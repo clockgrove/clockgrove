@@ -278,7 +278,7 @@ function performedAct(
       return { kind: act.kind === "placeInContainer" ? "put" : act.kind, target: act.objectId };
     }
     case "sense":
-      return result.lightChanged
+      return result.lightChanged && "target" in action.action
         ? { kind: action.action.kind, target: action.action.target }
         : undefined;
     case "fasten":

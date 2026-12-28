@@ -576,6 +576,19 @@ An Influence or gift `403` or `409` that decodes as a rejected receipt is a rece
 
 [word-budget]: # (68)
 
+### Preview a visitor action
+
+`WorldClient.previewVisitor(access, action)` requests the stored revision from
+`POST /v1/runtime/visitors/context`, then [checks the action](runtime-world-commands.md#preview-a-visitor-act)
+at `POST /v1/runtime/visitors/preview` without advancing time. For a skill test,
+`accepted` means the player can attempt the act even if the attempt misses.
+
+Both `confirm` and `refused` include `refusal.code` and `refusal.reason`.
+The SDK returns `failed` with a `refused` code when it cannot obtain a decision.
+A preview gives no confirmation ticket. Submission checks the action again.
+
+[word-budget]: # (80)
+
 ### Change the viewed space
 
 `POST /v1/runtime/viewed-space`, not version-wrapped: `type` (`change_viewed_space`), `requestId`
