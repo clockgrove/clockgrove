@@ -1,9 +1,8 @@
+import { type ItemCheck, type Paid, Refused, within } from "./calls.js";
 import type { UploadChecks } from "./checks.js";
 import { blurBoxes, cleanPhoto, cleanSound, type SniffedType, sniffType } from "./clean.js";
 import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
 import type {
-  CallSize,
-  CostCeiling,
   Describer,
   MediaFilters,
   MediaKind,
@@ -11,7 +10,9 @@ import type {
   Transcriber,
   WorldMode,
 } from "./ports.js";
-import type { RefusalCategory } from "./refusals.js";
+
+export { type ItemCheck, type Paid, Refused, within } from "./calls.js";
+
 import { photoWords, screenText, soundWords } from "./words.js";
 /** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
 export function placeable(box: { left: number; top: number; width: number; height: number }) {
@@ -36,52 +37,11 @@ const ACCEPTED_TYPES: Readonly<Record<MediaKind, readonly SniffedType[]>> = {
   photo: ["heic", "jpeg", "png", "webp"],
   sound: ["m4a"],
 };
-/** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
-export class Refused extends Error {
-  constructor(readonly category: RefusalCategory) {
-    super(category);
-  }
-}
-
 /** A filter's finding refuses with its own category; an unanswered question can't be checked. */
 function filtered(status: FilterStatus): void {
   if (status === "unjudged") throw new Refused("check-failed");
   if (status !== "clear") throw new Refused(status);
 }
-/** Rejects when the signal aborts, even if the work never settles. */
-export function within<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve()
-      .then(work)
-      .then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(value);
-        },
-        (error: unknown) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-      );
-  });
-}
-/** A check's deadline and any budget stop it met. */
-export interface ItemCheck {
-  readonly signal: AbortSignal;
-  /** A budget stop or an adapter with no stated maximum, met inside a check that hides throws. */
-  stopped?: Refused;
-}
-
-export type Paid = <T>(
-  item: ItemCheck,
-  adapter: CostCeiling,
-  size: CallSize,
-  work: () => Promise<T>,
-  cost: (result: T) => number | null,
-) => Promise<T>;
 export function validateType(kind: MediaKind, body: Uint8Array) {
   const type = sniffType(body);
   if (type === undefined || !ACCEPTED_TYPES[kind].includes(type))

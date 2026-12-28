@@ -1,5 +1,5 @@
+import { type Paid, Refused, within } from "./calls.js";
 import { ConfigError } from "./settings.js";
-import { type Paid, Refused, within } from "./upload.js";
 
 // Reserve synchronously, including concurrent line checks. A lost answer never
 // releases its reservation for another call.

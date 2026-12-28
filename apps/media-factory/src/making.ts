@@ -1,3 +1,4 @@
+import { type Paid, Refused } from "./calls.js";
 import type {
   CostCeiling,
   LineCheck,
@@ -11,7 +12,6 @@ import type {
   SpeechLine,
   SpokenLine,
 } from "./ports.js";
-import { type Paid, Refused } from "./upload.js";
 export interface PassHolder {
   readonly world: string;
   readonly holder: string;

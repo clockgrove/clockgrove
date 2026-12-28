@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { budget } from "./budget.js";
+import type { Paid } from "./calls.js";
 import { type MakingJobs, makingJobs } from "./making.js";
 import { notebookBoard } from "./picture/board.js";
 import {
@@ -15,7 +16,6 @@ import {
 import { stripMoments } from "./picture/painting.js";
 import type { Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking } from "./settings.js";
-import type { Paid } from "./upload.js";
 
 export type Header = Record<string, unknown>;
 type Answer = Header & { bytes?: Uint8Array };

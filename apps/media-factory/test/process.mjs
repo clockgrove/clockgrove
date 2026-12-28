@@ -1,0 +1,255 @@
+// test-tier: 1
+// test-seconds: 90
+// test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit.
+// test-reason: Each case starts a fresh Node process and some load native codecs and mix audio.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import sharp from "sharp";
+import wavefile from "wavefile";
+import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
+
+const making = {
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
+  reader: { maxMicrousd: 5000 },
+  sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
+  speech: { maxMicrousd: 5000 },
+  check: { maxMicrousd: 544 },
+};
+const paid = { making, limitMicrousd: 100000 };
+const policy = {
+  mode: "open",
+  keep: "file",
+  filters: { hate: false, violence: false, words: null },
+  judge: { model: "recorded", input: 1, output: 2 },
+  limitMicrousd: 3000,
+};
+const photo = {
+  ...policy,
+  kind: "photo",
+  allowUnmatchedPhotos: true,
+  describe: { model: "recorded", inputMicrousdPerToken: 1, outputMicrousdPerToken: 2 },
+};
+const sound = {
+  ...policy,
+  kind: "sound",
+  transcribe: "recorded",
+  billing: { kind: "duration", microusdPerMinute: 1000 },
+};
+async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
+  const env = { PATH: process.env.PATH };
+  if (recording) {
+    env.NODE_OPTIONS = "--import=" + new URL("preload.mjs", import.meta.url).href;
+    env.RECORDING = recording;
+    env.AI_GATEWAY_API_KEY = "recorded";
+    if (body.kind === "photo")
+      Object.assign(env, {
+        AWS_ACCESS_KEY_ID: "recorded",
+        AWS_SECRET_ACCESS_KEY: "recorded",
+        AWS_REGION: "us-east-1",
+        ANTHROPIC_API_KEY: "recorded",
+      });
+    if (body.kind === "sound") env.OPENAI_API_KEY = "recorded";
+  }
+  const start = performance.now();
+  const task = promisify(execFile)(command, [job], {
+    env,
+    encoding: "buffer",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  task.child.stdin.end(Buffer.concat([Buffer.from(JSON.stringify(body) + "\n"), bytes]));
+  const { stdout, stderr } = await task;
+  const ms = Math.round(performance.now() - start);
+  const end = stdout.indexOf(10);
+  assert.ok(end > 0);
+  const meta = JSON.parse(stdout.subarray(0, end));
+  const calls = stderr
+    .toString()
+    .split("\n")
+    .filter((line) => line.startsWith("CALL "))
+    .map((line) => line.slice(5));
+  return { meta, bytes: stdout.subarray(end + 1), stdout, calls, ms };
+}
+function fails(name) {
+  return (error) => error.code !== 0 && error.stdout.length === 0 && error.stderr.includes(name);
+}
+await test("framing, timing and repeatable drawing", async () => {
+  const start = await invoke("draw", {});
+  assert.deepEqual(start.meta, { error: "invalid" });
+  const draw = await invoke("draw", { answer });
+  console.log("Startup through invalid draw", start.ms, "ms. One PNG", draw.ms, "ms.");
+  assert.equal(
+    draw.meta.alt,
+    "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+  );
+  assert.equal((await sharp(draw.bytes).metadata()).format, "png");
+  assert.deepEqual((await invoke("draw", { answer })).stdout, draw.stdout);
+  await assert.rejects(invoke("draw", { answer }, Buffer.from("extra")), fails("file"));
+});
+const cases = [
+  [
+    "style, strip and notebook",
+    async () => {
+      const styled = await invoke("draw", { answer, look: ink, files, format: "jpeg" });
+      const info = await sharp(styled.bytes).metadata();
+      assert.deepEqual([info.width, info.height, info.format], [640, 420, "jpeg"]);
+      const strip = await invoke("draw", {
+        panels: Array.from({ length: 6 }, (_, turn) => ({ ...answer, turn })),
+        format: "webp",
+      });
+      assert.equal(strip.meta.panels.length, 6);
+      let offset = 0;
+      for (const panel of strip.meta.panels) {
+        assert.equal(
+          (await sharp(strip.bytes.subarray(offset, offset + panel.length)).metadata()).format,
+          "webp",
+        );
+        offset += panel.length;
+      }
+      assert.equal(offset, strip.bytes.length);
+      const board = await invoke("draw", {
+        notebook: {
+          version: 1,
+          entries: [
+            { kind: "perceived", heard: true, eventId: "b", at: "2", about: [], text: "Steps." },
+          ],
+        },
+      });
+      assert.equal(board.meta.alt, "Notebook\nHeard · Steps.");
+      assert.equal((await sharp(board.bytes).metadata()).format, "png");
+    },
+  ],
+  [
+    "painting, qualification and fallback",
+    async () => {
+      const good = await invoke("paint", { answer, ...paid }, undefined, "clear");
+      assert.equal(good.meta.qualifiedReader, "google/gemini-3-flash");
+      assert.equal(good.meta.spentMicrousd, 44000);
+      assert.ok(good.meta.painted && good.bytes.includes("trainedAlgorithmicMedia"));
+      const skip = await invoke(
+        "paint",
+        { answer, ...paid, qualifiedReader: good.meta.reader },
+        undefined,
+        "skip",
+      );
+      assert.equal(skip.meta.spentMicrousd, 42000);
+      assert.equal(skip.meta.painted, true);
+      const wrong = await invoke("paint", { answer, ...paid }, undefined, "wrong");
+      assert.equal(wrong.meta.painted, false);
+      assert.ok(wrong.meta.why);
+      assert.deepEqual(wrong.bytes, (await invoke("draw", { answer })).bytes);
+    },
+  ],
+  [
+    "preflight, lost answers and named settings",
+    async () => {
+      const low = await invoke(
+        "paint",
+        { answer, ...paid, limitMicrousd: 61999 },
+        undefined,
+        "clear",
+      );
+      assert.equal(low.meta.why, "budget");
+      assert.equal(low.meta.spentMicrousd, 2000);
+      assert.deepEqual(low.calls, ["vision"]);
+      const lost = await invoke("paint", { answer, ...paid }, undefined, "lost");
+      assert.equal(lost.meta.spentMicrousd, "unknown");
+      await assert.rejects(invoke("paint", { answer, ...paid }), fails("AI_GATEWAY_API_KEY"));
+      await assert.rejects(
+        invoke("paint", { answer, ...paid, making: { ...making, check: { maxMicrousd: 1 } } }),
+        fails("making check"),
+      );
+    },
+  ],
+  [
+    "place, ambience, play and checked line",
+    async () => {
+      const wav = new wavefile.WaveFile();
+      wav.fromScratch(1, 24000, "16", new Int16Array(240000));
+      const sounds = Object.fromEntries(
+        ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
+      );
+      const clip = await invoke("sound", {
+        kind: "clip",
+        answer,
+        look: { ...ink, sounds },
+        files: {
+          ...files,
+          ...Object.fromEntries(
+            Object.values(sounds).map((name) => [
+              name,
+              Buffer.from(wav.toBuffer()).toString("base64"),
+            ]),
+          ),
+        },
+      });
+      assert.equal(clip.meta.transcript[0].words, "You are in Long cave, by lantern light.");
+      assert.ok(clip.bytes.length);
+      const bed = await invoke("sound", ambience);
+      assert.equal(bed.meta.transcript[0].name, "Long cave: wind.");
+      assert.deepEqual(bed.stdout, (await invoke("sound", ambience)).stdout);
+      const play = await invoke(
+        "sound",
+        { ...ambience, ...paid, kind: "play" },
+        undefined,
+        "clear",
+      );
+      assert.ok(
+        play.meta.sent &&
+          play.bytes.length &&
+          JSON.stringify(play.meta.transcript).includes("Rock."),
+        JSON.stringify(play.meta),
+      );
+      const line = await invoke(
+        "sound",
+        { kind: "line", words: "Rock.", voice: "fable", ...paid },
+        undefined,
+        "clear",
+      );
+      assert.ok(line.meta.checked && line.bytes.includes("WAVE"));
+      assert.equal(line.meta.spentMicrousd, 1200);
+    },
+  ],
+  [
+    "photo checks and opt-in",
+    async () => {
+      const image = await sharp({
+        create: { width: 64, height: 64, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const off = await invoke("check", { ...photo, allowUnmatchedPhotos: false }, image);
+      assert.equal(off.meta.category, "photos-off");
+      const refused = await invoke("check", photo, image, "bank-card");
+      assert.equal(refused.meta.category, "bank-card");
+      assert.deepEqual(refused.calls, ["classify"]);
+      const result = await invoke("check", photo, image, "clear");
+      assert.deepEqual(result.calls, ["classify", "describe", "judge"]);
+      assert.equal(
+        result.meta.words,
+        "A red bicycle leans against a stone wall beside a pot of yellow flowers.",
+      );
+      assert.equal((await sharp(result.bytes).metadata()).format, "jpeg");
+    },
+  ],
+  [
+    "recording, words alone and author report",
+    async () => {
+      const input = file("voice-memo.m4a");
+      const result = await invoke("check", sound, input, "clear");
+      assert.deepEqual(result.calls, ["transcribe", "judge"]);
+      assert.equal(result.meta.words, "Meet me by the old mill when the bell rings.");
+      assert.ok(result.bytes.includes("ftyp"));
+      const words = await invoke("check", { ...sound, keep: "words" }, input, "clear");
+      assert.equal(words.bytes.length, 0);
+      assert.equal(words.meta.words, result.meta.words);
+      const report = await invoke("check", { ...policy, kind: "filters" }, undefined, "clear");
+      assert.ok(report.meta.report.violence.examples > 0);
+      assert.deepEqual(report.meta.report.violence.unjudged, []);
+    },
+  ],
+];
+await test("media processes", { concurrency: 3 }, async (t) =>
+  Promise.all(cases.map(([name, run]) => t.test(name, run))),
+);
