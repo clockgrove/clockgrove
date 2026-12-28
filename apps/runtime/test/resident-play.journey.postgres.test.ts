@@ -124,8 +124,8 @@ for (const name of ["cards", "fight"])
     expect(outcome).toMatchObject({ status: "committed" });
     expect(perceived).toEqual(
       fight
-        ? ["A visitor takes Hammer.", "A visitor strikes Glass with Hammer. It breaks.", "Hit."]
-        : ["A visitor laid the red.", "Hit."],
+        ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks.", "Hit."]
+        : ["Keeper laid the red.", "Hit."],
     );
     const sql = truthOf(fixture as never);
     expect((await games()).ended[0]).toMatchObject({
