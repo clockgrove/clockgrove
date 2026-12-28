@@ -113,13 +113,19 @@ it("gives a stored world the visitors its journal tells of", async () => {
     const written = await read();
     const { state, randomState } = decodeStored(written.stored);
     expect(state.visitors).toMatchObject([
-      { ...alice, spaceId: null, crossings: [{ exit: "north" }] },
-      { ...identity, spaceId: "beacon.gallery" },
+      { ...alice, moves: 1, spaceId: null, crossings: [{ exit: "north" }] },
+      { ...identity, moves: 3, spaceId: "beacon.gallery" },
     ]);
     const partition = await sql("SELECT partition_id FROM clockgrove.partition_states");
     const before = forgetVisitors(state);
     const old = encodePartitionState({ state: before, schedules: [], randomState });
-    const kept = encodePartitionState({ state, schedules: [], randomState });
+    expect(written.stateHash).toBe(worldStateHash(state));
+    // The release that first stored visitors predates the movement counter.
+    const kept = encodePartitionState({
+      state: { ...state, visitors: state.visitors!.map(({ moves, ...body }) => body) },
+      schedules: [],
+      randomState,
+    });
     const apply = (after = later) =>
       psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgradeBefore(after)} COMMIT;`, {
         viaStdin: true,
@@ -137,9 +143,12 @@ it("gives a stored world the visitors its journal tells of", async () => {
       await sql(replaceStoredState(partition, { ...old, stateHash }));
       await apply();
       expect(await read()).toEqual({
-        stored: { document: kept.document, rows: written.stored.rows },
+        stored: {
+          document: kept.document,
+          rows: kept.rows.map(({ table, key, value }) => [table, key, value]),
+        },
         documentHash: kept.documentHash,
-        stateHash: written.stateHash,
+        stateHash: kept.stateHash,
       });
     }
     expect(await functions()).toBe(declared);

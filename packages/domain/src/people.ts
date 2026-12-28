@@ -590,6 +590,7 @@ function carried(
       ...body,
       spaceId,
       turn,
+      ...(fromSpaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
       crossings: known ? crossings : [...crossings, way],
       ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
     };
