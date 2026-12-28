@@ -4,6 +4,7 @@
 // test-reason: Requires the live guest tools, PostgreSQL place dispatch and replay.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
 import { gallery, hall, journey, keeper } from "./living-play.js";
 
 const walk = { kind: "go", exit: "north" };
@@ -66,17 +67,29 @@ it("continues a round across places with models off and quiet blocked retries", 
 });
 
 it("allows talk after walking to a resident away from the membership room", async (ctx) => {
-  const { ada, act, run } = await journey(ctx, {
+  const start = await guestWorlds(ctx.onTestFinished);
+  const { call } = await start("talk", true, undefined, {
+    time: "play",
+    steadyWeather: true,
+    modelsOff: true,
     policy: {
       ...policy,
       residentRounds: [{ ...round, steps: [walk, { kind: "go", exit: "south" }] }],
     },
   });
-  expect((await act(walk)).place.id).toBe(gallery);
-  await act({ kind: "go", exit: "south" });
-  const reply = await run("play_act", {
-    token: ada.token,
-    action: { kind: "talk", personId: keeper, text: "What do you need?" },
-  });
-  expect(reply.outcome).toMatchObject({ status: "committed", reply: { speaker: { id: keeper } } });
+  for (const guest of [await call("play_join", { name: "Ada" }), await call("play_start")]) {
+    expect(guest.error, guest.text).toBe(false);
+    const act = async (action: object) => {
+      const result = await call("play_act", { token: guest.value.token, action });
+      expect(result.value.outcome, JSON.stringify(action)).toMatchObject({ status: "committed" });
+      return result.value;
+    };
+    expect((await act(walk)).look.place.id).toBe(gallery);
+    expect((await act({ kind: "go", exit: "south" })).look.place.id).toBe(hall);
+    const reply = await act({ kind: "talk", personId: keeper, text: "What do you need?" });
+    expect(reply.outcome.reply).toMatchObject({
+      speaker: { id: keeper },
+      text: expect.stringMatching(/\S/),
+    });
+  }
 });

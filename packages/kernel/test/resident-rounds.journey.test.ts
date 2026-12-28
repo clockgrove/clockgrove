@@ -260,11 +260,34 @@ it("retains the offer when the replacement exceeds ordinary strength", async () 
 });
 
 it("waits at a blocked named exit even when a parallel way is open", async () => {
-  const { state } = await walk(1, true);
+  const { state, base, events } = await walk(1, true);
   expect(state.entities.find((e) => e.objectId === "courier")?.spaceId).toBe("zone");
   expect(state.residentRounds).toEqual([
     { actorId: "courier", index: 2, retryAt: 4000n, nextAt: null },
   ]);
+  expect(events.filter((e) => e.type === "resident.stepped").map((e) => e.simulationTime)).toEqual([
+    1000n,
+    2000n,
+    3000n,
+  ]);
+  // Reopen the named exit after the 8000 ms tick. The next attempt is due at 9000.
+  const { map } = await walk();
+  const current = { ...base, partition: { ...base.partition, state, revision: state.revision } };
+  const input = movementInput(
+    current,
+    "world.advance",
+    { schemaVersion: 1, targetTime: 9000n, maxInputs: 1024, maxEvents: 100 },
+    "opened",
+  );
+  const resumed = executeWorldKernel({ ...input, search: { map } } as WorldKernelInput, {
+    mode: "test",
+  });
+  if (!resumed.ok) throw new Error(JSON.stringify(resumed.error));
+  expect(
+    resumed.result.events
+      .filter((e) => e.type === "character.arrived")
+      .map((e) => e.simulationTime),
+  ).toEqual([9000n]);
 });
 
 it("cannot take or find an unfamiliar way when the adjacent lamp goes out", async () => {
