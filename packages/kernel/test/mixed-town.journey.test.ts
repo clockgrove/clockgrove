@@ -158,12 +158,12 @@ it.each([128, 12_800])(
     }
     quietUntil(1n);
     schedules = createScheduleQueue([...schedules]);
-    quietUntil(hour / 2n);
+    quietUntil(2n);
     // Commit a visitor turn through the live place, invalidating the state identity.
     const place = live.place({ personas: ["ada"] })!;
     const visitors = state.visitors!.map((body) => ({ ...body, turn: body.turn + 1 }));
     place.stage(createWorldState({ ...place.state, visitors })).commit();
-    quietUntil(hour + 1n);
+    quietUntil(hour + 2n);
     const wake = advance(2n * hour);
     expect(
       wake

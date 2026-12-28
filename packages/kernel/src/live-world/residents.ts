@@ -49,10 +49,11 @@ export const residentIndexes = new WeakMap<object, ResidentIndex>();
 /** Policy-independent bounds maintained by the same observer that undoes row changes. */
 export class ResidentIndex {
   readonly #actors = new Set<string>();
-  readonly #entities = new Map<string, WorldEntity>();
+  readonly #sites = new Map<string, Pick<WorldEntity, "spaceId" | "pose">>();
+  readonly #kinds = new Map<string, string>();
   readonly #life = new Map<string, Life>();
   readonly #births = new Map<string, Map<number, Range<bigint>>>();
-  readonly #time = new Range<bigint>();
+  readonly #time = new Range<SimTimeMs>();
   readonly #wet = new Range<number>();
   readonly #hunger = new Range<number>();
   readonly #thirst = new Range<number>();
@@ -83,10 +84,14 @@ export class ResidentIndex {
       else this.#life.delete(key);
     } else {
       const had = this.#actors.has(key);
-      this.#actor(this.#entities.get(key), -1);
-      if (after) this.#entities.set(key, after as WorldEntity);
-      else this.#entities.delete(key);
-      this.#actor(this.#entities.get(key), 1);
+      const entity = after as WorldEntity | undefined;
+      this.#actor(before as WorldEntity | undefined, -1);
+      if (entity?.needs) this.#kinds.set(key, entity.archetypeId);
+      else this.#kinds.delete(key);
+      if (entity && !entity.needs)
+        this.#sites.set(key, { spaceId: entity.spaceId, pose: entity.pose });
+      else this.#sites.delete(key);
+      this.#actor(entity, 1);
       if (had !== this.#actors.has(key)) this.#queue = undefined;
     }
     this.#birth(key, 1);
@@ -104,16 +109,16 @@ export class ResidentIndex {
 
   #birth(key: string, delta: number) {
     const life = this.#life.get(key);
-    const entity = this.#entities.get(key);
-    if (!life || !entity || life.death) return;
+    const archetype = this.#kinds.get(key);
+    if (!life || !archetype || life.death) return;
     if (life.gestation) this.#gestating += delta;
-    const stages = this.#births.get(entity.archetypeId) ?? new Map<number, Range<bigint>>();
+    const stages = this.#births.get(archetype) ?? new Map<number, Range<bigint>>();
     const dates = stages.get(life.stageIndex) ?? new Range<bigint>();
     dates.change(life.bornAt, delta);
     if (dates.values.length) stages.set(life.stageIndex, dates);
     else stages.delete(life.stageIndex);
-    if (stages.size) this.#births.set(entity.archetypeId, stages);
-    else this.#births.delete(entity.archetypeId);
+    if (stages.size) this.#births.set(archetype, stages);
+    else this.#births.delete(archetype);
   }
 
   // The oldest member of each stage reaches its end first. For needs, bound
@@ -253,7 +258,7 @@ export class ResidentIndex {
       this.#queue = queue.every((item) => Object.isFrozen(item.payload)) ? queue : undefined;
     }
     const cognition = input.learnedCognition;
-    if (cognition && !learned.has(cognition)) {
+    if (cognition !== undefined && !learned.has(cognition)) {
       validateLearnedCognition(cognition);
       if (
         Object.isFrozen(cognition) &&
@@ -265,21 +270,15 @@ export class ResidentIndex {
       )
         learned.add(cognition);
     }
-    const entities: WorldEntity[] = [];
-    for (const d of policy.confrontations ?? []) {
-      for (const id of [
-        d.playerId,
-        d.residentId,
-        d.at,
-        ...Object.values(d.outcomes).flatMap((o) => [o.playerTo, o.residentTo]),
-      ]) {
-        const entity = this.#entities.get(id);
-        if (entity) entities.push(entity);
-      }
-    }
-    if (confrontationDisagreement(policy, { ...state, entities })) return;
+    if (
+      confrontationDisagreement(policy, state, {
+        hasNeeds: (id) => this.#kinds.has(id),
+        site: (id) => this.#sites.get(id),
+      })
+    )
+      return;
     const named = new Set<string>();
-    const cursors = new Map(state.residentRounds?.map((c) => [c.actorId, c]));
+    const cursors = new Map(state.residentRounds?.map((c) => [String(c.actorId), c] as const));
     for (const round of input.search?.map.residentRounds ?? []) {
       const cursor = cursors.get(round.actorId);
       cursors.delete(round.actorId);
