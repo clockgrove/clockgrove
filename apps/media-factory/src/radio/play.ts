@@ -250,7 +250,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: 0,
     });
   }
-  if (turn.door)
+  if (turn.door && effect === undefined)
     wants.push({
       key: "door",
       kind: "sound-effect",

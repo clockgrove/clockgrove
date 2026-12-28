@@ -97,33 +97,30 @@ export function confirming(
     warning(
       targetId: string,
       effect: VisitorUseTransition["condition"] | undefined,
-      {
-        use,
-        breaking,
-        killed,
-        torn,
-      }: { use: string; breaking?: boolean; killed?: boolean; torn?: "brought" | "authored" },
+      { use, killed, torn }: { use: string; killed?: boolean; torn?: "brought" | "authored" },
       notices: readonly DamageNotice[] = [],
     ): WorldCommandAppend | undefined {
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
         !torn &&
-        !(breaking && effect?.broken) &&
+        !effect?.broken &&
+        !effect?.consumed &&
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return this.falls(notices);
+      const name = target.article ? `${target.article} ${target.name}` : target.name;
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
-        ? `This will end ${target.name}’s life.`
+        ? `This will end ${name}’s life.`
         : torn
-          ? `This will tear up ${target.name} for good: ${
+          ? `This will tear up ${name} for good: ${
               torn === "brought"
                 ? "its file and words are erased and can’t be brought back"
                 : "nobody in this world can view or play it again"
             }.`
-          : `This will permanently ${verb} ${target.name}.`;
+          : `This will permanently ${verb} ${name}.`;
       return this.falls(notices, reason);
     },
   };
@@ -137,7 +134,8 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   const visible = visitorInView(policy, act.current, act, spaceId);
   const name = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);
-    return item && knownVisitorItem(policy, act, item)?.name;
+    const known = item && knownVisitorItem(policy, act, item);
+    return known && ("article" in known ? `${known.article} ${known.name}` : known.name);
   };
   const names: string[] = [];
   const unforeseen = new Set<string>();
@@ -152,9 +150,13 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
 }
 
 /** Include the whole request (including a carried act's skill claim), except the receipt itself. */
-export function confirmFalls(act: VisitorAct, notices: readonly DamageNotice[] = []) {
+export function confirmFalls(
+  act: VisitorAct,
+  notices: readonly DamageNotice[] = [],
+  loss?: string,
+) {
   const payload = act.request.command.payload as VisitorPayload;
   const confirmed = "confirmCommandId" in payload;
-  if (!confirmed && !notices.length) return;
-  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices);
+  if (!confirmed && !notices.length && !loss) return;
+  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices, loss);
 }

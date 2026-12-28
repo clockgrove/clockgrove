@@ -4,6 +4,8 @@ import {
   applyKeptPoints,
   closuresHere,
   createWorldState,
+  discardedOrders,
+  forgetDiscardedOrders,
   type GameDeclaration,
   keptThroughUndo,
   type PlaceDeclaration,
@@ -75,11 +77,16 @@ export function undoneElsewhere(
         const revision = left.revision + 1n;
         const { state, schedules } = locked.document;
         const kept = keptThroughUndo(games, state.games, left.facts ?? []);
+        const edits = discardedOrders(state.games, left.facts ?? []);
         const local = closuresHere(state, closures);
-        const restored = applyKeptClosures(applyKeptPoints(state, kept), local);
+        const restored = applyKeptClosures(
+          applyKeptPoints(forgetDiscardedOrders(state, edits.discarded), kept),
+          local,
+        );
         const changed = createWorldState({ ...restored, revision });
         const fact = {
           action: "undone",
+          ...edits,
           acts: back.acts,
           players: back.players,
           engine: back.engine,
@@ -93,7 +100,7 @@ export function undoneElsewhere(
           {
             ...clockChange(UNDO, left.clock, clockPolicy),
             revision: revision.toString(),
-            ...((kept.length || local.length) && { fact }),
+            ...((kept.length || local.length || edits.discarded) && { fact }),
           },
           {
             changed,

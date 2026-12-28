@@ -355,5 +355,59 @@ export function readVisitorPolicy(
       });
     }),
   );
+  const needed = deliveryThings(policy as VisitorPolicy);
+  if (needed.size) {
+    const dark = spaces.some((space) => space.dark);
+    // Preserve the source indices associated with the parsed entities.
+    for (const item of policy.entities)
+      if (item.protected === undefined && (needed.has(item.id) || (dark && item.light)))
+        Object.assign(item, { protected: true });
+  }
   return deepFreeze<VisitorPolicy>(policy);
+}
+
+/** Compile before play so a player cannot lose the prize before starting the game. */
+function deliveryThings(policy: VisitorPolicy) {
+  const needed = new Set<string>();
+  for (const game of policy.games ?? []) {
+    type Condition = (typeof game.endings)[number]["when"];
+    const points = game.score?.points ?? [];
+    const visited = new Set<Condition>();
+    function requiresPlace(condition: Condition): boolean {
+      if (condition.is === "player-in") return true;
+      if (condition.is === "all") return condition.of.some(requiresPlace);
+      if (condition.is === "any") return condition.of.every(requiresPlace);
+      return false;
+    }
+    function collect(condition: Condition, atPlace = false) {
+      switch (condition.is) {
+        case "all":
+        case "any": {
+          const placed = atPlace || (condition.is === "all" && requiresPlace(condition));
+          for (const child of condition.of) collect(child, placed);
+          break;
+        }
+        case "earned":
+        case "score":
+          for (const { id, when } of points) {
+            if ((condition.is === "score" || condition.point === id) && !visited.has(when)) {
+              visited.add(when);
+              collect(when);
+            }
+          }
+          break;
+        case "thing-in":
+        case "thing-inside":
+          needed.add(condition.thing);
+          break;
+        case "dropped":
+          if (condition.space || atPlace) needed.add(condition.thing);
+          break;
+        case "player-holds":
+          if (atPlace) needed.add(condition.thing);
+      }
+    }
+    for (const ending of game.endings) if (ending.result === "win") collect(ending.when);
+  }
+  return needed;
 }

@@ -43,6 +43,7 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "resident.took",
   "resident.dropped",
   "resident.gave",
+  "shop.paid",
   "structure.damaged",
   "visitor.fastening",
   "visitor.use",

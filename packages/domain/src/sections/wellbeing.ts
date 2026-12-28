@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
-import { decimal, fail, integer, list, object, version } from "../decode.js";
+import { decimal, fail, integer, list, object, text, version } from "../decode.js";
+import { findEntity } from "../entity-list.js";
 import { declare } from "../events/declaration.js";
 import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { SectionReducer, WorldSection } from "../section.js";
@@ -12,6 +13,8 @@ import {
   type WellbeingPolicy,
   type WellbeingState,
 } from "../wellbeing/wellbeing.js";
+
+import type { WorldEvent, WorldState } from "../world.js";
 
 declare module "../section.js" {
   interface WorldSections {
@@ -33,6 +36,39 @@ declare module "../world.js" {
   }
 }
 
+/** Leaving ends exposure even if another command brings the actor back at the same instant. */
+export function wellbeingAfterMovement(
+  next: WorldState,
+  event: WorldEvent,
+): WellbeingState | undefined {
+  if (
+    next.wellbeing &&
+    (event.type === "character.arrived" ||
+      event.type === "confrontation.resolved" ||
+      event.type === "entity.relocated" ||
+      event.type === "lift.carried" ||
+      event.type === "order.moved" ||
+      event.type === "social.promise-kept" ||
+      event.type === "place.arrived" ||
+      event.type === "place.returned")
+  ) {
+    const left = next.wellbeing.entries.filter(
+      (entry) =>
+        entry.danger && findEntity(next.entities, entry.objectId)?.spaceId !== entry.danger.spaceId,
+    );
+    if (left.length) {
+      const gone = new Set(left);
+      const entries = next.wellbeing.entries.map((entry) => {
+        if (!gone.has(entry)) return entry;
+        const { danger: _, ...rest } = entry;
+        return rest;
+      });
+      return { entries };
+    }
+  }
+  return undefined;
+}
+
 const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
   switch (event.type) {
     case "wellbeing.integrated": {
@@ -50,13 +86,16 @@ const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
           "event.integratedAt",
           "must integrate forward through the event simulation time",
         );
+      const { danger: previous, ...rest } = entry;
+      const danger = event.payload.danger === undefined ? previous : event.payload.danger;
       return {
         ...advanced,
         wellbeing: {
           entries: wellbeing.entries.map((candidate) =>
             candidate === entry
               ? {
-                  ...candidate,
+                  ...rest,
+                  ...(danger && { danger }),
                   thirst: event.payload.thirst,
                   thirstRemainder: event.payload.thirstRemainder,
                   health: event.payload.health,
@@ -189,10 +228,22 @@ function wellbeingState(input: unknown, path: string): WellbeingState {
             "integratedAt",
           ],
           at,
+          ["danger"],
         );
+        const exposure =
+          entry.danger === undefined
+            ? undefined
+            : object(entry.danger, ["spaceId", "since", "next"], at + ".danger");
         if (entry.comfort !== "comfortable" && entry.comfort !== "uncomfortable")
           fail(`${at}.comfort`, "expected comfortable or uncomfortable");
         return {
+          ...(exposure && {
+            danger: {
+              spaceId: text(exposure.spaceId, at + ".danger.spaceId"),
+              since: decimal(exposure.since, at + ".danger.since") as SimTimeMs,
+              next: exposure.next === null ? null : integer(exposure.next, at + ".danger.next"),
+            },
+          }),
           objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
           thirst: integer(entry.thirst, `${at}.thirst`),
           thirstRemainder: decimal(entry.thirstRemainder, `${at}.thirstRemainder`),

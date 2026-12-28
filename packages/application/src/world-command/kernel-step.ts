@@ -401,6 +401,7 @@ export function runKernel(
         ground: placementPolicy,
       }),
       ...orderFacts(state, locked, placementPolicy),
+      ...(command.type === "shop.pay" && perception && { salePerception: perception.policy }),
       ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.

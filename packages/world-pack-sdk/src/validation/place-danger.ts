@@ -8,6 +8,7 @@ export interface PlaceDangerRules {
     readonly spaceId: string;
     readonly warnings: readonly { readonly afterMs: number; readonly text: string }[];
     readonly fatalAfterMs: number;
+    readonly residents?: boolean;
   }[];
   readonly setback?: {
     readonly wakeSpaceId: string;
@@ -20,7 +21,7 @@ export interface PlaceDangerRules {
 const code = "INVALID_POLICY";
 
 function danger(value: unknown, path: string, spaces: ReadonlySet<string>, seen: Set<string>) {
-  const row = exact(value, ["spaceId", "warnings", "fatalAfterMs"], [], path, code);
+  const row = exact(value, ["spaceId", "warnings", "fatalAfterMs"], ["residents"], path, code);
   const spaceId = unique(row.spaceId, path + ".spaceId", seen);
   if (!spaces.has(spaceId)) fail(code, path + ".spaceId", "expected a visitor space");
   const fatalAfterMs = nonNegativeInteger(row.fatalAfterMs, path + ".fatalAfterMs", code);
@@ -35,7 +36,12 @@ function danger(value: unknown, path: string, spaces: ReadonlySet<string>, seen:
     return { afterMs, text: text(warning.text, at + ".text", code) };
   });
   if (!warnings.length) fail(code, path + ".warnings", "expected at least one warning");
-  return { spaceId, warnings, fatalAfterMs };
+  return {
+    spaceId,
+    warnings,
+    fatalAfterMs,
+    ...(Object.hasOwn(row, "residents") && { residents: flag(row.residents, path + ".residents") }),
+  };
 }
 
 export function readPlaceDangerRules(

@@ -676,12 +676,15 @@ export const decodePrivateGameAnswer = fields(
     /** The recorded character choices behind the turn, live or with models off. */
     explanations: list(string),
     /** In a game with limited light: the light and how much of its capacity is left. */
-    lightLeft: fields({
-      id: string,
-      name: string,
-      left: nonNegativeInteger,
-      capacity: positiveInteger,
-    }),
+    lightLeft: fields(
+      {
+        id: string,
+        name: string,
+        left: nonNegativeInteger,
+        capacity: positiveInteger,
+      },
+      reading,
+    ),
     /** Only for a pack with plain facts: the facts the visitor's senses reach from here. */
     facts: list(knownFact),
     /** In a game with know-how: what the visitor knows, each with how they came to know it. */

@@ -25,6 +25,7 @@ import {
   withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   applyPlayerStart,
   emptyVisitorSenses,
   type Possession,
@@ -74,17 +75,23 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
     const { forbiddenHolds } = event.payload as { forbiddenHolds?: string[] };
-    const placed = placeBody(
-      leaveTracks(
-        forbiddenHolds ? remainingHolds(state, state, forbiddenHolds) : state,
-        transition.tracks,
-      ),
-      visitorOf(event.attribution),
-      transition,
-      decodeOpaqueId(event.eventId, "EventId") as EventId,
-      transition.playerNeeds ? { playerNeeds: {} } : undefined,
-      transition.from,
+    const actor = visitorOf(event.attribution);
+    const tracked = leaveTracks(
+      forbiddenHolds ? remainingHolds(state, state, forbiddenHolds) : state,
+      transition.tracks,
     );
+    // Character crossings move the entity with its cargo in the paired mobility event.
+    const placed =
+      transition.kind === "moved" && actingHolder(actor).kind === "character"
+        ? tracked
+        : placeBody(
+            tracked,
+            actor,
+            transition,
+            decodeOpaqueId(event.eventId, "EventId") as EventId,
+            transition.playerNeeds ? { playerNeeds: {} } : undefined,
+            transition.from,
+          );
     const { waterHarm } = event.payload as Pick<WorldEvent, "waterHarm">;
     return waterHarm ? replayHarm(placed, waterHarm.changes, waterHarm.criticalHealth) : placed;
   });
@@ -96,7 +103,7 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
     if (fact.kind === "departure-view") return state;
     if (fact.kind === "hid") return recordCover(state, visitorOf(event.attribution), fact.objectId);
     return fact.kind === "discovered"
-      ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
+      ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId, fact.touch)
       : recordFlame(state, fact.objectId, fact.burning);
   });
 

@@ -75,6 +75,10 @@ A resident with full sight of who hurt them can remember a witnessed
 `perceived.injury` of `blow`, `fall` or `collapse` with the actor and target.
 The private health change and agreement stay out of the perception.
 
+A declared character exposed to a timed place danger receives its own
+`wellbeing.integrated` warning as a full `system` perception with reason `direct-target`.
+Only that actor receives `perceived.dangerWarning`, the authored text.
+
 A standing sound stopping or returning carries `perceived.standingSound` on a
 `visitor.hearing` perception. The episode recalls those words alone, without the
 source room, maker or cause. Hearing it at a distance still forms an episode.

@@ -1,8 +1,10 @@
 # clockgrove-media
 
-Run from the checkout root after `pnpm install --frozen-lockfile`. Each invocation takes one UTF-8 JSON object on a single line ending in LF, then the original bytes for an upload. Close stdin. Read one JSON line and take the rest of stdout as bytes. A refusal has a header and exits zero. A command error has only stderr and a nonzero exit.
+The npm package `@clockgrove/media-factory` provides the `clockgrove-media` executable. Its manifest records the engine commit in `clockgroveRevision`. For dependency licences see `THIRD_PARTY_NOTICES.txt` in the installed package.
 
-The examples use Bash and jq. Supply a saved private game answer in `answer.json` or try the included fixture.
+Each invocation takes one UTF-8 JSON object on a single line ending in LF, then the original bytes for an upload. Close stdin. Read one JSON line and take the rest of stdout as bytes. A refusal has a header and exits zero. A command error has only stderr and a nonzero exit.
+
+The examples run from the checkout root after `pnpm install --frozen-lockfile` and use Bash and jq. With the npm package, set `media=clockgrove-media` and supply your own input. Supply a saved private game answer in `answer.json` or try the included fixture.
 
 ```bash
 media=apps/media-factory/clockgrove-media
@@ -32,7 +34,7 @@ Set only the listed environment variables for each run. The caller supplies trus
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":60000},"reader":{"maxMicrousd":5000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":60000},"reader":{"maxMicrousd":20000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
@@ -44,6 +46,8 @@ For a line or a radio look, choose a `deepgram/aura-2` voice by name. Use `luna`
 Radio splits Aura speech at word boundaries where possible to fit the speech limit (30 µUSD per UTF-8 byte). Each piece has its own speech reservation and check.
 
 A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
+
+In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
 
 ## Uploads and filter report
 

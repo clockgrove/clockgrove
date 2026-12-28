@@ -160,6 +160,18 @@
       "source": "The GNU LGPL version 2.1 text (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt)",
       "license": "LGPL-2.1-only",
       "reason": "REUSE needs the text of each licence a file is under; the media desk's mpg123 licence copy is under it."
+    },
+    {
+      "path": "apps/media-factory/release/heic-decode-2.1.0.LICENSE",
+      "source": "Kiril Vatev's ISC licence for heic-decode 2.1.0 (https://github.com/catdad-experiments/heic-decode/tree/47773f7b17acc22bfb8bb7869b6ef087d24c0ca9)",
+      "license": "ISC",
+      "reason": "The media factory ships this notice because the heic-decode 2.1.0 npm archive omits the licence file."
+    },
+    {
+      "path": "LICENSES/ISC.txt",
+      "source": "Copy of the heic-decode 2.1.0 notice in apps/media-factory/release/heic-decode-2.1.0.LICENSE",
+      "license": "ISC",
+      "reason": "REUSE requires the ISC licence text for the media factory's heic-decode notice."
     }
   ]
 }

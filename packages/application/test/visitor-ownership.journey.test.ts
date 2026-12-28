@@ -151,6 +151,8 @@ const [ada, bob] = [visitor("ada"), visitor("bob")];
 
 /** A world whose acts are journaled, live and folded whole alike, under the pack's word on owners. */
 class World {
+  warningActHash: string | undefined;
+  warningId: string | undefined;
   readonly live: LivePartition;
   readonly journal: { readonly type: string; readonly payload: Record<string, unknown> }[] = [];
   readonly behavior;
@@ -180,7 +182,11 @@ class World {
     const who = by !== null && typeof by === "object" ? by : undefined;
     const { live, behavior, state, map: policy } = this;
     const { revision } = live.head;
-    const request = fixtureRequest(partition, `act-${this.journal.length}-${type}`, []);
+    const request = fixtureRequest(
+      partition,
+      `act-${this.journal.length}-${type}${"confirmCommandId" in payload ? "-yes" : ""}`,
+      [],
+    );
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
     const view = who?.personaId ? visitorView(state, who, []) : undefined;
     const attribution = {
@@ -224,7 +230,13 @@ class World {
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
-              ...{ document: live.document, live, schedules: [], revision },
+              ...{
+                warningActHash: this.warningActHash,
+                document: live.document,
+                live,
+                schedules: [],
+                revision,
+              },
               coveredHeadSequence: BigInt(this.journal.length),
               packContentHash: behavior.contentHash,
               holdings: {
@@ -239,8 +251,16 @@ class World {
       } as never,
     );
     live.settle(append.outcome === "committed");
+    this.warningActHash = undefined;
+    this.warningId = undefined;
     if (append.outcome !== "committed") {
-      const { refusal } = append.stableResult as { refusal: { code: string; reason?: string } };
+      const { refusal } = append.stableResult as {
+        refusal: { code: string; reason?: string; actHash?: string };
+      };
+      if (refusal.actHash) {
+        this.warningActHash = refusal.actHash;
+        this.warningId = request.command.commandId;
+      }
       return `${refusal.code}: ${refusal.reason ?? JSON.stringify(refusal)}`;
     }
     for (const event of append.events)
@@ -254,6 +274,15 @@ class World {
 
   readonly hand = (by: VisitorIdentity, kind: string, objectId: string, more: object = {}) =>
     this.act(by, "visitor.mobility", { action: { kind, objectId, ...more } });
+  async confirmedStrike(targetId: string) {
+    expect(await this.strike(ada, targetId)).toContain("confirmation-required");
+    return this.act(ada, "visitor.use", {
+      toolId: "hammer",
+      targetId,
+      use: "strike",
+      confirmCommandId: this.warningId,
+    });
+  }
   readonly strike = (by: VisitorIdentity, targetId: string) =>
     this.act(by, "visitor.use", { toolId: "hammer", targetId, use: "strike" });
   readonly say = (by: VisitorIdentity, kind: string, more: object) =>
@@ -324,7 +353,7 @@ it("refuses harm to another's thing, with the reason, until its owner says yes",
   );
   expect(await world.act(KEEPER, "object.allow", say(ada, true))).toBe("");
   expect(await world.strike(bob, "jar")).toContain(theirs);
-  expect(await world.strike(ada, "jar")).toBe("");
+  expect(await world.confirmedStrike("jar")).toBe("");
   expect(world.thing("jar").useCondition).toMatchObject({ broken: true });
   expect(await world.act(KEEPER, "object.allow", say(ada, false))).toBe("");
   expect(await world.hand(ada, "pickup", "jar")).toContain(theirs);
@@ -345,7 +374,14 @@ it("asks the yes of a visitor and of the character they ask, whose is what it ta
   expect(await yes({ kind: "character", objectId: "porter" })).toBe("");
   expect(await world.ask(ada, strike)).toContain("not-yours: The jar belongs to Keeper");
   expect(await yes(persona(ada))).toBe("");
-  expect(await world.ask(ada, strike)).toBe("");
+  expect(await world.ask(ada, strike)).toContain("confirmation-required");
+  expect(
+    await world.act(ada, "visitor.ask", {
+      characterId: "porter",
+      action: strike,
+      confirmCommandId: world.warningId,
+    }),
+  ).toBe("");
   // What it takes up is nobody's no longer, until it puts it down again.
   expect(world.owner("stone")).toBeUndefined();
   expect(await world.ask(ada, { kind: "take", objectId: "stone" })).toBe("");
@@ -453,9 +489,9 @@ it("lets anyone act where the pack opens the place, and on no body its author di
   const world = await town();
   expect(await world.hand(ada, "pickup", "hammer")).toBe("");
   // The keeper's body is declared, so a blow is under the pack's rule alone.
-  expect(await world.strike(ada, KEEPER)).toBe("");
+  expect(await world.confirmedStrike(KEEPER)).toBe("");
   expect(await world.act(ada, "visitor.move", { exit: "out" })).toBe("");
-  expect(await world.strike(ada, "bench")).toBe("");
+  expect(await world.confirmedStrike("bench")).toBe("");
   expect(await world.hand(ada, "pickup", "bell")).toBe("");
   expect(world.owner("bell")).toEqual([KEEPER, "pack"]);
   await world.replays();
@@ -593,11 +629,11 @@ it("asks no consent of the lone player for residents' things", async () => {
     const told = [
       await world.act(ada, "visitor.join", {}),
       await world.hand(ada, "pickup", "hammer"),
-      await world.strike(ada, "jar"),
+      await world.confirmedStrike("jar"),
       await world.hand(ada, "pickup", "jar"),
       await world.hand(ada, "placeInContainer", "jar", { containerId: "box" }),
       await world.act(ada, "visitor.move", { exit: "out" }),
-      await world.strike(ada, "bench"),
+      await world.confirmedStrike("bench"),
     ];
     await world.replays();
     return { told, state: worldStateHash(world.state as WorldState) };

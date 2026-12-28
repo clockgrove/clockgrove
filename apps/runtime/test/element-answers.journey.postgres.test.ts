@@ -62,7 +62,13 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
   expect(await answer({ kind: "light", target: hammer })).toEqual(["Hammer is now lit."]);
   const heat = (targetId: string) => ({ kind: "hold", objectId: hammer, targetId });
   expect(await answer(heat(wax))).toEqual(["Chair softened in the heat."]);
-  expect(await answer(heat(paper))).toEqual(["Desk caught fire."]);
+  const ignite = async (token = actor.token) => {
+    const action = heat(paper);
+    const { outcome } = (await call("play_act", { token, action })).value;
+    expect(outcome).toMatchObject({ status: "refused", code: "confirmation-required" });
+    return play({ ...action, confirm: outcome.confirm }, token);
+  };
+  expect((await ignite()).outcome.elementOutcomes).toEqual(["Desk caught fire."]);
   expect(await answer({ kind: "pour", objectId: jug, into: paper })).toEqual([
     "2 measures of water spilled onto Desk.",
     "Desk went out.",
@@ -108,7 +114,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
   const solo = (await call("start_world", { entry: "one", time: "play" })).value.token;
   await play({ kind: "carry", act: "pickup", thingId: hammer }, solo);
   await play({ kind: "light", target: hammer }, solo);
-  await play(heat(paper), solo);
+  await ignite(solo);
   // The pour crosses an exposure. Its answer carries both the immediate
   // spill and what the player saw burn during the time the action took.
   const elapsed = await play({ kind: "pour", objectId: hammer }, solo);
