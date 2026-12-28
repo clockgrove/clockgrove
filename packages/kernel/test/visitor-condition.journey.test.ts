@@ -103,14 +103,12 @@ it.each(["loose", "held", "inside"] as const)(
       ["chair", "Painted chair. It is cracked.", "cracked"],
     ] as const) {
       const item = shown.find((thing) => thing.id === id);
-      expect
-        .soft(item)
-        .toEqual({
-          id,
-          name: id,
-          description,
-          ...(placement === "inside" && { container: { id: "chest", name: "chest" } }),
-        });
+      expect.soft(item).toEqual({
+        id,
+        name: id,
+        description,
+        ...(placement === "inside" && { container: { id: "chest", name: "chest" } }),
+      });
       expect
         .soft(
           examine(id)

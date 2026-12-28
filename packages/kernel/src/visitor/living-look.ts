@@ -80,7 +80,10 @@ export function livingLook(read: Read): LivingScene {
     const thing: Thing = visible
       ? {
           ...view,
-          description: individual ? describeCondition(view.description, status) : view.description,
+          description:
+            seen.held || individual
+              ? describeCondition(view.description, status)
+              : view.description,
         }
       : { id: view.id, name: view.name, description: UNSEEN };
     if (!status.ash && !policy.secretElements?.has(id)) {
