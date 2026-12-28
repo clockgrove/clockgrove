@@ -1,0 +1,76 @@
+import { type Fields, list, message } from "./schema.js";
+
+// Describe the rule, never its private operands or the author's label for them.
+function goal(value: unknown): string {
+  const when = message(value);
+  switch (when?.is) {
+    case "all":
+    case "any":
+      return `(${list(when.of)
+        .map(goal)
+        .join(when.is === "all" ? " and " : " or ")})`;
+    case "not":
+      return `it is false that (${goal(when.of)})`;
+    case "thing-in":
+      return "an object is in a particular place";
+    case "thing-inside":
+      return "an object is inside a container";
+    case "thing-state":
+      return `an object is ${when.state}`;
+    case "amount":
+      return "an amount reaches its target";
+    case "player-in":
+      return "a player reaches a place";
+    case "player-holds":
+      return "a player holds an object";
+    case "player-holds-piece":
+      return "a player holds a piece";
+    case "player-laid":
+      return "a player lays a piece";
+    case "move-is":
+      return "a player makes a particular move";
+    case "sensed":
+      return "a player senses " + ("sound" in when ? "a sound" : "an object");
+    case "sound-stopped":
+      return "a sound stops";
+    case "sound-returned":
+      return "a sound returns";
+    case "dropped":
+      return "a player drops an object";
+    case "acted":
+      return "a player performs an act";
+    case "earned":
+      return "a player earns a point";
+    case "score":
+      return `the score reaches ${when.atLeast}`;
+    case "elapsed":
+      return `the clock reaches ${Number(when.ms) / 1000} seconds of play`;
+    case "tried":
+      return `a test result is ${when.result}`;
+    case "chosen":
+      return "a round produces a particular choice";
+    case "account-held":
+      return "the players give a correct account";
+    default:
+      return "the goal is met";
+  }
+}
+
+export function ending({ by, who, fewerThan, when, how, result, others }: Fields) {
+  const outcome = { by, result, others };
+  if (by === "giving-up") return { ...outcome, fewerThan, how };
+  if (by === "agreeing") return { ...outcome, who, how };
+  return { ...outcome, who, how: `The game ends when ${goal(when)}.` };
+}
+
+/** Only games this visitor plays, without seats, orders or private ending operands. */
+export function gameGoals(playing: unknown) {
+  const goals = list(playing).map(({ id, game, endsWhen }) => ({
+    id,
+    game,
+    endsWhen: list(endsWhen)
+      .filter(({ by }) => by === "goal")
+      .map(ending),
+  }));
+  return goals.length ? { goals } : {};
+}

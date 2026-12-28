@@ -148,6 +148,7 @@ const action: ReadField<LivingAction> = fields({
 });
 const named = fields({ id: string, name: maybe(string), description: maybe(string) });
 const look = fields({
+  you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
   place: named,
   things: list(named),
   people: list(named),
@@ -179,7 +180,25 @@ const state = {
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
   unobserved: maybe(record),
 };
+const gameResult = choice("win", "loss", "neither");
 const view = {
+  goals: maybe(
+    list(
+      fields({
+        id: string,
+        game: fields({ id: string, name: string, about: string }),
+        endsWhen: list(
+          fields({
+            by: choice("goal"),
+            how: string,
+            who: choice("any", "all"),
+            result: gameResult,
+            others: gameResult,
+          }),
+        ),
+      }),
+    ),
+  ),
   opening: maybe(string),
   ...state,
   perceived: maybe(list(string)),

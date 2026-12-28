@@ -15,6 +15,7 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
+import { gameGoals } from "./game-goals.js";
 import {
   guestCommands,
   guestFamilies,
@@ -285,6 +286,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           throw error;
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
+  }
+
+  async function goals(token: string, scope: Fields) {
+    const { playing } = await observe("/v1/runtime/visitors/games", token, scope);
+    return gameGoals(playing);
   }
 
   async function perceptions(
@@ -584,10 +590,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     try {
       const look = await lookAt(token, scope);
       if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
+        const playing = await goals(token, scope);
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
-        return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
+        return { ...(opening !== undefined && { opening }), ...playing, outcome, look, ...unread };
       }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
+      const action = type === "visitor.commons" && message(payload?.action)?.kind;
+      const playing =
+        action === "game-start" || action === "game-join" ? await goals(token, scope) : {};
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
@@ -596,7 +606,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)
           : undefined;
-      return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
+      return {
+        outcome: performed ? { ...outcome, performed } : outcome,
+        look,
+        ...playing,
+        ...unread,
+      };
     } catch (error) {
       return {
         outcome,
@@ -796,6 +811,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     refused,
     required,
     observe,
+    goals,
     perceptions,
     placeActions,
     lookAt,
