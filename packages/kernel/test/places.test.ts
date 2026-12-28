@@ -12,9 +12,11 @@
 import type {
   EventId,
   ObjectId,
+  PrincipalId,
   ScheduleId,
   SimTimeMs,
   SpaceId,
+  WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
@@ -26,7 +28,6 @@ import {
   type PlaceDeparture,
   type Pursuit,
   splitIntoPlaces,
-  type VisitorBody,
   type WaterBody,
   type WorldState,
   withWaterBodies,
@@ -349,11 +350,11 @@ it("restores a worn thing to its wearer when a recall is turned away", async () 
   const base = await spatialFixture([mover(GOER, [0n, 0n]), coat]);
   const step = stepOn(base);
   const body = {
-    principalId: "ada",
-    worldMembershipId: "ada-member",
-    personaId: "ada",
+    principalId: "ada" as PrincipalId,
+    worldMembershipId: "ada-member" as WorldMembershipId,
+    personaId: "ada" as WorldPersonaId,
     spaceId: coat.spaceId,
-    placedBy: "joined",
+    placedBy: "joined" as EventId,
     turn: 1,
     discoveries: [],
     crossings: [],
@@ -369,7 +370,7 @@ it("restores a worn thing to its wearer when a recall is turned away", async () 
       integratedAt: base.partition.state.simulationTime,
       worn: ["coat"],
     },
-  } as VisitorBody;
+  };
   const inside = createWorldState({
     ...base.partition.state,
     place: { placeId: "inside", first: true },
