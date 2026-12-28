@@ -6,6 +6,7 @@ import {
   record,
   type ScenePerception,
   string,
+  turnNarrator,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
 import {
@@ -318,12 +319,22 @@ export function worldTurnRecord(
   before?: WorldTurn,
 ): WorldTurnRecord {
   type Line = WorldTurnRecord["lines"][number];
+  const spoken = turnNarrator([
+    { id: look.spaceId, name: look.name },
+    ...look.entities,
+    ...look.entities.map(({ container }) => container),
+    ...(look.made ?? []),
+    ...(look.carried ?? []),
+    ...(look.people ?? []),
+    ...(look.residents ?? []),
+    ...perceived.map(({ speech }) => speech?.speaker),
+  ]);
   const heard = look.withoutHearing ? [] : (look.soundChanges ?? []);
   const changes = new Map(
     heard.map(({ eventId, kind, text, sound, exit, distanceM }): [string, Line] => [
       eventId,
       {
-        text,
+        text: spoken(text) || "The sound changes.",
         change: {
           kind,
           ...(sound === undefined ? {} : { sound }),
@@ -335,7 +346,9 @@ export function worldTurnRecord(
   );
   const earlier = new Set(before?.look.soundChanges?.map(({ eventId }) => eventId));
   const cited = new Set<string>();
-  const lines: Line[] = told === undefined ? [] : [{ text: told }];
+  const lines: Line[] = [];
+  const outcome = told && spoken(told);
+  if (outcome) lines.push({ text: outcome });
   for (const { category, text, speech, eventIds = [] } of perceived) {
     const id =
       eventIds.find((eventId) => changes.has(eventId)) ??
@@ -348,12 +361,19 @@ export function worldTurnRecord(
     if (id !== undefined) {
       cited.add(id);
       lines.push(changes.get(id) as Line);
-    } else if (speech?.kind === "emote")
-      lines.push({ text: `${speech.speaker.name} ${speech.text}` });
-    else if (speech !== undefined) {
-      const { name, kind } = speech.speaker;
-      lines.push({ text: speech.text, speaker: { name, kind } });
-    } else if (text !== undefined && category !== HEARING) lines.push({ text });
+    } else if (speech !== undefined) {
+      const name = spoken(speech.speaker.name) || "Someone";
+      const words = spoken(speech.text);
+      if (words)
+        lines.push(
+          speech.kind === "emote"
+            ? { text: `${name} ${words}` }
+            : { text: words, speaker: { name, kind: speech.speaker.kind } },
+        );
+    } else if (text !== undefined && category !== HEARING) {
+      const words = spoken(text);
+      if (words) lines.push({ text: words });
+    }
   }
   if (before !== undefined)
     for (const [eventId, line] of changes)
@@ -361,15 +381,24 @@ export function worldTurnRecord(
   const performed = look.withoutHearing ? undefined : performedAct(command, look.spaceId);
   return {
     ...(performed && { performed }),
-    place: { id: look.spaceId, name: look.name, description: look.description },
-    ...(look.people?.length && { people: look.people.map((person) => person.name) }),
+    place: {
+      id: look.spaceId,
+      name: spoken(look.name) || "Somewhere",
+      description: spoken(look.description) || "You are here.",
+    },
+    ...(look.people?.length && {
+      people: look.people.map((person) => spoken(person.name) || "Someone"),
+    }),
     things: [
       ...look.entities.map(({ id, name, container }) => ({
         id,
-        name,
-        ...(container && { contained: true as const, holder: container.name }),
+        name: spoken(name) || "Something",
+        ...(container && {
+          contained: true as const,
+          holder: spoken(container.name) || "something",
+        }),
       })),
-      ...(look.made ?? []).map(({ id, name }) => ({ id, name })),
+      ...(look.made ?? []).map(({ id, name }) => ({ id, name: spoken(name) || "Something" })),
     ],
     carried: look.inventory ?? [],
     ...(look.withoutHearing && { withoutHearing: true }),

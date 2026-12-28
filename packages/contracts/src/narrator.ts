@@ -66,3 +66,45 @@ export function selectNarratorVoice(
     narrator.voices.find(({ id }) => id === narrator.defaultId)
   );
 }
+
+/** A recording can say only the names this listener was given. Keep handles in the
+ * written turn for actions and citations, never as a fallback for a missing name. */
+export function turnNarrator(
+  seen: readonly ({ readonly id?: unknown; readonly name?: unknown } | undefined)[],
+) {
+  const names = new Map<string, string>();
+  for (const item of seen) {
+    if (typeof item?.id === "string" && typeof item.name === "string" && item.id !== item.name)
+      names.set(item.id, item.name);
+  }
+
+  function reference(token: string): string {
+    if (/^game-\d+$/u.test(token)) return "the game";
+    if (/^persona-guest-/u.test(token)) return "someone";
+    if (/^visitor-object-\d+$/u.test(token)) return "something";
+    if (
+      /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{32,}/iu.test(token) ||
+      /[a-z_][.:][\w-]|[.:][a-z_]/iu.test(token)
+    )
+      return "";
+    return token;
+  }
+
+  const tokens = /\b[\w-]+(?:[.:][\w-]+)*\b/gu;
+  return (text: string) => {
+    const words = text
+      .replace(/\bIt is your turn in game-\d+\./gu, "It is your turn.")
+      .replace(tokens, (token) => {
+        const name = names.get(token);
+        // A display name can itself contain a citation. Never expand names recursively.
+        return name === undefined ? reference(token) : name.replace(tokens, reference);
+      });
+    return words === text
+      ? text
+      : words
+          .replace(/\(\s*\)|\[\s*\]/gu, "")
+          .replace(/\s+(?=[.,!?])/gu, "")
+          .replace(/ {2,}/gu, " ")
+          .trim();
+  };
+}
