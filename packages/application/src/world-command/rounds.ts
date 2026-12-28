@@ -89,13 +89,35 @@ const CONTESTED: readonly {
 
 // Only operands supplied by the player may appear in their report. State row keys can
 // include private identities and objects the player never saw.
-const operands = new Set(["objectId", "containerId", "toolId", "targetId", "target"]);
+const operands = new Set([
+  "objectId",
+  "fromObjectId",
+  "toObjectId",
+  "sourceObjectId",
+  "withObjectId",
+  "containerId",
+  "toolId",
+  "materialId",
+  "targetId",
+  "target",
+  "pieceId",
+  "pileId",
+  "stockId",
+  "purseId",
+  "goodsId",
+  "plantId",
+  "plotId",
+  "offerId",
+  "tradeId",
+]);
 function namedThings(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(namedThings);
   if (!isRecord(value)) return [];
-  return Object.entries(value).flatMap(([key, item]) =>
-    operands.has(key) && typeof item === "string" && item ? [item] : namedThings(item),
-  );
+  return Object.entries(value).flatMap(([key, item]) => {
+    if (key === "pieceIds" && Array.isArray(item))
+      return item.filter((id): id is string => typeof id === "string" && id.length > 0);
+    return operands.has(key) && typeof item === "string" && item ? [item] : namedThings(item);
+  });
 }
 
 /** What an act of `who` changed that another's order may have been for too. */

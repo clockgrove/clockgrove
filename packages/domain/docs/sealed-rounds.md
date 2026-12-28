@@ -22,8 +22,8 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 - `from`: `everyone`, or `leader`, whoever has played longest on each side.
 - `orders`: at most `most` (up to 8) a player, of these `kinds` of the game's `acts`, in the order they
   settle. A kind that no act has, or that carries a player's own words, is refused. A player's orders must
-  fit in `lengthMs`. Add `orders.clashOn: "named"` to also clash on a shared object, container, tool or
-  target named in a step, even when neither order would change it.
+  fit in `lengthMs`. Set `orders.clashOn` to `"named"` to also clash on a shared thing named in a step
+  (including tools, targets, pieces and offers), even when neither order would change it.
 - Or `choose`: `{by: "vote" | "pick", options: [{id, name}]}`, each name at most 448 characters, or
   `{by: "bid", most}`.
 - `conflicts`: who has their way when two cannot: `none`, the `first` to have joined (of tied votes, the

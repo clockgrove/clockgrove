@@ -287,6 +287,15 @@ it("settles competing loose bars by either the board or the target", async () =>
     expect(results.toSorted()).toEqual(
       conflicts === "none" ? ["clashed", "clashed"] : ["clashed", "done"],
     );
+    for (const who of ["ada", "bo"] as const) {
+      const outcome = view(who).lastRound!.outcomes[0]!;
+      expect(outcome.clash).toEqual({
+        rule: conflicts,
+        things: [conflicts === "none" ? chair : chest],
+      });
+      const hidden = conflicts === "none" ? { ada: desk, bo: chest } : { ada: HAMMER, bo: chair };
+      expect(JSON.stringify(outcome)).not.toContain(hidden[who]);
+    }
     expect(world.state().fastenings?.bars ?? []).toHaveLength(conflicts === "none" ? 0 : 1);
   }
 });
