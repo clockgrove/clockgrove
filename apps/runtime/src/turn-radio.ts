@@ -1,94 +1,121 @@
-import { MAX_SHOWN_BYTES, MEDIA_REFUSAL_SENTENCES, mediaEntitlements } from "@clockgrove/contracts";
-import { type DeskAccess, readCapped, type readMediaSettings } from "./media-desk.js";
+import { type Fields, list, message } from "./guest-tools/schema.js";
 
-/** Supplied by the adapter in process, never decoded from the HTTP caller's body. */
-export type TurnRadio = { clip: string } | { world: object; before?: object };
-// Both local and deployed MCP dispatch the same Request object in process. An HTTP
-// caller cannot set this association, even by posting an identical body.
-export const guestRadio = new WeakMap<Request, TurnRadio>();
-const text = (text: string) => ({ type: "text" as const, text });
-const unavailable = (reason = "It isn't available just now.") => ({
-  content: [text(`Sound clip unavailable. ${reason}`)],
-});
+/** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
+export interface GuestTurn {
+  view: object;
+  radio: object;
+}
+export const guestTurns = new WeakMap<Request, GuestTurn>();
 
-// Decision: allow a quarter second for desk admission. Rendering has its own desk deadline.
-// A collection may also have to transfer the whole inline file.
-const ADMISSION_MS = 250;
-const COLLECTION_MS = 2000;
-const MAX_ENCODED = (MAX_SHOWN_BYTES * 4) / 3;
-
-export async function turnRadio(
-  desk: DeskAccess | undefined,
-  request: TurnRadio,
-  show: boolean,
-  scope: Parameters<typeof readMediaSettings>[1],
-  principal: string,
-  { allowed, granted }: Parameters<typeof readMediaSettings>[3],
-) {
-  if (!desk) return unavailable("The media desk is off.");
-  const { voice } = mediaEntitlements(allowed, granted, { presents: "sound", budgetSpent: false });
-  if (!voice.allowed) return unavailable(MEDIA_REFUSAL_SENTENCES[voice.reason]);
-  const controller = new AbortController();
-  const { signal } = controller;
-  const timer = setTimeout(
-    () => controller.abort(),
-    "clip" in request ? COLLECTION_MS : ADMISSION_MS,
-  );
-  async function ask(port: DeskAccess) {
-    // /radio itself checks the budget before accepting a turn, including on collection.
-    const pass = await port.signer.pass(scope, principal, ["voice"]);
-    if (signal.aborted) return unavailable();
-    const response = await port.fetch(`${port.url}/radio`, {
-      method: "POST",
-      redirect: "manual",
-      signal,
-      headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
-      body: JSON.stringify("clip" in request ? request : { ...request, defer: true }),
-    });
-    if (!response.ok)
-      return unavailable(
-        response.status === 402 ? MEDIA_REFUSAL_SENTENCES.budget_spent : undefined,
+/** Keep names for the visitor's handles. A citation belongs only in the written answer. */
+function narrator(look: Fields) {
+  const names = new Map<string, string>();
+  for (const { id, name } of list([
+    look.place,
+    ...list(look.things),
+    ...list(look.made),
+    ...list(look.people),
+    ...list(look.residents),
+  ])) {
+    if (typeof id === "string" && /[.:-]/u.test(id) && typeof name === "string" && id !== name)
+      names.set(id, name);
+  }
+  return (text: string, hearing = false) => {
+    // Even a truncated actor caption ends with the cause note. Keep any earlier question.
+    const note = hearing ? text.lastIndexOf(" Why? ") : -1;
+    const words = note < 0 ? text : text.slice(0, note);
+    const clean = words
+      .replace(/\b[\w-]+(?:[.:][\w-]+)*\b/gu, (handle) => names.get(handle) ?? handle)
+      .replace(
+        /(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*|\b(?:persona-guest-[\da-f]+|visitor-object-\d+)\b/giu,
+        "",
       );
-    const bytes = await readCapped(response, MAX_ENCODED);
-    if (!bytes) return unavailable();
-    const body = JSON.parse(new TextDecoder().decode(bytes));
-    if (
-      response.status === 202 &&
-      typeof body.clip === "string" &&
-      /^[0-9a-f-]{36}$/u.test(body.clip)
-    )
-      return {
-        clip: body.clip,
-        content: [
-          text(
-            `Sound clip pending. Call play_look with this player's token and clip "${body.clip}" to collect it. Include presents for audio.`,
-          ),
-        ],
-      };
-    if (body.sent !== true)
-      return unavailable(body.why === "budget" ? MEDIA_REFUSAL_SENTENCES.budget_spent : undefined);
-    if (!Array.isArray(body.transcript)) return unavailable();
-    const transcript = body.transcript
-      .map(({ name, speaker, words }: { name?: string; speaker?: string; words?: string }) =>
-        typeof words === "string" ? (speaker ? `${speaker}: ${words}` : words) : name,
-      )
-      .join(" ")
-      .trim();
-    if (!transcript) return unavailable();
-    const description = text(`Clip transcript: ${transcript}`);
-    if (!show) return { content: [description] };
-    if (body.type !== "audio/mpeg" || typeof body.audio !== "string" || !body.audio)
-      return unavailable();
-    return { content: [description, { type: "audio", mimeType: body.type, data: body.audio }] };
+    return clean === words
+      ? words
+      : clean
+          .replace(/\(\s*\)/gu, "")
+          .replace(/\s+(?=[.,!?])/gu, "")
+          .replace(/ {2,}/gu, " ")
+          .trim();
+  };
+}
+
+/** The factory's shared-space record, projected from the exact answer, including keyed replays. */
+export function turnSnapshot(result: Fields): GuestTurn | undefined {
+  const look = message(result.look);
+  if (!look) return;
+  const place = message(look.place);
+  const radio = radioRecord(look, result);
+  const residents = list(look.residents);
+  const ids = new Set(residents.map(({ id }) => id));
+  return {
+    view: {
+      look: {
+        ok: true,
+        spaceId: place?.id,
+        name: place?.name,
+        description: place?.description,
+        exits: list(look.exits).map(({ id, name, to }) => ({ name: id, destination: name, to })),
+        entities: [...list(look.things).filter(({ id }) => !ids.has(id)), ...list(look.made)],
+      },
+      inventory: look.carried ?? [],
+      light: look.light,
+      people: [
+        ...list(look.people).map(({ id, name, kind }) => ({ id, name, kind })),
+        ...residents.map(({ id, name }) => ({ id, name, kind: "inhabitant" })),
+      ],
+    },
+    radio,
+  };
+}
+
+/** HTTP observations and MCP responses with the same audible facts share a recording. */
+export function radioRecord(look: Fields, result: Fields = {}) {
+  const outcome = message(result.outcome);
+  const spoken = narrator(look);
+  const outcomeText = outcome?.text ?? outcome?.reason;
+  const told = typeof outcomeText === "string" && spoken(outcomeText);
+  const lines: Fields[] = [];
+  if (told) lines.push({ text: told });
+  for (const item of list(result.items)) {
+    if (look.withoutHearing && item.category === "hearing") continue;
+    const speech = message(item.speech);
+    const speaker = message(speech?.speaker);
+    if (typeof speech?.text === "string" && speaker) {
+      const name = spoken(String(speaker.name));
+      const text = spoken(speech.text);
+      if (text)
+        lines.push(
+          speech.kind === "emote"
+            ? { text: [name, text].filter(Boolean).join(" ") }
+            : { text, speaker: { name: name || "Someone", kind: speaker.kind } },
+        );
+    } else if (typeof item.text === "string") {
+      // A listener's caption is entirely authored, including any "Why?" in it.
+      const listener =
+        Array.isArray(item.eventIds) && item.eventIds.some((id) => /^hearing:\d+$/u.test(id));
+      const text = spoken(item.text, item.category === "hearing" && !listener);
+      if (text || item.change) lines.push({ text, change: item.change });
+    }
   }
-  try {
-    return await Promise.race([
-      ask(desk).catch(() => unavailable()),
-      new Promise<ReturnType<typeof unavailable>>((resolve) =>
-        signal.addEventListener("abort", () => resolve(unavailable("The desk took too long."))),
-      ),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const place = message(look.place);
+  const world = {
+    place: place && { ...place, description: spoken(String(place.description)) },
+    people: list(look.people).map(({ name }) => name),
+    things: [...list(look.things), ...list(look.made)].map(({ id, name, container }) => ({
+      id,
+      name,
+      ...(container !== undefined && { contained: true, holder: message(container)?.name }),
+    })),
+    carried: look.inventory ?? [],
+    heard: look.withoutHearing ? [] : (look.heard ?? []),
+    lines,
+    ...(look.withoutHearing ? { withoutHearing: true } : { performed: outcome?.performed }),
+  };
+  // A stationary act need not read the place aloud again. Never infer a prior
+  // room or inventory from another request.
+  return {
+    world,
+    ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
+  };
 }

@@ -105,6 +105,7 @@ export async function withVisitorSnapshot<T>(
   >,
   exit: string,
   inspect: (...args: Parameters<typeof visitorMoveJudge>) => T,
+  previewReplies = false,
 ) {
   if (!context.grants.some((grant) => grant === "runtime:world-command")) return;
   const reader = new PostgreSqlWorldOwnerReader(client);
@@ -152,6 +153,7 @@ export async function withVisitorSnapshot<T>(
     authorization,
     command,
     route: { partitionId, streamId, spaceId },
+    ...(previewReplies && { previewReplies: true as const }),
     commandBytes: worldCommandBytes({ scope, command, epochs }, principalId),
     authorityDecision: allowDecision({
       ...scope,

@@ -34,6 +34,12 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           "89504e470d0a1a0a",
         );
       };
+      const available = await post(route, { scope, turnMedia: "available" }, token);
+      expect(await available.json()).toEqual({
+        version: 1,
+        available: ["pictures", "painting", "strip"],
+        content: [],
+      });
       const draw = await post(route, { scope, ...request }, token);
       expect(draw.status).toBe(200);
       const body = (await draw.json()) as Body;
@@ -105,6 +111,13 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       const other = (await (await occupying).json()) as Body;
       expect(other.answer.guestId).toBe(friend.personaId);
       png(other.content[1]);
+      for (const turnMedia of ["pictures", "painting"]) {
+        const failed = await tool("play_look", { token, ...request, turnMedia });
+        expect(failed.look.place.name).toBe("Lighthouse hall");
+        expect(content()).toEqual([
+          { type: "text", text: expect.stringContaining("unavailable. The job failed.") },
+        ]);
+      }
     },
     {
       art: true,
@@ -113,6 +126,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         mediaFactory: { paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } },
         mediaCommand: async (verb, frame, options) => {
           jobs.push(verb);
+          if (jobs.length > 4) throw new Error("lost command");
           if (verb === "paint") await finishPainting.promise;
           if (jobs.length === 4) {
             started.resolve();
@@ -135,4 +149,26 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       },
     },
   );
+});
+
+it("plays in words with generation off even when file uploads are enabled", async () => {
+  await lighthouseWorld("", async ({ tool, answers, desk, live, post }) => {
+    const { token } = await tool("play_join", {});
+    const plain = await tool("play_look", { token });
+    const { available } = await tool("play_look", { token, turnMedia: "available" });
+    expect(available).toEqual([]);
+    const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+    expect(seen.look).toEqual(plain.look);
+    expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
+      { type: "text", text: "Pictures and sound unavailable. Media is off." },
+    ]);
+    const http = await post(
+      "/v1/runtime/visitors/turn",
+      { scope: { version: 1, ...live.scope }, turnMedia: "available" },
+      token,
+    );
+    expect(await http.json()).toEqual({ version: 1, available: [], content: [] });
+    expect(desk.drawn).toEqual([]);
+    expect(desk.state.plays).toEqual([]);
+  });
 });

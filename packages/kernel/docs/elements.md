@@ -59,8 +59,19 @@ as `no-effect`. Lighting a lit lamp or extinguishing an unlit one is refused as
 on both things and takes the flame from the actual light or a burning material. Each
 act defaults to the same ten seconds of play time as pickup. Its commons fact records
 the resolved contact and setter. Replay applies that contact without consuming an exposure.
-A sighted visitor's look gives `elements` readings for visible, individually named things
-in the room and in hand. It omits the setter and internal burn counters.
+
+## Reading a place and its things
+
+A look gives `elementFacts` by individual public handle or `here`, with the same
+words and senses as examination. Sight or hearing tells rain. Sight or touch tells
+standing depth, including a moving body's dry mark. Touch in a look without
+sight requires the thing in hand.
+
+Touch tells dampness and temperature. Soaking, freezing and softened wax also
+show. Burning and charring can be smelled. Sight or touch tells what a vessel
+holds or that it is empty. Sight tells the amount and capacity. The compact
+`elements` row requires both heat and wetness. Neither form gives the setter
+or internal burn counters.
 
 ## What reaches a witness
 

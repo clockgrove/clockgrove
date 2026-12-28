@@ -21,9 +21,12 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 
 - `from`: `everyone`, or `leader`, whoever has played longest on each side.
 - `orders`: at most `most` (up to 8) a player, of these `kinds` of the game's `acts`, in the order they
-  settle. A kind that no act has, or that carries a player's own words, is refused. A player's orders must
+  settle. Only declared acts are allowed. A player's orders must
   fit in `lengthMs`. Set `orders.clashOn` to `"named"` to also clash on a shared thing named in a step
   (including tools, targets, pieces and offers), even when neither order would change it.
+  Use `say` and `whisper` with ordinary visitor speech payloads, and `listen` and `touch` with
+  `visitor.sense`. A `wait` order (`visitor.wait` with `{}`) spends one step. The phase controls time.
+  A whisper needs its recipient present when the order runs.
 - Or `choose`: `{by: "vote" | "pick", options: [{id, name}]}`, each name at most 448 characters, or
   `{by: "bid", most}`.
 - `conflicts`: who has their way when two cannot: `none`, the `first` to have joined (of tied votes, the
@@ -70,7 +73,9 @@ orders are a private `visitor.holding` fact, left out of everyone else's view, e
 player's own answers show them under `yours` with `private: true`.
 
 Afterwards players perceive that the round closed and what was chosen, and whatever their characters
-could perceive of the acts. Each alone is told what became of their own orders, also in `lastRound`.
+could perceive of the acts. Everyone playing gets a private report alongside those perceptions.
+Its `lastRound.participation` distinguishes orders or a choice (`ordered`), an explicit pass (`empty`),
+a missed deadline (`missed`) and having no seat (`unasked`). Only the player sees their own outcomes.
 For a clash, each side sees the rule and its own matching operands, even if it won. For an indirect
 clash it sees its own targets. Each of these cites the closing as its cause. An opening, a first asking or a reminder is an entry of category `turn` in the
 account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.

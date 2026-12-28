@@ -231,6 +231,7 @@ export async function* sceneHistory(
         through > after &&
         (kernelEvent !== undefined ||
           isShown(event) ||
+          before.holdsFor !== state.holdsFor ||
           (request.bodyChanges && before.visitors !== state.visitors))
       )
         yield { before, state, event, kernelEvent };

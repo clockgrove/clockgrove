@@ -1177,6 +1177,7 @@ export class PostgreSqlCommandOwner {
       ...scope,
       ready: judged?.ready ?? [],
       ...(judged && { refused: judged.refused, withheld: judged.withheld }),
+      ...(judged?.holdChoices.length && { holdChoices: judged.holdChoices }),
       time: timeOf(policy),
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.

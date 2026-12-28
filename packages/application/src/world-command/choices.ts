@@ -6,7 +6,8 @@ import { admitVisitorAct } from "../visitor-command.js";
 import { VisitorBusyError } from "./play-time.js";
 import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
 
-type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
+  Partial<Pick<VisitorOffer, "says">>;
 
 /** Bind the finite choices of a perceived scene. Words, quantities and reports stay with the player. */
 function* bound(offer: VisitorOffer): Generator<Candidate> {
@@ -59,6 +60,10 @@ export function visitorChoices(
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
   });
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
+  // The preview locks a move, so no recipient is named. Only preview helpers on the authorised roster.
+  const nearby = new Set(view.people.map((p) => p.id));
+  const presentPersonas =
+    state.visitors?.flatMap((b) => (nearby.has(b.personaId) ? [b.personaId] : [])) ?? [];
   const candidates: Candidate[] = [...view.extra];
   const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
     const asked = {
@@ -75,7 +80,9 @@ export function visitorChoices(
       return runVisit(
         { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
         asked,
-        snapshot,
+        snapshot.holdings && (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
+          ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
+          : snapshot,
         attribution,
         behavior,
         state,

@@ -12,6 +12,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   lengths: {
     "leg-up": 10_000,
     steady: 10_000,
+    "hold-for": 10_000,
     "hold-open": 10_000,
     lift: 10_000,
     accept: 10_000,
