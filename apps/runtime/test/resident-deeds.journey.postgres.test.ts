@@ -315,6 +315,11 @@ it("brings the free resident who trusts the caller most and keeps them until for
           },
         ),
       );
+      expect(
+        advanced.commands.map((command) =>
+          command.value.status === "committed" ? command.value.status : command.value,
+        ),
+      ).not.toContainEqual(expect.objectContaining({ status: "refused" }));
       expect(advanced.status).toBe("advanced");
       const value = advanced.commands.at(-1)!.value;
       if (value.status !== "committed") throw new Error("advance refused");
@@ -325,7 +330,7 @@ it("brings the free resident who trusts the caller most and keeps them until for
     await advance(100_000n);
     expect(await routines()).toHaveLength(0);
     await play("return", { kind: "drop", objectId });
-    await advance(200_000n);
+    await advance(120_000n);
     expect(await routines()).toHaveLength(1);
     expect(await arrivals()).toHaveLength(1);
     await expectHistoryReplayInert({
