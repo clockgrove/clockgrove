@@ -284,7 +284,7 @@ export const careFamily: VisitorFamily<"care"> = {
       return;
     const confirmation = confirmationOf(payload);
     if (
-      (confirmation && care.kind !== "fatal") ||
+      (confirmation && care.kind !== "fatal" && care.kind !== "lasting") ||
       !holdsOnly(payload, "action", ...Object.keys(confirmation ?? {}))
     )
       return;
@@ -379,6 +379,23 @@ export const careFamily: VisitorFamily<"care"> = {
       const target = localPlayer(state, act, care.personaId);
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
     }
+    // Preview with the terms this player would accept. Only a matching receipt
+    // lets those terms reach the journal in place of the original request.
+    const lasting =
+      care.kind === "lasting" &&
+      (confirmCommandId !== undefined ||
+        !care.agree.includes("harm") ||
+        !care.agree.includes("lasting"))
+        ? confirming(
+            act,
+            { care, head: act.locked.coveredHeadSequence.toString() },
+            confirmCommandId !== undefined,
+          )
+        : undefined;
+    if (lasting) {
+      if (!lasting.matches()) return lasting.mismatch();
+      care = { kind: "lasting", agree: ["harm", "lasting"] };
+    }
     // Freeze the audience before the fall can move the player or put out a light.
     const witnesses = () => {
       if (care.kind !== "fatal" || !act.perception) return {};
@@ -414,6 +431,10 @@ export const careFamily: VisitorFamily<"care"> = {
         departing,
       );
     const result = decide();
+    if (result.ok && lasting && !confirmCommandId)
+      return lasting.warn(
+        "This will leave you with a lasting injury that treatment cannot heal. Continue?",
+      );
     let warning: string | undefined;
     if (!result.ok) {
       if (result.code === "not-yours") return refused(result);

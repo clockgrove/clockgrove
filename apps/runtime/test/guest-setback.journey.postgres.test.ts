@@ -141,7 +141,8 @@ it("confirms lasting steps only after warning the guest", async ({ onTestFinishe
   const confirmed = await act("confirm lasting " + warning.outcome.confirm);
   expect(confirmed.outcome.status).toBe("committed");
   expect(confirmed.look.condition.injured).toBe(true);
-  expect((await journal.events()).filter((e) => e.type === "visitor.care").map((e) => e.payload.action))
-    .toEqual([{ kind: "lasting", agree: ["harm", "lasting"] }]);
+  expect(
+    (await journal.events()).filter((e) => e.type === "visitor.care").map((e) => e.payload.action),
+  ).toEqual([{ kind: "lasting", agree: ["harm", "lasting"] }]);
   await journal.replays();
 });
