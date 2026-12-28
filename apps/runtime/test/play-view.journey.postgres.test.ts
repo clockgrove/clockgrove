@@ -8,7 +8,10 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("lets only the app follow its player and choose a current act once", {
   timeout: 60_000,
 }, async ({ onTestFinished }) => {
-  const { call, client } = await (await guestWorlds(onTestFinished))("screen", true);
+  const { call, client } = await (await guestWorlds(onTestFinished))("screen", true, undefined, {
+    time: "either",
+    policy: { steppedOutBody: "out" },
+  });
   const { tools } = await client.listTools();
   for (const name of ["play_view_state", "play_view_act", "play_view_perceptions"]) {
     const tool = tools.find((tool) => tool.name === name);
@@ -69,4 +72,28 @@ it("lets only the app follow its player and choose a current act once", {
   expect(await act(north)).toMatchObject(refused);
   expect((await act(north, "move")).value.outcome).toEqual(moved.value.outcome);
   expect((await act({ kind: "wait" }, "move")).value.error).toBe("key-reused");
+
+  const room = await call("play_start", {
+    token: ben,
+    entry: "invited",
+    time: "play",
+    key: "room",
+  });
+  const visitor = (await call("play_join", { invitation: room.value.invitation })).value;
+  const player = { token: visitor.token };
+  const sleep = { kind: "sleep", minutes: 1 };
+  const wait = { kind: "wait" };
+  for (const action of [sleep, wait]) {
+    expect((await call("play_leave", { ...player, stepOut: true })).value.outcome.status).toBe(
+      "committed",
+    );
+    const away = (await call("play_view_state", player)).value;
+    expect(away.look).toBeUndefined();
+    expect(away.may.act).toEqual(expect.arrayContaining([wait, sleep]));
+    expect(
+      await call("play_view_act", { ...player, action: { ...sleep, minutes: 2 } }),
+    ).toMatchObject(refused);
+    const back = await call("play_view_act", { ...player, action });
+    expect(back.value.look.place.id).toBe("beacon.hall");
+  }
 });
