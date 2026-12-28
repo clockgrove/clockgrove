@@ -1,5 +1,5 @@
 // @ts-expect-error -- repository-local Node runner has no declarations.
-import { frameLimit, isJob, runMedia } from "../../media-factory/runner.mjs";
+import { frameLimit, isJob, jobTimeout, runMedia } from "../../media-factory/runner.mjs";
 import type { localSpend } from "./spend.js";
 
 type Command = (
@@ -19,9 +19,12 @@ export function localMedia(
     const refuse = (status: number) => new Response(null, { status });
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
     if (busy) return refuse(503);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
     busy = true;
     try {
-      const reader = request.body?.getReader();
+      const reader = request.body
+        ?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal })
+        .getReader();
       if (!reader) return refuse(400);
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -39,11 +42,11 @@ export function localMedia(
       if (frame.indexOf(10) !== size - 1 || !size) return refuse(400);
       const input = JSON.parse(frame.toString());
       const paid = job === "paint" || (job === "sound" && input.making !== undefined);
-      request.signal.throwIfAborted();
+      signal.throwIfAborted();
       const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
       if (paid && !settle) return refuse(402);
       const output = await command(job, frame, {
-        signal: request.signal,
+        signal,
         ...(paid && account && { gatewayKey: account.key }),
       });
       const end = output.indexOf(10);

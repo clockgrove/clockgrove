@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 6
 // test-claim: Local commands share the session cap with gameplay and settle against the world's reservation.
 
 import { execFileSync } from "node:child_process";
@@ -102,10 +102,14 @@ it("holds the session and world limits while painting and keeps a lost bill in f
     expect(result.status).toBe("made");
     expect(await charged()).toBe("44000");
     expect(await status()).toMatchObject({ spentMicrousd: 44000, refusedCalls: 1 });
-    const lost = localMedia(account, async () => {
-      throw new Error("lost");
-    });
-    expect((await lost(paint())).status).toBe(502);
+    const controller = new AbortController();
+    const lost = localMedia(account)(
+      new Request(job("paint", { limitMicrousd: 100000 }), { signal: controller.signal }),
+    );
+    // Observe the synchronous debit before interrupting the real child, without waiting on a provider.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort();
+    expect((await lost).status).toBe(502);
     expect(await status()).toMatchObject({ spentMicrousd: 144000 });
     expect((await host(paint())).status).toBe(402);
   });
