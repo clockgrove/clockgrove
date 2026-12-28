@@ -102,7 +102,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
     });
     // Only permission travels across rooms. Keep remote property out of physical reach.
     if (!words || !people.length) return local;
-    const visible = new Set(things.map(({ objectId }) => objectId));
+    const visible = new Set<string>(things.map(({ objectId }) => objectId));
     const remote = act.policy.entities.flatMap((item) => {
       if (visible.has(item.id)) return [];
       const known = knownProperty(act, item);
