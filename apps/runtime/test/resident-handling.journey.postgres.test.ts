@@ -4,7 +4,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TalkReceipt } from "@clockgrove/contracts";
+import { decodeOpaqueId, type TalkReceipt } from "@clockgrove/contracts";
+import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -13,7 +14,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
   isNativeWorldOwnerChild,
@@ -199,6 +200,44 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       const created = await post("conversations/create", { actorId: "beacon.master" });
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
+      // The same visible label finds all eight acts. The container rule takes
+      // precedence on stow and fetch, even though neither ID is indexed.
+      await withClient(owner.fixture.environment, async (client) => {
+        const authorization = {
+          tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
+        } as const;
+        const guarded = await withClientTransaction(client, { authorization }, () =>
+          new PostgreSqlActorDocuments(client).retrieve(
+            scope.tenantId,
+            sessionId,
+            "Hammer",
+            (items) => items,
+            {
+              actorId: "beacon.master",
+              retrievalScopes: ["actor"],
+              withhold: [
+                { id: "chest", about: ["beacon.chest"] },
+                { id: "hammer", about: ["beacon.hammer"] },
+              ],
+            },
+          ),
+        );
+        if (guarded === "unavailable") throw new Error("retrieval unavailable");
+        expect(guarded.manifestEntries?.map((entry) => entry.withheldBy).sort()).toEqual([
+          "chest",
+          "chest",
+          "hammer",
+          "hammer",
+          "hammer",
+          "hammer",
+          "hammer",
+          "hammer",
+        ]);
+        expect(guarded.candidates).toEqual([]);
+        expect(guarded.texts.size).toBe(0);
+      });
       const reply = await post("talk", {
         sessionId,
         messageId: "question",

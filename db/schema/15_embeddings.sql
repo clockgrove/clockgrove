@@ -61,17 +61,26 @@ REVOKE ALL ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.write_cognitive_embedding(jsonb) TO clockgrove_runtime;
 -- No runtime table privileges: even a world system principal reads only authorized candidates.
 
--- The object of a public offer or subject of testimony may not be a participant.
+-- References omitted from perception may withhold an episode, never select it.
 CREATE FUNCTION clockgrove.episode_event_refs(t text,w text,tl text,episode jsonb) RETURNS text[]
  LANGUAGE sql STABLE SET search_path TO 'pg_catalog','clockgrove' AS $$
  SELECT ARRAY(
-  SELECT field #>> '{1,1}' FROM clockgrove.events e
-  CROSS JOIN LATERAL jsonb_array_elements(e.payload #> '{kernelEvent,1}') member
-  CROSS JOIN LATERAL jsonb_array_elements(
-    CASE WHEN member->>0='payload' THEN member #> '{1,1}' END) field
+  SELECT ref FROM clockgrove.events e
+  CROSS JOIN LATERAL unnest(CASE
+   WHEN e.event_type='visitor.mobility' AND e.payload ? 'handling' THEN
+    ARRAY[e.payload #>> '{action,objectId}',e.payload #>> '{action,containerId}']
+   WHEN e.event_type='visitor.commons' AND e.payload ? 'handling' THEN
+    ARRAY[e.payload #>> '{fact,gift,objectId}',e.payload #>> '{fact,objectId}']
+   ELSE ARRAY(
+    SELECT field #>> '{1,1}' FROM jsonb_array_elements(e.payload #> '{kernelEvent,1}') member
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN member->>0='payload' THEN member #> '{1,1}' END) field
+    WHERE field->>0 IN ('objectId','subjectId')
+   )
+  END) ref
   WHERE e.tenant_id=t AND e.world_id=w AND e.timeline_id=tl AND e.event_id=episode->>'sourceEventId'
    AND e.event_type=episode->>'sourceEventType' AND e.privacy_class='public_scene'
-   AND field->>0 IN ('objectId','subjectId')
+   AND ref IS NOT NULL
  )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.episode_event_refs(text,text,text,jsonb) FROM PUBLIC;
