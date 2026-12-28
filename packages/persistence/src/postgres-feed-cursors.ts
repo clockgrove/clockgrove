@@ -149,6 +149,7 @@ export function guestScenePosition(
 ): Promise<{
   /** The fallback position is the joining event itself, still unread. */
   readonly atJoin: boolean;
+  readonly looked: bigint | null;
   readonly consumed: bigint | null;
   readonly watchedFrom: bigint | null;
   readonly opening: string | null;
@@ -156,6 +157,7 @@ export function guestScenePosition(
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
       `SELECT c.guest_opening AS opening,
+       CASE WHEN c.look_partition_id=$3 THEN c.look_sequence::text END AS looked,
        (c.guest_partition_id IS DISTINCT FROM $3 OR c.guest_partition_sequence IS NULL) AS initial,
        CASE WHEN c.guest_partition_id=$3 THEN c.guest_watched_from::text END AS watched,
        coalesce(
@@ -183,12 +185,14 @@ export function guestScenePosition(
     );
     const row = rows[0] as {
       initial: boolean;
+      looked: string | null;
       sequence: string | null;
       watched: string | null;
       opening: string | null;
     };
     const position = (text: string | null) => (text === null ? null : BigInt(text));
     return {
+      looked: position(row.looked),
       atJoin: row.initial && row.sequence !== null,
       consumed: position(row.sequence),
       watchedFrom: position(row.watched),
@@ -246,6 +250,29 @@ export async function advanceGuestScenePosition(
        WHERE member_feed_cursors.guest_partition_id IS DISTINCT FROM excluded.guest_partition_id
          OR member_feed_cursors.guest_partition_sequence <= excluded.guest_partition_sequence`,
       [scope.worldId, scope.timelineId, scope.partitionId, through.toString(), watching],
+    );
+  });
+}
+
+/** An app look must not acknowledge unread speech or advance the guest feed. */
+export async function rememberVisitorLook(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope,
+  through: bigint,
+) {
+  await withClientTransaction(client, { authorization }, async () => {
+    await client.query(
+      `INSERT INTO clockgrove.member_feed_cursors
+        (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,
+         look_partition_id,look_sequence)
+       VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4)
+       ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
+       SET look_partition_id=excluded.look_partition_id, look_sequence=excluded.look_sequence
+       WHERE member_feed_cursors.look_partition_id IS DISTINCT FROM excluded.look_partition_id
+          OR member_feed_cursors.look_sequence < excluded.look_sequence`,
+      [scope.worldId, scope.timelineId, scope.partitionId, through.toString()],
     );
   });
 }

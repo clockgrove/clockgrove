@@ -2462,6 +2462,7 @@ export class SpaceDO extends OwnerAdapter {
         this.utilityAdapter(),
         this.lateChoices,
       ),
+      (client) => composeArtifactStore(this.environment, client),
     );
   }
   /**
@@ -3359,7 +3360,8 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   /**
-   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn. `rested`: a private world may have been at rest,
+   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn.
+   * It can record read progress when requested. `rested`: a private world may have been at rest,
    * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
    */
   async lookAround(
@@ -3367,6 +3369,7 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    remember = false,
   ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
@@ -3376,7 +3379,13 @@ export class SpaceDO extends OwnerAdapter {
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {
-            look: await owner.look(scope, context, this.looks, hasMemberPlay(this.environment)),
+            look: await owner.look(
+              scope,
+              context,
+              this.looks,
+              hasMemberPlay(this.environment),
+              remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
+            ),
             rested,
           };
         });
