@@ -75,7 +75,7 @@ on extinction, which takes precedence. Pouring the last fuel into another holder
 extinguishes the flame immediately. Adding fuel clears `lowReported`. A visitor lit
 through an opening who cannot identify the lamp sees only dimming or the onset of darkness.
 
-[word-budget]: # (107)
+[word-budget]: # (96)
 
 ## Visitors
 

@@ -48,6 +48,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   clashOf,
+  findEntity,
   gameFactOf,
   parseHoldFact,
   parseVisitorAmountFact,
@@ -233,7 +234,9 @@ export async function* sceneHistory(
         state = replayVisitorEvent(state, event);
       if (through <= after) continue;
       replayed?.(event, before, state);
-      const fuelSources = spentFuel(event, kernelEvent);
+      const fuelSources = spentFuel(event, kernelEvent).filter(
+        (id) => findEntity(before.entities, id)?.burning,
+      );
       if (
         fuelSources.length ||
         kernelEvent !== undefined ||

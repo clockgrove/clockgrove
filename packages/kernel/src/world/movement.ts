@@ -119,6 +119,7 @@ function badCrossingIndex(movement: NonNullable<WorldEntity["movement"]>): numbe
 function passedTimeDisagreement(
   initial: WorldState,
   events: readonly WorldEvent[],
+  emptiedByPour: Set<string>,
 ): string | undefined {
   const ecology = executing.policy?.ecology;
   const arrived = new Map(
@@ -138,7 +139,10 @@ function passedTimeDisagreement(
       if (arrived.has(to)) arrived.set(to, arrived.get(from) ?? time);
       quantities.set(from, (quantities.get(from) ?? 0) - quantity);
       quantities.set(to, (quantities.get(to) ?? 0) + quantity);
-      if (quantities.get(from) === 0 && arrived.has(from)) arrived.set(from, null);
+      if (quantities.get(from) === 0) {
+        emptiedByPour.add(from);
+        if (arrived.has(from)) arrived.set(from, null);
+      }
     }
     if (event.type === "resource.appeared") {
       owned = false;
@@ -298,7 +302,8 @@ export function registerMovementChecks(
         // and anchor graphs never change, and the weather only at a weather transition. An entity
         // leaves only as a dead actor moved to the lifecycle lineage, or evicted from a full one
         // (#358). Structural damage also removes broken things and creates pieces.
-        const unowned = passedTimeDisagreement(initial, events);
+        const emptiedByPour = new Set<string>();
+        const unowned = passedTimeDisagreement(initial, events, emptiedByPour);
         if (unowned !== undefined) return unowned;
         const mover = (payload as { readonly objectId?: string }).objectId;
         const born = new Set(
@@ -359,7 +364,7 @@ export function registerMovementChecks(
             for (const id of [poured.fromObjectId, poured.toObjectId]) {
               const set = released.get(id) ?? new Set<string>();
               set.add("resource");
-              if (id === poured.fromObjectId && initialById.get(id)?.burning) set.add("burning");
+
               released.set(id, set);
             }
           }
@@ -424,6 +429,8 @@ export function registerMovementChecks(
             continue;
           }
           let free = released.get(entity.objectId);
+          if (before.burning && !entity.burning && emptiedByPour.has(entity.objectId))
+            free?.add("burning");
           // withoutThing reparents children. withoutChoicesOf also runs for cross-space falls.
           if (gone.size) {
             free ??= new Set<string>();

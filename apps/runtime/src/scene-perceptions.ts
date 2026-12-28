@@ -1679,7 +1679,7 @@ export async function readScenePerceptions(
       for (const objectId of entry.fuelSources) {
         const lamp = findEntity(before.entities, objectId);
         const fuel = lamp?.resource;
-        if (!lamp?.burning || !fuel?.quantity) continue;
+        if (!lamp || !fuel?.quantity) continue;
         const next = findEntity(at.entities, objectId);
         const out = !next?.burning && !next?.resource?.quantity;
         const low = !fuel.lowReported && next?.resource?.lowReported;
