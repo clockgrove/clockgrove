@@ -360,12 +360,16 @@ two minutes, needs PostgreSQL on the machine as the database tests do, and holds
 
 ## Quiet intervals
 
-After a completed lazy advance, a live owner can reuse the earliest decision, lifecycle,
-rain change, round, pursuit or continuous threshold (including routine movement) until that instant. Before it, only clock, weather and phase events
-run. The ordinary executor still validates the command, stages events and charges the full
-finalization reserve. A changed state, pack, schedule queue, round declarations or learned input invalidates
-the prediction. A rollback can lose the prediction without losing any state.
+At load and on each row change or rollback, the live owner indexes living decision
+owners, encounter sites, birth dates by kind and stage, and bounds on needs and health.
+A lazy advance checks these bounds against the supplied policy even on its first call
+or after a visitor turn. A replacement queue is checked against the living ids. A quiet
+step reads the header. A due inspection or drop names its participants and goods
+without bringing the whole room into the step.
 
-This optimization requires immutable decision payloads and learned entries. Worlds with
-other sources of timed work, such as ecology or material changes, use the full
-timed place. The household directory remains in the header and contributes to its hash.
+A completed full advance also predicts continuous thresholds, including movement,
+until the first deadline. The prediction expires when its inputs change. If the
+bounds cannot exclude a crossing, a decision falls due, or other systems such as
+ecology need settlement, the executor uses the ordinary timed place. Both paths
+reserve finalization for all living actors. A stopped call needs the full queue
+for continuation identity.
