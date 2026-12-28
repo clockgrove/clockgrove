@@ -1,10 +1,12 @@
 // package-export: *
 
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import type { VisitedPlace, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { VisitedPlace, VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
 import { canCount } from "./body-senses.js";
+import { commonsVisitorMap } from "./commons-map.js";
 import { visibleInjury } from "./damage-matter.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
@@ -85,6 +87,29 @@ export function waysToTry(
   if (visible || (!isSightless(policy) && visitor.senses.places)) return view.exits;
   const room = visitorSpace(policy, view.spaceId);
   return room ? darkWays(policy, room, visitor).map(({ name }) => ({ name })) : [];
+}
+
+/** Record each end against the light and the visitor's own ways at that instant. */
+export function observedMove(
+  policy: VisitorMap,
+  visitor: VisitorIdentity,
+  before: WorldState,
+  after: WorldState,
+  from: SpaceId | null,
+  to: SpaceId | null,
+  senses?: VisitorObserver["senses"],
+) {
+  function observe(world: WorldState, id: SpaceId | null) {
+    if (!id) return [];
+    const { personaId } = visitor;
+    const local = commonsVisitorMap(policy, world.commons, personaId, world.simulationTime, id);
+    const place = observedPlace(local, id, world, {
+      personaId,
+      senses: senses ?? sensesOf(visitorsOf(world), visitor),
+    });
+    return place ? [place] : [];
+  }
+  return [...observe(before, from), ...observe(after, to)];
 }
 
 export function observedPlace(

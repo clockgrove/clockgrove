@@ -1,8 +1,12 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   borneBy,
+  createWorldState,
+  type GamePerson,
   personaHolder,
+  rememberedPlaces,
   returnExit,
+  samePerson,
   type Track,
   type VisitorBody,
   visitedPlace,
@@ -11,15 +15,13 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  observedPlace,
+  observedMove,
   type PlaceHalf,
   placeAfter,
   placeBefore,
-  sensesOf,
   type VisitorTransition,
   visitorAudience,
   visitorInventory,
-  visitorsOf,
   visitorWitnesses,
   walkMarks,
 } from "@clockgrove/kernel";
@@ -99,20 +101,15 @@ export function witnessedVisit(
             transition.fromSpaceId,
             transition.exit,
           ));
-    const observe = (id: SpaceId | null, world: WorldState) => {
-      if (!id) return [];
-      const policy = commonsVisitorMap(
-        act.policy,
-        world.commons,
-        act.personaId,
-        world.simulationTime,
-        id,
-      );
-      const senses = act.senses ?? sensesOf(visitorsOf(world), act);
-      const place = observedPlace(policy, id, world, { personaId: act.personaId, senses });
-      return place ? [place] : [];
-    };
-    const places = [...observe(origin, state), ...observe(placeAfter(transition), after)];
+    const places = observedMove(
+      act.policy,
+      act,
+      state,
+      after,
+      origin,
+      placeAfter(transition),
+      act.senses,
+    );
     return {
       ...transition,
       ...(places.length && { places }),
@@ -174,6 +171,16 @@ export function witnessIds(value: unknown) {
 
 // One transition can observe only the room left and the room entered.
 const observations = visitedPlace.array().max(2);
+/** Game placement and recovery move the body as part of their own journal fact. */
+export function rememberPlacement(state: WorldState, by: GamePerson, places: unknown) {
+  if (places === undefined) return state;
+  const views = observations.parse(places);
+  const visitors = state.visitors?.map((body) =>
+    samePerson(body, by) ? { ...body, ...rememberedPlaces(body, views) } : body,
+  );
+  return createWorldState({ ...state, ...(visitors && { visitors }) });
+}
+
 export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   if (typeof event !== "object" || !event || !("payload" in event) || !("payloadHash" in event))
     throw new PartitionStateIntegrityError("malformed-document");

@@ -7,6 +7,7 @@ import {
   type Holder,
   holderKey,
   placedMaterials,
+  rememberedPlaces,
   sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
@@ -228,8 +229,6 @@ export function placeBody(
     state = dropHeldFor(state, visitor.personaId);
   const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
-  const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
-  for (const place of transition.places ?? []) places.set(place.spaceId, place);
   const crossing = transition.kind === "moved" ? transition.crossing : undefined;
   // The place they come to remembers the way they came; whoever is turned back went none.
   const stays = transition.kind === "moved" && crossing !== "departs";
@@ -306,7 +305,7 @@ export function placeBody(
       ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
-      ...(places.size && { places: [...places.values()] }),
+      ...rememberedPlaces(body, transition.places),
       crossings: gone ? crossings : [...crossings, way],
     },
   );

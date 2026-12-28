@@ -15,13 +15,17 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
   const node = payload.kernelEvent;
   if (
     !Array.isArray(node) ||
-    !/"(playerVitals|waterHarm|harm|refusal)"/u.test(JSON.stringify(node))
+    !/"(playerVitals|waterHarm|harm|refusal|views)"/u.test(JSON.stringify(node))
   )
     return payload;
   const { playerVitals, waterHarm, ...event } = decodeCanonicalNode(node) as Record<
     string,
     unknown
   >;
+  if (event.type === "lift.carried" && isRecord(event.payload)) {
+    const { views, ...physical } = event.payload;
+    return { ...payload, kernelEvent: encodeCanonicalNode({ ...event, payload: physical }) };
+  }
   if (
     typeof event.type === "string" &&
     (event.type.startsWith("resident.") ||
@@ -120,7 +124,7 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
   }
   // An authored drop list can name undiscovered objects. Only replay needs the rule and frame.
   if (event.type === "visitor.care" && isRecord(event.payload) && "setback" in event.payload) {
-    const { setback: _rule, wakeFrameId: _frame, ...payload } = event.payload;
+    const { places: _places, setback: _rule, wakeFrameId: _frame, ...payload } = event.payload;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   // An undo can retain another speaker's claim and identity for replay.
@@ -128,6 +132,7 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     (event.type === VISITOR_COMMONS || event.type === CLOCK_POLICY_CHANGED) &&
     isRecord(event.payload)
   ) {
+    if ("places" in event.payload) return withoutFormerSelf(event);
     if ("battleHarm" in event.payload) {
       const { battleHarm: _private, ...payload } = event.payload;
       return { ...event, payload, payloadHash: computePayloadHash(payload) };

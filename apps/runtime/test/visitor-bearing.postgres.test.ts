@@ -7,15 +7,19 @@
 import { randomUUID } from "node:crypto";
 import { broughtObjectId } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   broughtMediaWords,
   type PostgreSqlClient,
   PostgreSqlPlaceJournal,
 } from "@clockgrove/persistence";
+import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { visitorFixture } from "./visitor-fixture.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { testPlayerCaller } from "./trusted-context.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const person = (name: string, persona = name) => ({
@@ -28,7 +32,16 @@ const chest = "beacon.chest";
 const WORDS = "A pier in the rain.";
 
 async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlClient) => object) {
-  const world = await visitorFixture(fixture, "bearing");
+  const world = await visitorFixture(fixture, "bearing", undefined, false, async (source) => {
+    const path = "policies/visitors.json";
+    const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    await putResource(source, "policies", path, {
+      ...policy,
+      spaces: policy.spaces.map((room) =>
+        room.id === "beacon.tower" ? { ...room, dark: true } : room,
+      ),
+    });
+  });
   const { sql, submit, target, authorization } = world;
   for (const { principalId: name, personaId } of [bo, twin])
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${name}');
@@ -89,6 +102,43 @@ async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlCli
       broughtMediaWords(client, { ...authorization, principalId }, target, shown);
     // Bo was led in; whoever else has his persona stayed up the tower.
     expect([await told(ada), await told(bo), await told(twin)]).toEqual([WORDS, WORDS, undefined]);
+
+    expect(await act(ada, "up")).toEqual(["lift.carried"]);
+    const owner = new PostgreSqlCommandOwner(client);
+    const { tenantId, worldId, timelineId } = target;
+    const scope = { tenantId, worldId, timelineId, spaceId: world.route.spaceId };
+    for (const visitor of [ada, bo]) {
+      const context = constructTrustedExecutionContext({
+        version: 1,
+        ...scope,
+        ...visitor,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants: ["runtime:world-command", "runtime:world-observe"],
+        privacyCeiling: authorization.privacyCeiling,
+        correlationId: "map",
+        requestId: "map",
+        codeVersion: "test",
+        protocolVersion: 1,
+      });
+      expect((await owner.visitorMap(scope, context)).places).toMatchObject([
+        { spaceId: "beacon.hall" },
+        {
+          spaceId: "beacon.gallery",
+          name: "Chart gallery",
+          light: "daylight",
+          exits: [{ name: "south" }, { name: "up", taken: true, to: "beacon.tower" }],
+        },
+        { spaceId: "beacon.tower", light: "dark" },
+      ]);
+      expect(await owner.look(scope, context)).toMatchObject({
+        name: "Darkness",
+        exits: [{ name: "down", destination: "Chart gallery", to: "beacon.gallery" }],
+      });
+      expect(
+        await owner.visitorHint(scope, context, undefined, undefined, "beacon.gallery"),
+      ).toMatchObject({ ok: true, hint: { exits: ["down"] } });
+    }
   });
 }
 

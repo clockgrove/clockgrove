@@ -264,6 +264,13 @@ export const visitedPlace = z.strictObject({
 });
 export type VisitedPlace = z.infer<typeof visitedPlace>;
 
+/** Replace a local view without changing first-visit order. */
+export function rememberedPlaces(body: VisitorBody | undefined, views?: readonly VisitedPlace[]) {
+  const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
+  for (const place of views ?? []) places.set(place.spaceId, place);
+  return places.size ? { places: [...places.values()] } : {};
+}
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
