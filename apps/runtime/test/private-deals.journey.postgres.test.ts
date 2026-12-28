@@ -132,6 +132,10 @@ it("continues the deal across games and births and refuses ranked claims", async
   const token = second.token;
   await act(token, { kind: "game-invite", gameId, personaId: other.personaId });
   await act(other.token, { kind: "game-join", gameId });
+  expect((await ask("play_recap", { token })).may.inputs).not.toContainEqual({
+    kind: "try",
+    gameId,
+  });
   const score = async (token: string) => (await ask("play_why", { token, gameId })).score;
   expect(
     (await ask("shared_try", { token, gameId, result: "good", act: "pickup", thingId })).outcome,

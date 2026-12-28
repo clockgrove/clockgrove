@@ -475,6 +475,7 @@ export function startWorld(
     const birth: GenesisBirth = {
       ...pack.genesis,
       ...seeded,
+      randomState,
       clock,
       world: own.world,
       genesisCommandId: own.genesisCommandId,
@@ -511,7 +512,7 @@ export function startWorld(
         partition,
         installationId,
       ),
-      live: liveHandoffs(pack.places, { ...birth, randomState }, partitions),
+      live: liveHandoffs(pack.places, birth, partitions),
     };
   };
   const start = build(initial);

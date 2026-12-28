@@ -403,7 +403,6 @@ export function birthSpaces(
     .map(({ spaceId, key, partitionId }) => ({ spaceId, frameId: key, partitionId }));
 }
 
-/** A stored birth's random state, in the text a genesis gives it. */
 export function randomStreamRows(randomState: string): BirthRandomStreamRow[] {
   return Object.values(restoreNamedRandomState(randomState)).map((stream) => {
     if (stream.algorithm.version !== 1) throw new TypeError("unsupported random algorithm version");
@@ -417,6 +416,7 @@ export function randomStreamRows(randomState: string): BirthRandomStreamRow[] {
   });
 }
 
+/** A stored birth's random state, in the text a genesis gives it. */
 export const birthRandomState = (birth: Pick<BirthState, "randomStreams">): string =>
   randomWire(birth.randomStreams);
 

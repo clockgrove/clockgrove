@@ -696,7 +696,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     return {
       birth: {
         ...birth,
-        ...(header.deal_streams && {
+        ...(Array.isArray(header.deal_streams) && {
           randomStreams: header.deal_streams as BirthState["randomStreams"],
         }),
         // The starter's choice of clock is the world's own, not its pack's.
