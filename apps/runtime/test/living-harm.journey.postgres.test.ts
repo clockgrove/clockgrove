@@ -91,7 +91,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
           {
             actorId: keeper,
             startSpaceId: "beacon.hall",
-            intervalMs: 15000,
+            intervalMs: 45000,
             steps: [
               { kind: "take", objectId: toolId },
               { kind: "strike", objectId: toolId },
@@ -187,7 +187,9 @@ it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) =
   const rest=await play(ada.token, { kind: "rest", minutes: 1 });
   const world=await state();
   expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
-  expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toBeDefined();
+  expect(world.visitors?.[0]?.spaceId).toBe("beacon.hall");
+  expect(world.entities.find(e=>e.objectId===keeper)?.spaceId).toBe("beacon.hall");
+  expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toMatchObject({kind:"character",objectId:keeper});
   expect(await sql("SELECT payload->'kernelEvent' FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1")).toContain("blow");
   felt(rest, "A blow", 10000, 8500);
 });
