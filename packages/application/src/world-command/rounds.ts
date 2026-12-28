@@ -230,7 +230,8 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       outcomes.get(keyOf(who))?.push(outcome);
     const choice = phase.choose && settleChoice(phase, round, given, roundLot(open, given, 0));
     // The only leader can leave, then the remaining players can quit before settlement.
-    const first = open.players.find(({ status }) => status === "playing") ?? asked[0] ?? open.players[0]!;
+    const first =
+      open.players.find(({ status }) => status === "playing") ?? asked[0] ?? open.players[0]!;
     const cause = note({
       action: "game-closed",
       gameId: open.gameId,

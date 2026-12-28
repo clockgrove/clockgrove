@@ -709,7 +709,8 @@ it("ends a game whose closed round takes everyone out with the loss of each of t
       await give("bo", []);
       await world.alarm(clock, NOW);
     }
-    for (const who of ["ada", "bo"] as const) await give(who, [north], players.length === 3 ? 2 : 1);
+    for (const who of ["ada", "bo"] as const)
+      await give(who, [north], players.length === 3 ? 2 : 1);
     await world.alarm(clock, CLOSES);
     return world
       .state()
