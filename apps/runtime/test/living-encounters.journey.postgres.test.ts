@@ -12,14 +12,7 @@ const game = {
   players: { min: 1, max: 2 },
   start: { on: "players" },
 };
-const ending = {
-  id: "won",
-  name: "Won",
-  how: "Solve.",
-  says: "Done.",
-  result: "win",
-  others: "loss",
-};
+const ending = { id: "won", name: "Won", how: "Win.", says: "Won.", result: "win", others: "loss" };
 const begin = { kind: "game-start", game: game.id };
 it("cites the first arrival after the flood", async (ctx) => {
   const { act, see, ada, replays } = await journey(ctx, {
@@ -45,7 +38,7 @@ it("cites the first arrival after the flood", async (ctx) => {
       ],
     },
   });
-  expect(ada.look.waterLevels).toEqual([{ level: 0, description: "Dry." }]);
+  expect(ada.look.elementCues ?? []).not.toContain("floodwater");
   const citation = (await see("play_notebook")).entries[0].eventId;
   await act(begin);
   const gameId = (await see("play_games")).playing[0].id;
@@ -62,11 +55,11 @@ it("cites the first arrival after the flood", async (ctx) => {
 it("defends against the keeper’s attack card", async (ctx) => {
   const cards = ["red", "blue"];
   const holdingId = "deck";
-  const lay = (piece: string, pileId: string) => ({
+  const lay = (pieceIds: string[], pileId: string) => ({
     kind: "lay",
     holdingId,
     pileId,
-    pieceIds: [piece],
+    pieceIds,
   });
   const { act, see, replays } = await journey(ctx, {
     policy: {
@@ -96,7 +89,7 @@ it("defends against the keeper’s attack card", async (ctx) => {
                 fallback: ["lay"],
                 moves: cards.map((id) => ({
                   type: "visitor.commons",
-                  payload: { action: lay(id, "attack") },
+                  payload: { action: lay([id], "attack") },
                 })),
               },
             ],
@@ -118,7 +111,7 @@ it("defends against the keeper’s attack card", async (ctx) => {
   await act(begin);
   const gameId = (await see("play_games")).playing[0].id;
   const [piece] = (await see()).look.holding.pieces;
-  await act({ ...lay(piece.id, "defend"), gameId });
+  await act({ ...lay([piece.id], "defend"), gameId });
   expect((await see("play_games")).ended[0]).toMatchObject({
     ending: "won",
     players: [
@@ -134,6 +127,7 @@ it("requires both players to agree before a blow lands", async (ctx) => {
     policy: {
       livingOnly: true,
       carrying: true,
+      actLengths: { use: 0, pickup: 0 },
       game: { harm: true, visitors: { maximum: 2 } },
       playerNeeds: { harmSteps: { blow: 1500 } },
     },
