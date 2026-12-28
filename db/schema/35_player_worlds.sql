@@ -1,5 +1,9 @@
 -- Per guest, independent of the world's idle clock and everyone else's visits.
 ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN guest_seen_at timestamptz;
+ALTER TABLE clockgrove.member_feed_cursors
+  ADD COLUMN look_partition_id text,
+  ADD COLUMN look_sequence bigint CHECK (look_sequence >= 0),
+  ADD CONSTRAINT visitor_look_position CHECK ((look_partition_id IS NULL) = (look_sequence IS NULL));
 
 -- A visitor body survives leaving, as does permission to come back. Only a
 -- placed, travelling or temporarily stepped-out body counts as still playing.

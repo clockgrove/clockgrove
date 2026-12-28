@@ -119,14 +119,30 @@ export function upgradeStarts() {
   });
 }
 
+// Adjacent deployments share most SQL files. Keep their exact bytes once per replay run,
+// but take the names and order from each deployment's own tree.
+function sqlAt(tree, blobs, include = () => true) {
+  const files = git("ls-tree", "-z", "--format=%(objectname) %(path)", tree)
+    .toString()
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const space = entry.indexOf(" ");
+      return [entry.slice(space + 1), entry.slice(0, space)];
+    });
+  return files
+    .filter(([name]) => include(name))
+    .sort(([a], [b]) => order(a, b))
+    .map(([name, oid]) => {
+      if (!blobs.has(oid)) blobs.set(oid, git("cat-file", "blob", oid));
+      return [name, blobs.get(oid)];
+    });
+}
+
 /** Installs the schema as `commit` of `main` deployed it to a new database. */
-export async function installSchemaAt(tools, environment, commit) {
-  const read = (tree, names) => names.map((name) => [name, git("show", `${tree}/${name}`)]);
-  const schema = `${commit}:db/schema`;
-  const upgradeTree = `${commit}:${migrations}`;
-  const files = read(schema, namesAt(schema));
-  const names = namesAt(upgradeTree).filter((name) => namedUpgrade.test(name));
-  const upgrades = read(upgradeTree, names);
+export async function installSchemaAt(tools, environment, commit, blobs = new Map()) {
+  const files = sqlAt(`${commit}:db/schema`, blobs);
+  const upgrades = sqlAt(`${commit}:${migrations}`, blobs, (name) => namedUpgrade.test(name));
   const stamp = schemaStamp(files);
   if (upgrades.length === 0) {
     const { length } = JSON.parse(git("show", `${commit}:${registry}`).toString());
@@ -181,12 +197,9 @@ const loadFixture = ({ tools, environment }, commit) =>
   ]);
 
 /** Runs `names` as the deploy of `commit` of `main`, which holds them, did. */
-async function deployAt({ tools, environment }, commit, names) {
+async function deployAt({ tools, environment }, commit, names, blobs) {
   const pending = names.map((name) => [name, git("show", `${commit}:${migrations}/${name}`)]);
-  const schema = `${commit}:db/schema`;
-  const stamp = schemaStamp(
-    namesAt(schema).map((name) => [name, git("show", `${schema}/${name}`)]),
-  );
+  const stamp = schemaStamp(sqlAt(`${commit}:db/schema`, blobs));
   const sql = upgradeSql(
     {
       numbered: pending
@@ -274,9 +287,7 @@ async function verifyFrom(server, commit, later, fresh) {
   // Upgrades on main that a new one is named before. A database deployed in between ran some of
   // them first, over other rows. A state with none of them runs the rest in the same order anyway.
   const overtaken = added < 0 ? [] : pending.slice(added).filter((name) => merged.has(name));
-  const between = later
-    .map((state) => [state, upgradesAt(state)])
-    .filter(([, names]) => overtaken.some((name) => names.includes(name)));
+  const between = later.filter(([, names]) => overtaken.some((name) => names.includes(name)));
   // Upgrade 3 added a column last that db/schema declares earlier, and is frozen: a database from
   // before it differs from a fresh one in the order of columns, and in nothing else.
   const lines = (schema) =>
@@ -310,7 +321,12 @@ async function verifyFrom(server, commit, later, fresh) {
     try {
       if (state)
         await timed(() =>
-          deployAt(target, state, names.filter((name) => !held.has(name)).sort(byOrder)),
+          deployAt(
+            target,
+            state,
+            names.filter((name) => !held.has(name)).sort(byOrder),
+            server.blobs,
+          ),
         );
       await timed(() => applyMigrations(tools, target.environment));
     } catch (error) {
@@ -327,7 +343,7 @@ async function verifyFrom(server, commit, later, fresh) {
   };
 
   const empty = await create(databaseCreateOptions);
-  await installSchemaAt(tools, empty.environment, commit);
+  await installSchemaAt(tools, empty.environment, commit, server.blobs);
   // Copies of one database hold the same generated ids.
   const kept = await copy(empty);
   await loadFixture(kept, commit);
@@ -365,16 +381,16 @@ export async function verifyReleases(tools, environment) {
     git("diff", "--name-only", baseCommit(repositoryRoot), "--", ...paths).length +
     git("ls-files", "--others", "--exclude-standard", "--", ...paths).length;
   if (changed === 0) starts.length = Math.min(starts.length, 1);
+  const server = { tools, environment, blobs: new Map() };
+  const states = starts.map((state) => [state, upgradesAt(state)]);
   const queue = starts.entries();
   const failures = [];
   await Promise.all(
     Array.from({ length: replaysAtOnce }, async () => {
       for (const [index, commit] of queue)
-        await verifyFrom({ tools, environment }, commit, starts.slice(0, index), fresh).catch(
-          (error) => {
-            failures[index] = error.message;
-          },
-        );
+        await verifyFrom(server, commit, states.slice(0, index), fresh).catch((error) => {
+          failures[index] = error.message;
+        });
     }),
   );
   const found = failures.filter(Boolean);
