@@ -480,10 +480,11 @@ it("breaks a made cup, and one of ten, into pieces that are no cup until mended 
     "not-possible",
   );
   const [grit, whole, ...rest] = pieces;
-  for (const materialId of [...rest, grit])
-    await world.act("ada", "visitor.use", {
-      action: { kind: "mend", toolId: "hammer", targetId: whole, materialId },
-    });
+  for (const materialId of [...rest, grit]){
+    const action={kind:"mend",toolId:"hammer",targetId:whole,materialId};
+    expect(await world.act("ada","visitor.use",{action})).toBe("confirmation-required");
+    await world.act("ada","visitor.use",{action,...world.confirm()});
+  }
   // Its pieces were in Ada's hands, and so is the cup they are again.
   expect(lying()).toMatchObject([
     { objectId: cup, resource: { kind: "cup", quantity: 1 }, heldBy: { personaId: "ada" } },

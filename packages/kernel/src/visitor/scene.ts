@@ -166,13 +166,13 @@ function look(
       }
       if (!sightless && state.elements?.things[item.id]?.ash)
         return [{ ...view, description: ASH_DESCRIPTION }];
-      // Its article may count an amount, and its condition is told by sight.
+      // A made amount’s article can reveal a count. Keep only its proper name without sight.
       if (sightless)
         return [
           {
             id: view.id,
             name: view.name,
-            ...("proper" in view && view.proper ? { proper: true as const } : {}),
+            ...(entity.made ? (item.proper && {proper:true as const}) : nameReading(item)),
             description:
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },

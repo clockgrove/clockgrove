@@ -194,9 +194,10 @@ async function live(
     clock = undefined as object | undefined,
   } = {},
 ) {
+  const submit=async(warningActHash?:string)=>{
   const request = fixtureRequest(
     { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
-    type,
+    warningActHash?type+"-yes":type,
     [],
   );
   const identity = { ...visitor, worldMembershipId: "member" };
@@ -222,7 +223,7 @@ async function live(
         type,
         expected: { partitionRevision: state.revision },
         attribution: { ...request.command.attribution, ...identity, effectiveActorId: by },
-        payload: { schemaVersion: 1, ...payload },
+        payload: { schemaVersion: 1, ...payload,...(warningActHash&&{confirmCommandId:type}) },
       },
       ...(by !== "ada" && { ruleFiringId: "firing", perceivedEventId: "seen" }),
     } as never,
@@ -236,7 +237,7 @@ async function live(
       journal: {
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
           const document = { state, randomState: RANDOM, schedules };
-          const locked = {
+          const locked = {warningActHash,
             document,
             clockPolicy: clock,
             schedules: [],
@@ -272,6 +273,14 @@ async function live(
       },
     } as never,
   );
+  return append;
+  };
+  let append=await submit();
+  const warning=(append.stableResult as {refusal?:{code:string;actHash:string}}).refusal;
+  if(warning?.code==="confirmation-required"){
+    expect(append.events).toEqual([]);
+    append=await submit(warning.actHash);
+  }
   const result = append.stableResult as {
     refusal?: { code: string; reason: string };
     answer?: { outcome: string; reason?: string };

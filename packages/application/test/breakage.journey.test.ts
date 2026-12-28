@@ -46,7 +46,9 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
     targetId: "beacon.desk",
     materialId: "beacon.chair.piece-1",
   };
-  expect((await world.act("ada", "visitor.use", { action: mend })).refusal).toBeUndefined();
+  const spend=await world.act("ada","visitor.use",{action:mend});
+  expect(spend.code).toBe("confirmation-required");
+  expect((await world.act("ada", "visitor.use", { action: mend,confirmCommandId:spend.commandId })).refusal).toBeUndefined();
   expect(world.thing(mend.targetId)?.damage).toMatchObject({ mended: true, mass: 32400 });
   expect(world.thing(mend.materialId)).toBeUndefined();
   const glass = "beacon.glass";

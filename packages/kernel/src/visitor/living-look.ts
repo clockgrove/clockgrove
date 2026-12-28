@@ -76,7 +76,7 @@ export function livingLook(read: Read): LivingScene {
           description:
             view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
         }
-      : { id: view.id, name: view.name,...(individual && nameReading(item)), description: UNSEEN };
+      : { id: view.id, name: view.name,...(individual && (seen.entity.made ? (item.proper && {proper:true as const}) : nameReading(item))), description: UNSEEN };
     if (!policy.secretElements?.has(id)) {
       const fire = state.elements?.things[id]?.heat === "burning";
       if (lamp || (visible && (item.light || fire))) thing.lit = fire || burning.has(id);

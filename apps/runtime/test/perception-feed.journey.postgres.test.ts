@@ -340,7 +340,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         expect(answer.status, JSON.stringify(answer.body)).toBe(200);
         const { events } = decodeCanonicalNode(answer.body) as { events: { payload: unknown }[] };
         expect(events.map((event) => event.payload)).toEqual([
-          { ...action, use: "hit" },
+          { ...action, use: "hit",...(key==="break"&&{confirmed:true}) },
           ...(key === "break" ? [{}] : []),
         ]);
       }
