@@ -1138,23 +1138,28 @@ export async function readScenePerceptions(
     objectId: string,
     individual = false,
   ) {
-    const show = (map: VisitorMap, item: NonNullable<ReturnType<typeof visitorItemById>>) =>
-      individual ? knownVisitorItem(map, visitor, item) : visitorItem(map, visitor, item, true);
-    const known = visitors && visitorItemById(visitors, objectId);
-    if (known) return show(visitors!, known);
+    const show = (map: VisitorMap) => {
+      const item = visitorItemById(map, objectId);
+      if (!item) return;
+      return individual
+        ? knownVisitorItem(map, visitor, item)
+        : visitorItem(map, visitor, item, true);
+    };
+    if (!visitors) return;
+    const known = show(visitors);
+    if (known) return known;
     // The thing is named only as this listener's own senses show it.
-    let map: VisitorMap | undefined = visitors;
+    let map = visitors;
     const thing = findEntity(at.entities, objectId);
     // Amounts and broken pieces get their names from the world at the event.
-    if (map && (thing?.made || thing?.damage?.piece))
+    if (thing?.made || thing?.damage?.piece)
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
-    if (map && thing && isBroughtArchetype(thing.archetypeId)) {
+    if (thing && isBroughtArchetype(thing.archetypeId)) {
       broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
       map = withBrought(map, broughtHere ?? []);
     }
-    const item = map && visitorItemById(map, objectId);
-    return map && item && show(map, item);
+    return map !== visitors ? show(map) : undefined;
   }
   for await (const entry of sceneHistory(
     client,
@@ -1819,8 +1824,8 @@ export async function readScenePerceptions(
       event.attribution.worldMembershipId === worldMembershipId;
     if (visitors && !media && (boundary || (element && !ownContact))) {
       const outcomes = elementOutcomes(before, at, element, boundary, exposure?.exposures);
-      const light = element && (await sees()) ? illumination() : undefined;
-      let remainingLight = light;
+      const light = element || outcomes.length ? illumination() : undefined;
+      let remainingLight = element && light && (await sees()) ? light : undefined;
       let canSee: boolean | undefined;
       for (const result of outcomes) {
         const id = result.subject;

@@ -65,6 +65,8 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
   await play(hit);
   await play({ kind: "hold", objectId: hammer, targetId: desk + ".piece-1" });
   expect(await look()).toContain(who + " lights board.");
+  // The board is the only remaining light when it burns through.
+  await play({ kind: "extinguish", target: hammer });
   await call("shared_sleep", { token: witness, allowSkip: true });
   await play({ kind: "sleep", minutes: 3 });
   expect(await look()).toContain("board burned to ash.");
