@@ -1,6 +1,8 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { playerCalls } from "./group-playtest.mjs";
+import { scoresOf, standing } from "./living-score.mjs";
 import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
 /** @typedef {{name?: string, input?: unknown, answer?: any, error?: boolean}} Call */
@@ -26,17 +28,51 @@ async function load(source) {
     (found) => found.isDirectory(),
     () => false,
   );
-  if (!isDirectory && !validId(source)) throw new Error("Invalid set");
-  const directory = isDirectory ? source : "playtests";
+  if (!isDirectory && (!validId(source) || source === "." || source === ".."))
+    throw new Error("Invalid set");
   /** @type {Map<string, Run>} */
   const runs = new Map();
-  for (const file of await readdir(directory, { withFileTypes: true })) {
-    if (!file.isFile() || !file.name.endsWith(".json")) continue;
-    const run = JSON.parse(await readFile(join(directory, file.name), "utf8"));
-    if (!isDirectory && run.setId !== source) continue;
+  /** @param {Run} run */
+  function add(run) {
     if (!validId(run.runId) || runs.has(run.runId) || (run.setId != null && !validId(run.setId)))
       throw new Error("Invalid playtest record");
     runs.set(run.runId, run);
+  }
+  const group = isDirectory ? source : join("playtests", source);
+  const reportPath = join(group, "report.json");
+  const report = (await stat(reportPath).catch(() => null))?.isFile()
+    ? JSON.parse(await readFile(reportPath, "utf8"))
+    : null;
+  if (Array.isArray(report?.players)) {
+    if (!validId(report.setId) || (!isDirectory && report.setId !== source))
+      throw new Error("Invalid group set");
+    const calls = await playerCalls(group, report);
+    for (const [index, player] of report.players.entries()) {
+      add({
+        ...player,
+        setId: report.setId,
+        pack: report.pack,
+        app: report.app,
+        calls: calls[index],
+        costs: {
+          agent: {
+            knownCostMicrousd: player.costMicrousd,
+            unknownCalls: player.costMicrousd == null ? 1 : 0,
+            inputTokens: player.tokens?.input,
+            outputTokens: player.tokens?.output,
+          },
+          // Judges bill the set once.
+          judges: index === 0 ? report.judges : [],
+        },
+      });
+    }
+  } else {
+    const directory = isDirectory ? source : "playtests";
+    for (const file of await readdir(directory, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      const run = JSON.parse(await readFile(join(directory, file.name), "utf8"));
+      if (isDirectory || run.setId === source) add(run);
+    }
   }
   if (!runs.size) throw new Error("Empty set");
   return [...runs.values()].sort((a, b) => (a.runId < b.runId ? -1 : 1));
@@ -49,6 +85,7 @@ const finite = (value) => (Number.isFinite(value) ? /** @type {number} */ (value
 function refusal(answer) {
   if (answer?.outcome?.status === "refused") return answer.outcome.code ?? "refused";
   if (answer?.refusal) return String(answer.refusal.code);
+  if (answer?.ok === false && typeof answer.code === "string") return answer.code;
   if (answer && typeof answer === "object" && (answer.ok === false || answer.error))
     return typeof answer.error === "string" ? answer.error : "error";
   return null;
@@ -81,10 +118,13 @@ const answerOf = (call) => call?.answer?.answer ?? call?.answer;
  * @param {Run} run */
 const hasPlayed = (run) =>
   run.won === true ||
-  (run.calls ?? []).some((call) =>
-    [call?.answer, answerOf(call)].some(
-      (answer) => typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
-    ),
+  (run.calls ?? []).some(
+    (call) =>
+      scoresOf(call).length > 0 ||
+      [call?.answer, answerOf(call)].some(
+        (answer) =>
+          typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
+      ),
   );
 
 /** The action an act call tried, without its game and token. @param {Call} call */
@@ -97,8 +137,15 @@ function actionKey(call) {
 function played(run) {
   const calls = run.calls ?? [];
   const answers = calls.map(answerOf);
-  const scores = answers.map((answer) => finite(answer?.score)).filter((score) => score !== null);
-  const maxima = [run.maximumScore, ...answers.map((answer) => answer?.maximumScore)]
+  const living = standing(calls);
+  const scores = [living.score, ...answers.map((answer) => finite(answer?.score))].filter(
+    (score) => score !== null,
+  );
+  const maxima = [
+    living.maximumScore,
+    run.maximumScore,
+    ...answers.map((answer) => answer?.maximumScore),
+  ]
     .map(finite)
     .filter((maximum) => maximum !== null);
   /** @type {Map<string, number>} */
@@ -143,7 +190,11 @@ function played(run) {
       actsToWin = acts;
     if (call.name !== "act" && call.name !== "play_act") return;
     acts++;
-    if (actsToWin === null && answers[index]?.outcome === "won") actsToWin = acts;
+    if (
+      actsToWin === null &&
+      (answers[index]?.outcome === "won" || answers[index]?.gameScore?.result === "win")
+    )
+      actsToWin = acts;
     const code = refusal(answers[index]);
     if (code === null) return;
     refused.set(code, (refused.get(code) ?? 0) + 1);

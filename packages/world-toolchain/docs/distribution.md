@@ -353,6 +353,9 @@ Keep or delete `playtests/<runId>.json` in the working directory as needed. Each
 records the app, reported model, pack ID and version, toolchain version, calls and answers
 with credentials removed, `outcome`, `failure` and `won`. The boolean `harnessCompleted`
 reports whether Claude Code exited successfully. Treat game text as private when sharing records.
+The record keeps free words, tool and target. Each turn's `gameScore` gives the caller's score
+in their current game or latest ending. The summary shows the best observed score and highest
+reported ceiling. An unbounded game has no ceiling.
 
 Run `clockgrove world playtest cost [directory] [--set ID]` with the world stopped
 or running. The command treats the JSON run files in the directory (default
@@ -363,7 +366,8 @@ combines agent, world and judges. Missing evidence reads `unknown`, or
 `at least` followed by the known subtotal when positive.
 
 Run `clockgrove world playtest compare <before> <after>` to compare two sets.
-Each argument is a directory of run files or a `setId` in `playtests/`. A case
+Each argument is a directory of run files, a group directory or a `setId` in `playtests/`.
+For a group, compare each player as one run using the report and its numbered transcripts. A case
 is one pack ID and app. For each case and overall, a table gives win rate,
 `play_act` calls up to the first win, score reached, share of all `play_act` calls
 refused, refusals per code and repeated calls whose answers changed only the
@@ -463,7 +467,8 @@ stream-json event with credentials, issued tokens and home paths removed. `playt
 only the top-level JSON files of its directory, so it skips these. The report records `setId`,
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
 `violations`, `oddActionsNotRuled` (summed over players), `referee` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
-`parts`, `oddActions`, `odd`, `personaId` (from
+`score` (best), `maximumScore` (declared ceiling, both scores null when unknown),
+`won` (final game result, independent of the goal), `parts`, `oddActions`, `odd`, `personaId` (from
 `play_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
@@ -530,7 +535,8 @@ unchanged.
 `clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
 writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
-saved. A living run ends at the first observed win. For a shared win, give `--record` the
+saved. The last game answer must show a win.
+Starting another world clears the earlier win. For a shared win, give `--record` the
 set's `report.json` beside its player transcripts. The report keeps `won` and `callOrder`,
 pairs of player number and zero-based call index in answer order. For other runs the last
 `playing` or `won` answer must show a win. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
@@ -560,7 +566,8 @@ orders. Ruled attempts require it. Other omitted wording and player-created labe
 Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
 operands fail at save time with the step and field. Offers, votes and dealt pieces use the
 acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
-A change in effect fails the check.
+A refused guess at an unseen thing stays literal. A change in effect, including a change from
+a ruling that nothing happened, fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
@@ -570,8 +577,8 @@ calls `play_look` and stops the golden at the first outcome or state difference.
 Replay starts a private play-time world with `play_start`. Friends enter with `play_join`
 at their recorded positions. Each has a fresh token and separate observations. Replay sends
 moves as `go`, pickups, drops and deposits as `carry`, and other acts directly through
-`play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
-through `play_games`.
+`play_act`. Retries and confirmations use fresh receipts. Replay checks each turn's score,
+using `play_games` for a separate observer.
 
 A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.

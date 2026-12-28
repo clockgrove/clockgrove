@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { standing } from "./living-score.mjs";
 
 const prefix = "mcp__world__";
 // Keep transcript indices identical at capture and save, independently of tool grants.
@@ -145,28 +146,15 @@ export async function playClaude({
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
     let toolErrors = 0;
-    let last;
     const gameIds = new Set();
     const worlds = new Map();
     for (const call of calls.values()) {
       if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string") {
         gameIds.add(call.answer.world.worldId);
         if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
-      }
-      if (worlds.has(call.input?.token)) {
+      } else if (worlds.has(call.input?.token)) {
         call.worldId = worlds.get(call.input.token);
         if (call.answer?.token) worlds.set(call.answer.token, call.worldId);
-      }
-      if (call.name === "play_games" && !call.error) {
-        const { playing = [], ended = [] } = call.answer ?? {};
-        for (const game of [...playing, ...ended]) {
-          const player = game.players.find((/** @type {any} */ one) => one.you);
-          if (player && last?.outcome !== "won")
-            last = {
-              outcome: player.result === "win" ? "won" : "playing",
-              score: player.score,
-            };
-        }
       }
       if (call.name === "play_start" && typeof call.answer?.invitation === "string")
         credentials.add(call.answer.invitation);
@@ -174,6 +162,7 @@ export async function playClaude({
       if (call.error) toolErrors++;
       if (call.name === "play_act") actions++;
     }
+    const { score, maximumScore, win } = standing(calls.values());
     const paths = [home, homedir()].filter(Boolean).sort((a, b) => b.length - a.length);
     /** @param {string} text */
     const scrub = (text) => {
@@ -205,9 +194,9 @@ export async function playClaude({
       resultSubtype,
       harnessCompleted: ending.exitCode === 0,
       actions,
-      won: last?.outcome === "won",
-      score: last && Number.isFinite(last.score) ? last.score : null,
-      maximumScore: /** @type {number | null} */ (null),
+      won: !!win,
+      score,
+      maximumScore,
     };
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -306,6 +295,9 @@ function collect(calls, event, tools, nextCall) {
     if (event.type === "user" && block?.type === "tool_result") {
       const call = calls.get(block.tool_use_id);
       if (call) {
+        // Parallel tool calls can answer in a different order from their requests.
+        calls.delete(block.tool_use_id);
+        calls.set(block.tool_use_id, call);
         if (nextCall) call.order = nextCall();
         call.answer = readAnswer(block.content);
         call.error = block.is_error === true || call.answer?.ok === false;

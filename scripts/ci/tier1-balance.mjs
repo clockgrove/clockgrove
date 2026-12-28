@@ -1,4 +1,4 @@
-// Replay one complete main run (local or four CI shares) on the matching test inventory.
+// Replay one complete main run (local or five CI shares) on the matching test inventory.
 // Measurements score the deal. Only declarations may influence it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,8 +7,8 @@ import { allTierEntries, root, shareOfFiles, tierListDirectories } from "../test
 
 const paths = process.argv.slice(2);
 assert(
-  paths.length === 1 || paths.length === 4,
-  "pass one full or four sharded tier 1 timings.json paths",
+  paths.length === 1 || paths.length === 5,
+  "pass one full or five sharded tier 1 timings.json paths",
 );
 const timings = paths.map((file) => JSON.parse(readFileSync(file, "utf8")));
 const { runId, runAttempt, commit } = timings[0].identity;
@@ -29,7 +29,7 @@ for (const { identity, complete, files } of timings) {
   }
 }
 if (paths.length === 1) assert.deepEqual(lanes, new Set([null]));
-else assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4"]));
+else assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4", "share-5"]));
 
 const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
 assert.deepEqual([...measured.keys()].sort(), entries.map(([file]) => file).sort());
@@ -40,8 +40,8 @@ for (const [name, entry] of entries) {
   if (name.startsWith(`${runtimeDirectory}/`)) runtime.push({ name, seconds: entry.seconds });
   else packages += measured.get(name);
 }
-const totals = [1, 2, 3, 4].map((index) => {
-  const files = shareOfFiles(runtime, { index, count: 4 }, path.join(root, runtimeDirectory));
+const totals = [1, 2, 3, 4, 5].map((index) => {
+  const files = shareOfFiles(runtime, { index, count: 5 }, path.join(root, runtimeDirectory));
   return files.reduce((sum, file) => sum + measured.get(file.name), index === 1 ? packages : 0);
 });
 const average = [...measured.values()].reduce((sum, seconds) => sum + seconds, 0) / totals.length;
