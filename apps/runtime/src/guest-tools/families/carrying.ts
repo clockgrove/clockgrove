@@ -7,6 +7,8 @@ declare module "../family.js" {
   }
   interface GuestLook {
     readonly gifts?: unknown;
+    readonly loadGrams?: unknown;
+    readonly carried?: unknown;
     readonly load?: unknown;
     /** What the looker holds, by the ids an act names. */
     readonly inventory?: readonly unknown[];
@@ -18,6 +20,8 @@ export const carryingGuestFamily: GuestFamily<"carrying"> = {
   look: {
     fields: {
       gifts: { order: 35, value: (seen) => seen.gifts },
+      carried: { order: 35, value: (seen) => seen.carried },
+      loadGrams: { order: 34, value: (seen) => seen.loadGrams },
       load: { order: 34, value: (seen) => seen.load },
       inventory: {
         order: 35,

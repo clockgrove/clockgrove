@@ -24,6 +24,7 @@ import {
   PostgreSqlManagementReaders,
   PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldProvisioningStore,
+  type R2BucketLike,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
@@ -119,6 +120,8 @@ export interface LocalWorldOptions {
     mode: "provision" | "resume";
     /** The journey delivers pending dispatches through the place owner itself. */
     manualReactions?: boolean;
+    /** Let an independent snapshot writer use the same bucket as this fixture's Worker. */
+    onArtifactBucket?: (bucket: R2BucketLike) => void;
   };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
@@ -912,6 +915,7 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             if (options.onGuestFixture) {
               const open = (url: string) => {
                 const client = new HyperdrivePostgreSqlClient(url);

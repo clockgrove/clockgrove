@@ -6,6 +6,7 @@ import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
+import { visitorSpace } from "./rooms.js";
 import { identifiableItem, visitorItemById } from "./things.js";
 
 export interface HintSight {
@@ -33,9 +34,12 @@ export function perceivedGoal(
       places.add(crossing.spaceId);
   }
   const known = new Set(discoveries(observer));
-  const lit =
-    visitorBodySenses(policy).includes("sight") &&
-    !visitorDark(policy, anchor, current.state, senses);
+  const sees = visitorBodySenses(policy).includes("sight");
+  const lit = sees && !visitorDark(policy, anchor, current.state, senses);
+  // Going somewhere builds on the way there, not on having been there.
+  const reachable = new Set(places);
+  for (const exit of visitorSpace(policy, anchor)?.exits ?? [])
+    if (sees && (lit || exit.lit)) reachable.add(exit.to);
   const shown = new Set<string>();
   for (const [id, { held, entity }] of visitorInView(policy, current, observer, anchor) ?? []) {
     if (!lit && !held) continue;
@@ -60,7 +64,7 @@ export function perceivedGoal(
       case "not":
         return perceived(c.of);
       case "player-in":
-        return places.has(c.space);
+        return reachable.has(c.space);
       case "thing-in":
       case "dropped":
         return known.has(c.thing) && (c.space === undefined || places.has(c.space));
@@ -91,7 +95,7 @@ export function perceivedGoal(
         if (!act) return false;
         switch (act.kind) {
           case "moved":
-            return places.has(act.spaceId);
+            return reachable.has(act.spaceId);
           case "pickup":
           case "drop":
             return known.has(act.objectId);

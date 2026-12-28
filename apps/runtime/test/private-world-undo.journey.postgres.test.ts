@@ -10,15 +10,22 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { createPartitionSnapshot, SnapshotConflictError } from "@clockgrove/application";
+import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
+import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlSnapshotStore,
+  type R2BucketLike,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { type Mine, packWith, undoing } from "./private-world-undo-fixture.js";
-import { growersModel, STILE, serving, wickerfold } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
+import { growersModel, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { truthOf, withClient } from "./world-fixture.js";
 
 /** Where the record stands, and what its readers and the place's owner keep for themselves: an undo moves these on. */
 const MOVES_ON: Readonly<Record<string, string>> = {
@@ -211,26 +218,50 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    let bucket: R2BucketLike;
     const serve = serving(
       fixture,
       workerScript,
       await everything(directory),
       path.join(directory, "games"),
+      undefined,
+      {},
+      {
+        onArtifactBucket: (value) => {
+          bucket = value;
+        },
+      },
     );
     await serve("provision", async (world, call) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
       const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
-      const [mine, fresh, ours, busy] = await Promise.all([start(), start(), start(), start()]);
+      // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
+      // Freeze the first page on arrival alone, before a greeting can enter its manifests.
+      const arrived = async () => {
+        const guest = await start();
+        const page = `SELECT count(*) FROM clockgrove.consolidation_jobs
+          WHERE timeline_id = '${guest.scope.timelineId}' AND slot = 0 AND state = 'committed'`;
+        while (Number(await sql(page)) < CONSOLIDATION_PAGE)
+          await new Promise((done) => setTimeout(done, 500));
+        return guest;
+      };
+      const [mine, fresh] = await Promise.all([arrived(), arrived()]);
+      const [ours, busy] = await Promise.all([arrived(), arrived()]);
       const water = (of: Mine) => act(of, "plot-water", { plotId: STILE, quantity: 1 });
 
+      const claimAndWater = async (of: Mine) => {
+        expect(await act(of, "plot-claim", { plotId: STILE })).toMatchObject({
+          status: "committed",
+        });
+        expect(await water(of)).toMatchObject({ status: "committed" });
+      };
       const lastAct = async () => {
         await Promise.all(
           [mine, fresh].map(async (of) => {
-            await say(of, "Morning, Bettany.");
-            await act(of, "plot-claim", { plotId: STILE });
-            await water(of);
+            expect(await say(of, "Morning, Bettany.")).toMatchObject({ status: "committed" });
+            await claimAndWater(of);
           }),
         );
         const before = await held(mine);
@@ -244,6 +275,29 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           sql(`SELECT count(*) || md5(string_agg(to_jsonb(e)::text, '' ORDER BY journal_position)) FROM clockgrove.journal_events e
             WHERE timeline_id = '${mine.scope.timelineId}' AND partition_sequence <= ${head}`);
         const written = await record();
+
+        // Pause a snapshot writer after it reads the completed hour.
+        const scope = {
+          tenantId: decodeOpaqueId(mine.scope.tenantId, "TenantId"),
+          worldId: decodeOpaqueId(mine.scope.worldId, "WorldId"),
+          timelineId: decodeOpaqueId(mine.scope.timelineId, "TimelineId"),
+          partitionId: decodeOpaqueId(
+            await sql(
+              `SELECT partition_id FROM clockgrove.partition_states WHERE timeline_id = '${mine.scope.timelineId}'`,
+            ),
+            "PartitionId",
+          ),
+        };
+        const system = {
+          tenantId: scope.tenantId,
+          principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+          privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+        };
+        const old = await withClient(fixture.environment, async (client) =>
+          new PostgreSqlSnapshotStore(client).readCommitted(system, scope),
+        );
+        expect(old?.coveredPartitionSequence).toBe(BigInt(head));
+        if (!old) throw new Error("missing committed state");
 
         expect(await undo(mine)).toMatchObject({
           status: "committed",
@@ -268,20 +322,47 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           takenBack: true,
         });
 
+        // Its artifact and index write arrive after undo has deleted discarded snapshots.
+        const published = await withClient(fixture.environment, async (client) => {
+          try {
+            return await createPartitionSnapshot(
+              system,
+              scope,
+              {
+                snapshots: new PostgreSqlSnapshotStore(client),
+                artifacts: new PostgreSqlArtifactStore(client, { bucket }),
+              },
+              old,
+            );
+          } catch (error) {
+            if (!(error instanceof SnapshotConflictError)) throw error;
+            return undefined;
+          }
+        });
+
         // Play goes on as in the world that never saw it.
         await Promise.all(
           [mine, fresh].map(async (of) => {
-            await water(of);
+            expect(await water(of)).toMatchObject({ status: "committed" });
+            if (of === mine) {
+              expect((await look(mine)).holding?.pieces).toHaveLength(2);
+              expect(published).toBeUndefined();
+            }
             await hours(of, 1);
           }),
         );
         expect(unnamed(await held(mine))).toEqual(unnamed(await held(fresh)));
+        expect(
+          await sql(`SELECT simulation_time || ' ' || (covered_sequence >= covered_head_sequence)
+          FROM clockgrove.partition_states JOIN clockgrove.rule_pass_cursors USING (tenant_id, timeline_id, partition_id)
+          WHERE timeline_id = '${scope.timelineId}'`),
+        ).toBe(`${HOUR} true`);
       };
 
       const friends = async () => {
         const friend = (await call("enter_world", { invitation: ours.invitation })).value;
-        await say(ours, "Shall we?");
-        await say(friend, "Let us.");
+        expect(await say(ours, "Shall we?")).toMatchObject({ status: "committed" });
+        expect(await say(friend, "Let us.")).toMatchObject({ status: "committed" });
         const asked = await undo(ours);
         expect(asked).toMatchObject({
           status: "refused",
@@ -333,9 +414,10 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         const talk = async (text: string) =>
           (await call("shared_talk", { token, personId: "wick.bettany", text })).value.outcome.reply
             ?.text;
-        await act(busy, "plot-claim", { plotId: STILE });
-        await water(busy);
-        await act(busy, "game-start", { game: "visits" });
+        await claimAndWater(busy);
+        expect(await act(busy, "game-start", { game: "visits" })).toMatchObject({
+          status: "committed",
+        });
         // A conversation an undo reaches into stays, closed, so what it holds is no measure here.
         const world = async () =>
           (await held(busy)).filter((row) => !row.startsWith("conversation_sessions "));
@@ -344,7 +426,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
         const notebook = async () => (await call("shared_notebook", { token })).value.entries;
         const entries = await notebook();
-        const { id: gameId } = (await call("shared_games", { token })).value.playing[0];
+        const { playing } = (await call("shared_games", { token })).value;
+        expect(playing).toHaveLength(1);
+        const { id: gameId } = playing[0];
         const { pieces } = (await look(busy)).holding;
         const [before, was] = [await world(), await state()];
 

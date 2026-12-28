@@ -113,8 +113,9 @@ export function namedApart(
   objectId: string,
   lit: boolean,
   held = false,
+  entity?: SceneThing["entity"],
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
-  const found = identifiableItem(policy, visitor, objectId, lit, held);
+  const found = identifiableItem(policy, visitor, objectId, lit, held, entity);
   if (!found || !visitor.state.elements?.things[objectId]?.ash) return found;
   const { id, name } = found.item;
   return {
@@ -149,7 +150,7 @@ export function visitorScene(
   const lit = sight && !visitorDark(policy, spaceId, state, senses);
   const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
     ([id, { entity, held, loose }]): SceneThing[] => {
-      const view = namedApart(policy, act, id, lit, held);
+      const view = namedApart(policy, act, id, lit, held, entity);
       if (!view) return [];
       const { name, description, item } = view;
       return [

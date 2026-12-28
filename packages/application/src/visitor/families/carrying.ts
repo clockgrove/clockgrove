@@ -165,7 +165,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       const { learnedBy, recallWitnesses: witnesses } = payload as MobilityPayload;
       const passed = passingFacts(
         holderFacts(state, action.objectId, holder, {
-          gift: !!learnedBy,
+          gift: action.kind === "give" && !!learnedBy,
           witnesses,
         }),
         payload,

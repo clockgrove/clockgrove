@@ -609,13 +609,14 @@ it("settles private hearings with the act and replays each listener at the reque
         { kind: "discovered", personaId: "reader-persona", objectId: "beacon.axe-01" },
       ];
       expect(await read(identity, carried.events[0]!.partitionSequence)).toEqual({
-        senses: { burning: [lamp], discoveries, crossings: [] },
+        senses: { burning: [lamp], discoveries, shown: ["beacon.axe-01"], crossings: [] },
         soundChanges: [stop],
       });
       expect(await read(identity, end)).toEqual({
         senses: {
           burning: [],
           discoveries,
+          shown: ["beacon.axe-01"],
           crossings: [
             {
               kind: "moved",
@@ -653,6 +654,16 @@ it("settles private hearings with the act and replays each listener at the reque
         perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), verifier),
       );
       expect(replay.mismatches).toEqual([]);
+    });
+
+    await submit("return", "south", 9n);
+    await sense("relight", { kind: "light", target: lamp });
+    const axe = "visitor-object-9";
+    expect((await submit("expose", { kind: "drop", objectId: axe }, 10n)).value).toMatchObject({
+      inventory: [lamp],
+    });
+    expect((await submit("collect", pickup(axe), 11n, alice)).value).toMatchObject({
+      inventory: [axe],
     });
   });
 });

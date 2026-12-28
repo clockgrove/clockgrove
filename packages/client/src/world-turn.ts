@@ -78,6 +78,15 @@ const look = lenient(
     ),
     /** The handles of what the visitor carries. */
     inventory: list(string),
+    /** One row per possession, even when several share a handle. */
+    carried: list(lenient({ id: string, name: string, description: string }, { lit: flag })),
+    loadGrams: integer,
+    holding: lenient(
+      {
+        pieces: list(lenient({ id: string, name: string, private: yes }, { description: string })),
+      },
+      { others: list(lenient({ id: string, name: string, count: integer })) },
+    ),
     /** The visitors this player recognises. */
     people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** The characters this player can talk with. */

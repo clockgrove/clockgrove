@@ -39,6 +39,7 @@ import {
   type MobilityPayload,
   mobilityWitnesses,
   publicVisitorInventory,
+  receiptObserver,
   settlingGone,
   settlingWhoLeft,
 } from "../mobility.js";
@@ -318,7 +319,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     };
   },
   run(act, { asked }) {
-    const { state, installed, current, personaId, spaceId, senses, commandId } = act;
+    const { state, installed, current, personaId, spaceId, commandId } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     let characterId = asked.characterId;
@@ -474,10 +475,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
       ok: true,
       evidence,
       next: leaveTracks(next, marks.tracks),
-      inventory: publicVisitorInventory(act.policy, { state: next, possessions }, spaceId, {
-        personaId,
-        senses,
-      }),
+      inventory: publicVisitorInventory(
+        act.policy,
+        { state: next, possessions },
+        spaceId,
+        receiptObserver(act, action, payload.learnedBy),
+      ),
       payload,
     });
     const gone = result.notices.length > 0 && settlingGone(act, left.movement.next, left.lifecycle);

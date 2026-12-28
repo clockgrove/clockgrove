@@ -336,6 +336,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(await look()).toEqual({
         ...dark,
         inventory: [axe.id],
+        carried: [{ ...axe, description: "You cannot see it." }],
         soundChanges: described([...stop, ...resume]),
       });
       expect(await look(guest)).toEqual({
