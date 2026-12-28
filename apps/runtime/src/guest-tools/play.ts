@@ -134,6 +134,13 @@ export async function tell(
           act.push(choice);
     }
     const { actions: _actions, ...look } = seen ?? {};
+    if (typeof told.howTo === "string") {
+      const targets = new Set(
+        act.filter(({ kind }) => kind === "examine").map(({ target }) => target),
+      );
+      const first = list(look.things).find(({ id }) => targets.has(id));
+      if (first) told.howTo += ` Try examining ${first.name} first.`;
+    }
     return {
       ...told,
       ...(seen && {

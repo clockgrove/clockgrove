@@ -22,6 +22,8 @@ export function perceptionText({ items, perceived, speech }: Perceptions) {
 type View = Perceptions & {
   look: {
     place: { name: string; description: string };
+    heard?: readonly { text: string }[];
+    lightLeft?: { name: string; left: number; capacity: number };
     things: readonly { id: string; name: string }[];
   };
   may: { act: readonly Action[] };
@@ -44,7 +46,17 @@ export function outcomeText(outcome?: {
 
 export function sceneText(view: View, outcome?: Parameters<typeof outcomeText>[0]) {
   const { name, description } = view.look.place;
-  return [outcomeText(outcome), perceptionText(view), name, description].filter(Boolean).join("\n");
+  const { heard, lightLeft } = view.look;
+  return [
+    outcomeText(outcome),
+    perceptionText(view),
+    name,
+    description,
+    ...(heard ?? []).map(({ text }) => text),
+    lightLeft && `${lightLeft.name}: ${lightLeft.left} of ${lightLeft.capacity} left.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 type Button = EventTarget & { type: string; textContent: string | null };

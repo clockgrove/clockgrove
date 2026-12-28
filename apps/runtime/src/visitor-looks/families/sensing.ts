@@ -40,6 +40,7 @@ declare module "../family.js" {
     readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
+    readonly lightLeft: NonNullable<LivingScene["lighting"]["lightLeft"]>;
     readonly burning: readonly string[];
     /** Other visitors recognised by sight or sound. */
     readonly people: readonly PublicVisitor[];
