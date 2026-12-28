@@ -18,11 +18,12 @@ import {
 import {
   PostgreSqlWorldOwnerReader,
   readGameTable,
+  recordHint,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
-import { screenedHint } from "../../living-hints.js";
+import { recordedHint } from "../../living-hints.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
 import { walkthroughHint } from "../../walkthrough-hints.js";
@@ -117,7 +118,7 @@ declare module "../family.js" {
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
-    ): Promise<Awaited<ReturnType<typeof screenedHint>> | Awaited<ReturnType<typeof wayBack>>>;
+    ): Promise<Awaited<ReturnType<typeof recordedHint>> | Awaited<ReturnType<typeof wayBack>>>;
   }
 }
 
@@ -221,10 +222,19 @@ export const gamesLookFamily: LookFamily<"games"> = {
   ],
   reads: {
     async visitorHint(read, level, gameId, backTo, model) {
-      if (backTo !== undefined) return wayBack(read, backTo);
+      if (backTo !== undefined) {
+        const reply = await wayBack(read, backTo);
+        await recordHint(read, {
+          text: reply.ok ? reply.hint.text : reply.reason,
+          cost: 0,
+          outcome: reply.ok ? "given" : "refused",
+          ruling: reply.ok ? "visited" : reply.code,
+        });
+        return reply;
+      }
       const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
-      return screenedHint(
+      return recordedHint(
         read,
         gameHint(
           installed.policy.games,
@@ -235,6 +245,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
           (game, open) => walkthroughHint(read, game, open, level),
           { ...read.sight, current: { state, possessions: read.sight.possessions } },
         ),
+        level,
+        gameId,
         model,
       );
     },

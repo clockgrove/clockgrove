@@ -40,6 +40,7 @@ export * from "./postgres-embeddings.js";
 export * from "./postgres-feed-cursors.js";
 export * from "./postgres-graph-proposals.js";
 export * from "./postgres-guide-sharing.js";
+export * from "./postgres-hints.js";
 export * from "./postgres-ingestion.js";
 export * from "./postgres-inspector-audit.js";
 export * from "./postgres-journal.js";

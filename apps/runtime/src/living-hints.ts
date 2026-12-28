@@ -1,15 +1,21 @@
-import type { gameHint } from "@clockgrove/kernel";
+import type { GameHintLevel } from "@clockgrove/domain";
+import { type gameHint, sha256Hex } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
-import { reserveRefereeModelCall } from "@clockgrove/persistence";
+import { claimHint, type HintClaim, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
-async function safe(read: SightedRead, text: string, words: WordsModel | undefined) {
-  const { client, authorization, visitor, sight } = read;
-  const knowledge = hintKnowledge(read);
-  if (!knowledge || !sight.anchor) return false;
-  if (!words) return knownNames(text, knowledge);
+type Knowledge = NonNullable<ReturnType<typeof hintKnowledge>>;
+
+function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words?: WordsModel) {
+  const { authorization, visitor, sight } = read;
+  if (!sight.anchor) return;
+  if (!words)
+    return {
+      charge: undefined,
+      judge: async () => (knownNames(text, knowledge) ? "known" : "unknown-name"),
+    };
   const { seen, unseen } = knowledge;
   const decision = hintSpoilerDecision({ text, seen, unseen });
   const call = words.plan({
@@ -33,37 +39,103 @@ async function safe(read: SightedRead, text: string, words: WordsModel | undefin
       },
     },
   });
-  if (!call || "code" in call) return false;
-  const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
-  if (!(await reserveRefereeModelCall(client, authorization, visitor, ceiling))) return false;
-  const answer = await call.send();
-  return answer.status === "completed" && decision.reveals(answer.labels.spoiler ?? "") === false;
+  if (!call || "code" in call) return;
+  return {
+    charge: Math.max(1, Math.ceil(call.ceilingMicrousd)),
+    async judge() {
+      const answer = await call.send();
+      if (answer.status !== "completed") return "failed";
+      const reveals = decision.reveals(answer.labels.spoiler ?? "");
+      return reveals === undefined ? "uncertain" : reveals ? "spoiler" : "cleared";
+    },
+  };
 }
 
-/** Keep both the candidate and the judgement inside the visitor read. */
-export async function screenedHint(
+async function screen(
+  read: SightedRead,
+  text: string,
+  model?: () => WordsModel | undefined,
+): Promise<{ ruling: string; claim?: HintClaim }> {
+  const knowledge = hintKnowledge(read);
+  if (!knowledge) return { ruling: "no-view" };
+  const words = model?.();
+  const plan = planScreen(read, text, knowledge, words);
+  if (!plan) return { ruling: "unavailable" };
+  // Set iteration order can change on replay. Only the name screen consumes identifiers.
+  const { seen, unseen, ids, handles, names } = knowledge;
+  const inputs = [
+    text,
+    seen.toSorted(),
+    unseen.toSorted(),
+    ...(words ? [] : [[...ids].sort(), [...handles].sort(), [...names].sort()]),
+  ];
+  const screen = sha256Hex(new TextEncoder().encode(JSON.stringify(inputs)));
+  const claim = { screen, ticket: crypto.randomUUID() };
+  const ruling = await claimHint(read, claim, plan.charge);
+  if (ruling !== "claimed") return { ruling };
+  return { claim, ruling: await plan.judge().catch(() => "failed") };
+}
+
+/** Store only the words returned, never a withheld candidate. */
+export async function recordedHint(
   read: SightedRead,
   candidate: ReturnType<typeof gameHint>,
+  level: GameHintLevel,
+  gameId?: string,
   model?: () => WordsModel | undefined,
 ) {
-  if (!candidate.ok) return candidate;
-  const { hint, fallback, payment } = candidate;
-  if (candidate.incomplete) return { ok: true as const, hint };
-  try {
-    const words = model?.();
-    if (await safe(read, hint.text, words)) {
-      if (!payment) return { ok: true as const, hint };
-      return {
-        ok: true as const,
-        hint: {
-          ...hint,
-          ...payment,
-          text: `This hint costs ${payment.cost} point${payment.cost === 1 ? "" : "s"}. Take it?`,
-        },
-      };
-    }
-  } catch {
-    // Configuration, reservation and provider failures all withhold the candidate.
+  if (!candidate.ok) {
+    await recordHint(read, {
+      level,
+      gameId,
+      text: candidate.reason,
+      cost: 0,
+      outcome: "refused",
+      ruling: candidate.code,
+    });
+    return candidate;
   }
-  return { ok: true as const, hint: { ...hint, text: fallback } };
+  const { reply, ruling, claim, cost, outcome } = await screenedHint(read, candidate, model);
+  await recordHint(
+    read,
+    {
+      gameId: reply.gameId,
+      level,
+      text: reply.text,
+      cost,
+      outcome,
+      ruling,
+    },
+    claim,
+  );
+  return { ok: true as const, hint: reply };
+}
+
+export async function screenedHint(
+  read: SightedRead,
+  candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
+  model?: () => WordsModel | undefined,
+) {
+  const { hint, fallback, payment } = candidate;
+  const { ruling, claim } = candidate.incomplete
+    ? { ruling: candidate.reason ?? "incomplete", claim: undefined }
+    : await screen(read, hint.text, model).catch(() => ({ ruling: "failed", claim: undefined }));
+  const cleared = ruling === "known" || ruling === "cleared";
+  const quote = cleared && payment;
+  const reply = quote
+    ? {
+        ...hint,
+        ...quote,
+        text: `This hint costs ${quote.cost} point${quote.cost === 1 ? "" : "s"}. Take it?`,
+      }
+    : cleared
+      ? hint
+      : { ...hint, text: fallback };
+  return {
+    reply,
+    ruling,
+    claim,
+    cost: quote ? quote.cost : cleared ? (candidate.charged ?? 0) : 0,
+    outcome: quote ? "quoted" : cleared ? "given" : "withheld",
+  } as const;
 }
