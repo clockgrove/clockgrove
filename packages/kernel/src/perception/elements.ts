@@ -209,7 +209,17 @@ export function elementImpressions(
       if (thing.heat === "burning") consumed.add(id);
     for (const id of [...consumed].sort()) {
       const entity = findEntity(state.entities, id);
-      if (entity && exposed(entity)) sense(entity.spaceId, id, fire);
+      if (!entity || !exposed(entity)) continue;
+      // A move journals the body and its load separately. Between those rows a
+      // carried flame still travels with its holder. Shared personas can have
+      // bodies in different rooms, in which case only the item's place is certain.
+      const holder = entity.heldBy;
+      const carriers =
+        listener && holder?.kind === "persona"
+          ? state.visitors?.filter((body) => body.personaId === holder.personaId && body.spaceId)
+          : undefined;
+      const carriedAt = carriers?.length === 1 && carriers[0]!.spaceId;
+      sense(carriedAt || entity.spaceId, id, fire);
     }
   }
   if (listener?.fireOnly) return result;
