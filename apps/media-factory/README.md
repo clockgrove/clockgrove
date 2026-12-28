@@ -67,3 +67,11 @@ container port 8080. Never publish this port or forward player requests.
 `/sound`. A 200 carries the complete command output. A busy container
 returns 503 before dispatch, oversized input 413 and command failure 502.
 Disconnecting cancels the child. The container stores no jobs or results.
+
+For uploads, start a **separate** container with
+`node /clockgrove/apps/media-factory/container.mjs check`. It accepts only
+`POST /check` and the readiness probe. Supply the upload provider variables
+above to this container. The world writes the trusted policy line first and
+streams the player's bytes immediately after it. Never let the player supply
+the policy line. The local equivalent is `runCheck(readable, credentials, signal)`
+with a Node readable stream. Both hosts enforce the same frame limits.

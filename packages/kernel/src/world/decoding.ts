@@ -20,12 +20,13 @@ import {
 import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal } from "../execute/refusal.js";
 import { fingerprintOfRows } from "../live-world/fingerprint.js";
-import { type LivePlace, worldRows } from "../live-world/world-rows.js";
+import { type LivePlace, type LiveWorld, worldRows } from "../live-world/world-rows.js";
 import { reduceBeside } from "../reducers/world.js";
 import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
 import { actingCharacter } from "./character.js";
 import { executing } from "./executing.js";
+import { idleInputs } from "./idle.js";
 import type {
   WorldCommand,
   WorldContinuation,
@@ -84,12 +85,15 @@ export const worldFingerprint = (state: WorldState): string => fingerprintOfRows
 /** Bind a stopped advance to the final rows after application-owned settlement. */
 export function settledContinuation(
   continuation: WorldContinuation,
-  state: WorldState,
+  state: WorldState | LiveWorld,
   schedules: WorldKernelInput["schedules"],
 ): WorldContinuation {
   return Object.freeze({
     ...continuation,
-    stateIdentity: continuationIdentity(worldFingerprint(state), schedules),
+    stateIdentity: continuationIdentity(
+      "fingerprint" in state ? state.fingerprint : worldFingerprint(state),
+      schedules,
+    ),
   });
 }
 
@@ -228,10 +232,13 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
       ? invalid(`pack.pack.${error.path}`, error.check)
       : invalid("pack.pack");
   }
-  const encounterProblem = confrontationDisagreement(policy, state);
-  if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
-  const scriptedProblem = scriptedCognitionDisagreement(policy, state);
-  if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
+  // The live index or the preceding completed leg checked these references.
+  if (!idleInputs.has(input)) {
+    const encounterProblem = confrontationDisagreement(policy, state);
+    if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
+    const scriptedProblem = scriptedCognitionDisagreement(policy, state);
+    if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
+  }
   if (input.learnedCognition !== undefined) {
     try {
       validateLearnedCognition(input.learnedCognition);

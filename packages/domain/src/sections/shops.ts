@@ -39,6 +39,37 @@ const listing = z
 // The same bound on player and resident listings keeps both lookups small.
 // package-export
 export const MAX_STALLS = 64;
+const revisions = z
+  .array(
+    z
+      .strictObject({
+        stockId: id,
+        revision: z.string().regex(/^(0|[1-9][0-9]*)$/),
+      })
+      .readonly(),
+  )
+  .min(1)
+  .max(MAX_STALLS)
+  .refine((rows) => new Set(rows.map((row) => row.stockId)).size === rows.length)
+  .readonly();
+
+const changed = z.strictObject({ action: z.literal("quotes-changed"), revisions });
+
+// package-export
+export function quoteChangesOf(payload: unknown) {
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("action" in payload) ||
+    payload.action !== "quotes-changed"
+  )
+    return;
+  const parsed = changed.safeParse(payload);
+  if (!parsed.success)
+    throw new DomainValidationError("visitor.holding", "invalid quote revisions");
+  return parsed.data.revisions;
+}
+
 const stall = z
   .strictObject({
     personaId: id,
@@ -158,11 +189,12 @@ type Payment = Readonly<{
 
 declare module "../section.js" {
   interface WorldSections {
-    shops: { state: "stalls" | "saleStories"; policy: "shops"; events: Payment };
+    shops: { state: "stalls" | "saleStories" | "quoteRevisions"; policy: "shops"; events: Payment };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly quoteRevisions?: z.infer<typeof revisions>;
     readonly saleStories?: readonly z.infer<typeof sale>[];
     readonly stalls?: readonly z.infer<typeof stall>[];
   }
@@ -175,6 +207,17 @@ declare module "../world.js" {
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
   state: {
+    quoteRevisions: {
+      order: 92,
+      check({ quoteRevisions, revision }) {
+        if (
+          quoteRevisions !== undefined &&
+          (!revisions.safeParse(quoteRevisions).success ||
+            quoteRevisions.some((row) => BigInt(row.revision) > revision))
+        )
+          throw new DomainValidationError("state.quoteRevisions", "invalid quote revisions");
+      },
+    },
     saleStories: {
       order: 91,
       check({ saleStories }) {
