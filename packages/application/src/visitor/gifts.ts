@@ -1,12 +1,15 @@
 import {
-  createWorldState, findEntity,isCharacter,
+  createWorldState,
+  findEntity,
   type GiftFact,
+  isCharacter,
   type VisitorIdentity,
   visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  type MobilityAction,actingHolder,
+  actingHolder,
+  type MobilityAction,
   sensesOf,
   visitorDark,
   visitorItem,
@@ -15,7 +18,7 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { type Held, refused, type VisitorAct } from "./act.js";
-import {characterHands} from "./bodies.js";
+import { characterHands } from "./bodies.js";
 import { VISITOR_MOBILITY } from "./events.js";
 import { recordFact } from "./facts.js";
 import { exchange } from "./handling.js";
@@ -134,31 +137,37 @@ export function answerGift(act: VisitorAct, held: Held, reply: Reply) {
   if (reply.kind !== "accept-gift") return tell(act, gift, withdraw ? "withdraw" : "decline");
   const { from, to, objectId } = gift;
   const visitors = visitorsOf(act.state);
-  const holder=actingHolder(from);
-  let current=act.current;
-  let roles=act.locked.visitorRoles?.[visitorKey(from)];
-  if(holder.kind==="character"){
-    const actor=findEntity(act.state.entities,holder.objectId);
-    if(!isCharacter(actor)||actor.spaceId!==act.spaceId)return ended();
-    roles=[];
-    current=characterHands(act.state,held.holdings.possessions,holder.objectId);
-  }else{
-  const body = visitors.body(from);
-  if (act.locked.players && !act.locked.players.some((p) => same(p, from))) return ended();
-  if (!roles && act.policy.mobility?.bindings.some((b) => b.scopeType === "role")) return ended();
-  if (
-    !body ||
-    body.spaceId !== act.spaceId ||
-    body.steppedOut ||
-    body.needs?.diedBy ||
-    (act.locked.visitorRoles && !roles)
-  )
-    return ended();
+  const holder = actingHolder(from);
+  let current = act.current;
+  let roles = act.locked.visitorRoles?.[visitorKey(from)];
+  if (holder.kind === "character") {
+    const actor = findEntity(act.state.entities, holder.objectId);
+    if (!isCharacter(actor) || actor.spaceId !== act.spaceId) return ended();
+    roles = [];
+    current = characterHands(act.state, held.holdings.possessions, holder.objectId);
+  } else {
+    const body = visitors.body(from);
+    if (act.locked.players && !act.locked.players.some((p) => same(p, from))) return ended();
+    if (!roles && act.policy.mobility?.bindings.some((b) => b.scopeType === "role")) return ended();
+    if (
+      !body ||
+      body.spaceId !== act.spaceId ||
+      body.steppedOut ||
+      body.needs?.diedBy ||
+      (act.locked.visitorRoles && !roles)
+    )
+      return ended();
   }
-  const giver = { ...act, ...from, current,standingRoles: roles ?? [], senses: sensesOf(visitors, from) };
+  const giver = {
+    ...act,
+    ...from,
+    current,
+    standingRoles: roles ?? [],
+    senses: sensesOf(visitors, from),
+  };
   const holdings = {
     ...held.holdings,
-    possessions:current.possessions,
+    possessions: current.possessions,
     presentPersonas: [to.personaId],
     presentRecipient: {
       recipientPersonaId: to.personaId,

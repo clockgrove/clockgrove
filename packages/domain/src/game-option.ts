@@ -54,8 +54,12 @@ export interface GamePerson {
 
 /** A game identity only. It has no visitor body, credential or world grant. */
 // package-export
-export function gameCharacterSeat(actorId:string):GamePerson {
-  return {principalId:"game-character",worldMembershipId:"game-character:"+actorId,personaId:actorId};
+export function gameCharacterSeat(actorId: string): GamePerson {
+  return {
+    principalId: "game-character",
+    worldMembershipId: "game-character:" + actorId,
+    personaId: actorId,
+  };
 }
 
 // package-export
