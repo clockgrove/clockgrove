@@ -263,7 +263,7 @@ it("brings the free resident who trusts the caller most and keeps them until for
       await visitorFixture(fixture, "sight", undefined, true, configure("rank"));
     let revision = 0n;
     async function play(key: string, input?: string | object, type?: string) {
-      const { value, events } = await submit(
+      const { value } = await submit(
         key,
         input,
         input === undefined ? null : revision,
@@ -272,7 +272,6 @@ it("brings the free resident who trusts the caller most and keeps them until for
       );
       if (value.status !== "committed") throw new Error(key + ":" + JSON.stringify(value));
       revision = BigInt(value.revision);
-      return events;
     }
     await play("join");
     const axe = "beacon.axe-01";
@@ -295,7 +294,7 @@ it("brings the free resident who trusts the caller most and keeps them until for
     await friendship(sql, target, mate, keeper, 6000);
     await friendship(sql, target, pilot, keeper, 8000);
     await friendship(sql, target, porter, keeper, 9500);
-    const chair = await play("chair", { kind: "pickup", objectId: "beacon.chair" });
+    await play("chair", { kind: "pickup", objectId: "beacon.chair" });
     const events = async (type: string) => {
       const rows: unknown[] = JSON.parse(
         await sql(
@@ -325,7 +324,7 @@ it("brings the free resident who trusts the caller most and keeps them until for
     const preview = await withClient(fixture.environment, async (client) => {
       const { tenantId, worldId, timelineId: parentTimelineId } = target;
       const artifacts = new PostgreSqlArtifactStore(client);
-      const cut = chair.at(-1)!.partitionSequence;
+      const cut = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
       for (let remaining = cut; remaining > 0n; remaining--) {
         const pass = await recordCommittedRuleFirings(
           client,
