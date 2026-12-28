@@ -346,3 +346,44 @@ export function authoredSources(line: string, actorId: string): readonly ReplySo
     },
   ];
 }
+
+export function memoryWords(witness: string, cue: SoundCue) {
+  return `${witness}’s memory of ${cue.effect}${cue.distance > 0 ? ", faintly" : ""}${cue.bearing ? `, from ${cue.bearing}` : ""}.`;
+}
+
+export interface HearingReview {
+  readonly actor: string;
+  readonly sounds?: readonly (SoundCue & { readonly at: number })[];
+}
+
+/** Clip a released hearing to a half-open interval in simulation milliseconds. */
+export function hearingWindow(character: HearingReview, from: number, until: number) {
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) || from < 0 || until <= from)
+    return null;
+  const witness = character.actor;
+  const sounds = (character.sounds ?? []).flatMap(({ at, lengthMs, effect, distance, bearing }) => {
+    const start = Math.max(at, from);
+    const end = Math.min(at + lengthMs, until);
+    return end <= start
+      ? []
+      : [
+          {
+            at: start - from,
+            lengthMs: end - start,
+            effect,
+            distance,
+            ...(bearing && { bearing }),
+          },
+        ];
+  });
+  return {
+    witness,
+    lengthMs: until - from,
+    sounds,
+    transcript: sounds.map((sound) => ({
+      start: sound.at / 1000,
+      end: (sound.at + sound.lengthMs) / 1000,
+      name: memoryWords(witness, sound),
+    })),
+  };
+}

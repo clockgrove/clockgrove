@@ -1,14 +1,9 @@
-// The visitor fixture world with a real `RuntimeWorker` answering its Settings read, and a real desk
-// server on 127.0.0.1 that the world asks for its budget. Shared by the journeys of what an app gets.
+// Settings and the upload service run independently on loopback.
 import { readFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import {
-  decodePrivateGameAnswer,
-  MediaDeskPictures,
-  type PrivateGameAnswer,
-} from "@clockgrove/client";
+import { decodePrivateGameAnswer, type PrivateGameAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   decodeOpaqueId,
@@ -34,6 +29,7 @@ import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
 import { createDeskServer } from "../src/server.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 export const SCOPE = {
@@ -193,7 +189,7 @@ export async function visitorWorld(
   };
 }
 
-/** A desk with the owner's budget, behind its HTTP server, and a world whose Settings read asks it. */
+/** A desk with the owner's budget, behind its HTTP server, and a world with its own settings. */
 export async function deskAndWorld(budgetMicrousd: number, sounds?: Sounds) {
   const recorded = await recordedDeps("clear", { budgetMicrousd });
   const desk = await createDesk(recorded.deps);
@@ -229,7 +225,7 @@ export async function deskAndWorld(budgetMicrousd: number, sounds?: Sounds) {
 }
 
 /** The visitor's client: the answer in words at once, a picture only where the read allows. */
-export async function turn(url: string, settings: SettingsView) {
+export async function turn(url: string, settings: SettingsView & { mediaPass?: string }) {
   const fetch = vi.fn(globalThis.fetch);
   const client = new MediaDeskPictures({ deskUrl: url, fetch });
   client.useSettings(settings);

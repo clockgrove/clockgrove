@@ -3,6 +3,7 @@
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
 
 import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -144,6 +145,14 @@ it("plays in words with generation off even when file uploads are enabled", asyn
     const plain = await tool("play_look", { token });
     const { available } = await tool("play_look", { token, turnMedia: "available" });
     expect(available).toEqual([]);
+    const client = new WorldClient(live.origin);
+    const result = await client.readTurnMedia(
+      async () => token,
+      decodeBrowserScope(live.scope),
+      { turnMedia: "available" },
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ version: 1, available: [], content: [] });
     const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
     expect(seen.look).toEqual(plain.look);
     expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([

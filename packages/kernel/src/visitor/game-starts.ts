@@ -122,7 +122,15 @@ export function placePlayer(
     const turn =
       1 + visitors.reduce((n, v) => (v.personaId === by.personaId ? Math.max(n, v.turn) : n), 0);
     placed = visitors.map((v) =>
-      v === body ? { ...v, spaceId, turn, ...(v.needs && { needs: clearExposure(v.needs) }) } : v,
+      v === body
+        ? {
+            ...v,
+            spaceId,
+            turn,
+            moves: (v.moves ?? 0) + 1,
+            ...(v.needs && { needs: clearExposure(v.needs) }),
+          }
+        : v,
     );
   }
   const entities = moving.size

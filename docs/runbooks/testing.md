@@ -70,7 +70,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. The native bridge reuses sessions (10 backend starts a file, not 1,150), waits end on facts. `--share=1/3` deals files by `test-seconds`; share 1 adds the package tests.
+`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Deal runtime files longest first by `test-seconds` to the lightest share. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4}/timings.json` or pass a single unsharded artifact from the same test inventory.
 
 [word-budget]: # (81)
 

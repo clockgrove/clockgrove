@@ -4,11 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  decodePrivateGameAnswer,
-  MediaDeskPictures,
-  type PrivateGameAnswer,
-} from "@clockgrove/client";
+import { decodePrivateGameAnswer, type PrivateGameAnswer } from "@clockgrove/client";
 import { openBlobStore } from "@clockgrove/grovestore";
 import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import {
@@ -28,6 +24,7 @@ import { describe, expect, it } from "vitest";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
 import { createDeskServer } from "../src/server.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));

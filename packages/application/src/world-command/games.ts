@@ -311,6 +311,10 @@ export function withGames(
     {
       time,
       evidence: [...(gameEvidence ?? []), ...hearings],
+      eventSequence(id) {
+        const index = events.findIndex((event) => event.eventId === id);
+        return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();
+      },
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: !response && request.command.type === "world.game-deadline",

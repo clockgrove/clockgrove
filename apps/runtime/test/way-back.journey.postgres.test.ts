@@ -43,8 +43,11 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
     const result = await call("play_act", { token: who, action: { kind: "go", exit } });
     expect(result.value.outcome).toMatchObject({ status: "committed" });
   };
+  const look = async () => (await call("play_look", { token })).value.look;
   await go("east", other);
+  expect((await look()).moves).toBe(0);
   await go("north");
+  expect(await look()).toMatchObject({ light: "dark", moves: 1 });
   // In darkness the reverse of the passage just taken is remembered.
   expect((await ask("beacon.hall")).hint).toMatchObject({ exits: ["south"] });
   await go("up");
@@ -61,6 +64,8 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
     exits: ["north", "up"],
     text: "north → up",
   });
+  await go("north");
+  expect(await look()).toMatchObject({ light: "dark", moves: 4 });
   const unknown = (await ask("missing", other)).outcome;
   expect(unknown).toMatchObject({ status: "refused", code: "no-route" });
   expect((await ask("beacon.tower", other)).outcome).toEqual(unknown);

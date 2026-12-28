@@ -89,12 +89,10 @@ export async function worldOf(
     const joined = await world.join(who);
     if (joined.refusal) throw new Error(joined.refusal.reason);
     let turn = 0;
-    let moves = 0;
     return async (action?: Act) => {
       const result = action && (await world.act(who, ...command(action)));
       if (result?.refusal) throw new Error(JSON.stringify({ action, refusal: result.refusal }));
       if (action) turn++;
-      if (action?.kind === "move") moves++;
       const state = world.state();
       const body = world.body(who)!;
       const anchor = body.spaceId!;
@@ -108,7 +106,7 @@ export async function worldOf(
         person: (person: unknown) => person,
         visitor: { ...body, worldId: state.worldId },
         state,
-        sight: { policy, anchor, observer, possessions },
+        sight: { policy, anchor, observer, possessions, moves: body.moves ?? 0 },
       } as never);
       if (!read.ok) throw new Error(read.reason);
       const answer = decodePrivateGameAnswer(read.answer);
@@ -149,7 +147,6 @@ export async function worldOf(
         ...answer,
         ...(won && { outcome: "won" }),
         turn,
-        moves,
         heard,
         look: { ...look, exits, entities: [...look.entities, ...inside] },
         ...(performed && { performed }),
