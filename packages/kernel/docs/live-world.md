@@ -149,8 +149,9 @@ A state's recorded hash is the fingerprint of the rows of its physical part, wit
 cognition (`scriptedCognition`, `confrontationMemories`). `worldStateFingerprint(state)` computes
 it from scratch. `live.stateHash` keeps it running: the store's fingerprint with the header row's
 digest replaced by the digest of that row without the private members, so reading it hashes one
-row. The application records this value. Simulator artifacts retain their original header with
-inline households. Partition and replay verification also accept that exact fingerprint.
+row. The simulator and application record the same value. The header retains at most two household
+names, preserving the recorded reference worlds. Larger rosters use keyed rows, even when a place
+sees only one home. Partition and replay verification also accept the original inline fingerprint.
 A partition state stored before #1964 carries the SHA-256 of the canonical bytes of its physical
 part; `worldStateHashMatches` still accepts that form, and its next command records the new one.
 

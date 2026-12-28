@@ -70,7 +70,6 @@ import {
   RULE_MAX_FIRINGS,
   type RuleCommandIntent,
   type RuleTraceEntry,
-  recordedHouseholdFingerprint,
   regardFor,
   resolveAudience,
   restoreNamedRandomState,
@@ -89,6 +88,7 @@ import {
   worldLearnedCognition,
   worldPerceptions,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import { checkCapabilityCommand, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../canonical-decode.js";
@@ -489,13 +489,11 @@ export function createPlanExecution(
     return live;
   }
   /**
-   * Simulator artifacts retain the original inline household header. Without a lifecycle
-   * the live fingerprint already has that layout.
+   * The state hash of `value`: the live world's running fingerprint when it holds `value`, else the
+   * same fingerprint from scratch.
    */
   function stateHashOf(value: WorldState): string {
-    return !value.lifecycle && live !== undefined && live.holds(value)
-      ? live.stateHash
-      : recordedHouseholdFingerprint(value);
+    return live !== undefined && live.holds(value) ? live.stateHash : worldStateFingerprint(value);
   }
   function executeLive(
     input: WorldKernelInput,
@@ -2311,7 +2309,7 @@ export function createPlanExecution(
         replayFailure = "replay-threw";
       }
     }
-    const replayedHash = replayed === undefined ? null : recordedHouseholdFingerprint(replayed);
+    const replayedHash = replayed === undefined ? null : worldStateFingerprint(replayed);
 
     // The event stream closes first: its last batch feeds the event blocks.
     const events = await finish(eventRecords);

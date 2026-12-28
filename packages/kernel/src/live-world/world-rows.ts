@@ -166,7 +166,12 @@ interface SplitState {
   readonly collections: ReadonlyMap<string, readonly (readonly [string, unknown])[]>;
 }
 
-function split(state: WorldState, inlineHouseholds = false): SplitState {
+// Recorded reference worlds have one or two homes. Bound the original header
+// at that size. A slice of a rowed world must keep its parent's layout even
+// when the slice contains only one home.
+const inlineHouseholdsOf = (state: WorldState) => (state.lifecycle?.households.length ?? 0) <= 2;
+
+function split(state: WorldState, inlineHouseholds = inlineHouseholdsOf(state)): SplitState {
   const rest: Record<string, unknown> = { ...state };
   const collections = new Map<string, readonly (readonly [string, unknown])[]>();
   const rowed: string[] = [];
@@ -719,8 +724,9 @@ function placeChanges(
   next: WorldState,
   beside: RowsBeside,
 ): { readonly header: WorldHeader; readonly changes: Changes } {
-  const before = split(view.state);
-  const after = split(next);
+  const rowedHomes = view.header.rowed.includes("household");
+  const before = split(view.state, !rowedHomes);
+  const after = split(next, !rowedHomes && inlineHouseholdsOf(next));
   if (view.header.rowed.some((table) => !after.header.rowed.includes(table)))
     throw new NotOnAPlace("an act on a place changed how the world is rowed");
   const rowed = after.header.rowed;
