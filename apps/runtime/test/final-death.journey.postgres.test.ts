@@ -11,6 +11,7 @@ import { truthOf } from "./world-fixture.js";
 it.for(["local", "crossing"])("recalls the fatal choice and ends every saved point only on confirmation (%s)", async (route, {
   onTestFinished,
 }) => {
+  const wakeSpaceId = route === "crossing" ? "beacon.tower" : "beacon.gallery";
   const { world, fixture, call } = await (await guestWorlds(onTestFinished))(
     "final",
     true,
@@ -20,8 +21,8 @@ it.for(["local", "crossing"])("recalls the fatal choice and ends every saved poi
       ...(route === "crossing" && {
         behavior: {
           places: [
-            { placeId: "beacon.below", spaces: ["beacon.hall", "beacon.store"] },
-            { placeId: "beacon.above", spaces: ["beacon.gallery", "beacon.tower"] },
+            { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall", "beacon.store"] },
+            { placeId: "beacon.above", spaces: ["beacon.tower"] },
           ],
         },
       }),
@@ -39,7 +40,7 @@ it.for(["local", "crossing"])("recalls the fatal choice and ends every saved poi
             },
           ],
           setback: {
-            wakeSpaceId: "beacon.gallery",
+            wakeSpaceId,
             healthCost: 1700,
             drop: "all",
             extinguish: false,
@@ -69,7 +70,7 @@ it.for(["local", "crossing"])("recalls the fatal choice and ends every saved poi
   const step = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const warning = await step({ kind: "fatal" });
   const question =
-    "Smoke! You will die and wake in Chart gallery with 8300 health. You will drop everything you carry in Lighthouse hall, including Hammer. Everyone’s saved points will be erased. You cannot undo this death. Take the fatal step?";
+    `Smoke! You will die and wake in ${route === "crossing" ? "Lantern room" : "Chart gallery"} with 8300 health. You will drop everything you carry in Lighthouse hall, including Hammer. Everyone’s saved points will be erased. You cannot undo this death. Take the fatal step?`;
   expect(warning).toMatchObject({
     code: "confirmation-required",
     reason: question,
@@ -112,8 +113,8 @@ it.for(["local", "crossing"])("recalls the fatal choice and ends every saved poi
   expect(confirmed.outcome).toMatchObject({ status: "committed" });
   const awake = route === "crossing" ? { ...mine, token: confirmed.token } : mine;
   if (route === "crossing")
-    expect(confirmed.outcome.crossing).toMatchObject({ spaceId: "beacon.gallery" });
-  await expect.poll(async () => (await sharedLook(awake)).place.id).toBe("beacon.gallery");
+    expect(confirmed.outcome.crossing).toMatchObject({ spaceId: wakeSpaceId });
+  await expect.poll(async () => (await sharedLook(awake)).place.id).toBe(wakeSpaceId);
   const hammer = decodeCanonicalNode(
     JSON.parse(
       await sql(
