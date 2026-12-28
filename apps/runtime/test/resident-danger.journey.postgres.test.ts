@@ -4,7 +4,7 @@
 // test-reason: The served clock, private perceptions and journal replay must agree across advances.
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
-import { guestScope, guestWorlds, journalOf } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 it("warns residents and animals in their own rooms and harms those who stay", async ({
@@ -14,6 +14,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
   for (const residents of [true, false]) {
     const running = await start(String(residents), true, undefined, {
       dog: true,
+      time:"either",
       modelsOff: true,
       steadyWeather: true,
       policy: {
@@ -98,8 +99,9 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     await journal.replays();
     if (residents) {
       const { call } = running;
-      const { token } = (await call("play_start", { entry: "invited", time: "play" })).value;
-      const mine = await guestScope(world.origin, token);
+      const born = await call("play_start", { entry: "invited", time: "play" });
+      expect(born.error,born.value.error).toBe(false);
+      const {token,world:mine}=born.value;
       expect(mine.worldId).not.toEqual(world.scope.worldId);
       let reply = (await call("play_act", { token, action: { kind: "wait", minutes: 1 } })).value;
       while (reply.outcome?.status === "pending")
