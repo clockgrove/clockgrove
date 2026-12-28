@@ -18,14 +18,14 @@ export async function inWorld(
 }
 
 /** A token may be bound to any place. Its issuer still identifies the home town. */
-export async function playerHome({ shared, member }: Player, token: string) {
+export async function playerHome({ shared, member }: Player) {
   if (member) return member.home();
-  const identity = await shared.required("games", GUEST_PATH, token);
-  return sharedScope(identity.town ?? identity.scope);
+  const { scope } = await shared.required("games", "/internal/guest-scope");
+  return sharedScope(scope);
 }
 
 export async function playerWorlds(context: Player, token: string, home?: Fields) {
-  const town = home ?? (await playerHome(context, token));
+  const town = home ?? (await playerHome(context));
   const { shared } = context;
   await shared.charge(token);
   const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {

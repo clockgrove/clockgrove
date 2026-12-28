@@ -39,7 +39,7 @@ definePlayTool({
     )
       throw refuse("Use worldName with the same guest or token and no other destination.");
     if (resumed && (worldName !== undefined || way.worldId !== undefined)) {
-      const town = await playerHome(context, resumed);
+      const town = await playerHome(context);
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
       if (worldName !== undefined || way.worldId === town.worldId) {
