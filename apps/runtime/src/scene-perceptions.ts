@@ -111,7 +111,7 @@ import {
   visitorBodySenses,
   visitorDark,
   visitorInView,
-  visitorItem,
+  nameReading,visitorItem,
   visitorItemById,
   visitorSoundComesBy,
   visitorSoundReach,
@@ -231,9 +231,9 @@ export function describeRoom(
     protocolVersion: 1,
     type: "space_description",
     spaceId,
-    name: room.name,
+    name: room.name,...nameReading(room),
     description: room.description,
-    exits: room.exits.map(({ name, to }) => (to === undefined ? { name } : { name, to })),
+    exits: room.exits.map(exit=>exit.destinationProper || exit.destinationArticle ? exit : exit.to===undefined ? {name:exit.name} : {name:exit.name,to:exit.to}),
     entities: room.entities.map((entity) => {
       const visibleState = moving.has(entity.id) ? ["Moving."] : [];
       for (const zone of surfaces?.zones ?? []) {
@@ -241,7 +241,7 @@ export function describeRoom(
         for (const channel of zone.channels) visibleState.push(...channel.bands);
         if (zone.marks.length) visibleState.push("Marked.");
       }
-      return { id: entity.id, name: entity.name, description: entity.description, visibleState };
+      return { id: entity.id, name: entity.name,...nameReading(entity), description: entity.description, visibleState };
     }),
   };
 }
@@ -415,7 +415,8 @@ function describeSound(
   const { at } = sound;
   const shown = (id: string) => {
     const item = visitors?.entities.find((entity) => entity.id === id);
-    return visitors && item && visitorItem(visitors, visitor, item, true)?.name;
+    const seen=visitors && item && visitorItem(visitors, visitor, item, true);
+    return seen && handlingName(seen);
   };
   const target =
     at?.kind === "persona"
@@ -1702,7 +1703,7 @@ export async function readScenePerceptions(
           if (one.kind === "persona" && one.personaId === personaId) return "you";
           if (!visible) return "someone";
           if (one.kind === "persona") return person(one.personaId, entry.before).name;
-          return (map && identifiableItem(map, visitor, one.objectId, true)?.name) || "someone";
+          return handlingName(map && identifiableItem(map, visitor, one.objectId, true),"someone");
         },
         exit(one) {
           const room = map?.spaces.find((room) => room.id === one.spaceId);
@@ -1715,7 +1716,7 @@ export async function readScenePerceptions(
             ? one.exit
             : "a way";
         },
-        load: (id) => (map && identifiableItem(map, visitor, id, visible)?.name) || "something",
+        load: (id) => handlingName(map && identifiableItem(map, visitor, id, visible)),
         tell(description, direct, committed) {
           if (committed && visible)
             request.guestEvidence?.changed?.(description, [
@@ -2619,7 +2620,7 @@ export async function readScenePerceptions(
           if (unknown && "objectId" in kernelEvent.payload && id === kernelEvent.payload.objectId)
             return undefined;
           const item = shown(id);
-          return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
+          return item && handlingName(item);
         },
         knowHow: (id) => map?.knowHow?.find((one) => one.id === id)?.name,
         here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),
@@ -2682,7 +2683,7 @@ export async function readScenePerceptions(
         tradeSideWords(side, behavior, (id) => {
           const item = map?.entities.find((one) => one.id === id);
           const shown = item && visitorItem(map!, visitor, item, true);
-          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+          return shown && handlingName(shown);
         }),
       );
       if (description === undefined) continue;
@@ -2722,8 +2723,7 @@ export async function readScenePerceptions(
       const item = map?.entities.find(({ id }) => id === plant?.objectId);
       // Named only as this visitor's senses show it, by the id they know it by.
       const shown = map && item && visitorItem(map, visitor, item, true);
-      const article = shown && "article" in shown ? `${shown.article} ` : "";
-      const name = shown === undefined ? "this place" : `${article}${shown.name}`;
+      const name = handlingName(shown,"this place");
       const targetId = map === undefined ? plant?.objectId : shown?.id;
       await emit(event.partitionSequence, event, "lapse", {
         protocolVersion: 1,

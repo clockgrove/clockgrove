@@ -430,7 +430,7 @@ target's `targetUses` and its independent `visitorUses` must all include the ver
 Mobility permissions grant no right to use an object. A refused action returns
 409 with a plain-language `value.refusal.reason`.
 
-When a use would break or consume its target, the target is marked `irreversible`,
+When a use would break or consume a target, tool or material, the target is marked `irreversible`,
 or its `irreversibleUses` includes the verb,
 a valid action first returns 409 with `value.refusal.code` set to
 `confirmation-required`. Display the loss named in `value.refusal.reason`.

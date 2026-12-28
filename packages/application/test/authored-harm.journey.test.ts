@@ -25,11 +25,10 @@ it("leaves the same glass and loose contents after an authored break or a blow",
           : t,
       ),
     }));
-    const broke = await world.act(
-      "ada",
-      "visitor.use",
-      authored ? strike(targetId) : { action: { kind: "hit", toolId, targetId } },
-    );
+    const use=authored ? strike(targetId) : { action: { kind: "hit", toolId, targetId } };
+    const warning=await world.act("ada","visitor.use",use);
+    expect(warning.code).toBe("confirmation-required");
+    const broke = await world.act("ada","visitor.use",{...use,confirmCommandId:warning.commandId});
     expect(broke.refusal).toBeUndefined();
     expect(world.thing(targetId)).toBeUndefined();
     expect(

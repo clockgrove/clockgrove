@@ -117,9 +117,11 @@ it("loses a single-board crossing when the recorded blow breaks its support", as
   await ok(brace(first));
   await ok(move("north"));
   await ok(move("south"));
-  const hit = () => act("use", { action: { kind: "hit", targetId: first, toolId: hammer } });
-  await ok(hit());
-  const broken = await ok(hit());
+  const action={ kind: "hit", targetId: first, toolId: hammer };
+  await ok(act("use",{action}));
+  const warning=await act("use",{action});
+  expect(warning.code).toBe("confirmation-required");
+  const broken=await ok(act("use",{action,confirmCommandId:warning.commandId}));
   expect(broken[0]?.payload).toMatchObject({ kind: "hit", targetId: first, toolId: hammer });
   expect(world.thing(first)).toBeUndefined();
   expect((await move("north")).code).toBe("fastened");
