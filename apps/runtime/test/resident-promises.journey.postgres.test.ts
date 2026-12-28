@@ -4,6 +4,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -124,11 +125,12 @@ it("asks for the hammer, says the promised word at handover and remembers withou
         `SELECT payload->>'speakerActorId',payload->>'text' FROM clockgrove.events WHERE command_id='gift' AND event_type='VisitorSpeech'`,
       ),
     ).toBe("beacon.master|Mariner");
-    expect(
-      await sql(
-        `SELECT payload->'ids' FROM clockgrove.events WHERE command_id='gift' AND event_type='fastenings.opened'`,
-      ),
-    ).toBe('["beacon.lid", "beacon.gate"]');
+    const opening = await sql(
+      `SELECT payload->'kernelEvent' FROM clockgrove.events WHERE command_id='gift' AND event_type='fastenings.opened'`,
+    );
+    expect(decodeCanonicalNode(JSON.parse(opening))).toMatchObject({
+      payload: { ids: ["beacon.lid", "beacon.gate"] },
+    });
     expect(await talk("after")).toBe("Mariner");
     await act("through", "visitor.move", { exit: "up" });
     await expectHistoryReplayInert(owner);
