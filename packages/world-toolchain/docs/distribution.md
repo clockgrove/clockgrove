@@ -133,6 +133,14 @@ Once any player earns a point, later acts cannot close that point goal.
 with the ending or the reason play is stranded. Both lists use zero-based edge indices.
 A partial search omits both lists because unexplored paths could still recover.
 
+To turn a search win into hints, run
+`pack walkthrough --pack . --game ID --steps JSON --hints fair` with the flat
+`result.walkthrough` from the search. This replay drops skill claims and selected
+branches, including setup choices. Only a human win returns
+`result.walkthroughHints`. Copy that object to the game's `walkthroughHints` field
+in place of written hints. Regenerate it after changing the route or its world.
+A win that needs a lucky try can still replay with its claims without this option.
+
 Both `pack winnability --game race --steps JSON` and `pack walkthrough` accept a saved living
 golden's `steps` array. You can also supply flat acts such as
 `[{"player":1,"kind":"examine","target":"lamp"},{"player":2,"kind":"go","exit":"north"}]`.

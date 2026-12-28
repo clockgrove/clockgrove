@@ -1,19 +1,9 @@
-import sharp from "sharp";
 import { budget } from "./budget.js";
 import type { Paid } from "./calls.js";
 import { type MakingJobs, makingJobs } from "./making.js";
-import { notebookBoard } from "./picture/board.js";
-import {
-  altText,
-  createPaintings,
-  createPictures,
-  createSounds,
-  draw,
-  type Look,
-  parseLook,
-  type Shown,
-} from "./picture/index.js";
-import { stripMoments } from "./picture/painting.js";
+import { type Look, parseLook } from "./picture/look.js";
+import type { Shown } from "./picture/painting.js";
+import { createSounds } from "./picture/sounds.js";
 import type { Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
 
@@ -50,6 +40,7 @@ type Frame = { alt: string; svg: string } | Shown;
 async function render(frames: readonly Frame[], format: unknown): Promise<Answer> {
   if (format !== undefined && format !== "png" && format !== "jpeg" && format !== "webp")
     throw new ConfigError("format");
+  const { default: sharp } = await import("sharp");
   const parts = await Promise.all(
     frames.map(async (frame) => {
       const input = "image" in frame ? Buffer.from(frame.image, "base64") : Buffer.from(frame.svg);
@@ -74,12 +65,16 @@ async function render(frames: readonly Frame[], format: unknown): Promise<Answer
 }
 
 async function picture(body: Header, look: Look | undefined, desk?: MakingJobs): Promise<Answer> {
+  // Sound commands share this entry point and have a short foreground deadline.
+  const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   if (!desk) {
     if (body.notebook !== undefined) {
+      const { notebookBoard } = await import("./picture/board.js");
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
       return board ? render([board], body.format) : { error: "invalid" };
     }
     if (body.panels !== undefined) {
+      const { stripMoments } = await import("./picture/painting.js");
       const moments = stripMoments({ panels: body.panels, before: body.before });
       if (typeof moments === "string") return { error: moments };
       return render(

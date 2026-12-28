@@ -31,6 +31,7 @@ import {
   visitorSpace,
 } from "@clockgrove/kernel";
 import type { HintProgress } from "@clockgrove/persistence";
+import { importedStep } from "./hint-route.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 
@@ -48,7 +49,7 @@ type Act =
   | { kind: "sense"; action: Parameters<typeof decideLivingSense>[3] }
   | { kind: "use"; action: Parameters<typeof decideVisitorUse>[3] }
   | Exclude<MobilityAction, { kind: "crossSpace" | "give" }>;
-type Step = { act: Act; words: GameHint };
+export type Step = { act: Act; words: GameHint };
 
 // Only the player's view supplies the words, even when searching toward a hidden goal.
 function* steps(
@@ -382,15 +383,31 @@ export function walkthroughHint(
       policy,
     },
   } = read;
-  if (!config || !anchor || !state.games || game.turns || open.since === undefined) return;
+  if (!config || !anchor || !state.games || open.since === undefined) return;
   const actor = { ...read.visitor, principalId: read.authorization.principalId };
   const scope = scopeOf(game, read, open.from ?? open.since);
   const { things, elapsed, complete, dark } = scope;
-  if (!complete) return;
+  const initial = {
+    here: anchor,
+    state,
+    possessions,
+    senses,
+    time: state.simulationTime,
+    games: state.games,
+  };
+  if (config.route) {
+    // A recorded route may involve acts outside the local solver's goal vocabulary.
+    for (const item of policy.entities) {
+      things.add(item.id);
+      scope.uses.add(item.id);
+    }
+    scope.discover = true;
+    const step = importedStep(read, open, config, steps(read, initial, scope));
+    return step && describeStep(read, step, level, progress);
+  }
+  if (!complete || game.turns) return;
   const others = (state.visitors ?? []).filter(isPlaced).filter((v) => !samePerson(v, actor));
-  const queue: Position[] = [
-    { here: anchor, state, possessions, senses, time: state.simulationTime, games: state.games },
-  ];
+  const queue: Position[] = [initial];
   // Once the last elapsed condition holds, clock differences cannot change a result.
   // Crossings affect future moves only where darkness can hide a way.
   const visited = new Set<string>();

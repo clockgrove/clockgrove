@@ -10,6 +10,7 @@ import { actionScope, choices, command, type Step, steps, type ToolStep } from "
 import { PlayBranches } from "./play-branches.js";
 import { playClocks } from "./play-clocks.js";
 import { retrieval } from "./play-goals.js";
+import { hintExport, ordinaryRoute } from "./play-hints.js";
 import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
 import { playReport } from "./play-report.js";
@@ -49,9 +50,18 @@ async function check(
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
-  const replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
+  let replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
   if (options["--steps"] !== undefined && !replay)
     return usage("MALFORMED_VALUE", "--steps", "expected a JSON array of walkthrough steps");
+  if (options["--hints"] !== undefined) {
+    if (
+      options["--hints"] !== "fair" ||
+      !Array.isArray(replay) ||
+      replay.some((step, i) => i > 0 && step.kind === "setup")
+    )
+      return usage("MALFORMED_VALUE", "--hints", "use fair with flat search steps");
+    replay = ordinaryRoute(replay);
+  }
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
   const { policy } = world;
@@ -60,6 +70,7 @@ async function check(
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
+  const hints = options["--hints"] === "fair" ? hintExport(game.id) : undefined;
   const guests = game.players.guests !== false;
   const eligible = game.players.roles;
   const role = eligible?.find((candidate) => !guests || GUEST_PLAYER_ROLES.includes(candidate));
@@ -196,6 +207,7 @@ async function check(
     );
     if (!cmd) return { refusal: "Act not offered here." } as const;
     const { type, payload } = cmd;
+    hints?.record(position, step.player, type, payload);
     return act(position, step.player, type, payload, branches);
   };
   const won = (p: Position) =>
@@ -225,9 +237,12 @@ async function check(
       elapsedMs: elapsed(position),
       steps: replay.length,
     };
-    return won(position)
-      ? succeed(result)
-      : failure("NOT_WON", "The walkthrough did not win.", result);
+    if (!won(position)) return failure("NOT_WON", "The walkthrough did not win.", result);
+    if (!hints) return succeed(result);
+    const walkthroughHints = hints.finish();
+    return walkthroughHints
+      ? succeed({ ...result, walkthroughHints })
+      : failure("NO_HINT_ROUTE", "Expected a bounded route with a step during the game.", result);
   }
   const clocks = playClocks(policy, world.behavior);
   if (world.rules.length) clocks.add("pack rules");
@@ -494,6 +509,10 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
         ? run(options)
         : legacy.run(options),
   });
-  commands.set("pack walkthrough", { options: ["--pack", "--game", "--steps"], run });
+  commands.set("pack walkthrough", {
+    options: ["--pack", "--game", "--steps"],
+    optional: ["--hints"],
+    run,
+  });
   return commands;
 }
