@@ -21,7 +21,7 @@ type Ordinary =
   | { kind: "pickup" | "drop"; objectId: string }
   | { kind: "put"; objectId: string; containerId: string }
   | { kind: "use"; toolId: string; targetId: string; use: string }
-  | { kind: "listen" | "touch" }
+  | { kind: "listen" | "touch" | "smell" | "taste" }
   | { kind: "light" | "extinguish"; target: string };
 
 export type Step = { player: number; outcomes?: number[] } & (
@@ -41,6 +41,8 @@ const fields = {
   use: ["toolId", "targetId", "use"],
   listen: [],
   touch: [],
+  smell: [],
+  taste: [],
   light: ["target"],
   extinguish: ["target"],
   join: [],
@@ -357,6 +359,7 @@ export function actionScope(
     if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
+    if (kind === "smell" || kind === "taste") return true;
     if (kind === "listen" || kind === "touch")
       return (
         policy.entities.some((item) => item.discoverBy === kind || item.group) ||

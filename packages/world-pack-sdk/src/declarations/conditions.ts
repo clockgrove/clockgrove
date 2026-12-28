@@ -28,7 +28,7 @@ declare module "../visitor-policy.js" {
 }
 
 const states = ["picked-up", "found", "marked", "broken", "opened", "consumed"] as const;
-const actions = ["listen", "touch", "referee", ...uses] as const;
+const actions = ["listen", "touch", "smell", "taste", "referee", ...uses] as const;
 
 interface StateCondition {
   readonly entityId: string;

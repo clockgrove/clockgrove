@@ -30,7 +30,7 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
       for (const together of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
-        expect(start.value.may.act).toEqual(expect.arrayContaining([{ kind: "touch" }]));
+        expect(start.value.may.act).not.toContainEqual({ kind: "touch" });
         const { token, invitation } = start.value;
         const friend = together ? (await call("play_join", { invitation })).value.token : token;
         const act = async (action: object) => {
@@ -55,13 +55,15 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
           code: "light-unchanged",
           reason: "It is already lit.",
         });
-        await go("seep");
+        const seep = await go("seep");
+        expect(seep.may.refused).toContainEqual({ kind: "touch" });
         if (together) {
           expect(
             (await call("play_act", { token, action: { kind: "touch" } })).value.outcome,
           ).toMatchObject({ status: "refused", code: "state-condition" });
         }
-        await act({ kind: "extinguish", target });
+        const dark = await act({ kind: "extinguish", target });
+        expect(dark.may.act).toContainEqual({ kind: "touch" });
         const touch = await act({ kind: "touch" });
         expect(touch.outcome.found).toEqual([{ id: "visitor-object-1", name: "stone" }]);
         const objectId = touch.outcome.found[0].id;

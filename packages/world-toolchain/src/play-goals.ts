@@ -201,7 +201,7 @@ export function retrieval(
     if (gate.state === "opened") doors.add(gate.entityId);
     else keys.add(gate.entityId);
   }
-  let discovery: "touch" | "listen" | undefined;
+  let discovery: VisitorPolicy["entities"][number]["discoverBy"];
   let darkFind = false;
   for (const id of prizes) {
     const thing = item(id)!;

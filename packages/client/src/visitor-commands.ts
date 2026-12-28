@@ -459,7 +459,9 @@ type OrdinaryAct =
     }
   | {
       kind: "sense";
-      action: { kind: "light" | "extinguish"; target: string } | { kind: "listen" | "touch" };
+      action:
+        | { kind: "light" | "extinguish"; target: string }
+        | { kind: "listen" | "touch" | "smell" | "taste" };
     }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
