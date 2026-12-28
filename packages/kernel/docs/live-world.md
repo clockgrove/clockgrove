@@ -136,9 +136,11 @@ journal steps each act on it and stores the rows `changes()` lists. It keeps the
 its write, and puts it back when it is refused, throws or runs another way. A visitor's act, first or
 later, begins on the same live world, and what follows it (the world graph, standing sounds, scene
 cues) looks up only the things it needs. The visit's own rules read a place too
-(`live.place(seeds)`): the visitor's room, the things the act names, what they hold, and what sounds
-or perceives, and for an act on an open plot or an offer the plants, cans and baskets of everyone it
-is between (`visitorGoods`). Bringing something in, withdrawing it, the referee's acts, acts on
+(`live.place(seeds)`). They read the visitor's room, named things, holdings and sound sources.
+For speech, the live observer index selects candidates within the sound range of the room origin.
+The audience resolver checks their actual poses and senses. A pickup requests guard evidence only
+for visible owners. An open plot or offer also needs each party's goods (`visitorGoods`).
+Withdrawing a desk item, the referee's acts, acts on
 amounts and accepting an offer of a declared kind still read the whole state.
 
 ## The state hash
@@ -190,9 +192,9 @@ is held or sheltered by one of those. Beside them are the header, their per-thin
 records, and the things a rule only asks about: every actor and its chosen target, every portal,
 whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these, and each
 of `seeds.named`, comes with only
-what holds or shelters it, never with what else that shelter or container holds. Every actor is there because the decision queue, wellbeing
-and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
-depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
+what holds or shelters it, never with what else that shelter or container holds. Only a step running full decision queue, wellbeing
+and lifecycle checks needs every actor. The sides of a guarded anchor graph
+depend on every portal. The whole lineage of the dead is there too: no thing leads to it, and the
 living name their parents in it. Actors and the lineage have caps of their own, and portals belong
 to the map. `live.place(seeds)` reads it through the indexes in a transaction and returns it
 as a `WorldState` of its own, so building it costs the place's size, not the world's.

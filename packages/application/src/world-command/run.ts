@@ -298,8 +298,9 @@ export async function runWorldCommand(
         }
       const inRoom = (room: string) =>
         observerCandidates(state.entities, { room }).filter(encounters);
-      const here = [...rooms].flatMap(inRoom);
-      const holders = meetingWitnesses(journalRequest, locked, perception!, ports.visitors, here);
+      const holders = meetingWitnesses(journalRequest, locked, perception!, ports.visitors, () =>
+        [...rooms].flatMap(inRoom),
+      ).filter(encounters);
       const actors = new Set(holders);
       if (fetchHelp && holders.length && family?.id !== "speech")
         for (const room of rooms)

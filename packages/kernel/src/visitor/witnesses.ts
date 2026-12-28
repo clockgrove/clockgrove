@@ -148,8 +148,15 @@ export function handlingAudience(
   const reduced: ObjectId[] = [];
   const seen: ObjectId[] = [],
     heard: ObjectId[] = [];
-  for (const key of observerCandidates(state.entities, { room: spaceId })) {
-    const actor = findEntity(state.entities, key)!;
+  // An installed resolver has already selected by distance. Inspect bodies only
+  // for possible observers, including a listener who could not see the speaker.
+  const candidates =
+    perception && visitor
+      ? new Set([...(eyes?.keys() ?? []), ...(ears ?? [])])
+      : observerCandidates(state.entities, { room: spaceId });
+  for (const key of candidates) {
+    const actor = findEntity(state.entities, key);
+    if (!actor) continue;
     const id = actor.objectId;
     if (
       actor.spaceId !== spaceId ||

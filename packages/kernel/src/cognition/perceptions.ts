@@ -177,7 +177,7 @@ export function perceptionPolicyOf(
   const actors = Object.freeze([...value.actors] as string[]);
   membership({ actors });
   installedRules.add(policy);
-  if (visitors?.standingSounds?.length) soundListeners.set(policy, passiveSoundListener(policy));
+  soundListeners.set(policy, passiveSoundListener(policy));
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),

@@ -70,11 +70,12 @@ it("reads local witnesses for pickup and speech independently of distant househo
         },
       },
     } as never;
-    const live = new LivePartition({
+    const document = {
       state,
       schedules: start.schedules,
       randomState: serializeNamedRandomState(start.random),
-    });
+    };
+    const live = new LivePartition(document);
     const world = live.begin(behavior);
     world.moveClock(state.simulationTime);
     void world.fingerprint;
@@ -119,7 +120,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
     const perception = {
       ...installed,
       actors,
-      deeds: { ...DEFAULT_DEED_POLICY, encounters: ["guard"] },
+      deeds: { ...DEFAULT_DEED_POLICY, encounters: ["guard", "tell"] },
     } as const;
     declaredActors(perception);
     inspected = 0;
@@ -199,7 +200,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
               learning?: WorldLearningRead,
             ) => {
               expect(learning?.actorIds ?? []).toEqual([]);
-              append = step({
+              const locked = {
                 live,
                 document: live.document,
                 schedules: [],
@@ -212,7 +213,13 @@ it("reads local witnesses for pickup and speech independently of distant househo
                   asked.push(ids.filter((id) => learning?.guardsProperty?.(id)));
                   return [];
                 },
-              } as Parameters<WorldCommandStep>[0]);
+              } as Parameters<WorldCommandStep>[0];
+              // As in the locked journal, the meeting is selected on the decoded input.
+              expect(learning?.meeting?.({ ...locked, document }, [])).toEqual({
+                holders: [owner!.objectId],
+                actors: [owner!.objectId],
+              });
+              append = step(locked);
               expect(append.stableResult).toMatchObject({ status: "committed" });
               expect(consolidationCadenceOf(req, append)?.present).toEqual([
                 owner!.objectId,

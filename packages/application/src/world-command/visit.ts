@@ -196,12 +196,12 @@ export function meetingWitnesses(
   locked: LockedPartitionState,
   perception: WorldPerceptionPolicy,
   installed: InstalledVisitorPolicy | undefined,
-  here: readonly string[],
+  here: () => readonly string[],
 ) {
   const room = locked.visitorAnchor;
   const action = actionOf(request.command.payload);
   const pickup = action?.kind === "pickup" || action?.kind === "removeFromContainer";
-  if (!room || !installed || (!pickup && request.command.type !== "visitor.say")) return here;
+  if (!room || !installed || (!pickup && request.command.type !== "visitor.say")) return here();
   const visitor = actingPlayer(request);
   const map = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
   const target =
@@ -217,8 +217,7 @@ export function meetingWitnesses(
     target,
     visitor,
   );
-  const eligible = new Set<string>(pickup ? [...seen, ...reduced] : heard);
-  return here.filter((id) => eligible.has(id));
+  return pickup ? [...seen, ...reduced] : heard;
 }
 
 function actingPlayer(request: JournalExecuteRequest) {
