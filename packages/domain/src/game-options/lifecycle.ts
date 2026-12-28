@@ -558,6 +558,7 @@ export const option: GameOption = {
         }
         return fields;
       }
+      const endingIds = new Set<string>();
       const endings = each(
         raw.endings,
         `${at}.endings`,
@@ -570,6 +571,8 @@ export const option: GameOption = {
             optional,
           );
           const id = text(input.id, `${inner}.id`, CODE);
+          if (endingIds.has(id)) fail(CODE, inner + ".id", "duplicate ending");
+          endingIds.add(id);
           if ([GAVE_UP, AGREED, ABANDONED].includes(id))
             fail(CODE, `${inner}.id`, "every game has this ending already");
           if (input.points !== undefined && !score)
@@ -591,11 +594,6 @@ export const option: GameOption = {
           };
         },
       );
-      distinct(
-        endings.map(({ id }) => id),
-        `${at}.endings`,
-      );
-
       if (score) {
         const positive = score.points.filter((point) => point.worth > 0);
         const attainable = positive.some((point) => point.repeat)

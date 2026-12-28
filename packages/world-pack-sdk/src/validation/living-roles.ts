@@ -23,6 +23,7 @@ export function checkLivingRoles(
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
   const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
   const residents = new Set<string>();
+  const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
   function resident(id: string, at: string) {
     const entity = entities.get(id)!;
     const actor = actors?.get(id);
@@ -46,7 +47,7 @@ export function checkLivingRoles(
   policy.residentDecisions?.forEach(({ actorId, choices }, i) => {
     const at = `${path}.residentDecisions[${i}]`;
     resident(actorId, at + ".actorId");
-    if (policy.residentRounds?.some((round) => round.actorId === actorId))
+    if (walkers.has(actorId))
       choices.forEach(({ effect }, j) => {
         if (effect.kind === "go")
           fail(
@@ -69,24 +70,39 @@ export function checkLivingRoles(
       resident(id, `${path}.entities[${i}].${manner ? "manner" : "unavailable"}`);
   });
 
+  policy.mobility?.acceptsGifts.forEach((id, i) =>
+    resident(id, `${path}.mobility.acceptsGifts[${i}]`),
+  );
+
+  function canCarry(
+    id: string,
+    action: "pickup" | "give" | "crossSpace" | "placeInContainer" | "drop" = "pickup",
+  ) {
+    const actor = actors?.get(id);
+    const profile = actor && profiles.get(actor.kind);
+    if (
+      actors &&
+      (!actor?.space ||
+        !profile ||
+        profile.mobility === "anchored" ||
+        (action === "crossSpace" && profile.mobility !== "world"))
+    )
+      return false;
+    return !policy.mobility?.bindings.some(
+      (b) =>
+        b.rules[action] === "deny" &&
+        (b.scopeType === "world" ||
+          (b.scopeType === "object" && b.scopeId === id) ||
+          (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
+    );
+  }
+
   function portable(id: string, at: string, light = false) {
     const entity = entities.get(id);
     if (!entity || residents.has(id) || (light && !entity.light))
       fail(code, at, light ? "expected a portable light" : "expected a carryable thing");
-    const actor = actors?.get(id);
-    const profile = actor && profiles.get(actor.kind);
-    if (actors && (!actor?.space || !profile || profile.mobility === "anchored"))
+    if (!canCarry(id) || (light && !canCarry(id, "crossSpace")))
       fail(code, at, "expected a placed, movable thing");
-    if (
-      policy.mobility?.bindings.some(
-        (b) =>
-          b.rules.pickup === "deny" &&
-          (b.scopeType === "world" ||
-            (b.scopeType === "object" && b.scopeId === id) ||
-            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
-      )
-    )
-      fail(code, at, "pickup is denied");
   }
 
   const spent = new Map<string, string>();
@@ -94,33 +110,39 @@ export function checkLivingRoles(
     if (spent.has(id)) fail(code, at, "already committed at " + spent.get(id));
     spent.set(id, at);
   }
-  policy.entities.forEach(({ manner }, i) => {
-    if (!manner?.promise) return;
-    const id = manner.promise.want;
-    const at = `${path}.entities[${i}].manner.promise.want`;
-    if (!entities.has(id)) {
-      if (
-        profiles.get(id)?.mobility === "anchored" ||
-        (actors &&
-          !policy.entities.some((e) => {
-            const actor = actors.get(e.id);
-            return actor?.kind === id && actor.space;
-          }))
-      )
-        fail(code, at, "expected a placed, movable example of the requested kind");
-      return;
-    }
-    portable(id, at);
-    const actor = actors?.get(id);
-    if (manner.keeps?.some((key) => key === id || key === actor?.kind)) spend(id, at);
-  });
-
+  const banks = new Map<string, string>();
   policy.games?.forEach(({ score }, i) =>
     score?.points.forEach(({ when, bank }, j) => {
-      if (bank && when.is === "thing-inside")
+      if (bank && when.is === "thing-inside") {
+        banks.set(when.thing, when.container);
         spend(when.thing, `${path}.games[${i}].score.points[${j}].when.thing`);
+      }
     }),
   );
+
+  policy.entities.forEach(({ manner }, i) => {
+    if (!manner?.promise) return;
+    const want = manner.promise.want;
+    const at = `${path}.entities[${i}].manner.promise.want`;
+    // An archetype request is satisfiable by any one of its available instances.
+    if (!entities.has(want) && !actors) {
+      if (profiles.get(want)?.mobility === "anchored") fail(code, at, "expected a movable kind");
+      return;
+    }
+    const candidates = entities.has(want)
+      ? [want]
+      : policy.entities.filter((e) => actors?.get(e.id)?.kind === want).map((e) => e.id);
+    const gifts = candidates.filter(
+      (id) => !residents.has(id) && !spent.has(id) && canCarry(id) && canCarry(id, "give"),
+    );
+    if (!gifts.length) fail(code, at, "expected an available, movable gift");
+    const only = gifts[0]!;
+    if (
+      gifts.length === 1 &&
+      manner.keeps?.some((key) => key === only || key === actors?.get(only)?.kind)
+    )
+      spend(only, at);
+  });
   function available(id: string, at: string, light = false) {
     portable(id, at, light);
     if (spent.has(id)) fail(code, at, "already committed at " + spent.get(id));
@@ -140,21 +162,29 @@ export function checkLivingRoles(
     }),
   );
 
-  function goal(when: GameCondition, at: string) {
+  function goal(when: GameCondition, at: string, ending: boolean) {
     switch (when.is) {
       case "all":
       case "any":
-        when.of.forEach((child, i) => goal(child, at + ".of[" + i + "]"));
+        when.of.forEach((child, i) => goal(child, at + ".of[" + i + "]", ending));
         break;
       case "thing-in":
-        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing))
-          portable(when.thing, at + ".thing");
+        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
+          available(when.thing, at + ".thing");
+          if (!canCarry(when.thing, "crossSpace"))
+            fail(code, at + ".thing", "expected a thing that can leave its room");
+        }
         break;
       case "player-holds":
-        portable(when.thing, at + ".thing");
+        // Finding a treasure may score before banking it. Winning with it still in hand cannot.
+        if (ending) available(when.thing, at + ".thing");
+        else portable(when.thing, at + ".thing");
         break;
       case "thing-inside": {
-        portable(when.thing, at + ".thing");
+        if (banks.get(when.thing) === when.container) portable(when.thing, at + ".thing");
+        else available(when.thing, at + ".thing");
+        if (!canCarry(when.thing, "placeInContainer"))
+          fail(code, at + ".thing", "expected a thing that can be put away");
         const actor = actors?.get(when.container);
         if (
           when.thing === when.container ||
@@ -171,9 +201,9 @@ export function checkLivingRoles(
   }
   policy.games?.forEach(({ score, endings }, i) => {
     score?.points.forEach(({ when }, j) =>
-      goal(when, `${path}.games[${i}].score.points[${j}].when`),
+      goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
     );
-    endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`));
+    endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
   });
   if (!actors || !policy.playerNeeds?.dangers) return;
   const fuels = new Set(

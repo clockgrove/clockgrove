@@ -2,7 +2,8 @@
 // test-seconds: 0.1
 // test-claim: Living rounds and decision menus bind to real exits and placed characters, with a usable decision fallback.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   decodeResource,
@@ -71,7 +72,13 @@ const ports: WorldPackPorts = {
   },
 };
 
-async function pack(actorId: string, start: string, time = "play", extra: object = {}) {
+async function pack(
+  actorId: string,
+  start: string,
+  time = "play",
+  extra: object = {},
+  unplaced?: string,
+) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, value: unknown) {
     const path = id + ".json";
@@ -140,13 +147,22 @@ async function pack(actorId: string, start: string, time = "play", extra: object
           traits: [],
           overrides: [],
           capabilities: [],
-          placement: {
-            space: {
-              id: id === "port.courier" ? start : id === "port.bell" ? "port.pier" : "port.hall",
-              version: 1,
-            },
-            coordinates: [100n, 100n],
-          },
+          ...(id === unplaced
+            ? {}
+            : {
+                placement: {
+                  space: {
+                    id:
+                      id === "port.courier"
+                        ? start
+                        : id === "port.bell"
+                          ? "port.pier"
+                          : "port.hall",
+                    version: 1,
+                  },
+                  coordinates: [100n, 100n],
+                },
+              }),
         }),
       ),
     ),
@@ -342,6 +358,10 @@ it("checks resident roles against visitor actions, movement and seeded mobility"
     },
     "residentDecisions[0].choices[1].effect.exit",
   );
+  expect(await pack("port.courier", "port.hall", "play", {}, "port.keeper")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[1].mobility.acceptsGifts[0]" },
+  });
   for (const profile of [
     { mobility: "world" },
     { mobility: "anchored", container: { open: true } },
@@ -381,8 +401,8 @@ it("checks object roles for required lights, promises, trades and retrieval", as
     { entities: describeEntity("port.keeper", { manner: { promise, keeps: ["port.pin"] } }) },
     "residentRounds[0].steps[0].objectId",
   );
-  const check = async (extra: object, field: string) =>
-    expect(await pack("port.courier", "port.hall", "play", extra)).toMatchObject({
+  const check = async (extra: object, field: string, unplaced?: string) =>
+    expect(await pack("port.courier", "port.hall", "play", extra, unplaced)).toMatchObject({
       ok: false,
       error: { code: "INVALID_POLICY", path: "manifest.policies[1]." + field },
     });
@@ -418,6 +438,23 @@ it("checks object roles for required lights, promises, trades and retrieval", as
     ],
   };
   await check({ games: [game] }, "games[0].endings[0].when.of[1].thing");
+  const retrieval = {
+    ...game,
+    endings: [{ ...game.endings[0], when: { is: "player-holds", thing: "port.box" } }],
+  };
+  await check(
+    {
+      games: [retrieval],
+      entities: describeEntity("port.keeper", {
+        manner: { promise: { ...promise, want: "port.box" }, keeps: ["port.box"] },
+      }),
+    },
+    "games[0].endings[0].when.thing",
+  );
+  await check({ games: [retrieval] }, "games[0].endings[0].when.thing", "port.box");
+  await check({}, "residentRounds[0].steps[2].objectId", "port.bell");
+  await check({ spaces, entities: light }, "spaces[0].exits[0].requires.entityId", "port.pin");
+  expect((await pack("port.courier", "port.hall", "play", { games: [retrieval] })).ok).toBe(true);
   refusal(
     {
       residentRounds: [
@@ -449,4 +486,30 @@ it("refuses a self-loop at the step taking it, even after changing rooms", () =>
     },
     "residentRounds[0].steps[1].exit",
   );
+});
+
+it("checks refill object roles against the expedition's actual fuel processes and danger spaces", async () => {
+  const root = join(import.meta.dirname, "../../simulator/test/fixtures/expedition");
+  const cwd = join(root, "resources");
+  const resources: Record<string, Uint8Array> = Object.fromEntries(
+    globSync("**/*.json", { cwd }).map((file) => [file, readFileSync(join(cwd, file))]),
+  );
+  const manifest = decodeResource(readFileSync(join(root, "manifest.json")), "manifest.json") as {
+    policies: { path: string; sha256: string }[];
+  };
+  const entry = manifest.policies[2]!;
+  const visitor = decodeResource(resources[entry.path]!, entry.path) as object;
+  async function danger(spaceId: string) {
+    const dangers = [{ spaceId, warnings: [{ afterMs: 1, text: "Beware." }], fatalAfterMs: 2 }];
+    const bytes = encodeResource({ ...visitor, playerNeeds: { dangers } });
+    resources[entry.path] = bytes;
+    entry.sha256 = await ports.sha256(bytes);
+    return validateWorldPack({ manifest, resources, dependencyArtifacts: [] }, ports);
+  }
+  const valid = await danger("cave.gallery");
+  expect(valid.ok || valid.error).toBe(true);
+  expect(await danger("cave.seep")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[2].playerNeeds.dangers[0].spaceId" },
+  });
 });
