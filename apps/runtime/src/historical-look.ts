@@ -88,11 +88,11 @@ export async function describePast(look: Look) {
       ...made,
     ],
     people,
-    exits: ways.map((way) => ({
-      id: way.name,
-      ...("destination" in way && { name: way.destination, to: way.to }),
-    })),
-    inventory: carried.map((item) => item.name),
+    exits: ways.map(({ name: id }) => {
+      const exit = view.exits.find((way) => way.name === id);
+      return { id, name: exit?.destination, to: exit?.to };
+    }),
+    inventory: carried.map((item) => item.id),
     ...lighting,
   };
 }

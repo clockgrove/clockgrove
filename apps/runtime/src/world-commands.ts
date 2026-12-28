@@ -1018,13 +1018,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     purpose?: "look" | "hint",
+    stored?: HydratedWorldOwner,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const state = await this.reader.hydrate(authorization, scope);
+    const state = stored ?? (await this.reader.hydrate(authorization, scope));
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
@@ -1363,19 +1364,17 @@ export class PostgreSqlCommandOwner {
   async pastLook(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    stored: HydratedWorldOwner,
     moment: { state: WorldState; through: bigint },
   ) {
-    const read = await this.visitorRead(scope, context, "look");
-    const { authorization, visitor, resources } = read;
     const { state, through: head } = moment;
-    const sight = await this.visitorSight({
-      ...read,
-      state: {
-        ...read.state,
-        coveredHeadSequence: head,
-        document: { ...read.state.document, state },
-      },
+    const read = await this.visitorRead(scope, context, "look", {
+      ...stored,
+      coveredHeadSequence: head,
+      document: { ...stored.document, state },
     });
+    const { authorization, visitor, resources } = read;
+    const sight = await this.visitorSight(read);
     const view = lookAsVisitor(
       sight.policy,
       sight.anchor,
