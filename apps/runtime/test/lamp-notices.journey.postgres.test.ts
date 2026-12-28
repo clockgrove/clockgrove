@@ -17,7 +17,14 @@ function start(ctx: TestContext) {
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
       carrying: true,
-      actLengths: { light: 0, move: 0, put: 0, pickup: 0, "amount-divide": 0, "amount-join": 0 },
+      actLengths: {
+        light: 0,
+        move: 0,
+        placeInContainer: 0,
+        pickup: 0,
+        "amount-divide": 0,
+        "amount-join": 0,
+      },
       fastenings: [
         { id: "lid", kind: "latch", on: { entityId: chest }, withstands: 10, fastened: false },
       ],
