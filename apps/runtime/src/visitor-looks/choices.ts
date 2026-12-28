@@ -107,7 +107,7 @@ export async function choices(
         });
       }
     }
-  const visible = new Set([...shown.values()].map((thing) => thing.id));
+  const visible = new Set<string>([...shown.values()].map((thing) => thing.id));
   const nearby = new Set(people.map((person) => person.id));
   const clashes = sight.policy.amounts
     ? behaviorPolicy(read.resources)?.amounts?.clashes

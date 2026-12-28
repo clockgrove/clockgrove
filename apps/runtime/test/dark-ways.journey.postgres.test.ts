@@ -40,18 +40,14 @@ it("keeps blocked ways and unseen fastenings out of a dark menu", async ({ onTes
   const { token } = (await call("play_start")).value;
   const { value } = await call("play_look", { token });
   for (const target of ["north", "east"]) {
+    expect(value.may.act).not.toContainEqual({ kind: "go", exit: target });
     expect(
-      value.may.act.some(
-        (act: { kind: string; exit: string }) => act.kind === "go" && act.exit === target,
-      ),
-    ).toBe(false);
+      (await call("play_act", { token, action: { kind: "go", exit: target } })).value.outcome,
+    ).toMatchObject({ status: "refused" });
     for (const kind of ["fasten", "unfasten", "force"])
       expect(value.may.act).not.toContainEqual({ kind, target });
   }
   expect(value.may.act).not.toContainEqual(expect.objectContaining({ target: "steps" }));
-  expect(
-    (await call("play_act", { token, action: { kind: "go", exit: "east" } })).value.outcome,
-  ).toMatchObject({ status: "refused" });
   for (const target of ["steps", "invented"]) {
     const { value: tried } = await call("play_act", { token, action: { kind: "force", target } });
     expect(tried.outcome).toMatchObject({

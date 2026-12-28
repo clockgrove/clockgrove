@@ -34,6 +34,9 @@ it("offers complete current actions in a town and a private world", async ({ onT
     };
     expect(answer.may.act).not.toContainEqual(out);
     expect(answer.may.act).not.toContainEqual({ kind: "say" });
+    expect(answer.may.act.filter((act: object) => Object.keys(act).length === 1)).toEqual([
+      { kind: "wait" },
+    ]);
     expect(answer.may.act).toContainEqual({ kind: "examine", target: glass });
     await play({ kind: "carry", act: "pickup", thingId: hammer });
     await play(light);
