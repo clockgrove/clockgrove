@@ -5,7 +5,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -21,7 +22,30 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     const archive = run(process.execPath, [join(import.meta.dirname, "../release/pack.mjs"), cwd])
       .toString()
       .trim();
-    run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive]);
+    // Supply the platform packages from the frozen install, as npm would from its cache.
+    const sharpManifest = realpathSync(
+      join(import.meta.dirname, "../node_modules/sharp/package.json"),
+    );
+    const resolve = createRequire(sharpManifest).resolve;
+    const native = Object.keys(JSON.parse(readFileSync(sharpManifest, "utf8")).optionalDependencies)
+      .map((name) =>
+        resolve
+          .paths(name)
+          .map((base) => join(base, name))
+          .find((dir) => existsSync(join(dir, "package.json"))),
+      )
+      .filter(Boolean)
+      .map((dir) => realpathSync(dir));
+    run("npm", [
+      "install",
+      "--offline",
+      "--install-links",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      archive,
+      ...native,
+    ]);
     const dir = join(cwd, "node_modules/@clockgrove/media-factory");
     const read = (name) => readFileSync(join(dir, name), "utf8");
     const manifest = JSON.parse(read("package.json"));

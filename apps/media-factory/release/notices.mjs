@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { checkLicense, componentLicenses } from "../../../scripts/supply-chain.mjs";
@@ -28,9 +28,9 @@ function supplemental(key, manifest) {
   throw new Error(key + " has no licence text");
 }
 
-export function notices(directory, dependencies, metafile) {
+export function stageDependencies(directory, stage, published, metafile) {
   const sections = new Map();
-  const visited = new Set();
+  const hoisted = new Map();
   function add(folder) {
     const manifest = JSON.parse(read(folder, "package.json"));
     const key = manifest.name + "@" + manifest.version;
@@ -53,7 +53,7 @@ export function notices(directory, dependencies, metafile) {
     }
     return manifest;
   }
-  function walk(from, required, optional = {}) {
+  function walk(from, parent, required, optional = {}) {
     const resolve = createRequire(path.join(from, "package.json")).resolve;
     for (const name of Object.keys({ ...required, ...optional })) {
       const source = resolve
@@ -63,13 +63,23 @@ export function notices(directory, dependencies, metafile) {
       if (!source && Object.hasOwn(optional, name)) continue;
       if (!source) throw new Error("Missing dependency " + name);
       const folder = realpathSync(source);
-      if (visited.has(folder)) continue;
-      visited.add(folder);
       const manifest = add(folder);
-      walk(folder, manifest.dependencies, manifest.optionalDependencies);
+      // npm selects native binaries on the consumer's platform, not the publisher's.
+      if (from === sharp && Object.hasOwn(optional, name)) continue;
+      if (hoisted.get(name) === folder) continue;
+      const destination = path.join(hoisted.has(name) ? parent : stage, "node_modules", name);
+      if (!hoisted.has(name)) hoisted.set(name, folder);
+      cpSync(folder, destination, {
+        recursive: true,
+        filter: (file) => file !== path.join(folder, "node_modules"),
+      });
+      walk(folder, destination, manifest.dependencies, manifest.optionalDependencies);
     }
   }
-  walk(directory, dependencies);
+  const sharp = realpathSync(path.join(directory, "node_modules/sharp"));
+  published.optionalDependencies = JSON.parse(read(sharp, "package.json")).optionalDependencies;
+  published.bundledDependencies = Object.keys(published.dependencies);
+  walk(directory, stage, published.dependencies);
   // Workspace imports can bring additional code into the executable.
   for (const output of Object.values(metafile.outputs)) {
     for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {

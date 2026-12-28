@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
-import { notices } from "./notices.mjs";
+import { stageDependencies } from "./notices.mjs";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(directory, "../..");
@@ -40,9 +40,10 @@ try {
     format: "esm",
     target: "node24",
     bundle: true,
+    minify: true,
     metafile: true,
     banner: {
-      js: '#!/usr/bin/env node\nimport { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      js: '#!/usr/bin/env node\nimport { createRequire as mediaRequire } from "node:module"; const require = mediaRequire(import.meta.url);',
     },
   });
   await chmod(path.join(stage, "clockgrove-media.mjs"), 0o755);
@@ -50,7 +51,7 @@ try {
   await copyFile(path.join(root, "LICENSES/MIT.txt"), path.join(stage, "LICENSE"));
   await writeFile(
     path.join(stage, "THIRD_PARTY_NOTICES.txt"),
-    notices(directory, manifest.dependencies, metafile),
+    stageDependencies(directory, stage, manifest, metafile),
   );
   await writeFile(path.join(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   await mkdir(output, { recursive: true });
