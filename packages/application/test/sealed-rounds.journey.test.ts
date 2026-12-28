@@ -504,6 +504,15 @@ it("settles what a closed round holds though its players give the game up before
   expect([holder(HAMMER), holder(AXE)]).toEqual([PLAYERS.ada, PLAYERS.bo]);
   expect(games("ada").ended).toMatchObject([{ ending: "gave-up" }]);
 
+  // After the only leader leaves, the empty round can outlive the other players too.
+  const empty = await table({ ...night, from: "leader" }, never, ["ada", "bo"], {
+    game: { players: { min: 1, max: 2 } },
+  });
+  for (const who of ["ada", "bo"] as const)
+    expect((await empty.act(who, { kind: "game-give-up" })).refusal).toBeUndefined();
+  await empty.world.alarm(empty.clock, NOW);
+  expect(empty.games("bo").ended).toMatchObject([{ ending: "gave-up" }]);
+
   // Between its deadline and its settlement the round is closed too.
   const late = await table(night);
   await late.give("ada", [take(HAMMER)]);
@@ -692,10 +701,15 @@ it("settles all of a round whose own player leaves its space, and then goes on w
 it("ends a game whose closed round takes everyone out with the loss of each of them", async () => {
   const settled = async (missing: string, players: Player[]) => {
     const { world, clock, give } = await table({ ...night, missing }, never, players, {
-      game: { space: "beacon.hall", players: { min: players.length, max: 3 } },
+      game: { space: "beacon.hall", players: { min: 2, max: 3 } },
       turns: { leaveOnExit: true },
     });
-    for (const who of ["ada", "bo"] as const) await give(who, [north]);
+    if (players.length === 3) {
+      await give("ada", []);
+      await give("bo", []);
+      await world.alarm(clock, NOW);
+    }
+    for (const who of ["ada", "bo"] as const) await give(who, [north], players.length === 3 ? 2 : 1);
     await world.alarm(clock, CLOSES);
     return world
       .state()

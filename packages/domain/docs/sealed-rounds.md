@@ -43,9 +43,9 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 `{type, payload}`. Giving again replaces what was given. An empty list says its player is done. Orders for a
 round that has closed are refused `round-closed`, with what became of the player's own.
 
-The round closes once everyone it waits for has given theirs, or at its deadline. Being away shortens
-nothing. Only those asked at opening may order. New players and replacement leaders wait until the next round. Leaving takes back what was
-given, until the close: then it settles all the same, before the game can end. A paused world settles
+Only those asked at opening may order. New players and replacement leaders wait until the next round.
+The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
+neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
 nothing until it resumes. A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
