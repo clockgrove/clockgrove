@@ -2,7 +2,6 @@
 import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeUseCondition } from "./effects.js";
-import { examineThing } from "./families/examining.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
@@ -11,6 +10,7 @@ import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
+import { touchDescription } from "./thing-readings.js";
 import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
@@ -92,23 +92,24 @@ export function livingLook(read: Read): LivingScene {
     const view = visitorItem(policy, observer, item, visible, seen.entity);
     if (!view || (!felt && seen.loose && !seen.held && !loose.has(view.id))) continue;
     const individual = view.id === visitorHandle(policy, item);
-    let thing: Thing = visible
+    const thing: Thing = visible
       ? {
           ...view,
           description:
             view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
         }
-      : { id: view.id, name: view.name, description: UNSEEN };
-    if (felt) {
-      const reading = examineThing(
-        tactilePolicy,
-        { state, possessions },
-        { ...observer, spaceId: base.spaceId },
-        view.id,
-        "touch",
-      );
-      if (reading.ok) thing = { ...thing, description: reading.examined.text };
-    }
+      : {
+          id: view.id,
+          name: view.name,
+          description: felt
+            ? touchDescription(
+                tactilePolicy,
+                state,
+                { ...observer, spaceId: base.spaceId },
+                seen.entity,
+              )
+            : UNSEEN,
+        };
     if (!policy.secretElements?.has(id)) {
       const fuel = seen.entity.resource;
       if (
