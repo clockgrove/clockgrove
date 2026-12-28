@@ -7,9 +7,10 @@ import { guestWorlds } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
 import { truthOf } from "./world-fixture.js";
 
-it.for([false, true])(
+it.for(["visible", "covered", "remote"])(
   "screens a fall from guests and residents when behind cover (%s)",
-  async (hidden, { onTestFinished }) => {
+  async (scenario, { onTestFinished }) => {
+    const hidden = scenario !== "visible";
     const hall = "beacon.hall",
       desk = "beacon.desk",
       tower = "beacon.tower";
@@ -39,7 +40,7 @@ it.for([false, true])(
               { spaceId: hall, warnings: [{ afterMs: 0, text: "Smoke." }], fatalAfterMs: 60000 },
             ],
             setback: {
-              wakeSpaceId: hidden ? tower : "beacon.gallery",
+              wakeSpaceId: scenario === "remote" ? tower : "beacon.gallery",
               drop: [],
               healthCost: 1700,
               extinguish: true,
@@ -73,9 +74,8 @@ it.for([false, true])(
     const id = await command(scope, mine, "visitor.care", { action, confirmCommandId });
     const { items } = await look(friend);
     if (hidden) {
-      expect(
-        items.filter((item) => item.category === "fall" || item.personId === personaId),
-      ).toEqual([]);
+      expect(items).not.toContainEqual(expect.objectContaining({ category: "fall" }));
+      expect(items).not.toContainEqual(expect.objectContaining({ personId: personaId }));
     } else
       expect(items).toContainEqual(
         expect.objectContaining({ category: "fall", personId: personaId, placeId: hall }),
