@@ -1696,6 +1696,10 @@ export async function readScenePerceptions(
               senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
               observerId,
             ));
+        // Light can reach this room without a view of its source. Resolve the
+        // anonymous change at the observer's position before reporting it.
+        if (!named && policy && !perceivesVisitor(before, policy, anchor, event.eventId, "sight"))
+          continue;
         const description =
           named && fuel.lightNotices
             ? out

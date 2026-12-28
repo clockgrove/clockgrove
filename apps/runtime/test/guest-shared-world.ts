@@ -140,7 +140,9 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
-    const source = extra.soundOnly ? await visitorSource("sound") : await buildVisitorWorldSource(extra.tellDeeds);
+    const source = extra.soundOnly
+      ? await visitorSource("sound")
+      : await buildVisitorWorldSource(extra.tellDeeds);
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;

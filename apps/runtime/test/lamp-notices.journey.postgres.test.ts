@@ -83,8 +83,7 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
 });
 
 it("ends the light in the pour before the next burn", async (ctx) => {
-  const { act, run, ada, replays, see } = await start(ctx);
-  const { oil, witness } = await preparePour(act, run);
+  const { run, ada, replays, see, oil, witness } = await preparePour(ctx);
   const poured = await run("play_act", {
     token: ada.token,
     action: { kind: "amount-join", objectId: lamp, withObjectId: oil.id },
@@ -98,22 +97,22 @@ it("ends the light in the pour before the next burn", async (ctx) => {
   await replays();
 });
 
-async function preparePour(
-  act: Awaited<ReturnType<typeof start>>["act"],
-  run: Awaited<ReturnType<typeof start>>["run"],
-) {
+async function preparePour(ctx: TestContext, soundOnly?: true) {
+  const world = await start(ctx, soundOnly);
+  const { act, run } = world;
   await act(light);
   await act({ kind: "carry", act: "pickup", thingId: lamp });
   const divided = await act({ kind: "amount-divide", objectId: lamp, quantity: 1 });
   const oil = divided.counted.find(({ id }: { id: string }) => id !== lamp);
   const witness = await run("play_join", { name: "Bo" });
-  return { oil, witness };
+  return { ...world, oil, witness };
 }
 
 it("withholds anonymous darkness when the pack admits only sound", async (ctx) => {
-  const { act, run, see } = await start(ctx, true);
-  const { oil, witness } = await preparePour(act, run);
+  const { act, see, oil, witness } = await preparePour(ctx, true);
   await act({ kind: "go", exit: "north" }, undefined, witness.token);
-  expect((await act({ kind: "amount-join", objectId: lamp, withObjectId: oil.id })).light).toBe("dark");
+  expect((await act({ kind: "amount-join", objectId: lamp, withObjectId: oil.id })).light).toBe(
+    "dark",
+  );
   expect((await see("play_look", witness.token)).perceived).toEqual([]);
 });
