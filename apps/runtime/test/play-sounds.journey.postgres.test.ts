@@ -95,12 +95,13 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect((await play({}, other.token)).effects).toEqual([]);
       const closed = await tool("play_act", {
         token: other.token,
-        action: { kind: "fasten", target: "east" },
+        action: { kind: "fasten", target: "beacon.larder" },
       });
       expect(closed.outcome, JSON.stringify(closed.outcome)).toMatchObject({
         status: "committed",
         fastening: "fastened",
       });
+      await tool("play_look", { token });
       await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
       expect(inputs.at(-1)).toMatchObject({ kind: "clip", door: true });
       expect(results.at(-1)!.transcript).toContainEqual(

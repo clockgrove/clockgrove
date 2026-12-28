@@ -78,6 +78,13 @@ async function lighthouse(
     ...(effects && {
       fastenings: [
         {
+          id: "lid",
+          kind: "latch",
+          on: { entityId: "beacon.larder" },
+          withstands: 10,
+          fastened: false,
+        },
+        {
           id: "catch",
           kind: "latch",
           on: { spaceId: "beacon.hall", exit: "east" },
