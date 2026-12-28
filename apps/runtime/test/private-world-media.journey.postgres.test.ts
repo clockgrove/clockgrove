@@ -26,19 +26,20 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       "utf8",
     ),
   );
-  const room = JSON.stringify({
-    light: "daylight",
-    pieces: [
-      { kind: "place", words: "Lighthouse hall" },
-      ...["north", "east"].map((words) => ({ kind: "way", words })),
-      ...["Keeper", "Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Axe", "Glass"].map(
-        (words) => ({ kind: "thing", words }),
-      ),
-    ],
-  });
+  const room = (held: boolean) =>
+    JSON.stringify({
+      light: "daylight",
+      pieces: [
+        { kind: "place", words: "Lighthouse hall" },
+        ...["north", "east"].map((words) => ({ kind: "way", words })),
+        ...["Keeper", "Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Axe", "Glass"].map(
+          (words) => ({ kind: held && words === "Hammer" ? "carried" : "thing", words }),
+        ),
+      ],
+    });
   const { factory, inputs, results } = recordedFactory({
     clips: true,
-    readings: Array(4).fill([readings.board, room]).flat(),
+    readings: [false, true, false, true].flatMap((held) => [readings.board, room(held)]),
   });
   // Reserve room for three paintings in a single strip.
   factory.mediaFactory.paid.limitMicrousd *= 3;
@@ -99,14 +100,11 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       );
       expect(inputs).toHaveLength(2);
       const radio = await collect("radio");
-      expect(
-        radio.content[1]?.mimeType,
-        radio.content[0].text + JSON.stringify(results.at(-1)),
-      ).toBe("audio/mpeg");
+      expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
       expect((await turn("radio")).content).toEqual(radio.content);
       expect(inputs).toHaveLength(3);
-      for (let n = 0; n < 3; n++)
-        await call(origin, "/" + gameId + "/act", token, { kind: "wait" });
+      for (const kind of ["pickup", "drop", "pickup"])
+        await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
       const panels = await collect("strip");
       const strip = await tool("look", { turnMedia: "strip" });
       expect(inputs.at(-1)?.panels?.map((panel: { turn: number }) => panel.turn)).toEqual([
@@ -116,6 +114,11 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
         strip.content.map((part: { type: string }) => part.type),
         JSON.stringify(results.at(-1)),
       ).toEqual(["text", "text", "image", "text", "image", "text", "image"]);
+      expect([1, 3, 5].map((i) => strip.content[i].text.includes("You carry: Hammer"))).toEqual([
+        true,
+        false,
+        true,
+      ]);
       expect(panels.content).toEqual(strip.content.slice(1));
       expect(inputs).toHaveLength(4);
     },
