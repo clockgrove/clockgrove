@@ -98,9 +98,12 @@ jobs:
           fi
 
       # A pull request's checks share needs no LFS media and only its merge commit's parents.
+      # Checkouts take under 10 s. One that hung for 18 minutes held up the whole merge queue, so each
+      # stops after 3.
       - name: Check out the commit
         if: ${{ steps.queued.outputs.skip != 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           lfs: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' }}
           fetch-depth: ${{ (matrix.share == 'checks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')) && 2 || 0 }}
@@ -250,6 +253,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
       - uses: ./.github/actions/toolchain
@@ -290,6 +294,7 @@ jobs:
 
       - name: Check out the commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           lfs: true
           persist-credentials: false
@@ -344,6 +349,7 @@ jobs:
       - name: Check out candidate with Git LFS
         if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           lfs: true
           fetch-depth: 0
