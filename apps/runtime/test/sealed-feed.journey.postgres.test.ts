@@ -122,6 +122,12 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
       "First",
       "Second",
     ]);
+    const frame = first.frames[0];
+    if (frame?.type !== "perception") throw new Error("missing first speech frame");
+    expect((await read({ ...first, scene: frame.cursor })).frames).toEqual(first.frames.slice(1));
+    expect(
+      (await read({ ...first, scene: `9999999999999999999.${"0".repeat(64)}` })).frames,
+    ).toMatchObject([{ type: "perception_gap" }]);
     const second = await read(first);
     expect(second.events.map((e) => e.data.text)).toEqual(["Second"]);
     expect(second.frames).toEqual([]);

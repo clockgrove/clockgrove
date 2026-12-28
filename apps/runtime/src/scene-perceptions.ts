@@ -1081,8 +1081,14 @@ export async function readScenePerceptions(
     scope.interest.operator,
     installed.contentHash,
   ]);
+  const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const parts = request.cursor && /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
-  const resume = parts ? BigInt(parts[1]!) : undefined;
+  // Only a cursor for this audience, within the partition, can select a replay prefix.
+  const candidate = parts ? BigInt(parts[1]!) : undefined;
+  const resume =
+    candidate !== undefined && candidate <= head && token(candidate) === request.cursor
+      ? candidate
+      : undefined;
   const positions =
     state.games &&
     (await scenePositions(
@@ -1093,7 +1099,6 @@ export async function readScenePerceptions(
       request.after === undefined ? resume : 0n,
     ));
   const feedHead = positions?.visible(head) ?? head;
-  const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const position = (n: bigint) => token(positions?.visible(n) ?? n);
   const cursor = token(feedHead);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
@@ -1132,20 +1137,17 @@ export async function readScenePerceptions(
   )
     return finish();
   const floor = request.after === undefined && feedHead > windowSize ? feedHead - windowSize : 0n;
-  const offset =
-    request.after === undefined ? resume : (positions?.visible(request.after) ?? request.after);
-  if (
-    offset === undefined ||
-    offset < 0n ||
-    offset > feedHead ||
-    (request.after === undefined && token(offset) !== request.cursor)
-  ) {
+  const previous =
+    request.after ??
+    (resume !== undefined && resume <= feedHead
+      ? (positions?.sequence(resume) ?? resume)
+      : undefined);
+  if (previous === undefined || previous < 0n || previous > head) {
     frames.push(gap);
     return finish();
   }
-  const previous = request.after ?? positions?.sequence(offset) ?? offset;
   let after = previous;
-  if (offset < floor) {
+  if (request.after === undefined && resume !== undefined && resume < floor) {
     frames.push(gap);
     after = positions?.sequence(floor) ?? floor;
   }
