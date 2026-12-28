@@ -50,7 +50,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       ],
     }),
   ];
-  const { factory, inputs } = recordedFactory(undefined, artReadings, 200000);
+  const { factory, inputs } = recordedFactory(undefined, artReadings, 188000);
   await lighthouseWorld(
     "",
     async ({ tool, answers, last, post, live }) => {

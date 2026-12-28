@@ -115,7 +115,7 @@ function radioTurn(result: Fields) {
     ...(outcome && {
       moments: list(result.items)
         .slice(-6)
-        .flatMap((item) => {
+        .flatMap<object>((item) => {
           const speech = message(item.speech);
           if (speech) return [{ caption: speech.text, speaker: message(speech.speaker)?.name }];
           return typeof item.text === "string" ? [{ caption: item.text }] : [];

@@ -45,9 +45,9 @@ export function recordedFactory(radio: object = RADIO, readings?: string[], allo
     return stdout;
   };
   const sounds = Object.fromEntries(
-    ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
+    ["dark", "daylight", "lantern"].map((light) => ["light." + light, "place.wav"]),
   );
-  const wav = Buffer.from(tone(10, 300)).toString("base64");
+  const wav = Buffer.from(tone(2, 300)).toString("base64");
   const factory = {
     mediaCommand,
     spendCapMicrousd: allowance,
