@@ -43,7 +43,10 @@ it("draws only the notebook, keeps guesses told, and adds the released account",
     ],
   };
   expect(await client.board(page)).toBeNull();
-  client.useSettings(await world.read(["picture"], "pictures"));
+  client.useSettings({
+    ...(await world.read(["picture"], "pictures")),
+    mediaPass: await world.recorded.worldPass("picture"),
+  });
   const board = await client.board(page, { id: "game-1" });
   expect(board?.alt).toBe(
     [

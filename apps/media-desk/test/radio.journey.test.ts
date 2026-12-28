@@ -170,7 +170,7 @@ it("stops at the owner's budget, tells the player, and play goes on in words", a
   });
   expect(lacking.calls).toEqual([]);
   // The place's sound tells them too, whoever finds the budget spent: a sound the set lacks that
-  // can't be made, the desk before it reads the request, or the Settings read.
+  // can't be made, the desk before it reads the request, or a fresh request after reading settings.
   const told = { told: MEDIA_REFUSAL_SENTENCES.budget_spent };
   const hums = answer(1, "Cave mouth", { heard: [HUM], sounds: [HUM.text] });
   expect(await client.place(hums as never)).toEqual(told);
@@ -179,9 +179,15 @@ it("stops at the owner's budget, tells the player, and play goes on in words", a
   expect(await spent.client.place(hums as never)).toEqual(told);
   expect(spent.asked).toHaveLength(1);
   const world = await visitorWorld(spent);
-  spent.client.useSettings(await world.read(ALL, "sound"));
+  const settings = await world.read(ALL, "sound");
+  expect(settings).not.toHaveProperty("mediaPass");
+  expect(world.deskFetch).not.toHaveBeenCalled();
+  spent.client.useSettings({
+    ...settings,
+    mediaPass: await spent.recorded.worldPass("ambient_sound"),
+  });
   expect(await spent.client.place(hums as never)).toEqual(told);
-  expect(spent.asked).toHaveLength(1);
+  expect(spent.asked).toHaveLength(2);
   expect([...calls, ...spent.calls]).toEqual([]);
 });
 
@@ -753,7 +759,10 @@ it("a guest of the shared space hears it where the world's owner grants guests i
     ambient_sound: { allowed: true },
     picture: { allowed: false, reason: "world_disallows" },
   });
-  desk.client.useSettings(settings);
+  desk.client.useSettings({
+    ...settings,
+    mediaPass: await desk.recorded.worldPass("voice ambient_sound"),
+  });
   expect(await desk.client.worldTurn(turn).play).toMatchObject({ madeBy: "ai" });
   expect(await desk.client.worldPlace(turn)).toMatchObject({ type: "audio/mpeg" });
 });
