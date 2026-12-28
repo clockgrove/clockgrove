@@ -55,6 +55,7 @@ import {
 } from "./hosted-fixture.js";
 import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
+import { localMedia } from "./media.js";
 import type { openPrivateGames } from "./private-games.js";
 import {
   hintDecisions,
@@ -193,6 +194,8 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /** Enable the private factory binding. Paid commands also require capped gateway access. */
+  readonly mediaFactory?: boolean;
   readonly mediaSearch?: { readonly url: string; readonly key: string };
   /** Turns the media desk on: `MEDIA_DESK` and the world's signing key (docs/protocols/media-desk.md). */
   readonly mediaDesk?: { readonly desk: object; readonly signingKey: object } | undefined;
@@ -651,6 +654,9 @@ export async function runLocalWorld(
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;
+        const media = options.mediaFactory
+          ? localMedia(key && spend && !options.gatewayOrigin ? { key, spend } : undefined)
+          : undefined;
         const serve = async (port: number) => {
           const managementUrl = connection(
             fixture.environment,
@@ -762,6 +768,7 @@ export async function runLocalWorld(
               },
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
+                ...(media ? { MEDIA_FACTORY: media } : {}),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {

@@ -48,8 +48,8 @@ function record(act: VisitorAct, fact: WayFact) {
 function involved({ state, personaId, spaceId }: VisitorAct) {
   return state.waySupport?.filter(
     (one) =>
-      one.spaceId === spaceId &&
-      (one.by === personaId || sameHolder(one.helper, personaHolder(personaId))),
+      one.by === personaId ||
+      ((one.agreed || one.spaceId === spaceId) && sameHolder(one.helper, personaHolder(personaId))),
   );
 }
 export function releaseWay(act: VisitorAct) {
@@ -60,7 +60,7 @@ const needs = (way: { high?: true; steady?: true } | undefined, kind: Help) =>
   kind === "leg-up" ? way?.high : way?.steady;
 export function helpAtWay(act: VisitorAct, action: WayAction) {
   const { policy, spaceId, personaId, state } = act;
-  const { exit, personId } = action;
+  const { personId } = action;
   const self = personaHolder(personaId);
   const other = findPerson(act, personId);
   if (!other || sameHolder(self, other) || !standsIn(state, other, spaceId))
@@ -75,13 +75,22 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
         one.by === personId &&
         sameHolder(one.helper, self) &&
         one.help === help &&
-        one.exit === exit,
+        (one.exit === action.exit || one.reply === action.exit),
     );
   if (replying && !pending) return refused(staleReply(act, other));
   if (pending && action.kind === "decline")
     return record(act, { action: "way-answer", support: pending });
-  const move = decideVisitorAction(policy, spaceId, { kind: "move", exit }, act);
-  if (!move.ok) return refused(move);
+  const exit = pending ? pending.exit : action.exit;
+  const guided = pending && pending.reply === action.exit;
+  const move = decideVisitorAction(
+    policy,
+    spaceId,
+    { kind: "move", exit },
+    act,
+    guided ? action.exit : undefined,
+  );
+  if (!move.ok)
+    return refused(guided ? { code: move.code, reason: "You cannot help at that way now." } : move);
   const way = policy.spaces
     .find((room) => room.id === spaceId)
     ?.exits.find((e) => e.name === exit)?.way;
@@ -95,8 +104,10 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
     (one) => one.spaceId === spaceId && one.exit === exit && one.help === help && one.agreed,
   );
   let support: WaySupport;
-  if (pending) support = { ...pending, agreed: true };
-  else {
+  if (pending) {
+    const { reply: _, ...accepted } = pending;
+    support = { ...accepted, agreed: true };
+  } else {
     support = {
       by: personaId,
       helper: other,
@@ -104,6 +115,7 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
       exit,
       help,
       agreed: other.kind === "character",
+      ...(other.kind === "persona" && { reply: "pending-way-" + state.revision }),
     };
     if (ready?.some((one) => one.by === personaId && !one.forCharacterId)) {
       const bearer =
@@ -156,14 +168,17 @@ export function wayOffers(scene: VisitorScene) {
       ),
   );
   const mine = involved(act) ?? [];
-  const replies = mine.flatMap(({ by, agreed, exit, help }) => {
+  const replies = mine.flatMap(({ by, agreed, exit: name, help, reply }) => {
     const person = others.find((other) => other.id === by);
-    if (agreed || !person) return [];
+    if (agreed || by === act.personaId) return [];
+    const known = exits.some((one) => one.name === name);
+    const exit = known ? name : reply;
+    if (!exit) return [];
     return (["accept", "decline"] as const).map((kind) => {
       const action = { kind, personId: by, help, exit };
       return offer(
         action,
-        `${kind} ${person.name}'s request for ${help} at ${exit}`,
+        `${kind} ${person?.name ?? "someone"}'s request for ${help} at ${known ? name : "a way"}`,
         VISITOR_COMMONS,
         { action },
       );
@@ -175,9 +190,14 @@ export function wayOffers(scene: VisitorScene) {
     ...replies,
     ...(held
       ? [
-          offer({ kind: "let-go" }, `let go at ${held.exit}`, VISITOR_COMMONS, {
-            action: { kind: "let-go" },
-          }),
+          offer(
+            { kind: "let-go" },
+            "let go of all your requests and commitments",
+            VISITOR_COMMONS,
+            {
+              action: { kind: "let-go" },
+            },
+          ),
         ]
       : []),
   ];

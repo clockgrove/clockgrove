@@ -148,6 +148,12 @@ nothing. Visitors who see either kind of whisper see the participants in their
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
+An addressed say records whom it was put to. Each answer is a separate line remembered
+by its speaker and those who heard it. The journal keeps the public appearances and
+who saw each person at the time. Recall gives a listener without sight the words alone.
+A resident who sees a request for silence remembers the gesture on the committed
+`visitor.quiet` agreement. A refusal leaves no event.
+
 ## Sounds
 
 After joining, send `visitor.sound` with `{schemaVersion: 1, action: {kind, at?}}` to make a sound

@@ -3,6 +3,7 @@ import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import {
   canAskDiscretion,
   decideDiscretion,
+  perceiveVisitorSpeech,
   resolveVisitorTarget,
   usesVisitorHandles,
 } from "@clockgrove/kernel";
@@ -10,8 +11,11 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { answeredNo, heldBy, refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFactEvent, VisitorFamily } from "../family.js";
+import { dialogue } from "../handling.js";
 import { offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
+import { witnessIds } from "../transitions.js";
 
 function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
   const decision = decideDiscretion(
@@ -24,18 +28,21 @@ function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
   );
   if (!decision.ok)
     return decision.code === "declined" ? answeredNo(act, named, decision) : refused(decision);
-  return act.append(
-    "visitor.quiet",
-    { characterId: holderId },
-    {
-      receipt: {
-        answer: {
-          characterId: named,
-          outcome: "done",
-          reason: decision.reason,
+  const appearance = dialogue(act, holderId);
+  return act.perceiveEvents(
+    act.append(
+      "visitor.quiet",
+      { characterId: holderId, spaceId: act.spaceId, dialogue: appearance },
+      {
+        receipt: {
+          answer: {
+            characterId: named,
+            outcome: "done",
+            reason: decision.reason,
+          },
         },
       },
-    },
+    ),
   );
 }
 
@@ -102,6 +109,33 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
     if (!usesVisitorHandles(act.policy)) return askDiscretion(act, named, named);
     const found = resolveVisitorTarget(act.policy, act.current, act, named);
     return found.ok ? askDiscretion(act, found.objectId, named) : refused(found);
+  },
+  recover(event) {
+    const { payload } = event;
+    if (!isRecord(payload) || !isRecord(payload.dialogue)) return;
+    const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
+    const observers = witnessIds(payload.dialogue.seen).map((observerId) => ({
+      observerId,
+      modality: "sight" as const,
+      reasonCode:
+        observerId === payload.characterId
+          ? ("direct-target" as const)
+          : ("space-contents" as const),
+    }));
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          type: "visitor.quiet",
+          eventId: event.eventId,
+          commandId: event.commandId,
+          spaceId,
+          observers,
+        },
+        policy,
+        options,
+      ),
+    );
   },
   facts: { "visitor.quiet": rememberDiscretion },
   receipt(event) {

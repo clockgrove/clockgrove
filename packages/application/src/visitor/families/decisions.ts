@@ -2,6 +2,7 @@ import { residentActs, witnessedSpeech } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_DECISION, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { dialogue } from "../handling.js";
 import { offer } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 import { perceivedSpeech } from "../speaking.js";
@@ -45,7 +46,10 @@ export const decisionsFamily: VisitorFamily<"decisions"> = {
       act.perception?.policy,
       act,
     );
-    const append = act.append(VISITOR_SPEECH, gesture);
+    const append = act.append(VISITOR_SPEECH, {
+      ...gesture,
+      ...(act.perception && { dialogue: dialogue(act) }),
+    });
     return append.outcome === "committed" ? perceivedSpeech(act, gesture, append) : append;
   },
 };

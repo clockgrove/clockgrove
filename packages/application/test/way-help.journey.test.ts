@@ -2,12 +2,14 @@
 // test-seconds: 2
 // test-claim: Living visitors need local consent and free hands for marked ways. Their acts replay,
 //   residents give authored answers and an ordinary crossing records just its transition.
+import { placeBody, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { replayVisitorEvent } from "../src/index.js";
 import { living, PLAYERS, type Player, type Policy } from "./living-lighthouse.js";
 
 const keeper = "beacon.master";
 const line = "My wrists won't take the strain.";
-async function yard(manner: object = {}) {
+async function yard(manner: object = {}, separate = false) {
   const world = await living(
     (policy: Policy) => ({
       ...policy,
@@ -37,6 +39,7 @@ async function yard(manner: object = {}) {
     }),
     [{ subject: "beacon.chest", fact: "size", value: "two-person", status: "confirmed" }],
   );
+  if (separate) world.separate("beacon.gallery");
   await world.join("ada");
   await world.join("bo");
   const act = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
@@ -81,6 +84,34 @@ it("supports crossings only with consent, for one leg up or while a helper stays
     await go("south");
   }
   expect((await ask("leg-up", "wall", keeper)).code).toBe("cannot-help");
+});
+it("spends a leg up even when another body of the asker stays", async () => {
+  const { world, ask, answer, go } = await yard();
+  await ask("leg-up", "wall");
+  await answer("leg-up", "wall");
+  expect(world.state().waySupport).toMatchObject([{ agreed: true, help: "leg-up" }]);
+  const ada = world.body("ada")!;
+  const second = { ...world.body("bo")!, personaId: ada.personaId };
+  const together = placeBody(
+    world.state(),
+    second,
+    { kind: "joined", spaceId: ada.spaceId! },
+    second.placedBy,
+  );
+  const crossing = await go("wall");
+  expect(crossing.types).toEqual(["VisitorTransition"]);
+  const after = replayVisitorEvent(together, crossing.events[0]!);
+  expect(visitorsOf(after).body(ada)?.spaceId).toBe("beacon.gallery");
+  expect(visitorsOf(after).body(second)?.spaceId).toBe("beacon.hall");
+  expect(after.waySupport).toBeUndefined();
+});
+it("keeps a steady hand on the exit used to depart for another place", async () => {
+  const { world, ask, answer, go } = await yard({}, true);
+  await ask("steady", "rope");
+  await answer("steady", "rope");
+  expect((await go("rope")).code).toBeUndefined();
+  expect(world.body("ada")?.spaceId).toBeNull();
+  expect(world.state().waySupport).toMatchObject([{ agreed: true, exit: "rope", by: PLAYERS.ada }]);
 });
 it("supports crossings with a separate leg up for a resident bearer", async () => {
   const { world, go, act, ask, answer } = await yard({ heeds: ["lift"] });
