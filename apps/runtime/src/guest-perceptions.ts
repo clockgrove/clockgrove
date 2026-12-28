@@ -5,7 +5,7 @@
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
+import { nameReading, screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
   claimGuestOpening,
@@ -39,7 +39,9 @@ import {
 interface GuestSpeech {
   readonly speaker:
     | ReturnType<typeof publicVisitor>
-    | { readonly id: string; readonly name: string; readonly kind: "inhabitant" };
+    | ({ readonly id: string; readonly name: string; readonly kind: "inhabitant" } & ReturnType<
+        typeof nameReading
+      >);
   readonly kind: "say" | "emote" | "whisper";
   readonly text: string;
   readonly private?: true;
@@ -220,7 +222,12 @@ export async function readGuestPerceptions(
               ? {
                   category,
                   speech: {
-                    speaker: { id: said.id, name: said.name, kind: "inhabitant" },
+                    speaker: {
+                      id: said.id,
+                      name: said.name,
+                      ...nameReading(said),
+                      kind: "inhabitant",
+                    },
                     kind: "say",
                     text: said.text,
                   },

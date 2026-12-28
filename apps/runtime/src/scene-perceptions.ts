@@ -369,8 +369,10 @@ function residentPlayer(policy: VisitorMap | undefined, who: Partial<GamePerson>
     !samePerson({ personaId, principalId, worldMembershipId }, characterSeat(personaId))
   )
     return;
-  const name = visitorItemById(policy, personaId)?.name;
-  return name ? { id: personaId, name, kind: "inhabitant" as const } : undefined;
+  const item = visitorItemById(policy, personaId);
+  return item
+    ? { id: personaId, name: item.name, ...nameReading(item), kind: "inhabitant" as const }
+    : undefined;
 }
 
 /**
@@ -673,7 +675,7 @@ export type PerceivedSource = {
 >;
 
 /** What a resident said aloud, and its name. */
-export interface ResidentLine {
+export interface ResidentLine extends ReturnType<typeof nameReading> {
   readonly id: string;
   readonly name: string;
   readonly text: string;
@@ -2249,7 +2251,8 @@ export async function readScenePerceptions(
           (policy && !hearsResident(at, policy, anchor, speakerActorId, event.eventId))
         )
           continue;
-        const name = visitors?.entities.find(({ id }) => id === speakerActorId)?.name;
+        const speaker = visitors?.entities.find(({ id }) => id === speakerActorId);
+        const name = speaker?.name;
         const cursor = position(event.partitionSequence);
         request.onResidentSpeech?.(cursor, speakerActorId, text);
         await emit(
@@ -2273,6 +2276,7 @@ export async function readScenePerceptions(
           {
             id: speakerActorId,
             name: name ?? "Someone here",
+            ...(speaker && nameReading(speaker)),
             text,
             ...(speech.sources && { sources: speech.sources }),
           },
