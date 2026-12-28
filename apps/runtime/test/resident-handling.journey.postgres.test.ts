@@ -156,6 +156,8 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await move("call", "recall");
       await act("feel", "visitor.sense", { action: { kind: "touch" } });
       await move("hidden", "pickup", { objectId: "visitor-object-9" });
+      await move("expose", "drop", { objectId: "visitor-object-9" });
+      await move("visible", "pickup", { objectId: "visitor-object-9" });
       await scene();
       const memories = async () =>
         JSON.parse(
@@ -184,6 +186,8 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         seen("accept", "gave", to),
         seen("call", "called back"),
         seen("hidden", "picked up", { thing: "something" }),
+        seen("expose", "dropped", { thing: "Axe" }),
+        seen("visible", "picked up", { thing: "Axe" }),
       ];
       // The pilot sees the same acts without names. The lamp remains in the tower.
       const witnessed = (acts: typeof expected) => [

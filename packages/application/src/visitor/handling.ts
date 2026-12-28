@@ -8,14 +8,22 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { Held, VisitorAct } from "./act.js";
+import type { SettledAct } from "./deeds.js";
 
 type Handling = NonNullable<PerceivedEvent["handling"]>;
 
 // Discovery belongs to a visitor body. A watching character has only the public lit view,
 // including a group's appearance, never the handler's private handle.
-function thing(act: VisitorAct, id: string) {
+function thing(act: VisitorAct, id: string, released?: SettledAct["after"]) {
   const item = visitorItemById(act.policy, id);
-  return (item && visitorItem(act.policy, undefined, item, true)?.name) || "something";
+  if (!item) return "something";
+  let entity = (released ?? act.state).entities.find((one) => one.objectId === id);
+  // The journal clears the holder after the movement snapshot is taken.
+  if (released && entity?.heldBy) {
+    const { heldBy: _, ...loose } = entity;
+    entity = loose;
+  }
+  return visitorItem(act.policy, undefined, item, true, entity)?.name || "something";
 }
 
 function person(act: VisitorAct, who: VisitorIdentity) {
@@ -23,14 +31,14 @@ function person(act: VisitorAct, who: VisitorIdentity) {
 }
 
 export function moveDetail(
-  act: VisitorAct,
+  act: SettledAct,
   held: Held,
   action: Exclude<MobilityAction, { kind: "crossSpace" }>,
   asked?: string,
 ): Handling {
   const base = {
     name: asked ? thing(act, asked) : person(act, act),
-    thing: thing(act, action.objectId),
+    thing: thing(act, action.objectId, action.kind === "drop" ? act.after : undefined),
   };
   if (action.kind === "give") {
     const to = action.recipient;
