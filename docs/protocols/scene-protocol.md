@@ -412,6 +412,18 @@ Pass `{damage: true}` alone for all damage the visitor may read. Only handling e
 
 [word-budget]: # (149)
 
+### Turn pictures and sound
+
+`WorldClient.readTurnMedia(credential, scope, request, signal)` posts the versioned scope
+and request to `/v1/runtime/visitors/turn` with the visitor's bearer token.
+Use `{turnMedia: "available"}` to discover forms. For a current turn, choose
+`pictures`, `sound`, `both`, `painting`, `strip` or `radio`. The SDK defaults `presents`
+to `both`. The world supplies the visitor's `answer` and ordered `content` with
+descriptions, transcripts, inline files or notices. Collect a pending radio play
+with `{turnMedia: "radio", clip}`. Collection returns content without a fresh answer.
+
+[word-budget]: # (80)
+
 ### Recovery and disconnect
 
 `{protocolVersion:1, type, reason}`. For `recovery` reconnect with backoff except for
