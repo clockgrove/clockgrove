@@ -181,7 +181,11 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       process.execPath,
       ["node_modules/.bin/clockgrove", ...args],
       { ...options, env: { ...env, XDG_STATE_HOME: cwd, VERCEL_AI_GATEWAY_API_KEY: "" } },
-    ).catch((error) => error);
+    ).catch((error) => {
+      // A perception violation still produces a report. Surface an earlier CLI failure directly.
+      if (!error.stdout?.includes("Report: ")) throw error;
+      return error;
+    });
     const report = JSON.parse(
       await readFile(join(cwd, result.stdout.split("Report: ")[1].trim()), "utf8"),
     );
