@@ -18,7 +18,7 @@ Before anything is applied, the deploy, and `pnpm world:deploy --world <dir> --e
 
 The deploy then asks Cloudflare for a five-minute credential to push an image, which it doesn't use, to learn whether its token may publish to Containers. A token that may only read Containers fails this too. If it can't, it stops before anything changes, with `CLOUDFLARE_API_TOKEN cannot reach Cloudflare Containers (HTTP 403): the media desk needs the permission Account › Containers: Edit`.
 
-`--plan` also shows a `mediaDesk` section: the desk's address, the look file, sound set and media files it is given, its Worker and container, their region, the bucket and its location hint, the secrets the parts use, and the token permission. OpenTofu's plan lists the desk's keys, bucket and route.
+`--plan` also shows a `mediaDesk` section: the desk's address, the authored media files it is given, its Worker and container, their region, the bucket and its location hint, the secrets the parts use, and the token permission. OpenTofu's plan lists the desk's keys, bucket and route.
 
 ## The token permission
 
@@ -36,7 +36,7 @@ The world's normal deploy (`pnpm world:deploy`, run by `deploy.yml`) does all of
 
 The image is built only by the deploy, never from a developer's machine. The build reads only what the repository's root `.dockerignore` lets in. The desk's dependencies are installed, not bundled, so the LGPL parts that `@clockgrove/assetgrove-make`, the sound encoder and the iPhone photo reader bring stay their own replaceable packages. Their notices ship in the image under `/usr/share/doc/clockgrove-media-desk/` ([NOTICE.md](../../apps/media-desk/NOTICE.md)).
 
-The desk runs a single instance, because drawn pictures keep their tickets in memory. A request that finds it stopped starts it, which takes a few seconds. After a deploy that changes the desk's settings, the first request ends the desk that runs with the old ones, giving it 15 seconds to finish its work, and starts it with the new.
+The upload service runs a single instance. A request that finds it stopped starts it, which takes a few seconds. After a deploy that changes the desk's settings, the first request ends the desk that runs with the old ones, giving it 15 seconds to finish its work, and starts it with the new.
 
 ## Where it lands, and how to check
 
@@ -53,7 +53,7 @@ A location hint is a preference, not a promise. Cloudflare places a bucket by it
 
 ## Turning it off
 
-Remove the `mediaDesk` block and deploy. The deploy publishes the world without `MEDIA_DESK`, so the world answers media as off. It deletes the world's `MEDIA_DESK_SIGNING_JWK` secret, the desk's Container application and its Worker, then the routing stage removes the desk's route and its keys. A container of the same name that doesn't belong to the desk's Worker is left, and the deploy names it. The token needs Account › Containers: Edit for this too, and the deploy checks it before anything changes. The bucket and its kept files stay. The plan review refuses any plan that deletes a bucket, so keep `resources.buckets.mediaDesk` named. Turn the desk off before you retire an environment, because retirement doesn't remove the container. Files under `hold/` still expire after a day.
+Remove the `mediaDesk` block and deploy. The deploy publishes the world without `MEDIA_DESK`, so the world answers uploads as off. It deletes the world's `MEDIA_DESK_SIGNING_JWK` secret, the desk's Container application and its Worker, then the routing stage removes the desk's route and its keys. A container of the same name that doesn't belong to the desk's Worker is left, and the deploy names it. The token needs Account › Containers: Edit for this too, and the deploy checks it before anything changes. The bucket and its kept files stay. The plan review refuses any plan that deletes a bucket, so keep `resources.buckets.mediaDesk` named. Turn the desk off before you retire an environment, because retirement doesn't remove the container. Files under `hold/` still expire after a day.
 
 If the desk is down, or its container fails to start, the desk Worker answers `503 media-desk-down`. The world gives no picture, sound or upload for a desk that doesn't answer, and play goes on in words.
 

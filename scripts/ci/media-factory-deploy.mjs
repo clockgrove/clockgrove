@@ -5,6 +5,10 @@ import path from "node:path";
 
 // The plan and publication consume the same container declaration. No second Worker or route.
 export function factoryDeployment(config, declarations, env, root) {
+  assert(
+    !config.mediaDesk?.parts.some((part) => part !== "uploads"),
+    "Use mediaFactory for pictures and sound. mediaDesk only handles uploads.",
+  );
   const factory = config.mediaFactory;
   if (!factory) return;
   const { maxInstances, paid, look, files } = factory;

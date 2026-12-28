@@ -2,11 +2,11 @@
 // test-seconds: 10
 // test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { bindFactory, factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
+import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
 import { containerFactory, type FactoryState, mediaSlot } from "../src/media-container.js";
 import type { RuntimeScope } from "../src/types.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -15,16 +15,14 @@ import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("plans private slots and settles a painting after the caller disconnects", async () => {
-  const art = JSON.parse(
-    readFileSync(
-      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
-      "utf8",
-    ),
-  );
   const { factory } = recordedFactory({ readings: [art.readings.board, art.readings.cave] });
   const { paid } = factory.mediaFactory;
   const key = randomUUID();
-  const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid }) };
+  const files = { "ink.png": "YWJj" };
+  const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid, files }) };
+  expect(() => factoryDeployment({ mediaDesk: { parts: ["making"] } }, {}, {}, "/repo")).toThrow(
+    /mediaFactory/,
+  );
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
   expect(localFactory("{}", undefined)).toEqual({});
   expect(() => localFactory(JSON.stringify({ paid }), undefined)).toThrow(/VERCEL/);
@@ -51,7 +49,9 @@ it("plans private slots and settles a painting after the caller disconnects", as
       },
     ],
   });
-  expect(JSON.parse(worker.vars.WORLD_MEDIA)).toEqual({ maxInstances: 3, paid });
+  const digest = deployment.plan.digest;
+  expect(digest).toMatch(/^[a-f0-9]{64}$/u);
+  expect(JSON.parse(worker.vars.WORLD_MEDIA)).toEqual({ maxInstances: 3, paid, digest });
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -78,6 +78,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
               events.push(url);
               if (url.endsWith("/ready")) return new Response(null, { status: 204 });
               started.resolve();
+              expect(JSON.parse(String(init?.body)).files).toEqual(files);
               await release.promise;
               const bytes = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
                 gatewayKey: key,
@@ -89,12 +90,22 @@ it("plans private slots and settles a painting after the caller disconnects", as
         },
       },
     };
-    const fetch = mediaSlot(state, key, (scope) =>
-      worldMediaStore(
-        (run) => withClient(owner.fixture.environment, run),
-        scope,
-        paid.allowanceMicrousd,
-      ),
+    const fetch = mediaSlot(
+      state,
+      key,
+      (scope) =>
+        worldMediaStore(
+          (run) => withClient(owner.fixture.environment, run),
+          scope,
+          paid.allowanceMicrousd,
+        ),
+      {
+        async get(path) {
+          return path === "factory/" + digest + ".json"
+            ? { arrayBuffer: async () => new TextEncoder().encode(deployment.assets).buffer }
+            : null;
+        },
+      },
     );
     expect(events).toEqual([]);
     const answer = art.cave[0];
@@ -108,7 +119,8 @@ it("plans private slots and settles a painting after the caller disconnects", as
         automatic: true,
       },
       input:
-        JSON.stringify({ answer, making: paid.making, limitMicrousd: paid.limitMicrousd }) + "\n",
+        JSON.stringify({ answer, digest, making: paid.making, limitMicrousd: paid.limitMicrousd }) +
+        "\n",
     } as const;
     const charge = () =>
       owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");

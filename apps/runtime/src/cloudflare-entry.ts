@@ -606,7 +606,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
       env.ASSETS_BUCKET,
     );
   }
-  fetch(request: Request) {
+  fetch(request: Request): Promise<Response> {
     return this.handle(request);
   }
 }

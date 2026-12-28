@@ -43,7 +43,7 @@ export function mediaSlot(
   key: string | undefined,
   store: WorldMedia["store"],
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> },
-) {
+): Slot["fetch"] {
   let busy = false;
   let started = false;
   const { container } = state;
@@ -76,11 +76,13 @@ export function mediaSlot(
       await container.setInactivityTimeout(300_000);
       const port = container.getTcpPort(8080);
       // Same 30 s readiness allowance as the upload container. Probe only, never replay POST.
-      for (let attempt = 0; attempt < 60; attempt++) {
+      const deadline = Date.now() + 30_000;
+      for (let attempt = 0; attempt < 60 && Date.now() < deadline; attempt++) {
         const ready = await port
           .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
           .catch(() => undefined);
         if (ready?.ok) {
+          // The factory kills the command after 190 s. Leave ten more for the final frame.
           const reply = await port.fetch("http://factory/" + job, {
             method: "POST",
             body,
