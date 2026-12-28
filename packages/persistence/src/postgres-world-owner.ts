@@ -136,19 +136,38 @@ export class PostgreSqlWorldOwnerReader {
   ) {
     return withClientTransaction(this.client, { authorization }, async () => {
       await authorizeReader(this.client, authorization, scope);
+      // An arrival is recorded by the receiving owner, under the player's identity
+      // there. Match that membership only outside the caller's own partition.
       const { rows } = await this.client.query(
-        `SELECT e.payload, e.payload_hash AS "payloadHash"
+        `SELECT DISTINCT ON (view->>'spaceId') view->>'spaceId' AS room,
+                e.payload, e.payload_hash AS "payloadHash"
            FROM clockgrove.taken_back g
            JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
+           CROSS JOIN LATERAL jsonb_array_elements(e.payload->'places') AS view
           WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
             AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
             AND e.event_type='VisitorTransition' AND e.payload ? 'places'
-            AND e.principal_id=clockgrove.runtime_principal_id()
-            AND e.attribution->>'personaId'=$4 AND e.attribution->>'worldMembershipId'=$5
-          ORDER BY e.journal_position`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.personaId, scope.worldMembershipId],
+            AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
+            AND CASE WHEN e.partition_id=$4 THEN
+                  e.attribution->>'personaId'=$5 AND e.attribution->>'worldMembershipId'=$6
+                ELSE (e.attribution->>'personaId', e.attribution->>'worldMembershipId') IN (
+                  SELECT persona_id, membership_id
+                    FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
+                ) END
+          ORDER BY view->>'spaceId', e.journal_position DESC`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          scope.personaId,
+          scope.worldMembershipId,
+        ],
       );
-      return rows.flatMap((row) => decodeVisitorTransition(row).places ?? []);
+      return rows.flatMap((row) => {
+        const room = text(record(row, "undone visit"), "room");
+        return decodeVisitorTransition(row).places?.filter((place) => place.spaceId === room) ?? [];
+      });
     });
   }
 

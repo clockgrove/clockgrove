@@ -40,27 +40,19 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
     expect(await act(action)).toMatchObject({ status: "committed" });
   }
   const backTo = "beacon.gallery";
-  const denied = await act({ kind: "go", exit: "north" });
-  expect(denied).toMatchObject({ status: "refused", code: "fastened" });
-  expect(denied.reason).toContain("keyhole");
-  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
-    backTo,
-    exits: ["north"],
-    text: `north (${denied.reason})`,
-  });
-
+  const blocked = async (words: string) => {
+    const denied = await act({ kind: "go", exit: "north" });
+    expect(denied).toMatchObject({ status: "refused", code: "fastened" });
+    expect(denied.reason).toContain(words);
+    const hint = (await call("play_hint", { token, backTo })).value.hint;
+    expect(hint).toEqual({ backTo, exits: ["north"], text: `north (${denied.reason})` });
+  };
+  await blocked("keyhole");
   expect(await act({ kind: "unfasten", target: "north" })).toMatchObject({ status: "committed" });
   expect(await act({ kind: "brace", objectId: hammer, exit: "north" })).toMatchObject({
     status: "committed",
   });
-  const braced = await act({ kind: "go", exit: "north" });
-  expect(braced).toMatchObject({ status: "refused", code: "fastened" });
-  expect(braced.reason).toContain("take it away first");
-  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
-    backTo,
-    exits: ["north"],
-    text: `north (${braced.reason})`,
-  });
+  await blocked("take it away first");
 });
 
 it("Reports a missing span, a bar and high water on the known way back", async ({
