@@ -3,6 +3,7 @@
 // test-claim: A timed danger warns and harms only opted-in needs characters, including a dog.
 // test-reason: The served clock, private perceptions and journal replay must agree across advances.
 import { decodeCanonicalNode } from "@clockgrove/application";
+import { truthOf } from "./world-fixture.js";
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
@@ -44,9 +45,9 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       });
       expect(await response.json()).toMatchObject({ complete: true });
     }
-    const warnings = () =>
-      journal.read(`SELECT actor_id, payload#>>'{perceived,dangerWarning}' AS warning
- FROM clockgrove.cognitive_events WHERE payload#>'{perceived,dangerWarning}' IS NOT NULL ORDER BY actor_id, actor_sequence`);
+    const sql=truthOf(running.fixture as never);
+    const warnings = async () => JSON.parse(await sql(`SELECT coalesce(json_agg(json_build_object('actor_id',actor_id,'warning',payload#>>'{perceived,dangerWarning}') ORDER BY actor_id,actor_sequence),'[]')
+ FROM clockgrove.cognitive_events WHERE payload#>'{perceived,dangerWarning}' IS NOT NULL`));
     const exposures = async () =>
       (await journal.events())
         .filter((e) => e.type === "wellbeing.integrated")
