@@ -277,7 +277,10 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         // A town-only guest lists joined worlds under ordinary town admission.
         privateEntry:
           requiredGrant === "runtime:private-world-entry" &&
-          !(branchUse === "read" && authority.grants.includes("runtime:world-command")),
+          !(
+            branchUse === "read" &&
+            authority.grants.some((grant) => grant === "runtime:world-command")
+          ),
       });
       if (typeof place === "string" || place.principalId !== identified.principalId)
         throw new AuthenticationRefusedError("guest place unavailable");

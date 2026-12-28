@@ -57,7 +57,7 @@ export async function visibleCompany(context: Player, token: string, world: Fiel
   const bound = await inWorld(context, token, { world });
   try {
     const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
-    return look.people.map(({ name }) => name);
+    return [...look.people, ...(look.residents ?? [])].map(({ name }) => name);
   } catch (error) {
     if (!(error instanceof SharedRefusal)) throw error;
     return null;

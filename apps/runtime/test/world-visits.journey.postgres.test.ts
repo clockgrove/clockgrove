@@ -36,8 +36,8 @@ it("lists the joined town and private world with each player's company and visit
   expect(ada.personaId).toBeTruthy();
   for (const token of [ben.token, home.token]) {
     const act = async (action: object) => guest("play_act", { token, action });
-    expect((await act({ kind: "go", exit: "north" })).look.people).toMatchObject([
-      { name: "Pilot", kind: "inhabitant" },
+    expect((await act({ kind: "go", exit: "north" })).look.residents).toMatchObject([
+      { name: "Pilot", id: "beacon.pilot" },
     ]);
     const latest = async () => (await guest("play_worlds", { token })).worlds[0];
     const before = await latest();

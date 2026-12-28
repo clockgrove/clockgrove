@@ -18,7 +18,7 @@ for (const town of [true, false])
   }) => {
     const start = await guestWorlds(onTestFinished);
     await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-      const gallery = "beacon.gallery";
+      const tower = "beacon.tower";
       const {
         world,
         call,
@@ -32,8 +32,8 @@ for (const town of [true, false])
         policy: { steppedOutBody: "follow", privateGuests: !town },
         behavior: {
           places: [
-            { placeId: "beacon.below", spaces: ["beacon.hall", "beacon.store"] },
-            { placeId: "beacon.above", spaces: [gallery, "beacon.tower"] },
+            { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall", "beacon.store"] },
+            { placeId: "beacon.above", spaces: [tower] },
           ],
         },
       });
@@ -47,11 +47,15 @@ for (const town of [true, false])
           (await play("play_leave", { token, stepOut: true, follow: leader.personaId })).outcome,
         ).toMatchObject({ status: "committed" });
         const { pass } = await play("make_pass", { token });
+        expect(
+          (await play("play_act", { token: leader.token, action: { kind: "go", exit: "north" } }))
+            .look.place.id,
+        ).toBe("beacon.gallery");
         const moved = await play("play_act", {
           token: leader.token,
-          action: { kind: "go", exit: "north" },
+          action: { kind: "go", exit: "up" },
         });
-        expect(moved.outcome).toMatchObject({ crossing: { spaceId: gallery } });
+        expect(moved.outcome).toMatchObject({ crossing: { spaceId: tower } });
         const list = async (token: string) => (await play("play_worlds", { token })).worlds;
         expect(await list(leader.token)).toMatchObject([{ worldId }]);
         const travelling = await list(token);
@@ -71,20 +75,20 @@ for (const town of [true, false])
           (scope, message) => owner.answerPlace(scope, message, () => BigInt(Date.now())),
         );
         const back = await play("use_pass", { pass });
-        expect(back.look?.place.id).toBe(gallery);
+        expect(back.look?.place.id).toBe(tower);
         expect(await guestScope(world.origin, back.token)).toMatchObject({
           worldId,
-          spaceId: gallery,
+          spaceId: tower,
         });
         for (const choice of [
           { token, worldName: travelling[0].name },
           { token: leader.token, worldId },
         ]) {
           const joined = await play("play_join", choice);
-          expect(joined.look?.place.id).toBe(gallery);
+          expect(joined.look?.place.id).toBe(tower);
           expect(await guestScope(world.origin, joined.token)).toMatchObject({
             worldId,
-            spaceId: gallery,
+            spaceId: tower,
           });
         }
         expect(await list(token)).toMatchObject([{ worldId }]);
