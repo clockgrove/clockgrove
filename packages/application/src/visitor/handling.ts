@@ -119,11 +119,14 @@ export function work(
     act.perception.policy,
     targetId,
   );
+  const target = targetId ? visitorItemById(act.policy, targetId) : undefined;
   const { withoutHearing } =
     verb === "struck" || verb === "used" ? bodyLimits(act.policy, act.state) : {};
   return {
     work: {
       ...(withoutHearing && { withoutHearing }),
+      ...((!target || target.discoverBy || target.group) &&
+        targetId && { concealedTarget: true as const }),
       spaceId: act.spaceId,
       seen,
       reduced,

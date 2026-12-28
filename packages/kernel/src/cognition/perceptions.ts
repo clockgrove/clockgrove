@@ -391,6 +391,7 @@ function deedIsIn(
 export interface UseSource {
   /** A use still triggers sound rules when the listener also saw the tool. */
   readonly visibleUse?: {
+    readonly concealedTarget?: true;
     readonly seen: readonly string[];
     readonly handling: NonNullable<PerceivedEvent["handling"]>;
   };
@@ -755,7 +756,7 @@ function ordinaryObservations(
       ...partiesKnownTo(state, event, reason.observerId),
       // A tool sounding on an undiscovered object must not put its id into the listener’s episode.
       ...("visibleUse" in source &&
-        source.visibleUse?.handling.thing === "something" &&
+        source.visibleUse?.concealedTarget &&
         !source.visibleUse.seen.includes(reason.observerId) && { targetId: null }),
       ...("visibleUse" in source &&
         source.visibleUse?.seen.includes(reason.observerId) &&
