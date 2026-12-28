@@ -1,7 +1,7 @@
 // A turn's script: the turn's own words, in a fixed order, each with who says it. The radio play
 // says these lines and nothing else, so it says nothing the words don't.
 import type { LookRadio, LookVoice } from "../picture/look.js";
-import type { MixPart, SpeechLine } from "../ports.js";
+import type { Maker, MixPart, SpeechLine } from "../ports.js";
 import type { HeardTurn } from "./turn.js";
 
 export const NARRATOR = "Narrator";
@@ -47,6 +47,27 @@ function piecesOf(words: string, most: number): string[] {
   return [...pieces, piece.trim()].filter((text) => text !== "");
 }
 
+/** Split only pieces still too large in UTF-8. encodeInto stops before a partial code point. */
+function withinBytes(pieces: string[], bytes: number): string[] | "budget" {
+  const encoder = new TextEncoder();
+  const buffer = new Uint8Array(bytes);
+  const lines: string[] = [];
+  for (let rest of pieces) {
+    while (rest.length > 0) {
+      const { read } = encoder.encodeInto(rest, buffer);
+      if (read === 0) return "budget";
+      let end = read;
+      if (end < rest.length && !/\s/u.test(rest[end]!)) {
+        const boundary = rest.slice(0, end).search(/\s\S*$/u);
+        if (boundary > 0) end = boundary;
+      }
+      lines.push(rest.slice(0, end).trimEnd());
+      rest = rest.slice(end).trimStart();
+    }
+  }
+  return lines;
+}
+
 /** How a voice says a line: its delivery and, in the dark, what the dark adds to it. */
 function deliveryOf(voice: LookVoice, dark: boolean, stopped: boolean): string | undefined {
   const said = [
@@ -61,8 +82,13 @@ function deliveryOf(voice: LookVoice, dark: boolean, stopped: boolean): string |
  * The lines of a turn, each in its speaker's voice and delivery; the narrator says all but speech.
  * Long words are several lines, one after another, and the first of them tells the change.
  */
-export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
-  return turn.lines.flatMap(({ text, speaker, change }) => {
+export function scriptOf(
+  turn: HeardTurn,
+  radio: LookRadio,
+  maxSpeechBytes: Maker["maxSpeechBytes"],
+): ScriptLine[] | "budget" {
+  const script: ScriptLine[] = [];
+  for (const { text, speaker, change } of turn.lines) {
     const voice =
       speaker === undefined
         ? radio.narrator
@@ -70,16 +96,22 @@ export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
           (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant));
     const delivery = deliveryOf(voice, turn.dark, change?.kind === "sound-stopped");
     const most = delivery === undefined ? MAX_LINE_CHARS : MAX_DELIVERED_CHARS;
-    return piecesOf(text, most).map((words, piece) => ({
-      speaker: speaker?.name ?? NARRATOR,
-      voice: { model: voice.model, id: voice.id },
-      ...(delivery === undefined ? {} : { delivery }),
-      words,
-      ...(change?.sound === undefined || piece > 0
-        ? {}
-        : { change: { ...change, sound: change.sound } }),
-    }));
-  });
+    const bytes = maxSpeechBytes?.(voice.model);
+    const pieces = piecesOf(text, Math.min(most, Math.max(1, bytes ?? most)));
+    const lines = bytes !== undefined && bytes < most * 4 ? withinBytes(pieces, bytes) : pieces;
+    if (lines === "budget") return "budget";
+    for (const [piece, words] of lines.entries())
+      script.push({
+        speaker: speaker?.name ?? NARRATOR,
+        voice: { model: voice.model, id: voice.id },
+        ...(delivery === undefined ? {} : { delivery }),
+        words,
+        ...(change?.sound === undefined || piece > 0
+          ? {}
+          : { change: { ...change, sound: change.sound } }),
+      });
+  }
+  return script;
 }
 
 type Bearing = Pick<MixPart, "direction" | "pan">;

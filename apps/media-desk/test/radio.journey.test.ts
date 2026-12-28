@@ -663,8 +663,7 @@ it("speaks every line of a long turn, each checked, one after another in one cli
 });
 
 it("speaks a description longer than a line's check takes in pieces, each checked, with every word", async () => {
-  // Aura reserves 30 µUSD per UTF-8 byte for up to 300 ASCII characters here.
-  const { post, calls } = await radioDesk({ speechMicrousd: 9_000 });
+  const { post, calls } = await radioDesk();
   // Over 33 seconds in one voice: the check takes 30. The last sentence alone is over a piece.
   const description = `${"The passage bends and drips. ".repeat(35)}Past it${" and on".repeat(60)}.`;
   const look = { ok: true, name: "Cave mouth", description, exits: [], entities: [] };
@@ -674,6 +673,7 @@ it("speaks a description longer than a line's check takes in pieces, each checke
   const spoken = body.transcript.filter((l: { words?: string }) => l.words !== undefined);
   expect(spoken.map(({ words }: { words: string }) => words).join(" ")).toBe(description);
   expect(spoken[0].words.endsWith("drips.")).toBe(true);
+  for (const line of spoken) expect(Buffer.byteLength(line.words) * 30).toBeLessThanOrEqual(5_000);
   expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(spoken.length);
 });
 
