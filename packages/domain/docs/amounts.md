@@ -71,9 +71,11 @@ A resource may declare a positive `capacity`. Joins leave the excess at the sour
 indivisible amount must fit whole). A scheduled `make` fills only the remaining room.
 A burning resource may declare `lightNotices: {lowAt, low, out}`. Visitors who can see
 the flame see `low` on the first burn at or below the positive threshold and `out`
-on extinction, which takes precedence. Adding fuel clears the recorded `lowReported` flag.
+on extinction, which takes precedence. Pouring the last fuel into another holder
+extinguishes the flame immediately. Adding fuel clears `lowReported`. A visitor lit
+through an opening who cannot identify the lamp sees only dimming or the onset of darkness.
 
-[word-budget]: # (75)
+[word-budget]: # (107)
 
 ## Visitors
 

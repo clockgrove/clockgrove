@@ -76,6 +76,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  burningSpaces,
   CANDIDATE_SOURCES,
   characterSeat,
   comesIn,
@@ -89,6 +90,7 @@ import {
   identifiableItem,
   isBroughtArchetype,
   knownVisitorItem,
+  litFrom,
   lookAsVisitor,
   mediaModality,
   orderReport,
@@ -1670,38 +1672,46 @@ export async function readScenePerceptions(
       }
     }
     if (media && event.type !== VISITOR_MOBILITY) continue;
-    if (kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") {
-      // Resolve the last flicker while the flame itself still lights the room.
-      const { objectId, quantity, extinguish } = kernelEvent.payload;
-      const { before } = entry;
-      const lamp = findEntity(before.entities, objectId);
-      const fuel = lamp?.resource;
-      const words = fuel?.lightNotices;
-      if (
-        lamp?.burning &&
-        fuel &&
-        words &&
-        quantity > 0 &&
-        lamp.spaceId === spaceId &&
-        !lamp.containment?.containerId &&
-        (!lamp.lifecycle || lamp.lifecycle.status === "active")
-      ) {
-        const description = extinguish
-          ? words.out
-          : !fuel.lowReported && findEntity(at.entities, objectId)?.resource?.lowReported
-            ? words.low
-            : undefined;
-        if (
-          description &&
-          visitors &&
+    if (
+      visitors &&
+      visitor &&
+      ((kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") ||
+        kernelEvent?.type === "amount.joined" ||
+        kernelEvent?.type === "resource.transferred" ||
+        event.type === VISITOR_COMMONS)
+    ) {
+      // A guest pour is nested in commons. Resolve both it and a scheduled burn
+      // against the flame and lid as they were at the start of this journal step.
+      const prior = observerIn(before, heard !== undefined)!;
+      for (const objectId of prior.senses.burning) {
+        const lamp = findEntity(before.entities, objectId);
+        const fuel = lamp?.resource;
+        if (!lamp || !fuel?.quantity) continue;
+        const next = findEntity(at.entities, objectId);
+        const out = !next?.burning && !next?.resource?.quantity;
+        const low = !fuel.lowReported && next?.resource?.lowReported;
+        if (!out && !low) continue;
+        const local = lamp.spaceId === spaceId;
+        if (!local && !litFrom(visitors, spaceId, before)?.includes(lamp.spaceId)) continue;
+        if (!burningSpaces(before, prior.senses, visitors, objectId).length) continue;
+        const named =
+          local &&
           !(secretElements ??= secretElementsOf(await factsOf())).has(objectId) &&
-          identifiableItem(visitors, visitor, objectId, true) &&
+          identifiableItem(visitors, prior, objectId, true, false, lamp) &&
           (!policy ||
             hasFullDetail(
               senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
               observerId,
-            ))
-        ) {
+            ));
+        const description =
+          named && fuel.lightNotices
+            ? out
+              ? fuel.lightNotices.out
+              : fuel.lightNotices.low
+            : out
+              ? dark && "It is dark here now."
+              : "The light grows dim.";
+        if (description) {
           await emit(event.partitionSequence, event, "light", {
             protocolVersion: 1,
             type: "perception",
