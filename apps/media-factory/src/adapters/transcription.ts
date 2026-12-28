@@ -40,6 +40,7 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
       const { text, durationInSeconds, segments, words } = await client.doGenerate({
         audio: m4a,
         mediaType: "audio/mp4",
+        providerOptions: { deepgram: { detectLanguage: true } },
         abortSignal: signal,
       });
       if (
@@ -55,16 +56,28 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
       // Only the text that goes through moderation may be indexed. Keep offsets, never a
       // second version of the speech supplied by the provider.
       const times: [number, number, number][] = [];
+      // Timed words can omit capitalization and punctuation from the formatted text.
+      // Walk the original string so normalization never shifts a UTF-16 offset.
+      const content = /[^\s\p{P}]/gu;
+      const transcript = text.matchAll(content);
+      const punctuation = /\p{P}*/uy;
       let offset = 0;
       for (const segment of words?.length ? words : segments) {
-        const slice = segment.text.trim();
-        if (!slice) continue;
-        const at = offset + text.slice(offset).search(/\S/u);
+        if (!segment.text.trim()) continue;
+        const previous = offset;
+        for (const [character] of segment.text.matchAll(content)) {
+          const match = transcript.next().value;
+          if (!match || match[0].toLowerCase() !== character.toLowerCase())
+            throw new Error("Invalid transcript segment");
+          offset = match.index + match[0].length;
+        }
+        if (offset === previous) throw new Error("Invalid transcript segment");
+        punctuation.lastIndex = offset;
+        punctuation.exec(text);
+        offset = punctuation.lastIndex;
         const start = Math.round(segment.startSecond * 1000);
         const end = Math.round(segment.endSecond * 1000);
         if (
-          at < offset ||
-          !text.startsWith(slice, at) ||
           !Number.isFinite(segment.startSecond) ||
           !Number.isFinite(segment.endSecond) ||
           !Number.isSafeInteger(start) ||
@@ -73,10 +86,10 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
           end <= start
         )
           throw new Error("Invalid transcript segment");
-        offset = at + slice.length;
         times.push([offset, start, end]);
       }
-      if (text.slice(offset).trim()) throw new Error("Incomplete transcript segments");
+      if (!times.length || !transcript.next().done)
+        throw new Error("Incomplete transcript segments");
       times[times.length - 1]![0] = text.length;
       return { text, times, costMicrousd };
     },

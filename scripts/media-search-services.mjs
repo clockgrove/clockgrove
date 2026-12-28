@@ -44,7 +44,7 @@ export async function services() {
   const free = { maxCostMicrousd: () => 0 };
   const desk = await startDesk("clear", {
     describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    // Replay the gateway response before the desk screens and signs the transcript.
+    // Synthetic gateway response with unpunctuated timing labels.
     transcriber: gatewayTranscriber({
       apiKey: "recorded",
       model: "deepgram/nova-3",
@@ -54,8 +54,8 @@ export async function services() {
           text: "Red lantern. Yellow cat.",
           durationInSeconds: 8.1,
           segments: [
-            { text: "Red lantern.", startSecond: 1, endSecond: 2 },
-            { text: "Yellow cat.", startSecond: 6.1, endSecond: 8.1 },
+            { text: "red lantern", startSecond: 1, endSecond: 2 },
+            { text: "yellow cat", startSecond: 6.1, endSecond: 8.1 },
           ],
         }),
     }),

@@ -373,6 +373,7 @@ describe("production adapters, offline against recorded answers", () => {
     expect(JSON.parse(String(seen[0]?.init?.body))).toMatchObject({
       mediaType: "audio/mp4",
       audio: Buffer.from(m4a).toString("base64"),
+      providerOptions: { deepgram: { detectLanguage: true } },
     });
   });
 
