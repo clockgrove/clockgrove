@@ -185,14 +185,10 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         })
       : undefined;
     if (reply && !request) return refused(staleReply(act, other));
-    const anonymous =
-      reply && (lifting.objectId === PENDING_LIFT || /^pending-lift-\d+$/u.test(lifting.objectId));
+    if (reply && lifting.objectId === PENDING_LIFT) return refused(staleReply(act, other));
+    const anonymous = reply && /^pending-lift-\d+$/u.test(lifting.objectId);
     const pending = anonymous ? request : undefined;
-    if (
-      pending &&
-      lifting.objectId !== PENDING_LIFT &&
-      lifting.objectId !== pendingLift(pending, lifter.person)
-    )
+    if (pending && lifting.objectId !== pendingLift(pending, lifter.person))
       return refused(staleReply(act, other));
     const found = pending
       ? { ok: true as const, first: pending.objectId }

@@ -2,6 +2,7 @@ import {
   guestLabel,
   type Holder,
   invitation,
+  isCharacter,
   openLifts,
   personaHolder,
   sameHolder,
@@ -62,22 +63,22 @@ export function suggestHelper(
   const senses = visitorBodySenses(policy);
   const dark = visitorDark(policy, spaceId, state, act.senses);
   const anchor = { observerId: "scene:" + act.personaId, spaceId, ceiling: "full" } as const;
-  const recognised =
+  const recognised = (subject?: (typeof state.entities)[number]) =>
     senses.includes("sight") &&
-    (!dark || senses.includes("hearing")) &&
+    (!dark || (!subject && senses.includes("hearing"))) &&
     (!act.perception ||
       hasFullDetail(
         senseSubject(
           state,
           act.perception.policy,
           anchor,
-          undefined,
-          "presence:visitor:" + state.revision,
+          subject,
+          `presence:${subject?.objectId ?? "visitor"}:${state.revision}`,
           dark ? "sound" : "sight",
         ),
         anchor.observerId,
       ));
-  const people = recognised
+  const people = recognised()
     ? (state.visitors ?? []).flatMap((body) => {
         const name = body.playerName ?? guestLabel(body.personaId);
         return name && body.spaceId === spaceId && !body.needs?.diedBy
@@ -85,7 +86,8 @@ export function suggestHelper(
           : [];
       })
     : [];
-  const next = othersIn({ ...scene, people }).find(
+  const things = scene.things.filter(({ entity }) => isCharacter(entity) && recognised(entity));
+  const next = othersIn({ ...scene, people, things }).find(
     ({ person }) => !sameHolder(other, person) && able(person),
   );
   return next ? { ...denial, reason: denial.reason + " Try asking " + next.name + "." } : denial;

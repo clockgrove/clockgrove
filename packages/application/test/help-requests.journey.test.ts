@@ -2,12 +2,12 @@
 // test-seconds: 2
 // test-claim: Living help requests replace one another by pair, explain stale replies and check capacity before asking.
 import { expect, it } from "vitest";
-import { living, PLAYERS, type Player } from "./living-lighthouse.js";
+import { living, PERCEPTION, PLAYERS, type Player } from "./living-lighthouse.js";
 
 const chest = "beacon.chest",
   hammer = "beacon.hammer",
   keeper = "beacon.master";
-async function hall(body: object[] = []) {
+async function hall(body: object[] = [], perception: object = PERCEPTION) {
   const world = await living(
     (policy) => ({
       ...policy,
@@ -40,6 +40,8 @@ async function hall(body: object[] = []) {
       { subject: hammer, fact: "people", value: 2 },
       ...body,
     ].map((one) => ({ ...one, status: "confirmed" })),
+    {},
+    perception,
   );
   for (const who of ["ada", "bo", "cal"] as const) await world.join(who);
   const act = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
@@ -73,6 +75,12 @@ it("replaces only this pair's pending request and describes the replacement on a
   expect((await answer({ help: "lift", objectId: "pending-lift-" + previous })).code).toBe(
     "not-asked",
   );
+  for (const kind of ["accept", "decline"]) {
+    expect((await answer({ help: "lift", objectId: "pending-lift" }, kind)).refusal).toMatchObject({
+      code: "not-asked",
+      reason: "They are now asking you to lift Hammer.",
+    });
+  }
   expect((await ask(steady)).types).toEqual(["visitor.commons"]);
   expect(world.lifts()).toBeUndefined();
   expect((await answer({ help: "lift", objectId: hammer })).refusal?.reason).toBe(
@@ -102,4 +110,17 @@ it("distinguishes a handless helper from one too weak for their share", async ()
     expect((await ask(lift, keeper)).refusal?.reason).toBe("The helper " + why + ".");
     expect(world.lifts()).toBeUndefined();
   }
+});
+
+it("withholds a capable resident's name when the asker cannot see them", async () => {
+  const { ask, answer } = await hall([], {
+    ...PERCEPTION,
+    policy: {
+      ...PERCEPTION.policy,
+      occlusions: [{ observerId: "scene:" + PLAYERS.ada, modality: "sight" }],
+    },
+  });
+  await ask(wall);
+  expect((await answer({ help: "leg-up", exit: "wall" })).types).toEqual(["visitor.commons"]);
+  expect((await ask(lift)).refusal?.reason).toBe("The helper has no hand free.");
 });
