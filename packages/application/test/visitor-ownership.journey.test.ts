@@ -4,7 +4,7 @@
 //   is refused with the reason unless its owner said yes, the pack opens the place, or nobody owns it;
 //   what is broken can be put back, and a body is harmed only as its author declared; a thing passes by
 //   claim, gift, trade and lapse, each recorded with its cause and replayed the same; and in a world of
-//   one player every act comes to what it does where nothing is owned. A character asked to act needs
+//   one player residents need the player's leave while the player needs none. A character asked to act needs
 //   the yes as its visitor does, keeps what it takes up, and lends a member that names it no say; a
 //   refusal names nothing the visitor cannot see. Posted stock sells at the agreed price after departure.
 
@@ -569,7 +569,21 @@ it("passes a thing by claim, gift, trade and lapse, each with its cause", async 
   await world.replays();
 });
 
-it("asks nobody's yes in a world of one player", async () => {
+it("guards a lone player's claim against a resident command until allowed", async () => {
+  const world = new World(ownership);
+  const objectId = "stone";
+  expect(await world.act(ada, "visitor.join", {})).toBe("");
+  expect(await world.say(ada, "own-claim", { objectId })).toBe("");
+  const take = () => world.act("porter", "containment.put", { objectId, containerId: "porter" });
+  expect(await take()).toContain("precondition-failed: stone belongs to");
+  expect(world.thing(objectId).containment?.containerId).toBeUndefined();
+  expect(await world.say(ada, "own-allow", { objectId, to: "porter" })).toBe("");
+  expect(await take()).toBe("");
+  expect(world.thing(objectId).containment?.containerId).toBe("porter");
+  await world.replays();
+});
+
+it("asks no consent of the lone player for residents' things", async () => {
   const run = async (owned: OwnershipPolicy | undefined) => {
     const world = new World(owned);
     const told = [

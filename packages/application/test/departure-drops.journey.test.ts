@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: A resident passes over a departure drop until a player moves it.
+// test-claim: A resident passes over a departure drop until a player moves it, and a lone player's claim until allowed.
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
@@ -11,7 +11,7 @@ import { living, PLAYERS } from "./living-lighthouse.js";
 const keeper = "beacon.master";
 const hall = "beacon.hall";
 const hammer = "beacon.hammer";
-it("leaves a departing player's hammer alone until someone moves it", async () => {
+async function onRounds() {
   const source = await buildVisitorWorldSource();
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
@@ -28,7 +28,7 @@ it("leaves a departing player's hammer alone until someone moves it", async () =
   source.manifest.archetypes.find((a: Json) => a.path === archetype).sha256 = await sha256Hex(
     source.resources[archetype],
   );
-  const world = await living(
+  return living(
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
       livingOnly: true,
@@ -44,6 +44,28 @@ it("leaves a departing player's hammer alone until someone moves it", async () =
       ],
     })),
   );
+}
+
+it("leaves a lone player's claimed hammer until allowed to take it", async () => {
+  const world = await onRounds();
+  await world.join("ada");
+  const round = () => world.act("ada", "world.advance", {
+    targetTime: world.now() + 1000n,
+    maxInputs: 64,
+    maxEvents: 1024,
+  });
+  const claim = { kind: "own-claim", objectId: hammer };
+  expect((await world.act("ada", "visitor.commons", { action: claim })).refusal).toBeUndefined();
+  expect((await round()).types).toContain("resident.stepped");
+  expect(world.thing(hammer)?.heldBy).toBeUndefined();
+  const allow = { kind: "own-allow", objectId: hammer, to: keeper };
+  expect((await world.act("ada", "visitor.commons", { action: allow })).refusal).toBeUndefined();
+  expect((await round()).types).toContain("resident.took");
+  expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: keeper });
+});
+
+it("leaves a departing player's hammer alone until someone moves it", async () => {
+  const world = await onRounds();
   await world.join("ada");
   await world.join("bo");
   const move = (who: "ada" | "bo", kind: "pickup" | "drop") =>
