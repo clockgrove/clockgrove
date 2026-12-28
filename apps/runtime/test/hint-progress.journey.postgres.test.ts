@@ -150,6 +150,12 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   expect((await ask({ gameId, preview: true })).level).toBe("pointer");
   await act({ kind: "light", target: "beacon.hammer" });
   expect((await ask({ gameId })).level).toBe("nudge");
+  // Bo sees the lit tower and leaves without ever asking for a hint there.
+  await act({ kind: "go", exit: "stairs" }, bo.token);
+  await act({ kind: "go", exit: "back" }, bo.token);
+  expect((await ask({ gameId }, bo.token)).level).toBe("nudge");
+  await act({ kind: "go", exit: "stairs" }, bo.token);
+  expect((await ask({ gameId }, bo.token)).level).toBe("pointer");
   await act({ kind: "go", exit: "back" });
   expect((await ask({ gameId })).level).toBe("nudge");
   await act({ kind: "go", exit: "stairs" });
