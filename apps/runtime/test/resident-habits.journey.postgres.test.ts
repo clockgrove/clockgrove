@@ -79,7 +79,13 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     history: await sql(
       "SELECT string_agg(event_type || ' ' || simulation_time, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('visitor.mobility','resident.stepped','resident.took','resident.dropped')",
     ),
-  }).toMatchObject({ site: { spaceId: "beacon.hall", learnedAt: expect.any(String) }, steps: "4" });
+  }).toEqual({
+    site: { spaceId: "beacon.hall", learnedAt: "60000" },
+    room: "beacon.hall",
+    time: 120000n,
+    steps: "4",
+    history: expect.stringContaining("resident.took"),
+  });
   expect(seen).toContain("checks for loose things, pointing out where visitors keep leaving them.");
   expect(seen).toContain("passes something by, unable to leave the intended trade in return.");
   expect(seen).toContain("points from one thing to the other to show they left one in exchange.");
