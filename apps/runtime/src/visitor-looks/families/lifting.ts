@@ -71,7 +71,10 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
     const visitors = visitorsOf(state);
     const body = visitors.body({ ...visitor, principalId: authorization.principalId });
     const here = body?.spaceId;
-    const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
+    const support =
+      state.waySupport?.filter(
+        (one) => one.spaceId === here || one.by === personaId || one.agreed,
+      ) ?? [];
     const room = here ? policy.spaces.find((room) => room.id === here) : undefined;
     const ways =
       room?.exits.filter((exit) => {
@@ -170,16 +173,18 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         const room = policy.spaces.find((one) => one.id === view.spaceId);
         const wayHelp = (state.waySupport ?? []).flatMap(
           ({ spaceId, by, helper, help, exit: name, reply, agreed }) => {
-            if (spaceId !== view.spaceId || !(by === personaId || isSelf(helper))) return [];
+            if (by !== personaId && !(isSelf(helper) && (agreed || spaceId === view.spaceId)))
+              return [];
             const other = isSelf(helper) ? personaHolder(by) : helper;
             const who = participant(other);
-            const way = room?.exits.find((one) => one.name === name);
+            const way = spaceId === view.spaceId && room?.exits.find((one) => one.name === name);
             const known =
-              room &&
-              way &&
-              (lit ||
-                (way.lit && visitorBodySenses(policy).includes("sight")) ||
-                remembersVisitorExit(policy, observer, room, way));
+              by === personaId ||
+              (room &&
+                way &&
+                (lit ||
+                  (way.lit && visitorBodySenses(policy).includes("sight")) ||
+                  remembersVisitorExit(policy, observer, room, way)));
             const exit = known ? name : (reply ?? "a way");
             return [
               {

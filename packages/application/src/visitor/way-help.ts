@@ -48,8 +48,8 @@ function record(act: VisitorAct, fact: WayFact) {
 function involved({ state, personaId, spaceId }: VisitorAct) {
   return state.waySupport?.filter(
     (one) =>
-      one.spaceId === spaceId &&
-      (one.by === personaId || sameHolder(one.helper, personaHolder(personaId))),
+      one.by === personaId ||
+      ((one.agreed || one.spaceId === spaceId) && sameHolder(one.helper, personaHolder(personaId))),
   );
 }
 export function releaseWay(act: VisitorAct) {

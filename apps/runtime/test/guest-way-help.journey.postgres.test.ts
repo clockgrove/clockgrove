@@ -63,7 +63,10 @@ it("tells only the participants which way is held until letting go", async ({ on
   const after = await look(bo.token);
   expect(after.wayHelp).toEqual([{ ...request, actions, personName: "Ada", state: "helping" }]);
   expect(after.people ?? []).not.toContainEqual(expect.objectContaining({ id: ada.personaId }));
-  await commons(bo.token, "let-go");
+  expect((await look(ada.token)).wayHelp).toEqual([
+    { ...request, actions, personId: bo.personaId, personName: "Bo", state: "ready" },
+  ]);
+  expect((await commons(ada.token, "let-go")).outcome).toMatchObject({ status: "committed" });
   expect((await look(bo.token)).wayHelp).toBeUndefined();
   expect((await look(ada.token)).wayHelp).toBeUndefined();
 });

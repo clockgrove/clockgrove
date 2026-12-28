@@ -256,7 +256,7 @@ export function placeBody(
           person,
           others,
           from: body?.spaceId ?? null,
-          ...(way && { crossing: way.exit }),
+          ...(transition.kind === "moved" && { crossing: transition.exit }),
         }),
     {
       ...identityOf(visitor),

@@ -90,11 +90,7 @@ export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
     const self = personaHolder(fact.by);
     return withSupport(
       state,
-      open.filter(
-        (one) =>
-          one.spaceId !== fact.spaceId ||
-          (one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
-      ),
+      open.filter((one) => one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
     );
   }
   const { support } = fact;
@@ -130,7 +126,8 @@ function leavingWay(
     if (sameHolder(one.helper, person)) return remains;
     if (person.kind === "character") return one.forCharacterId !== person.objectId;
     if (one.by !== person.personaId) return true;
-    return remains || (one.agreed && one.help !== "leg-up" && one.exit === crossing);
+    if (one.agreed && one.help === "leg-up" && crossing !== undefined) return false;
+    return remains || (one.agreed && one.exit === crossing);
   });
   return left.length === state.waySupport.length ? state : withSupport(state, left);
 }

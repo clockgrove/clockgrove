@@ -66,8 +66,8 @@ the asker's `personId`, the same `exit` and the requested kind as `help`.
 A look lists each party's part in `wayHelp` and `lifts`, with `actions` to answer or end it.
 An undiscovered way or load has a reply handle scoped to the pending request. Answering
 by that handle grants no discovery. Local witnesses who see both parties see the exchange.
-A visitor's `let-go` ends all their commitments and outgoing requests here. Participants
-hear when help ends. Steady hands can stay on the way the asker crossed.
+A visitor's `let-go` ends all their commitments and outgoing requests across rooms. Participants
+hear when help ends. Steady hands can stay on the way the asker crossed. The asker still sees and can end that help from the next room.
 
 Residents feel each agreement start and end, including a leg-up spent crossing.
 Their private `wayHelp` names the exit, kind and beneficiary, which can be another

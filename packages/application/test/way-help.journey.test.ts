@@ -7,7 +7,7 @@ import { living, PLAYERS, type Player, type Policy } from "./living-lighthouse.j
 
 const keeper = "beacon.master";
 const line = "My wrists won't take the strain.";
-async function yard(manner: object = {}) {
+async function yard(manner: object = {}, separate = false) {
   const world = await living(
     (policy: Policy) => ({
       ...policy,
@@ -37,6 +37,7 @@ async function yard(manner: object = {}) {
     }),
     [{ subject: "beacon.chest", fact: "size", value: "two-person", status: "confirmed" }],
   );
+  if (separate) world.separate("beacon.gallery");
   await world.join("ada");
   await world.join("bo");
   const act = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
@@ -81,6 +82,24 @@ it("supports crossings only with consent, for one leg up or while a helper stays
     await go("south");
   }
   expect((await ask("leg-up", "wall", keeper)).code).toBe("cannot-help");
+});
+it("spends a leg up even when another body of the asker stays", async () => {
+  const { world, ask, answer, go } = await yard();
+  await world.join("ana");
+  await ask("leg-up", "wall");
+  await answer("leg-up", "wall");
+  expect((await go("wall")).types).toEqual(["VisitorTransition"]);
+  expect(world.body("ana")?.spaceId).toBe("beacon.hall");
+  expect(world.state().waySupport).toBeUndefined();
+  expect((await go("wall", "ana")).code).toBe("out-of-reach");
+});
+it("keeps a steady hand on the exit used to depart for another place", async () => {
+  const { world, ask, answer, go } = await yard({}, true);
+  await ask("steady", "rope");
+  await answer("steady", "rope");
+  expect((await go("rope")).code).toBeUndefined();
+  expect(world.body("ada")?.spaceId).toBeNull();
+  expect(world.state().waySupport).toMatchObject([{ agreed: true, exit: "rope", by: PLAYERS.ada }]);
 });
 it("supports crossings with a separate leg up for a resident bearer", async () => {
   const { world, go, act, ask, answer } = await yard({ heeds: ["lift"] });
