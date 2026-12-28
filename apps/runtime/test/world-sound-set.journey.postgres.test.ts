@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 20
-// test-claim: Author recordings reach the turn mixer and deployed ambience without sound generation.
+// test-claim: Author recordings reach the turn mixer and deployed ambience and memories without sound generation.
 // test-reason: Runs a lighthouse world, local R2 and real media commands.
 import { createRequire } from "node:module";
 import { expect, it, onTestFinished } from "vitest";
@@ -15,7 +15,7 @@ import { mediaSlot } from "../src/media-container.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
-const set = { "quiet-hut": "hut.wav", "wick-flare": "wick.wav" };
+const set = { "quiet-hut": "hut.wav", "wick-flare": "wick.wav", "memory.knocking": "hut.wav" };
 const files = {
   ...ambience.files,
   "hut.wav": Buffer.from(tone(2, 300)).toString("base64"),
@@ -137,6 +137,19 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
     fetch,
     { kind: "ambience", answer: ambience.answer, digest: settings.digest },
     "Long cave: quiet hut.",
+  );
+  await hear(
+    fetch,
+    {
+      kind: "memory",
+      digest: settings.digest,
+      memory: {
+        witness: "Ada",
+        lengthMs: 2000,
+        sounds: [{ at: 0, effect: "knocking", distance: 1, bearing: "west", lengthMs: 2000 }],
+      },
+    },
+    "Ada’s memory of knocking, faintly, from west.",
   );
 });
 
