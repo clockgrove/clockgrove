@@ -51,7 +51,14 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
-    const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
+    const site = round?.learnFromDrops
+      ? state.entities.find((entity) => entity.objectId === actorId)?.dropSite
+      : undefined;
+    if (round?.learnFromDrops && (site?.spaceId !== round.startSpaceId || !site.learnedAt))
+      continue;
+    const at = cursor
+      ? cursor.nextAt
+      : round && BigInt(round.intervalMs) + BigInt(site?.learnedAt ?? 0);
     if (at == null || at > through) continue;
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
     if (round?.steps[cursor?.index ?? 0] && busy(actorId)) continue;
@@ -229,6 +236,16 @@ function attempt(
       },
     };
   }
+  const canSee = () =>
+    residentUses(policy, actor, "sight") && !visitorDark(policy, visitor.spaceId, state, senses);
+  if (step.kind === "inspect") {
+    if (!canSee()) return;
+    const gesture =
+      round.learnFromDrops && spaceId === round.startSpaceId
+        ? ("habit" as const)
+        : ("inspect" as const);
+    return { moves: [], actions, contact: { gesture } };
+  }
   if (step.kind === "strike") {
     if (!visitor.contact || tiredDenial(policy, state, person)) return;
     if (
@@ -263,7 +280,25 @@ function attempt(
     };
   }
   let refusal: string | undefined;
-  const missed = () => (refusal ? { moves: [], actions: [], contact: { refusal } } : undefined);
+  const missed = () => {
+    const thing = state.entities.find((e) => e.objectId === step.objectId);
+    if (
+      (step.kind === "take" || step.kind === "swap") &&
+      thing?.spaceId === spaceId &&
+      !thing.heldBy &&
+      !thing.containment?.containerId &&
+      canSee()
+    ) {
+      const gesture =
+        step.kind === "swap" && !actions.length
+          ? ("no-offer" as const)
+          : thing.leftOnDeparture
+            ? ("reserved" as const)
+            : ("cannot-lift" as const);
+      return { moves: [], actions: [], contact: { gesture, ...(refusal && { refusal }) } };
+    }
+    return refusal ? { moves: [], actions: [], contact: { refusal } } : undefined;
+  };
   function tryAct(action: MobilityAction) {
     const cause = visitor.contact
       ? causeId()
@@ -322,7 +357,11 @@ function attempt(
       ...workDone(policy, state, person),
     );
   }
-  return { moves: [], actions };
+  return {
+    moves: [],
+    actions,
+    ...(step.kind === "swap" && { contact: { gesture: "swap" as const } }),
+  };
 }
 
 export function roundStep(
