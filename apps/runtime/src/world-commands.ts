@@ -165,6 +165,7 @@ import {
   passedAtDesk,
   readMemberships,
   readTimelineClockPolicy,
+  rememberVisitorLook,
   requireVisitor,
   visitorsWhoMay,
   type WorldActAnswer,
@@ -218,6 +219,7 @@ import {
   seenMap,
 } from "./visitor-looks/registered.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
+import { refusalHistory } from "./visitor-refusal.js";
 import {
   installedSpaces,
   installedVisitors,
@@ -994,6 +996,7 @@ export class PostgreSqlCommandOwner {
     readonly reader = new PostgreSqlWorldOwnerReader(client),
     private readonly model?: ReturnType<typeof refereeModel>,
     private readonly utility?: UtilityDriver,
+    private readonly historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
   ) {
     Object.assign(
       this,
@@ -1235,19 +1238,41 @@ export class PostgreSqlCommandOwner {
     };
   }
 
+  /** Only a look delivered to a visitor advances read progress. Internal looks and the
+   * guest tools (which acknowledge the combined feed separately) leave it alone. */
+  lookCheckpoint(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): ((partitionId: string, through: bigint) => Promise<void>) | undefined {
+    if (
+      isWorldWatcher(context) ||
+      !context.grants.some((grant) => grant === "runtime:world-observe") ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene")
+    )
+      return undefined;
+    return (partitionId, through) =>
+      rememberVisitorLook(
+        this.client,
+        worldAuthorization(context),
+        { ...scope, partitionId },
+        through,
+      );
+  }
+
   /** With `kept`, the space owner's memory, a look reads the things in view rather than every row. */
   async look(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept?: KeptLooks,
     play = true,
+    onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play);
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
     const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return this.projectLook(read, context, sight, play);
+    return this.projectLook(read, context, sight, play, onSeen);
   }
 
   /**
@@ -1378,6 +1403,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
     play: boolean,
+    onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
@@ -1405,6 +1431,7 @@ export class PostgreSqlCommandOwner {
       watching,
       clockPolicy: state.clockPolicy,
     });
+    await onSeen?.(visitor.partitionId, state.coveredHeadSequence);
     return {
       ...view,
       moves: sight.moves,
@@ -2354,9 +2381,20 @@ export class PostgreSqlCommandOwner {
 
   /** Judge a fresh act at stored time. No catch-up, model ports, queue, notifications or append.
    * Even begin_command and any early journal refusal must leave no receipt. */
-  async previewVisitor(input: WorldCommandInput, context: TrustedExecutionContext) {
+  async previewVisitor(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    historyArtifacts = this.historyArtifacts,
+  ) {
     if (!isVisitorCommand(input.command.type))
       throw new ContractDecodeError("command.type", "expected visitor act");
+    const history = refusalHistory(
+      this.client,
+      this.reader,
+      input.scope,
+      context,
+      historyArtifacts,
+    );
     try {
       return await withAtomicWorldCommands(
         this.client,
@@ -2383,7 +2421,7 @@ export class PostgreSqlCommandOwner {
             },
           };
           const result = await owner.submitAt(
-            { ...input, probe },
+            { ...input, probe, history },
             context,
             () => BigInt(now()),
             undefined,
@@ -2392,13 +2430,21 @@ export class PostgreSqlCommandOwner {
         },
       );
     } catch (error) {
-      if (error instanceof VisitorPreview) return error.answer;
+      if (error instanceof VisitorPreview) {
+        const answer = error.answer;
+        if (answer.status === "refused" && answer.refusal.reason)
+          answer.refusal.reason = await history.explain(answer.refusal.reason);
+        return answer;
+      }
       throw error;
     }
   }
 
   private async submitAt(
-    input: WorldCommandInput & { readonly probe?: WorldCommandJournal },
+    input: WorldCommandInput & {
+      readonly probe?: WorldCommandJournal;
+      readonly history?: ReturnType<typeof refusalHistory>;
+    },
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
@@ -2474,6 +2520,11 @@ export class PostgreSqlCommandOwner {
             ...(input.held && { held: input.held.words }),
           }
         : undefined;
+    const history =
+      input.history ??
+      (isVisitorCommand(command.type) && !input.previewStep
+        ? refusalHistory(this.client, this.reader, input.scope, context, this.historyArtifacts)
+        : undefined);
     const result = await executeWorldCommand(
       {
         authorization,
@@ -2524,6 +2575,7 @@ export class PostgreSqlCommandOwner {
         }),
       },
       {
+        ...(history && { visitorHistory: history.capture }),
         journal:
           input.probe ??
           (place
@@ -2587,6 +2639,17 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
+    if (
+      history &&
+      !input.probe &&
+      result.value.status === "refused" &&
+      result.value.refusal.reason &&
+      result.value.refusal.code !== "confirmation-required"
+    ) {
+      const { refusal } = result.value;
+      const reason = await history.explain(result.value.refusal.reason);
+      return { ...result, value: { ...result.value, refusal: { ...refusal, reason } } };
+    }
     if (
       input.command.type !== READ_HOLDINGS ||
       result.value.status !== "committed" ||

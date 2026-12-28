@@ -1,4 +1,4 @@
-import { careOffers } from "@clockgrove/application";
+import { careOffers, fatalScene } from "@clockgrove/application";
 import {
   playerCondition,
   type VisitorMap,
@@ -6,6 +6,7 @@ import {
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
+import { readFatalQuestion } from "@clockgrove/persistence";
 import { livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import { harmActs } from "../care-acts.js";
@@ -22,6 +23,7 @@ declare module "../family.js" {
       worn: string[];
       text: string;
       harmQuestion?: string;
+      fatalQuestion?: NonNullable<Awaited<ReturnType<typeof readFatalQuestion>>>;
     };
     readonly care: readonly { act: { kind: string }; says: string }[];
   }
@@ -43,7 +45,9 @@ function harmQuestion(needs: NonNullable<VisitorMap["playerNeeds"]>) {
     steps.deepWater && `deep water costs ${steps.deepWater}`,
     ...(steps.battles ?? []).map((b) => `losing ${b.gameId} costs ${b.loss}`),
   ].filter(Boolean);
-  const death = needs.setback ? "you die and wake again" : "death is permanent";
+  const death =
+    (needs.setback ? "you die and wake again" : "death is permanent") +
+    (needs.finalDeath ? ". Everyone’s saved points are erased and death cannot be undone" : "");
   return `You can be hurt here. Out of 10000 health, ${risks.join(", ")}. Repeated injuries can take you to zero. At zero, you decide whether to take a fatal step. If you confirm, ${death}. Everyone present must agree. Do you agree to harm while present only, including while away, or neither? Without your agreement these injuries are refused. You can withdraw at any time.`;
 }
 
@@ -104,9 +108,14 @@ export const careLookFamily: LookFamily<"care"> = {
         const { shown, inView } = livingLook(look);
         const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);
         const question = harmQuestion(policy.playerNeeds);
+        const fatalQuestion =
+          condition.fatal && !body?.needs?.diedBy && !body?.steppedOut
+            ? await readFatalQuestion(look.client, authorization, fatalScene(state, act, look.head))
+            : undefined;
         const personal = {
           condition: {
             ...condition,
+            ...(fatalQuestion && { fatalQuestion }),
             worn,
             text: feeling(condition),
             ...(question && { harmQuestion: question }),
