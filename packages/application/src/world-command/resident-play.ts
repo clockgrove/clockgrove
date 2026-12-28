@@ -16,7 +16,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes, characterSeat, holdingView, sha256Hex } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
-import { TRIED, VISITOR_TRY } from "../visitor/families/trying.js";
+import { TRIED, VISITOR_TRY } from "../visitor/families.list.js";
 import { visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
