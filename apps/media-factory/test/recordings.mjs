@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import wavefile from "wavefile";
-import { assetgroveMixer as mixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
+import { localMixer as mixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
 import { art, file } from "./fixture.mjs";
 
-export function assetgroveMixer() {
+export function localMixer() {
   const real = mixer();
   return {
     ...real,

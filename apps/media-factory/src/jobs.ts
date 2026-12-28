@@ -139,8 +139,8 @@ async function sound(
   read: (name: string) => Promise<Uint8Array>,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
-  const { assetgroveMixer } = await import("./adapters/assetgrove.js");
-  const mixer = assetgroveMixer();
+  const { localMixer } = await import("./adapters/assetgrove.js");
+  const mixer = localMixer();
   if (body.kind === "clip") {
     const sounds = await createSounds(look, mixer);
     if (!sounds) return { error: "no-sounds" };

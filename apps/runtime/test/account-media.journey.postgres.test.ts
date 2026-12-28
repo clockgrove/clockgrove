@@ -26,6 +26,12 @@ it("serves a player's picture and sound only to that player", async () => {
     .setExpirationTime("5m")
     .sign(key);
   const { factory, inputs } = recordedFactory();
+  const release = Promise.withResolvers<void>();
+  const command = factory.mediaCommand;
+  factory.mediaCommand = async (...args) => {
+    if (args[0] === "sound") await release.promise;
+    return command(...args);
+  };
   await lighthouseWorld(
     "The lamp.",
     async ({ live, post, tool, answers }) => {
@@ -41,7 +47,16 @@ it("serves a player's picture and sound only to that player", async () => {
       );
       expect(inputs[0]?.answer.guestId).toBe(personaId);
       const heard = await play("play_look", { token, turnMedia: "radio", presents: "sound" });
-      expect(heard.blocks).toContainEqual(expect.objectContaining({ type: "audio" }));
+      release.resolve();
+      expect(heard.clip).toMatch(/^[a-f0-9]{64}$/u);
+      const collect = { clip: heard.clip, presents: "sound" };
+      await expect
+        .poll(async () => (await play("play_look", { ...collect, token })).blocks)
+        .toContainEqual(expect.objectContaining({ type: "audio", mimeType: "audio/mpeg" }));
+      await tool("play_look", { ...collect, token: friend.token });
+      expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
+        { type: "text", text: "Radio play unavailable. It isn't available just now." },
+      ]);
       expect(inputs.at(-1)?.world.place.name).toBe("Lighthouse hall");
       expect(JSON.stringify(answers)).not.toContain(subject);
       const agree = (await play("play_media", { token })).notice.version;
