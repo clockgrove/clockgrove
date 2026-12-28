@@ -16,6 +16,7 @@ import { type localSpend, SPEND_FOR } from "./spend.js";
 /** A shared world's list has acts a private game has not, so a recorded act is matched as written. */
 type ScriptedRuling =
   | RefereeRuling
+  | { readonly refused: "referee-unavailable"; readonly afterDispatch: true }
   | {
       readonly kind: "act";
       readonly act: Readonly<Record<string, unknown>>;

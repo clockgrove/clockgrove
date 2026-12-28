@@ -112,6 +112,12 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
     reason: "Nobody here has a hint to give.",
   };
   expect((await secret("nudge")).outcome).toEqual(withheld);
+  const { history } = (await call("play_hint", { token, history: true })).value;
+  expect(history[0]).toMatchObject({
+    outcome: "refused",
+    text: withheld.reason,
+    ruling: "spoiler",
+  });
   await journalOf(host).read("SELECT clockgrove.configure_referee($1,$2,false,0)", [
     scope.tenantId,
     scope.worldId,

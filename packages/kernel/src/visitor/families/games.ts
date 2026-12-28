@@ -859,7 +859,13 @@ export function gameHint(
     return {
       ok: true as const,
       fallback,
-      ...(text === undefined && { incomplete: true }),
+      ...(text === undefined && {
+        incomplete: true,
+        reason: hint.withheld ? "prerequisite" : "inexpressible",
+      }),
+      ...(player.hintCharges && {
+        charged: player.hintCharges[player.paidHints?.indexOf(hint.points) ?? -1],
+      }),
       hint: { gameId: open.gameId, game: game.name, level, text: text ?? fallback },
       ...(text !== undefined &&
         hint.cost > 0 && {
@@ -1014,6 +1020,7 @@ export function gamesView(
             ({
               hintDue: _hintDue,
               paidHints: _paidHints,
+              hintCharges: _hintCharges,
               awarded: _awarded,
               changes: _changes,
               activeAt: _activeAt,

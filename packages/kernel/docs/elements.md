@@ -131,3 +131,14 @@ leaves the support standing and the clock running. Both rules use the
 [personal agreement and death rules](player-needs.md). Private injury
 records follow elapsed health at the same instant. They name the physical
 event without identifying a fire setter to a witness.
+
+## Breaks between exposures
+
+A break or last use immediately empties a vessel into the spill at its location.
+Fragments take its material, wetness, heat and elapsed burn intervals, without
+its capacity. A return retires their readings. The broken vessel returns empty
+and unlit, at its heat before ignition. A later break starts from the new readings.
+
+For exposure, use the current carrier or the last person to place the material,
+including whoever broke or returned it. Keep the fire setter separately for
+permission checks. Placement history alone never puts two things in contact.

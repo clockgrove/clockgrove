@@ -1,7 +1,9 @@
 import type { PerceivedEvent } from "@clockgrove/contracts";
 import { guestLabel, type VisitorIdentity } from "@clockgrove/domain";
 import {
+  bodyLimits,
   type MobilityAction,
+  perceiveVisitorSpeech,
   visitorAudience,
   visitorItem,
   visitorItemById,
@@ -9,6 +11,7 @@ import {
 } from "@clockgrove/kernel";
 import type { Held, VisitorAct } from "./act.js";
 import type { SettledAct } from "./deeds.js";
+import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 type Handling = NonNullable<PerceivedEvent["handling"]>;
 
@@ -84,4 +87,117 @@ export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity
     ...(to && { recipient: person(act, to) }),
   };
   return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
+}
+
+export function placedDetail(
+  act: VisitorAct,
+  handling: Handling,
+  hold: { readonly barTarget: string } | { readonly bracedAt: string },
+): Handling {
+  return {
+    ...handling,
+    act: "barTarget" in hold ? "barred" : "braced",
+    thing: "barTarget" in hold ? thing(act, hold.barTarget) : `the way ${hold.bracedAt}`,
+    tool: handling.thing ?? "something",
+  };
+}
+
+function workDetail(
+  act: VisitorAct,
+  verb: Handling["act"],
+  targetId?: string,
+  toolId?: string,
+  way?: string,
+): Handling {
+  return {
+    act: verb,
+    name: person(act, act),
+    thing: targetId ? thing(act, targetId) : (way ?? "something"),
+    ...(toolId && { tool: thing(act, toolId) }),
+  };
+}
+
+export function work(
+  act: VisitorAct,
+  verb: Handling["act"],
+  targetId?: string,
+  toolId?: string,
+  way?: string,
+) {
+  if (!act.perception) return {};
+  const { seen, reduced } = visitorAudience(
+    act.state,
+    act.spaceId,
+    act,
+    act.perception.policy,
+    targetId,
+  );
+  const target = targetId ? visitorItemById(act.policy, targetId) : undefined;
+  const { withoutHearing } =
+    verb === "struck" || verb === "used" ? bodyLimits(act.policy, act.state) : {};
+  return {
+    work: {
+      ...(withoutHearing && { withoutHearing }),
+      ...((!target || target.discoverBy || target.group) &&
+        targetId && { concealedTarget: true as const }),
+      spaceId: act.spaceId,
+      seen,
+      reduced,
+      ...(targetId && { targetId }),
+      ...(toolId && { toolId }),
+      handling: workDetail(act, verb, targetId, toolId, way),
+    },
+  };
+}
+
+export type Work = NonNullable<ReturnType<typeof work>["work"]>;
+
+/** Fill gaps in the existing effect perceptions without duplicating a witnessed act. */
+export function witnessedWork(
+  event: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "type" | "payload">,
+  other?: PerceiveRecorded,
+): PerceiveRecorded | undefined {
+  const { work } = event.payload as { work?: Work };
+  if (!work) return other;
+  const { seen, reduced, spaceId, handling, targetId } = work;
+  const deaf = new Set(work.withoutHearing);
+  return (state, policy, options) => {
+    const prior = (other?.(state, policy, options) ?? []).filter(
+      ({ draft }) => !deaf.has(draft.actorId),
+    );
+    const eyes = new Set(
+      prior
+        .filter(
+          ({ draft }) =>
+            draft.type === "PerceptionRecorded" &&
+            (draft.payload.modality === "sight" ||
+              (draft.payload.perceived as PerceivedEvent | undefined)?.handling) &&
+            draft.payload.detailLevel !== "none",
+        )
+        .map(({ draft }) => draft.actorId),
+    );
+    const observers = [...seen, ...reduced].filter((id) => !eyes.has(id));
+    const partial = new Set(reduced);
+    const added = perceiveVisitorSpeech(
+      state,
+      {
+        type: event.type,
+        eventId: event.eventId,
+        commandId: event.commandId,
+        spaceId,
+        handling,
+        ...(targetId && { targetId }),
+        observers: observers.map((observerId) => ({
+          observerId,
+          reducedSight: partial.has(observerId),
+          modality: "sight",
+          reasonCode: "space-contents",
+        })),
+      },
+      policy,
+      options,
+    );
+    const taken = new Set(added.map(({ draft }) => draft.actorId));
+    return [...prior.filter(({ draft }) => !taken.has(draft.actorId)), ...added];
+  };
 }

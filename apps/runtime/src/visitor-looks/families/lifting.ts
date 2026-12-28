@@ -1,7 +1,7 @@
 import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
   identifiableItem,
-  PENDING_LIFT,
+  pendingLift,
   remembersVisitorExit,
   sensesOf,
   visitorBodySenses,
@@ -89,9 +89,12 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           const item = visitorItemById(policy, id);
           return item && visitorItem(policy, observer, item, lit);
         };
-        const lifts = openLifts(state).flatMap(({ objectId, people, bearers, asked, up }) => {
+        const lifts = openLifts(state).flatMap((lift) => {
+          const { objectId, people, bearers, asked, up } = lift;
           const unknown = asked.some(isSelf) && !identifiableItem(policy, observer, objectId, lit);
-          const thing = unknown ? { id: PENDING_LIFT, name: "something" } : seen(objectId);
+          const thing = unknown
+            ? { id: pendingLift(lift, self), name: "something" }
+            : seen(objectId);
           const inIt = [...bearers, ...asked].some(isSelf);
           const here = state.entities.some(
             (one) => one.objectId === objectId && one.spaceId === view.spaceId,

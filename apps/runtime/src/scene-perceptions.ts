@@ -74,6 +74,7 @@ import {
   elementImpressions,
   emptyVisitorSenses,
   FACT_SENSES,
+  hasFullDetail,
   holdingPiece,
   identifiableItem,
   isBroughtArchetype,
@@ -82,7 +83,6 @@ import {
   mediaModality,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
-  PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
   type PerceptionSourceEvent,
   type Possession,
@@ -93,9 +93,8 @@ import {
   RESOLVER_VERSION,
   recallFactOf,
   resolveAnchoredPerception,
-  resolveAudience,
   resolveVisitorSoundAudience,
-  roomAcoustics,
+  senseSubject,
   sensesOf,
   sha256Hex,
   usesVisitorSenses,
@@ -136,7 +135,7 @@ import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
-import { soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
+import { personalHarm, soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import {
   claimedThing,
@@ -252,47 +251,6 @@ const elementDescriptions = {
 };
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
-
-// Resolve public cues, roster entries and visitor speech at the observer’s anchor.
-function senseSubject(
-  state: WorldState,
-  policy: WorldPerceptionPolicy,
-  anchor: PerceptionAnchor,
-  subject: WorldState["entities"][number] | undefined,
-  eventId: string,
-  modality: "sound" | "sight",
-) {
-  const target = subject ?? visitorAtOrigin(state, anchor);
-  const source = subject ? state : { ...state, entities: [...state.entities, target] };
-  return resolveAudience(
-    {
-      version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
-      eventId,
-      modality,
-      sourceRevision: state.revision,
-      spaceId: target.spaceId,
-      actorId: null,
-      targetId: target.objectId,
-      regionIds: [],
-    },
-    source,
-    policy.policy,
-    {
-      anchor,
-      ...roomAcoustics(policy, target.spaceId, state),
-    },
-  );
-}
-
-function hasFullDetail(result: ReturnType<typeof senseSubject>, observerId: string) {
-  return (
-    result.ok &&
-    result.value.perceptions.some(
-      (item) => item.observerId === observerId && item.detailLevel === "full",
-    )
-  );
-}
 
 export function visitorSpeechAt(
   speech: ReturnType<typeof decodeVisitorSpeech>,
@@ -452,6 +410,7 @@ const ROUND = "round";
 export const ROUND_ALONE = "round-alone";
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
+export const HARM_RESOLVER = "visitor-harm@1";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
@@ -640,21 +599,6 @@ export function recognisesVisitorsAt(
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
   return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, modality);
-}
-
-// Visitors share the reader's room origin. Give the resolver a read-only target
-// there, so even a room without physical entities uses the installed sensory rules.
-function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
-  const reference = state.entities.find((entity) => entity.spaceId === anchor.spaceId)?.pose;
-  return {
-    objectId: `visitor:${anchor.observerId}`,
-    spaceId: anchor.spaceId,
-    pose: {
-      frameId: reference?.frameId ?? anchor.spaceId,
-      frameVersion: reference?.frameVersion ?? 1,
-      coordinates: reference?.coordinates.map(() => 0n) ?? [0n, 0n],
-    },
-  };
 }
 
 /** The visitor and place a join or movement perception is about. */
@@ -1211,7 +1155,11 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
-      bodyChanges: !!(visitors?.playerNeeds?.dangers || visitors?.playerNeeds?.setback),
+      bodyChanges: !!(
+        visitors?.playerNeeds?.harmSteps ||
+        visitors?.playerNeeds?.dangers ||
+        visitors?.playerNeeds?.setback
+      ),
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
@@ -1246,20 +1194,20 @@ export async function readScenePerceptions(
     if (ownVisit && comesIn(decodeVisitorTransition(event)))
       request.guestEvidence?.joined(event.partitionSequence);
     const needs = visitors?.playerNeeds;
-    if (needs?.dangers && entry.before.visitors !== at.visitors) {
+    if ((needs?.dangers || needs?.harmSteps) && entry.before.visitors !== at.visitors) {
       const body = visitorsOf(at).body(identity);
       if (body?.spaceId) {
-        const texts = playerDangerWarnings(
-          visitorsOf(entry.before).body(identity),
-          body,
-          needs.dangers,
-        );
-        for (const text of texts) {
+        const texts = needs.dangers
+          ? playerDangerWarnings(visitorsOf(entry.before).body(identity), body, needs.dangers)
+          : [];
+        const injuries =
+          needs.harmSteps && !watching ? personalHarm(event.payload, kernelEvent, identity) : [];
+        for (const text of [...texts, ...injuries]) {
           await emit(event.partitionSequence, { eventId: event.eventId }, DANGER, {
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-danger@1",
+            resolverVersion: injuries.includes(text) ? HARM_RESOLVER : "visitor-danger@1",
             reasonCode: "direct-target",
             modality: "system",
             simulationTime: event.simulationTime,

@@ -7,6 +7,7 @@ import { deedOfTending, perceivingUse } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { work } from "../handling.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
@@ -92,6 +93,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     const payload = {
       ...(deed && { deed }),
       ...settled.transition,
+      ...work(act, "used", found.other!, found.first),
       revision: used.revision.toString(),
       simulationTime: used.simulationTime.toString(),
     };

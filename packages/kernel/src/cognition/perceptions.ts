@@ -389,6 +389,12 @@ function deedIsIn(
 }
 
 export interface UseSource {
+  /** A use still triggers sound rules when the listener also saw the tool. */
+  readonly visibleUse?: {
+    readonly concealedTarget?: true;
+    readonly seen: readonly string[];
+    readonly handling: NonNullable<PerceivedEvent["handling"]>;
+  };
   readonly handling?: PerceivedEvent["handling"];
   readonly witnesses?: readonly string[];
   readonly eventId: string;
@@ -748,6 +754,13 @@ function ordinaryObservations(
       spaceId,
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
+      // A tool sounding on an undiscovered object must not put its id into the listener’s episode.
+      ...("visibleUse" in source &&
+        source.visibleUse?.concealedTarget &&
+        !source.visibleUse.seen.includes(reason.observerId) && { targetId: null }),
+      ...("visibleUse" in source &&
+        source.visibleUse?.seen.includes(reason.observerId) &&
+        reason.detailLevel === "full" && { handling: source.visibleUse.handling }),
       ...("handling" in source &&
         source.handling &&
         sense === "sight" && {
@@ -851,6 +864,10 @@ export function perceiveElements(
     readonly eventId: string;
     readonly commandId: string;
     readonly contact: string | readonly ElementChange[];
+    readonly work?: {
+      readonly seen: readonly string[];
+      readonly handling: NonNullable<PerceivedEvent["handling"]>;
+    };
   },
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string> = declaredActors(policy),
@@ -878,6 +895,8 @@ export function perceiveElements(
         regionIds: [],
         actorId: null,
         targetId: null,
+        ...(modality === "sight" &&
+          source.work?.seen.includes(observerId) && { handling: source.work.handling }),
         elementCues: cues,
         waterLevels,
       },

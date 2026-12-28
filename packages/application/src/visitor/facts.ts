@@ -51,7 +51,7 @@ export function recordFact(
     },
     { ...record, changed: next },
   );
-  if (acts) return perceivingActs(act, append, next);
+  if (acts && !perceive) return perceivingActs(act, append, next);
   return perceive ? act.perceiveEvents(append) : append;
 }
 
@@ -106,6 +106,7 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const {
+    work: _work,
     handling: _handling,
     exchange: _exchange,
     deeds,
@@ -115,6 +116,7 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     ...payload
   } = event.payload as RecordedActs & {
     fact?: unknown;
+    work?: unknown;
     miss?: unknown;
   };
   const gift = giftFact(payload.fact);

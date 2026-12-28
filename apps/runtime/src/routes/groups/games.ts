@@ -1,6 +1,8 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { GAME_HINT_LEVELS, type GameHintLevel } from "@clockgrove/domain";
+import type { hintHistory } from "@clockgrove/persistence";
+import { OBSERVE_GRANT } from "../../inspector.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -14,6 +16,11 @@ declare module "../group.js" {
 
 declare module "../visitor-read.js" {
   interface VisitorReads {
+    visitorHintHistory?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      before?: string,
+    ): ReturnType<typeof hintHistory>;
     /** The world's games as one visitor may read them (`shared_games`). */
     visitorGames?(
       scope: RuntimeScope,
@@ -34,6 +41,30 @@ declare module "../visitor-read.js" {
 export const gamesRoutes: RouteGroup<"games"> = {
   id: "games",
   routes: [
+    route({
+      path: "/v1/runtime/visitors/hint-history",
+      logs: "scene_observation_answered",
+      right: { grant: OBSERVE_GRANT },
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "visitorHintHistory",
+          split(body) {
+            const { before, ...scope } = (body ?? {}) as Record<string, unknown>;
+            if (
+              before !== undefined &&
+              (typeof before !== "string" ||
+                !/^\d{1,19}$/.test(before) ||
+                BigInt(before) > 9223372036854775807n)
+            )
+              throw new ContractDecodeError("before", "expected a hint history cursor");
+            return { scope, query: before };
+          },
+          ask: async (read, scope, context, before) => ({
+            answer: await read(scope, context, before),
+            ok: true,
+          }),
+        }),
+    }),
     route({
       path: "/v1/runtime/visitors/games",
       logs: "scene_observation_answered",

@@ -1,6 +1,6 @@
 import { visitorMatches } from "@clockgrove/kernel";
 import { definePlayedAct } from "./played-acts.js";
-import { type Fields, list, message, text } from "./schema.js";
+import { kind as choices, type Fields, list, message, text } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
 
 const targeted = ["wear", "remove", "eat", "drink", "observe", "treat"];
@@ -8,6 +8,14 @@ const targeted = ["wear", "remove", "eat", "drink", "observe", "treat"];
 const dayMinutes = 1440;
 
 export function defineCare() {
+  definePlayedAct("harm-agreement", {
+    description:
+      "Read the harm question to the player. Only send their explicit choice. Including away allows injuries even while stepped out.",
+    properties: { choice: choices("present", "including-away", "withdraw") },
+    optional: [],
+    run: (shared, { token, choice }) =>
+      shared.act(String(token), "care", { action: { kind: "harm-agreement", choice } }),
+  });
   for (const kind of targeted) {
     definePlayedAct(kind, {
       properties: kind === "observe" || kind === "treat" ? { personaId: text } : { objectId: text },
@@ -85,7 +93,11 @@ export async function careWords(
     .toLowerCase()
     .replace(/^put on /u, "wear ")
     .replace(/^take off /u, "remove ");
-  if (!/^(wear|remove|eat|drink|rest|treat|look at|take the fatal step|fatal)\b/u.test(lower))
+  if (
+    !/^(wear|remove|eat|drink|rest|treat|look at|agree to harm|withdraw harm agreement|take the fatal step|fatal)\b/u.test(
+      lower,
+    )
+  )
     return;
   const look = await shared.lookAt(token, await shared.scopeOf(token));
   const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
