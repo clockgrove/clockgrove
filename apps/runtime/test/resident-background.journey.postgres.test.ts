@@ -164,11 +164,26 @@ it.each([8000, 1000])(
       await submit("join");
       const force = await submit("break", { target: "north" }, 0n, undefined, "visitor.force");
       expect(force.value).toMatchObject({ status: "committed", fastening: "forced" });
+      expect(force.events.find((e) => e.type === "visitor.fastening")?.payload).toEqual({
+        outcome: "forced",
+      });
+      const entry = await sql(
+        "SELECT payload->'entry' FROM clockgrove.events WHERE command_id='break' AND event_type='visitor.fastening'",
+      );
+      expect(JSON.parse(entry || "null")).toMatchObject({
+        spaceId: "beacon.hall",
+        deed: { kind: "forced", ownerId: keeper },
+      });
       const accounts = () =>
         sql(
           `SELECT actor_id,payload->'deed'->>'ownerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE payload->'proposition'->>'relation'='forced' ORDER BY actor_id`,
         );
-      expect(await accounts()).toBe("beacon.master|beacon.master|reader-persona");
+      expect(
+        await accounts(),
+        await sql(
+          "SELECT actor_id,event_type,payload->>'sourceEventType',payload->>'detailLevel' FROM clockgrove.cognitive_events WHERE command_id='break'",
+        ),
+      ).toBe("beacon.master|beacon.master|reader-persona");
       expect(
         (await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 1n)).value,
       ).toMatchObject({ status: "committed" });
