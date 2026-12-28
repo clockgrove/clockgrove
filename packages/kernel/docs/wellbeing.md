@@ -36,7 +36,7 @@ Version 1, one reducer each. Only the exposed actor perceives an authored `dange
 Place dangers with `residents` set use the same clock barriers as other timed effects.
 On entry, each warning and the fatal instant, record exposure on `wellbeing.integrated`.
 The last step takes health to zero once per stay and triggers health death under lifecycle rules.
- `resource.event-authority.<world command>@1`
+`resource.event-authority.<world command>@1`
 allows all four.
 
 | Event | Payload | Effect |
@@ -74,7 +74,7 @@ The minimum is `perActor*actors + plants + water holders + 1`. `perActor` is 2 w
 
 | Group | Counts |
 | --- | --- |
-| Crossing | `perActor` per concerned actor, plus crossings, comfort, health, environment and ecology events |
+| Crossing | `perActor` per concerned actor, plus one per exposure change, crossings, comfort, health, environment and ecology events |
 | Decision | The actor's integration events, plant integrations and `routine.selected`; unchanged decisions are empty except the checkpoint below ([utility decisions](utility-decisions.md)) |
 | Final | The minimum above: every integration plus `time.advanced` |
 

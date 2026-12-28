@@ -293,6 +293,13 @@ export function decodePerceptionRecorded(
   const perceived =
     detailLevel === "none" ? undefined : decodePerceived(input.perceived, detailLevel, path);
   if (
+    perceived?.dangerWarning !== undefined &&
+    (input.modality !== "system" ||
+      input.sourceEventType !== "wellbeing.integrated" ||
+      input.reasonCode !== "direct-target")
+  )
+    throw new ContractDecodeError(path, "expected a direct place danger warning");
+  if (
     perceived?.standingSound !== undefined &&
     (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
   )

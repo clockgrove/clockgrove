@@ -15,13 +15,17 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
   const node = payload.kernelEvent;
   if (
     !Array.isArray(node) ||
-    !/"(playerVitals|waterHarm|harm|refusal)"/u.test(JSON.stringify(node))
+    !/"(playerVitals|waterHarm|harm|refusal|danger|dangerWarning)"/u.test(JSON.stringify(node))
   )
     return payload;
   const { playerVitals, waterHarm, ...event } = decodeCanonicalNode(node) as Record<
     string,
     unknown
   >;
+  if (event.type === "wellbeing.integrated" && isRecord(event.payload)) {
+    const { danger: _, dangerWarning: _warning, ...physical } = event.payload;
+    return { ...payload, kernelEvent: encodeCanonicalNode({ ...event, payload: physical }) };
+  }
   if (
     typeof event.type === "string" &&
     (event.type.startsWith("resident.") ||

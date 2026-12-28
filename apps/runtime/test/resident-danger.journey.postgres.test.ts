@@ -1,10 +1,11 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 37
 // test-claim: A timed danger warns and harms only opted-in needs characters, including a dog.
 // test-reason: The served clock, private perceptions and journal replay must agree across advances.
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
+import { decodeStored, storedState } from "./stored-state.js";
 import { truthOf } from "./world-fixture.js";
 
 it("warns residents and animals in their own rooms and harms those who stay", async ({
@@ -14,7 +15,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
   for (const residents of [true, false]) {
     const running = await start(String(residents), true, undefined, {
       dog: true,
-      time:"either",
+      time: "either",
       modelsOff: true,
       steadyWeather: true,
       policy: {
@@ -37,19 +38,22 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     const journal = journalOf(running);
     // worlds/fixture/resources/policies/clock.json starts the lighthouse at 100000.
     async function advance(elapsed: number) {
-      const throughMs=100_000+elapsed;
-      for(;;){
-      const response = await fetch(world.clock.advance, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${world.owner.credential}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ ...world.scope, throughMs }),
-      });
-      const result=await response.json() as {complete:boolean;simulationTime:string};
-      expect(response.status).toBe(200);
-      if(result.complete){expect(result.simulationTime).toBe(String(throughMs));return;}
+      const throughMs = 100_000 + elapsed;
+      for (;;) {
+        const response = await fetch(world.clock.advance, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${world.owner.credential}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ ...world.scope, throughMs }),
+        });
+        const result = (await response.json()) as { complete: boolean; simulationTime: string };
+        expect(response.status).toBe(200);
+        if (result.complete) {
+          expect(result.simulationTime).toBe(String(throughMs));
+          return;
+        }
       }
     }
     const sql = truthOf(running.fixture as never);
@@ -100,14 +104,25 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     if (residents) {
       const { call } = running;
       const born = await call("play_start", { entry: "invited", time: "play" });
-      expect(born.error,born.value.error).toBe(false);
-      const {token,world:mine}=born.value;
+      expect(born.error, born.value.error).toBe(false);
+      const { token, world: mine } = born.value;
       expect(mine.worldId).not.toEqual(world.scope.worldId);
       let reply = (await call("play_act", { token, action: { kind: "sleep", minutes: 5 } })).value;
       while (reply.outcome?.status === "pending")
         reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
-      expect(reply.outcome?.status, reply.error ?? reply.outcome?.code ?? Object.keys(reply).join(",")).toBe("committed");
+      expect(reply.outcome?.status, reply.error ?? reply.outcome?.code).toBe("committed");
       expect(await warnings(mine.worldId)).toEqual(await warnings());
+      const { state } = decodeStored(
+        JSON.parse(
+          await sql(
+            `SELECT ${storedState()} FROM clockgrove.partition_states WHERE world_id='${mine.worldId}'`,
+          ),
+        ),
+      );
+      expect(state.wellbeing?.entries.map((e) => [e.objectId, e.danger?.next])).toEqual([
+        ["beacon.master", null],
+        ["beacon.pilot", null],
+      ]);
     }
   }
 });
