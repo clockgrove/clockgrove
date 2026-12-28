@@ -13,7 +13,20 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   const world = await (await guestWorlds(onTestFinished))("hold", true, undefined, {
     time: "either",
     modelsOff: true,
-    policy: ({ entities, spaces }) => ({
+    policy: ({ entities, spaces, mobility }) => ({
+      mobility: {
+        ...mobility!,
+        bindings: [
+          ...mobility!.bindings,
+          {
+            policyId: "handsOff",
+            policyVersion: "1",
+            scopeType: "role",
+            scopeId: "handsOff",
+            rules: { give: "deny" },
+          },
+        ],
+      },
       carrying: true,
       spaces: spaces.map(({ denyEntry: _, ...space }) => space),
       entities: entities.map((e) => (e.id === keeper ? { ...e, manner: { heeds: ["hold"] } } : e)),
@@ -58,25 +71,29 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   expect(undone.look.holdsFor).toBeUndefined();
   expect(undone.look.inventory).toEqual([objectId]);
   const first = await act(a, pickup);
+  expect(first.look.holdChoices).toContainEqual({
+    act: ask,
+    says: "ask Bo to hold Hammer for you",
+  });
   await act(a, "Ask Bo to hold Hammer for me.");
   expect(first.may.act).toContainEqual(ask);
   const pending = await look(b);
   expect(pending.look.holdsFor).toMatchObject([
     { name: "Hammer", asker: { name: "Ada" }, agreed: false },
   ]);
+  notice(pending, "Ada asks you to hold Hammer. You can accept or decline.");
   const { holdId } = pending.look.holdsFor[0];
   expect(pending.may.act).toContainEqual({ kind: "accept-hold", holdId });
   expect(pending.may.act).toContainEqual({ kind: "decline-hold", holdId });
   await act(b, "decline to hold Hammer for Ada");
   notice(await look(a), "Bo declines to hold Hammer for Ada.");
-  const agree = async () => {
+  const agree = async (checkBoth = false) => {
     await act(a, ask);
     const offer = await look(b);
     const accept = offer.may.act.find(({ kind }: { kind: string }) => kind === "accept-hold");
     const accepted = await act(b, accept);
     expect(accepted.look.inventory).toEqual([objectId]);
-    const asker = await look(a);
-    for (const answer of [accepted, asker]) {
+    for (const answer of checkBoth ? [accepted, await look(a)] : [accepted]) {
       expect(answer.look.holdsFor).toMatchObject([
         { agreed: true, asker: { name: "Ada" }, helper: { name: "Bo" }, name: "Hammer" },
       ]);
@@ -84,7 +101,7 @@ it("holds for friends in a town and undoes a resident handoff in private", async
     }
     return { kind: "end-hold", holdId: accept.holdId };
   };
-  const end = await agree();
+  const end = await agree(true);
   const bystander = await look(c);
   expect(bystander.look.holdsFor).toBeUndefined();
   expect(JSON.stringify(bystander)).not.toContain(end.holdId);

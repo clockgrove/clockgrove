@@ -176,6 +176,7 @@ export async function choices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
         { people, shown, extra, available },
       ),
+    true,
   );
   return { ready: (judged ?? []).map(played), holdChoices };
 }

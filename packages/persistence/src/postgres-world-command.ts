@@ -65,6 +65,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_JOIN,
   VISITOR_MOVE,
+  visitorKey,
   visitorsJudged,
   visitorsOf,
   WaitingActTakenBackError,
@@ -957,6 +958,20 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ];
             if (state.place && request.command.type === VISITOR_MOVE)
               companions = led.filter((body) => body.spaceId).map((body) => body.principalId);
+            // A choice preview judges replies as well as movement. Askers are not travel companions.
+            if (
+              request.previewReplies &&
+              caller &&
+              state.holdsFor &&
+              visitorPolicy?.mobility?.bindings.some((b) => b.scopeType === "role")
+            ) {
+              const bodies = visitorsOf(state);
+              for (const { agreed, player, asker } of state.holdsFor) {
+                if (agreed || !player || visitorKey(player) !== visitorKey(caller)) continue;
+                const body = bodies.body(asker);
+                if (body && !led.includes(body)) led.push(body);
+              }
+            }
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
