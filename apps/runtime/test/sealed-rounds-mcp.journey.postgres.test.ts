@@ -16,6 +16,12 @@ const valleys = {
   about: "One set of orders a day.",
   start: { on: "world" },
   players: { min: 1, max: 4 },
+  score: {
+    name: "Tools",
+    points: [
+      { id: "found", worth: 2, group: true, when: { is: "player-holds", thing: "beacon.hammer" } },
+    ],
+  },
   turns: {
     acts: ["take", "move"],
     pieces: ["beacon.hammer"],
@@ -95,6 +101,9 @@ it("keeps a planted order out of every other guest's answers and tells each of t
     sql(`SELECT string_agg(payload #>> '{fact,turn,round}', ',' ORDER BY partition_sequence)
       FROM clockgrove.events WHERE payload #>> '{fact,news}' = 'opened'`);
   await expect.poll(rounds, { timeout: 30_000, interval: 200 }).toBe("1,2");
+  const score = async (token: string) => (await call("play_why", { token, gameId })).value.score;
+  expect(await score(ada.token)).toMatchObject({ yours: 2 });
+  expect(await score(bo.token)).toMatchObject({ yours: 0 });
   // Bo agreed to messages, is away, and is told that it is their turn, in their own morning.
   expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await sweep(2 * HOUR + 5 * MINUTE)).toHaveLength(1);

@@ -10,8 +10,15 @@ it("credits the first finder and the depositor and seals the bank after play", a
 }) => {
   const objectId = "beacon.hammer";
   const containerId = "beacon.chest";
+  const toolId = "beacon.axe-01";
   const { call } = await (await guestWorlds(onTestFinished))("bank", true, undefined, {
     time: "play",
+    facts: [
+      { subject: toolId, fact: "mass", value: 1000 },
+      { subject: toolId, fact: "material", value: "iron" },
+      { subject: containerId, fact: "mass", value: 5000 },
+      { subject: containerId, fact: "material", value: "glass" },
+    ],
     policy: {
       games: [
         {
@@ -78,6 +85,16 @@ it("credits the first finder and the depositor and seals the bank after play", a
     changes: [{ worth: 3, says: "stored" }],
   });
   expect(await score(finder)).toMatchObject({ yours: 2, shared: 5 });
+  expect(await act(token, { kind: "carry", act: "pickup", thingId: toolId })).toMatchObject({
+    status: "committed",
+  });
+  const hit = { kind: "hit", toolId, targetId: containerId };
+  const blow = await act(token, hit);
+  expect(blow.confirm ? await act(token, { ...hit, confirm: blow.confirm }) : blow).toMatchObject({
+    status: "refused",
+    code: "inaccessible",
+    reason: expect.stringMatching(/^That deposit is permanent\.(?: |$)/u),
+  });
   for (const by of [finder, token])
     expect(await act(by, { kind: "take-out", objectId, containerId })).toMatchObject({
       status: "refused",
