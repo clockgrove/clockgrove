@@ -44,9 +44,14 @@ export function playReport(
   const visits: Visit[] = [];
   const edges: Edge[] = [];
   const blocked: { from: number; step: Step; reason: string }[] = [];
-  function connect(edge: Edge, before?: Position, after?: Position) {
-    if (before && after) {
-      const ways = passed(policy, before.document.state, after.document.state, edge);
+  function connect(
+    edge: Edge,
+    before?: Position,
+    trial?: { position: Position; deedHappened: boolean },
+  ) {
+    // A missed trial can earn points without getting past an obstacle.
+    if (before && trial?.deedHappened) {
+      const ways = passed(policy, before.document.state, trial.position.document.state, edge);
       if (ways.length) methods.set(edge, ways);
     }
     edges.push(edge);

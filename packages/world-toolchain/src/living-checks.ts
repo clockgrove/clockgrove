@@ -444,7 +444,7 @@ async function check(
               awards: awards(next.position),
             },
             position,
-            next.position,
+            next,
           );
           successors.push(to);
           advanced = true;

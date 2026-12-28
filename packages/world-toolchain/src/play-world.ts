@@ -204,6 +204,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
+    let deedHappened = true;
     let defaultedGame: string | undefined;
     const awards: { gameId: string; points: string }[] = [];
     const rules = pack.rules.length
@@ -336,8 +337,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
               )
                 continue;
               const fact = gameFactOf(payload.fact);
-              if (fact?.action === "game-try" && fact.source === "fair-default")
-                defaultedGame = fact.gameId;
+              if (fact?.action === "game-try") {
+                deedHappened = fact.happens;
+                if (fact.source === "fair-default") defaultedGame = fact.gameId;
+              }
               if (fact?.action === "game-points")
                 awards.push({ gameId: fact.gameId, points: fact.points });
             }
@@ -415,6 +418,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     if (due.status === "pending" || due.status === "refused")
       return { stopped: due.status } as const;
     return {
+      deedHappened,
       defaultedGame,
       position: {
         document: live.document,
