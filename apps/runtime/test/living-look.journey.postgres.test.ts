@@ -67,6 +67,8 @@ it("points to an offered examination and paints the carried light's actual readi
     ...factory,
     stacks: { hammer: ["oil", 3, 8] },
     policy: ({ entities, spaces }) => ({
+      allowedMedia: ["picture"],
+      guestMedia: ["picture"],
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
       entities: entities.map((item) =>
