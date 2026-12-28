@@ -19,11 +19,12 @@ function positionParts({ document, clock }: Position, world: Position["document"
           .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
       },
     }),
-    entities: entities.map(({ needs, ...entity }) =>
-      needs
-        ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
-        : entity,
-    ),
+    entities: entities.map(({ needs, ownership, ...entity }) => ({
+      ...entity,
+      ...(needs && { needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }),
+      // Title dates are attribution. Claim deadlines live in separate, clock-sensitive state.
+      ...(ownership && { ownership: { ...ownership, since: 0n } }),
+    })),
     schedules: document.schedules.map(
       ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => ({
         remaining: dueAt - simulationTime,
