@@ -10,6 +10,11 @@ VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
 INSERT INTO clockgrove.referee_budgets VALUES ('tenant-b', 'world-b', false, 0);
 INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 0);
 INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 1, 1, 'media');
+INSERT INTO clockgrove.player_media_checks(tenant_id,world_id,sender,kind,mode,budget_world,ceiling,state,expires_at)
+  VALUES ('tenant-b', 'world-b', 'viewer', 'photo', 'open', 'world-b', 1, 'file', NULL);
+INSERT INTO clockgrove.player_media_counts VALUES ('tenant-b', 'world-b', 'held', 1);
+INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
+  VALUES ('tenant-b',clockgrove.media_world_digest('tenant-b','world-b'),gen_random_uuid());
 INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
   VALUES ('tenant-b', 'world-b', '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, 'world-b');
 INSERT INTO clockgrove.pilot_world_budgets VALUES ('tenant-b', 'world-b', 1);

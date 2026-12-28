@@ -261,6 +261,8 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:governing_world",
       "db/schema/38_hint_requests.sql:claim_hint",
       "db/schema/38_hint_requests.sql:record_hint",
+      "db/schema/40_player_media.sql:begin_player_media",
+      "db/schema/40_player_media.sql:player_media_report",
       "db/schema/38_world_media.sql:begin_world_media",
     ],
   ],

@@ -1,0 +1,223 @@
+-- The UUID is generated here, never taken from the request. It names both the
+-- intake and its possible clean object. Checked words live on the player's item.
+CREATE TABLE clockgrove.player_media_checks (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  job uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender text NOT NULL CHECK (sender <> ''),
+  kind text NOT NULL CHECK (kind IN ('photo','sound')),
+  mode text NOT NULL CHECK (mode IN ('open','invited')),
+  budget_world text NOT NULL,
+  ceiling bigint NOT NULL CHECK (ceiling BETWEEN 1 AND 9007199254740991),
+  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','file','words','refused')),
+  -- Fixed factory refusal categories keep counters bounded and content-free.
+  category text CHECK (category IN ('ticket','too-large','unsupported-type','photos-off',
+    'not-accepted','sexual-content','bank-card','id-document','personal-text','child','words',
+    'no-words','violence','hate','bad-language','edited','check-failed','timeout','budget','busy','matched')),
+  appeal text CHECK (appeal IN ('open','upheld','overturned')),
+  appealed_at timestamptz,
+  -- Same deadline as begin_world_media, including startup and settlement.
+  expires_at timestamptz DEFAULT clock_timestamp() + interval '5 minutes',
+  CHECK ((state='refused') = (category IS NOT NULL)),
+  CHECK (appeal IS NULL OR state='refused'),
+  CHECK ((appeal IS NULL) = (appealed_at IS NULL)),
+  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
+);
+ALTER TABLE clockgrove.player_media_checks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.player_media_checks FORCE ROW LEVEL SECURITY;
+CREATE INDEX player_media_world ON clockgrove.player_media_checks (tenant_id,world_id);
+CREATE INDEX player_media_due ON clockgrove.player_media_checks (expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX player_media_appeals ON clockgrove.player_media_checks (tenant_id,world_id,appealed_at)
+  WHERE appeal IS NOT NULL;
+
+CREATE TABLE clockgrove.player_media_counts (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  outcome text NOT NULL,
+  total bigint NOT NULL,
+  PRIMARY KEY (tenant_id,world_id,outcome),
+  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
+);
+ALTER TABLE clockgrove.player_media_counts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.player_media_counts FORCE ROW LEVEL SECURITY;
+
+-- Survives world retirement. No sender, file, words or storage credentials.
+CREATE TABLE clockgrove.player_media_removals (
+  tenant_id text NOT NULL,
+  digest text NOT NULL,
+  job uuid PRIMARY KEY,
+  next_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  attempts bigint NOT NULL DEFAULT 0
+);
+ALTER TABLE clockgrove.player_media_removals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.player_media_removals FORCE ROW LEVEL SECURITY;
+CREATE INDEX player_media_retry ON clockgrove.player_media_removals (next_at);
+CREATE INDEX player_media_backlog ON clockgrove.player_media_removals (tenant_id,digest);
+
+CREATE FUNCTION clockgrove.require_media_account(t text,w text) RETURNS void
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
+    RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.require_media_account FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.begin_player_media(t text,w text,player text,medium text,policy text,
+  allowance bigint,reserve bigint) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE town text := clockgrove.governing_world(t,w); id uuid;
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  IF clockgrove.world_is_ready(t,w) IS NOT TRUE THEN RETURN NULL; END IF;
+  -- Serialize with pictures and sound, including in worlds governed by a town.
+  INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,purpose,limit_microusd)
+    VALUES(t,town,'media',allowance)
+    ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
+  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+reserve
+    WHERE tenant_id=t AND world_id=town AND purpose='media'
+      AND reserve>0 AND reserve<=limit_microusd-charged_microusd;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  INSERT INTO clockgrove.player_media_checks(tenant_id,world_id,sender,kind,mode,budget_world,ceiling)
+    VALUES(t,w,player,medium,policy,town,reserve) RETURNING job INTO id;
+  INSERT INTO clockgrove.player_media_counts VALUES(t,w,'held',1)
+    ON CONFLICT (tenant_id,world_id,outcome) DO UPDATE SET total=player_media_counts.total+1;
+  RETURN id;
+END $$;
+
+-- Lock just this intake before writing the clean object. The caller commits
+-- finish and the player's record together. A rollback leaves a pending job.
+CREATE FUNCTION clockgrove.lock_player_media(t text,w text,id uuid,player text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  PERFORM FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w AND job=id
+    AND sender=player AND state='pending' AND expires_at>clock_timestamp() FOR UPDATE;
+  RETURN FOUND;
+END $$;
+
+CREATE FUNCTION clockgrove.finish_player_media(t text,w text,id uuid,player text,cost bigint,
+  result text,reason text,appealable boolean) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE held bigint; town text;
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  IF result NOT IN ('file','words','refused') THEN RETURN false; END IF;
+  UPDATE clockgrove.player_media_checks SET state=result,category=reason,
+    expires_at=CASE WHEN result='refused' THEN clock_timestamp()+interval '30 days' END
+    WHERE tenant_id=t AND world_id=w AND job=id AND sender=player AND state='pending'
+      AND expires_at>clock_timestamp()
+    RETURNING ceiling,budget_world INTO held,town;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF cost BETWEEN 0 AND held THEN
+    UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-(held-cost)
+      WHERE tenant_id=t AND world_id=town AND purpose='media';
+  END IF;
+  INSERT INTO clockgrove.player_media_counts VALUES(t,w,coalesce(reason,'passed'),1)
+    ON CONFLICT (tenant_id,world_id,outcome) DO UPDATE SET total=player_media_counts.total+1;
+  IF result='refused' AND (appealable IS NOT TRUE OR reason IN ('matched','budget')) THEN
+    DELETE FROM clockgrove.player_media_checks WHERE job=id;
+  END IF;
+  RETURN true;
+END $$;
+
+CREATE FUNCTION clockgrove.drop_player_media(t text,w text,id uuid,player text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  DELETE FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w
+    AND job=id AND sender=player AND state IN ('file','words');
+  RETURN FOUND;
+END $$;
+
+CREATE FUNCTION clockgrove.queue_player_media_removal() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
+    VALUES(OLD.tenant_id,clockgrove.media_world_digest(OLD.tenant_id,OLD.world_id),OLD.job);
+  RETURN OLD;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.queue_player_media_removal FROM PUBLIC;
+CREATE TRIGGER player_media_removal AFTER DELETE ON clockgrove.player_media_checks
+  FOR EACH ROW WHEN (OLD.state IN ('pending','file')) EXECUTE FUNCTION clockgrove.queue_player_media_removal();
+
+-- Same page and retry interval as claim_expired_media. An unanswered check
+-- keeps its full charge. Never hold a database lock while erasing an object.
+CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  DELETE FROM clockgrove.player_media_checks WHERE job IN (
+    SELECT job FROM clockgrove.player_media_checks WHERE expires_at<=statement_timestamp()
+    ORDER BY expires_at LIMIT 20 FOR UPDATE SKIP LOCKED);
+  RETURN QUERY WITH due AS (
+    SELECT job FROM clockgrove.player_media_removals WHERE next_at<=statement_timestamp()
+      ORDER BY next_at LIMIT 20 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE clockgrove.player_media_removals r SET next_at=statement_timestamp()+interval '5 minutes',
+    attempts=attempts+1 FROM due WHERE r.job=due.job RETURNING r.job;
+END $$;
+
+CREATE FUNCTION clockgrove.confirm_player_media_removal(id uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  DELETE FROM clockgrove.player_media_removals WHERE job=id AND attempts>0
+$$;
+
+CREATE FUNCTION clockgrove.player_media_appeal(t text,w text,id uuid,player text,submit boolean)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE answer text;
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  IF submit THEN
+    -- Serialize trimming against other submissions. Preserve the existing
+    -- 1,000 appeal review limit, retiring decided appeals first.
+    PERFORM FROM clockgrove.player_media_counts WHERE tenant_id=t AND world_id=w AND outcome='held' FOR UPDATE;
+    UPDATE clockgrove.player_media_checks SET appeal='open',appealed_at=clock_timestamp(),expires_at=NULL
+      WHERE tenant_id=t AND world_id=w AND job=id AND sender=player AND state='refused'
+        AND appeal IS NULL AND expires_at>clock_timestamp();
+    IF FOUND THEN
+      DELETE FROM clockgrove.player_media_checks WHERE job IN (
+        SELECT job FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w AND appeal IS NOT NULL
+          ORDER BY (appeal='open') DESC,appealed_at DESC,job OFFSET 1000);
+    END IF;
+  END IF;
+  SELECT appeal INTO answer FROM clockgrove.player_media_checks
+    WHERE tenant_id=t AND world_id=w AND job=id AND sender=player;
+  RETURN answer;
+END $$;
+
+CREATE FUNCTION clockgrove.decide_player_media(t text,w text,id uuid,decision text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  UPDATE clockgrove.player_media_checks SET appeal=decision
+    WHERE tenant_id=t AND world_id=w AND job=id AND appeal='open' AND decision IN ('upheld','overturned');
+  RETURN FOUND;
+END $$;
+
+CREATE FUNCTION clockgrove.player_media_report(t text,w text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  RETURN jsonb_build_object(
+    'counts',coalesce((SELECT jsonb_object_agg(outcome,total) FROM clockgrove.player_media_counts
+      WHERE tenant_id=t AND world_id=w),'{}'),
+    'chargedMicrousd',coalesce((SELECT charged_microusd FROM clockgrove.rerun_budgets
+      WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),0),
+    'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'sender',sender,'category',category,
+      'mode',mode,'at',appealed_at,'status',appeal) ORDER BY appealed_at DESC,job)
+      FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w AND appeal IS NOT NULL),'[]'),
+    'removals',coalesce((SELECT jsonb_agg(page) FROM (
+      SELECT job,attempts,next_at FROM clockgrove.player_media_removals
+        WHERE tenant_id=t AND digest=clockgrove.media_world_digest(t,w)
+        ORDER BY next_at,job LIMIT 20) page),'[]'));
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.begin_player_media, clockgrove.lock_player_media,
+  clockgrove.finish_player_media, clockgrove.drop_player_media, clockgrove.claim_player_media_removals,
+  clockgrove.confirm_player_media_removal, clockgrove.player_media_appeal,
+  clockgrove.decide_player_media, clockgrove.player_media_report FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.begin_player_media, clockgrove.lock_player_media,
+  clockgrove.finish_player_media, clockgrove.drop_player_media, clockgrove.claim_player_media_removals,
+  clockgrove.confirm_player_media_removal, clockgrove.player_media_appeal,
+  clockgrove.decide_player_media, clockgrove.player_media_report TO clockgrove_runtime;
