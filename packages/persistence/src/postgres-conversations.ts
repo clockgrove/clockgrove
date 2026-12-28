@@ -443,6 +443,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
           sessionId = String(bound.session_id);
           return;
         }
+        if (input.heardEventId && threadId === ALOUD_THREAD + input.actorId)
+          await this.client.query("SELECT set_config('app.heard_guest_event', $1, true)", [
+            input.heardEventId,
+          ]);
         // The participant set first: the session's policy admits only a participant's session.
         await this.client.query(
           `INSERT INTO clockgrove.conversation_participants (

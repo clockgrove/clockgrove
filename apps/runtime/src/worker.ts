@@ -1547,6 +1547,7 @@ export class RuntimeWorker {
             scope,
             actorId,
             threadId: guestThread(actorId),
+            heardEventId: said && ownEvent(said.events)?.eventId,
             voiceMode: voice,
           }),
         );

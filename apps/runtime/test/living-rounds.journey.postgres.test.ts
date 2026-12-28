@@ -7,7 +7,7 @@ import { gallery, hall, journey, keeper } from "./living-play.js";
 
 const walk = { kind: "go", exit: "north" };
 const round = { actorId: keeper, startSpaceId: hall, intervalMs: 10000, steps: [walk] };
-const policy = { livingOnly: true, carrying: true, actLengths: { move: 30000 } };
+const policy = { livingOnly: true, carrying: true, actLengths: { move: 10000 } };
 
 it("continues a round across places with models off and quiet blocked retries", async (ctx) => {
   const tower = "beacon.tower";
@@ -39,7 +39,9 @@ it("continues a round across places with models off and quiet blocked retries", 
       `SELECT clockgrove.order_told_field(payload,'spaceId') AS room FROM clockgrove.events WHERE event_type='place.arrived' ORDER BY journal_position`,
     );
   await act(walk);
+  await act({ kind: "go", exit: "south" });
   await expect.poll(arrivals).toEqual([{ room: tower }]);
+  await act(walk);
   await act({ kind: "go", exit: "south" });
   await act(walk);
   await expect.poll(arrivals).toEqual([{ room: tower }, { room: gallery }]);
@@ -47,7 +49,7 @@ it("continues a round across places with models off and quiet blocked retries", 
     await read(
       `SELECT simulation_time::text AS at FROM clockgrove.events WHERE event_type='resident.stepped' AND clockgrove.order_told_field(payload,'actorId')='beacon.pilot' ORDER BY simulation_time`,
     ),
-  ).toEqual([{ at: "10000" }, { at: "20000" }]);
+  ).toEqual([{ at: "100000" }, { at: "110000" }]);
   await replays(gallery);
   await replays(tower);
 });
@@ -67,7 +69,7 @@ it("allows talk after walking to a resident away from the membership room", asyn
   });
   console.log(
     await read(
-      "SELECT event_type,space_id,payload->'witnesses' as witnesses,payload->'actorId' as actor, payload->'kind' as kind FROM clockgrove.events WHERE event_type IN ('VisitorSpeech','visitor.sound')",
+      "SELECT event_type,command_id LIKE 'guest-talk:%:said' as said,attribution ? 'personaId' as persona,attribution ? 'worldMembershipId' as member,space_id,payload->'witnesses' as witnesses,payload->'actorId' as actor, payload->'kind' as kind FROM clockgrove.events WHERE event_type IN ('VisitorSpeech','visitor.sound')",
     ),
   );
   expect(reply.outcome).toMatchObject({ status: "committed", reply: { speaker: { id: keeper } } });
