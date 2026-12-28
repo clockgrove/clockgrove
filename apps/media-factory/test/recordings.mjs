@@ -3,12 +3,14 @@ import wavefile from "wavefile";
 import { localMixer as mixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
 import { art, file } from "./fixture.mjs";
 
+export const radioMixes = [];
+
 export function localMixer() {
   const real = mixer();
   return {
     ...real,
     mix(parts, files, o) {
-      if (scenario === "lighthouse") console.error("MIX " + JSON.stringify(parts));
+      if (scenario === "lighthouse") radioMixes.push(...parts);
       return real.mix(parts, files, o);
     },
   };

@@ -32,6 +32,7 @@ const labels = {
   sound: "Sound clip",
   radio: "Radio play",
 };
+const discarded = "The world took too long. Nothing was kept.";
 const kinds = {
   pictures: "picture",
   painting: "picture",
@@ -152,6 +153,10 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
       body: input,
       ...(free && { signal }),
     });
+    if (free && response.status === 504) {
+      failure = discarded;
+      return { spentMicrousd: 0 };
+    }
     if (response.status === 503 || response.status === 402) {
       failure =
         response.status === 503 ? "The world is busy." : MEDIA_REFUSAL_SENTENCES.budget_spent;
@@ -216,7 +221,6 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
 
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
-  // Match the existing foreground turn wait. The command host also enforces its own deadline.
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -224,13 +228,21 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
     const content = [];
     let clip: string | undefined;
     for (const form of forms) {
-      const missing = [text(labels[form] + " unavailable. The world took too long.")];
+      const free = form === "pictures" || form === "sound";
+      const missing = [
+        text(labels[form] + " unavailable. " + (free ? discarded : "The world took too long.")),
+      ];
       if (controller.signal.aborted) {
-        content.push(...missing);
+        content.push(
+          text(
+            labels[form] + " unavailable. The picture took too long, so this job never started.",
+          ),
+        );
         continue;
       }
-      // Give the second command its own interval only when the first finished.
-      timer = setTimeout(() => controller.abort(), 2000);
+      // Free results have no shelf. Allow cold starts up to the media desk answer bound
+      // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
+      timer = setTimeout(() => controller.abort(), free ? 10_000 : 2000);
       const running = render(
         factory,
         {
@@ -243,7 +255,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         controller.signal,
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
-      if (form !== "pictures" && form !== "sound") factory.retain(running);
+      if (!free) factory.retain(running);
       const result = await Promise.race([
         running,
         new Promise<typeof missing>((resolve) =>

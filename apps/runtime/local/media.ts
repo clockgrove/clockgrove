@@ -5,7 +5,7 @@ import type { localSpend } from "./spend.js";
 type Command = (
   job: string,
   input: Buffer,
-  options: { signal: AbortSignal; gatewayKey?: string },
+  options: { signal: AbortSignal; gatewayKey?: string; ready?: () => void },
 ) => Promise<Buffer>;
 
 /** Private service binding, never a player route. One slot, as in the container. */
@@ -20,6 +20,8 @@ export function localMedia(
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
     if (busy) return refuse(503);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
+    const deadline = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     busy = true;
     try {
       const reader = request.body
@@ -45,10 +47,28 @@ export function localMedia(
       signal.throwIfAborted();
       const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
       if (paid && !settle) return refuse(402);
-      const output = await command(job, frame, {
-        signal,
+      // The free command has two seconds of work once its modules and input are loaded.
+      // Paid work continues to settlement even after the turn has answered.
+      const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
+      const running = command(job, frame, {
+        signal: commandSignal,
+        ...(!paid && {
+          ready: () => {
+            timer ??= setTimeout(() => deadline.abort(), 2000);
+          },
+        }),
         ...(paid && account && { gatewayKey: account.key }),
       });
+      const output = paid
+        ? await running
+        : await Promise.race([
+            running,
+            new Promise<never>((_, reject) => {
+              commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
+                once: true,
+              });
+            }),
+          ]);
       const end = output.indexOf(10);
       if (end < 0) return refuse(502);
       if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
@@ -57,8 +77,9 @@ export function localMedia(
       });
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
-      return refuse(502);
+      return refuse(deadline.signal.aborted ? 504 : 502);
     } finally {
+      clearTimeout(timer);
       busy = false;
     }
   };
