@@ -84,10 +84,12 @@ import {
 } from "./trace.js";
 import {
   decodeVisitorCommandResult,
+  decodeVisitorPreview,
   decodeVisitorRefusal,
   type PersonalDetailsChallenge,
   type VisitorAction,
   type VisitorCommandResult,
+  type VisitorPreview,
   visitorRequest,
 } from "./visitor-commands.js";
 import {
@@ -1127,6 +1129,61 @@ export class WorldClient {
     );
   }
 
+  /** Ask at the current world state, without taking a turn or obtaining a confirmation ticket. */
+  previewVisitor(
+    access: WorldAccess,
+    action: VisitorAction,
+    signal?: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<VisitorPreview> {
+    return traceCall<VisitorPreview>(options, async (trace) => {
+      const { request, answer } = await this.askVisitor(
+        access,
+        action,
+        "/v1/runtime/visitors/preview",
+        trace,
+        signal,
+      );
+      const result =
+        request && answer.status === 200 ? tryDecode(decodeVisitorPreview, answer.body) : undefined;
+      this.measureOutcome(answer.status, result?.status === "accepted");
+      if (result) return result;
+      if (answer.status === 403 || answer.refused === "world_mode_refused") {
+        const refusal = tryDecode(decodeVisitorRefusal, {
+          code: answer.refused,
+          reason: (answer.body as { reason?: unknown } | undefined)?.reason,
+        });
+        if (refusal) return { status: "refused", refusal };
+      }
+      return { status: "failed", refused: answer.refused };
+    });
+  }
+
+  private async askVisitor(
+    access: WorldAccess,
+    action: VisitorAction,
+    path: `/v1/runtime/${string}`,
+    trace: CallTrace,
+    signal?: AbortSignal,
+    ticket?: string,
+  ) {
+    const context = await this.postInteraction(
+      access,
+      "/v1/runtime/visitors/context",
+      { version: 1, ...access.scope },
+      trace,
+      signal,
+    );
+    const request =
+      context.status === 200
+        ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
+        : undefined;
+    const answer = request
+      ? await this.postInteraction(access, path, request.body, trace, signal, ticket)
+      : context;
+    return { request, answer };
+  }
+
   private visit(
     access: WorldAccess,
     action: VisitorAction,
@@ -1134,27 +1191,14 @@ export class WorldClient {
     options?: SendTextOptions,
   ): Traced<VisitorCommandResult> {
     return traceCall<VisitorCommandResult>(options, async (trace) => {
-      const context = await this.postInteraction(
+      const { request, answer } = await this.askVisitor(
         access,
-        "/v1/runtime/visitors/context",
-        { version: 1, ...access.scope },
+        action,
+        "/v1/runtime/commands",
         trace,
         signal,
+        options?.personalDetailsTicket,
       );
-      const request =
-        context.status === 200
-          ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
-          : undefined;
-      const answer = request
-        ? await this.postInteraction(
-            access,
-            "/v1/runtime/commands",
-            request.body,
-            trace,
-            signal,
-            options?.personalDetailsTicket,
-          )
-        : context;
       const result =
         request &&
         tryDecode(

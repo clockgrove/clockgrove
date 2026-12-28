@@ -4838,6 +4838,22 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
+        previewVisitor: async (input, context, placed) => {
+          const { scope } = input;
+          if (!placed && scope.timelineId.startsWith("branch:"))
+            throw new AuthorizationRefusedError("branch command required");
+          const home = placed ? { scope, context } : await atHome(env, scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.previewVisitor(
+              {
+                ...input,
+                scope: home.scope,
+                ...(home.scope.spaceId !== scope.spaceId && { room: scope.spaceId }),
+              },
+              home.context,
+            ),
+          );
+        },
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         plainLine: (scope, context, actorId) =>

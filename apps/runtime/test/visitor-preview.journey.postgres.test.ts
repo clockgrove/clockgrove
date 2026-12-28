@@ -1,0 +1,127 @@
+// test-tier: 0
+// test-seconds: 15
+// test-claim: Preview judges a visitor's act and skill attempt without advancing time, writing a receipt or revealing outcomes.
+import { expect, it } from "vitest";
+import {
+  decodeBrowserScope,
+  visitorRequest,
+  WorldClient,
+} from "../../../packages/client/src/index.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
+
+it("checks ordinary and skill acts and warnings without taking a turn", async ({
+  onTestFinished,
+}) => {
+  const { call, world, fixture } = await (await guestWorlds(onTestFinished))(
+    "preview",
+    true,
+    undefined,
+    {
+      time: "play",
+      policy: ({ entities, spaces }) => ({
+        entities: entities.map((item) =>
+          item.id === "beacon.desk" ? { ...item, irreversibleUses: ["strike"] } : item,
+        ),
+        spaces: spaces.map((room) =>
+          room.id === "beacon.hall"
+            ? {
+                ...room,
+                exits: [
+                  ...room.exits,
+                  {
+                    name: "gate",
+                    to: "beacon.gallery",
+                    requires: {
+                      entityId: "beacon.chest",
+                      state: "opened",
+                      reason: "Open the chest.",
+                    },
+                  },
+                ],
+              }
+            : room,
+        ),
+        games: [
+          {
+            id: "ramble",
+            name: "Ramble",
+            about: "See the lighthouse.",
+            players: { min: 1, max: 2 },
+            start: { on: "players" },
+            tests: [
+              {
+                id: "climb",
+                act: { kind: "moved", spaceId: "beacon.gallery" },
+                does: "Climb the stair.",
+                good: { happens: true, words: "Up in a breath." },
+                fair: { happens: true, words: "Up you go." },
+                poor: { happens: false, words: "You slip back down." },
+              },
+            ],
+            endings: [
+              {
+                id: "dark",
+                name: "Dark",
+                how: "The oil runs out.",
+                says: "It is dark.",
+                when: { is: "elapsed", ms: 3600000 },
+                result: "neither",
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  );
+  const { token } = (await call("play_join")).value;
+  const started = (
+    await call("play_act", { token, action: { kind: "game-start", game: "ramble" } })
+  ).value;
+  expect(started.outcome).toMatchObject({ status: "committed" });
+  const { gameId } = started.may.act.find((a: { kind: string }) => a.kind === "try");
+  const scope = decodeBrowserScope(await guestScope(world.origin, token));
+  const access = { scope, credential: async () => token };
+  const client = new WorldClient(world.origin);
+  const state = () =>
+    truthOf(fixture!)(
+      `SELECT to_jsonb(row) FROM (SELECT simulation_time, revision, clock_policy,
+(SELECT count(*) FROM clockgrove.events WHERE world_id=s.world_id) AS events,
+(SELECT count(*) FROM clockgrove.command_receipts WHERE world_id=s.world_id) AS receipts
+FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
+    );
+  const before = await state();
+  const desk = {
+    kind: "use",
+    toolId: "beacon.hammer",
+    targetId: "beacon.desk",
+    use: "strike",
+  } as const;
+  const attempt = {
+    kind: "try",
+    gameId,
+    result: "poor",
+    type: "visitor.move",
+    action: { exit: "north" },
+  } as const;
+  expect(await client.previewVisitor(access, { kind: "examine", target: "beacon.desk" })).toEqual({
+    status: "accepted",
+  });
+  expect(await client.previewVisitor(access, desk)).toEqual({
+    status: "confirm",
+    refusal: { code: "confirmation-required", reason: "This will permanently change Desk." },
+  });
+  expect(await client.previewVisitor(access, attempt)).toEqual({ status: "accepted" });
+  const gate = { kind: "move", exit: "gate" } as const;
+  const no = await client.previewVisitor(access, gate);
+  expect(no).toMatchObject({ status: "refused", refusal: { reason: "Open the chest." } });
+  expect(await client.previewVisitor(access, { ...attempt, action: { exit: "gate" } })).toEqual(no);
+  const post = poster(world.origin);
+  const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+  const { body } = visitorRequest(scope, await context.json(), attempt);
+  const raw = await post("/v1/runtime/visitors/preview", body, token);
+  expect(await raw.json()).toEqual({ status: "accepted" });
+  expect(await state()).toEqual(before);
+  expect((await post("/v1/runtime/commands", body, token)).status).toBe(200);
+  expect(await state()).not.toEqual(before);
+});
