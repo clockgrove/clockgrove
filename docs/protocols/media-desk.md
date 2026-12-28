@@ -160,11 +160,9 @@ The world keeps no file: one it passes through, from [its sender](#sending-a-fil
 
 ## Pictures
 
-The pack can describe its pictures in `picture/look.json`. The world supplies the player's own answer to the factory.
+The pack can describe its pictures in `picture/look.json`. The world supplies the factory with the answer it gave the player for that [turn](../world-and-play.md#words-with-no-special-meaning).
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. Each explicit request waits for checked art and returns it inline with its description or an explanation. Never share the file or its words with other players.
-
-For a painting or comic strip, request `painting` or `strip` through the same route.
 
 ## Sounds
 
