@@ -11,7 +11,7 @@ import {
   readGameStart,
   worldEventDeclaration,
 } from "@clockgrove/domain";
-import { fail } from "./errors.js";
+import { checkGroup, fail, readableEntries } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 
 export type { GameDeclaration } from "@clockgrove/domain";
@@ -74,6 +74,7 @@ export function parseGames(
   things: ReadonlySet<string>,
   holdings: readonly HoldingDeclaration[] = [],
   sounds: ReadonlySet<string> = new Set(),
+  report: NonNullable<GameReader["report"]> = fail,
 ): readonly GameDeclaration[] {
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
@@ -82,7 +83,7 @@ export function parseGames(
   };
   const thing = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
-    if (!things.has(known)) fail(CODE, at, "expected a listed visitor entity");
+    if (!things.has(known)) report(CODE, at, "expected a listed visitor entity");
     return known;
   };
 
@@ -90,6 +91,7 @@ export function parseGames(
     record,
     text,
     fail,
+    report,
     isRecord,
     told,
     whole,
@@ -112,7 +114,7 @@ export function parseGames(
     endingOptions: gameOptions.flatMap((option) => (option.ending ? [option.ending] : [])),
   };
   const readers = gameOptions.flatMap((option) => (option.reader ? [option.reader(policy)] : []));
-  const games = each(value, path, MAX_GAMES, (item, at): GameDeclaration => {
+  function readGame(item: unknown, at: string): GameDeclaration {
     const raw = record(item, at, required, optional);
     const name = told(raw.name, `${at}.name`);
     const id = text(raw.id, `${at}.id`, CODE);
@@ -132,23 +134,32 @@ export function parseGames(
 
     if (guests === false) {
       if (!roles || roles.includes("world-guest"))
-        fail(CODE, `${at}.players.roles`, `${id}: list signed-in roles without world-guest.`);
+        report(CODE, `${at}.players.roles`, `${id}: list signed-in roles without world-guest.`);
     } else if (roles && !roles.some((role) => GUEST_PLAYER_ROLES.includes(role))) {
-      fail(
+      report(
         CODE,
         `${at}.players.roles`,
         `${id} (${name}) requires one of [${roles.join(", ")}]. Guests have only ${GUEST_PLAYER_ROLES.join(", ")}. Set players.guests to false for signed-in players.`,
       );
     }
-    const players = { min, max, ...(roles && { roles }), ...(guests !== undefined && { guests }) };
+    const players = {
+      min,
+      max,
+      ...(roles && { roles }),
+      ...(guests !== undefined && { guests }),
+    };
     const input = { ...policy, raw, at, name, players };
     const game: ReadingGame = { name, players, ...readGameStart(input) };
-    for (const read of readers) Object.assign(game, read(input, game));
+    for (const read of readers) checkGroup(report, () => Object.assign(game, read(input, game)));
     const about = told(raw.about, `${at}.about`);
-    for (const option of gameOptions) Object.assign(game, option.finish?.(input, game));
-    // Required outcomes and endings have now been supplied by the lifecycle reader.
-    return { id, about, ...game } as GameDeclaration;
-  });
+    for (const option of gameOptions)
+      checkGroup(report, () => Object.assign(game, option.finish?.(input, game)));
+    // A failed lifecycle has no endings to inspect during later role checks.
+    return { id, about, endings: [], ...game } as GameDeclaration;
+  }
+  const games = readableEntries(
+    each(value, path, MAX_GAMES, (item, at) => checkGroup(report, () => readGame(item, at))),
+  );
   distinct(
     games.map(({ id }) => id),
     path,
