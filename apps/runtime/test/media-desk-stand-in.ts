@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { json } from "node:stream/consumers";
 import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from "jose";
 import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
+import { createTicketBook } from "../../media-desk/src/tickets.js";
 
 const pair = async () => {
   const { publicKey, privateKey } = await generateKeyPair("EdDSA", { extractable: true });
@@ -192,6 +193,18 @@ export async function standInDesk(words: () => string) {
     drawn,
     intakes,
     receipt,
+    async remove(item: string) {
+      const { aud, sub } = answers.get(item)
+        ? (await jwtVerify(String(answers.get(item)?.receipt), desk.publicKey)).payload
+        : {};
+      if (typeof aud !== "string" || !sub) throw new Error("Missing receipt");
+      files.delete(item);
+      answers.delete(item);
+      return createTicketBook({
+        worldKey: await exportJWK(world.publicKey),
+        deskKey: await exportJWK(desk.privateKey),
+      }).signGone({ world: aud, sender: sub, item });
+    },
     settings: {
       MEDIA_DESK: JSON.stringify({ url, publicKey: desk.publicJwk }),
       MEDIA_DESK_SIGNING_JWK: JSON.stringify(world.privateJwk),

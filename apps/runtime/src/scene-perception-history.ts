@@ -34,6 +34,7 @@ import {
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WAIT,
+  VISITOR_WITHDRAWN,
   VISITOR_WRITTEN,
   type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
@@ -48,6 +49,7 @@ import {
 import {
   clashOf,
   gameFactOf,
+  parseHoldFact,
   parseWayFact,
   reduceWorldEvent,
   type WorldEvent,
@@ -255,6 +257,7 @@ export function turnOpening(payload: unknown) {
 const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_FASTENING ||
   type === VISITOR_BROUGHT ||
+  type === VISITOR_WITHDRAWN ||
   type === VISITOR_WRITTEN ||
   type === VISITOR_REPLIED ||
   type === VISITOR_MOBILITY ||
@@ -271,6 +274,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === VISITOR_COMMONS &&
     ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
       parseWayFact((payload as { fact?: unknown }).fact) !== undefined ||
+      parseHoldFact((payload as { fact?: unknown }).fact)?.action === "release-holds" ||
       recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||

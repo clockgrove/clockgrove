@@ -122,6 +122,7 @@ export {
   sweepForgottenMedia,
   type VisitorHeard,
   visitorBrought,
+  visitorBroughtItem,
   visitorEvidenceEvents,
   visitorHeard,
   visitorsWhoMay,

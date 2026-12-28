@@ -6,18 +6,24 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-
 import { story } from "../../turn-art.js";
+import type { TurnChoices } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
-import type { PostgreSqlCommandOwner } from "../../world-commands.js";
+import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
 import { availableMedia, type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
+
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
+    readonly turnChoices?: (
+      scope: RuntimeScope,
+      context: TrustedContext,
+      choices: Partial<TurnChoices>,
+    ) => Promise<TurnChoices>;
     readonly worldMedia?: WorldMedia;
   }
   interface RouteGroups {
@@ -61,8 +67,38 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 turnMedia,
                 record(body, "turn"),
               );
+            let selection = turnMedia;
+            if (turnMedia === "choices" || turnMedia === "preferred") {
+              if (
+                turnMedia === "preferred" &&
+                !context.grants.some((grant) => grant === "runtime:world-command")
+              )
+                return { answer: { content: [] }, ok: true };
+              assertWorldCommandContext(context, scope);
+              const options = record(body, "turn");
+              const change = turnMedia === "choices";
+              exactKeys(
+                options,
+                ["scope", "turnMedia"],
+                change ? ["pictures", "sound"] : ["presents"],
+                "turn",
+              );
+              const choices: Partial<TurnChoices> = {};
+              for (const key of ["pictures", "sound"] as const) {
+                const value = options[key];
+                if (value === undefined) continue;
+                if (typeof value !== "boolean")
+                  throw new ContractDecodeError(key, "expected boolean");
+                choices[key] = value;
+              }
+              if (!server.bindings.turnChoices) return { answer: { content: [] }, ok: !change };
+              const saved = await server.bindings.turnChoices(scope, context, choices);
+              if (change) return { answer: saved, ok: true };
+              if (!saved.pictures && !saved.sound) return { answer: { content: [] }, ok: true };
+              selection = saved.pictures ? (saved.sound ? "both" : "pictures") : "sound";
+            }
             const asked = literal(
-              turnMedia,
+              selection,
               [...CLIENT_PRESENTS, "painting", "strip", "radio", "available"] as const,
               "turnMedia",
             );
