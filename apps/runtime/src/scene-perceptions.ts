@@ -63,6 +63,7 @@ import {
   parseWayFact,
   personaHolder,
   samePerson,
+  screenedByCover,
   sealedFactOf,
   standsIn,
   toldText,
@@ -1541,6 +1542,7 @@ export async function readScenePerceptions(
         !fallen?.spaceId ||
         visitorKey(actor) === visitorKey(identity) ||
         fallen.spaceId !== spaceId ||
+        screenedByCover(before, spaceId, fallen.coverId) ||
         (event.payload as { action: { kind: string } }).action.kind !== "fatal" ||
         !(await sees())
       )
@@ -2374,6 +2376,8 @@ export async function readScenePerceptions(
         }
       } else if (event.attribution.personaId) {
         const visit = decodeVisitorTransition(event);
+        // The fall above is the only observable event at a remote wake's origin.
+        if (visit.kind === "moved" && visit.crossing === "departs" && !visit.exit) continue;
         const action =
           placeAfter(visit) === spaceId
             ? visit.kind === "joined"
