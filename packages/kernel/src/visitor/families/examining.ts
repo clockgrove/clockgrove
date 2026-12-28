@@ -39,7 +39,7 @@ import {
   placeElementFacts,
   sensedElements,
 } from "../sensed-facts.js";
-import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
+import { ASH_DESCRIPTION, identifiableItem, visitorItem, visitorItemById } from "../things.js";
 
 export const EXAMINATION_SENSES = ["look", "listen", "touch", "smell", "taste"] as const;
 export type ExaminationSense = (typeof EXAMINATION_SENSES)[number];
@@ -199,9 +199,15 @@ function localMarks(
       !forceMarks(thingFasteningHold(policy.fastenings, before, on.entityId, state))
     )
       continue;
-    const item = visitorItemById(policy, on.entityId);
-    const view =
-      item && visitorItem(policy, visitor, item, visible, local.get(on.entityId)?.entity);
+    const nearby = local.get(on.entityId);
+    const view = identifiableItem(
+      policy,
+      visitor,
+      on.entityId,
+      visible,
+      nearby?.held,
+      nearby?.entity,
+    );
     mark(view?.name ?? "something");
   }
   return facts;

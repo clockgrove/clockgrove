@@ -16,10 +16,10 @@ it("chooses one sense in town and private play without advancing time", async ({
   const game = await (await guestWorlds(onTestFinished))("chosen", true, undefined, {
     time: "play",
     facts: [
-      { subject: hall, fact: "weather", value: "windy" },
-      { subject: hall, fact: "ground", value: "gravel" },
       { subject: axe, fact: "material", value: "ash" },
       { subject: axe, fact: "writing", value: "A secret message" },
+      { subject: hall, fact: "ground", value: "gravel" },
+      { subject: hall, fact: "weather", value: "windy" },
       { subject: "visitor", fact: "height", value: "tall" },
     ],
   });
@@ -67,7 +67,7 @@ it("hears laden steps from both ends of one-way passages", async ({ onTestFinish
     time: "play",
     policy: ({ spaces }) => ({
       carrying: true,
-      spaces: spaces.map((room) => ({
+      spaces: spaces.map(({ denyEntry: _denyEntry, ...room }) => ({
         ...room,
         exits:
           room.id === hall
@@ -114,8 +114,8 @@ it("finds force marks without learning another visitor's discovery", async ({ on
   const token = (await call("shared_join")).value.token;
   const other = (await call("shared_join")).value.token;
   const play = async (action: object) => (await call("play_act", { token, action })).value.outcome;
-  expect((await play({ kind: "touch" })).status).toBe("committed");
-  expect((await play({ kind: "force", target: axe })).fastening).toBe("forced");
+  const target = (await play({ kind: "touch" })).found[0].id;
+  expect((await play({ kind: "force", target })).fastening).toBe("forced");
   const read = async (sense: string) =>
     (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
   expect((await read("look")).text).toBe("There are marks of force on something.");
@@ -128,7 +128,7 @@ it("finds force marks without learning another visitor's discovery", async ({ on
     },
   ]);
   expect((await read("smell")).facts).toEqual([]);
-  expect((await play(examine(axe, "touch"))).examined.text).toContain(
+  expect((await play(examine(target, "touch"))).examined.text).toContain(
     "The fastening bears marks of force.",
   );
 });
