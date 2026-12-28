@@ -1,0 +1,136 @@
+// package-export: *
+
+import type { ObjectId } from "@clockgrove/contracts";
+import {
+  findEntity,
+  fitPart,
+  type Holder,
+  handsOnWays,
+  personaHolder,
+  sameHolder,
+} from "@clockgrove/domain";
+import { helperDenial } from "../together.js";
+import { busyWith, characterHere, mannerOf, promisedDenial } from "./characters.js";
+import { bodyKind, bodyOf, peopleToLift, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { decideVisitorMobility } from "./mobility.js";
+import { sharedBy } from "./possession-acts.js";
+import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
+
+function needsOthers(policy: InstalledMap, { state }: MobilityState, id: ObjectId) {
+  return !state.elements?.things[id]?.ash && (visitorFact(policy, id, "people") ?? 1) !== 1;
+}
+
+function burden(
+  policy: InstalledMap,
+  { state, possessions }: MobilityState,
+  person: Holder,
+  id: ObjectId,
+) {
+  const reserved = handsOnWays(state, person);
+  if (!policy.carrying && !reserved) return;
+  const kind =
+    person.kind === "character"
+      ? bodyKind(findEntity(state.entities, person.objectId)!)
+      : VISITOR_BODY_KIND;
+  const held = possessions.filter((p) => sameHolder(p.holder, person)).map((p) => p.objectId);
+  return helperDenial(
+    policy,
+    state,
+    bodyOf(policy, kind),
+    held,
+    "hold",
+    id,
+    sharedBy(state, person),
+    reserved,
+  );
+}
+
+/** The proposed transfer. The caller takes a player answer before committing it. */
+export function decideHoldFor(
+  policy: InstalledMap,
+  current: MobilityState,
+  asker: Visitor,
+  objectId: ObjectId,
+  helper: Holder,
+) {
+  const { state } = current;
+  if (helper.kind === "character") {
+    const met = characterHere(policy, state, asker, helper.objectId);
+    if (!met.ok) return met;
+    const manner = mannerOf(policy, helper.objectId);
+    const decline = (why: string) =>
+      ({ ok: false, code: "declined", reason: why + " Ask someone else here." }) as const;
+    if (manner?.declines?.help.includes("hold")) return decline(manner.declines.line);
+    if (!manner?.heeds?.includes("hold")) return decline("They will not hold things when asked.");
+    const promised = promisedDenial(policy, state, helper.objectId);
+    if (promised) return decline(promised);
+    const busy = busyWith(met.character);
+    if (busy || met.character.useCondition?.lead || met.character.containment?.containerId)
+      return decline(busy ? "They are " + busy + "." : "They are not free to help.");
+  }
+  const move = decideVisitorMobility(policy, current, asker, {
+    kind: "give",
+    objectId,
+    recipient: helper,
+    hold: true,
+  });
+  if (!move.ok) {
+    switch (move.code) {
+      case "too-much":
+        return {
+          ...move,
+          reason: `The helper ${burden(policy, current, helper, objectId)}. Try freeing their hands, lightening the load or asking someone else.`,
+        };
+      case "fastened":
+        return { ...move, reason: move.reason + " Release the fastening first." };
+      case "not-held":
+        return { ...move, reason: move.reason + " Pick it up first." };
+      case "unavailable":
+        return { ...move, reason: move.reason + " Choose something you carry alone." };
+      case "policy-denied":
+      case "anchored":
+        return { ...move, reason: move.reason + " Choose something you may hand over here." };
+      default:
+        return move;
+    }
+  }
+  if (needsOthers(policy, current, objectId))
+    return {
+      ok: false,
+      code: "too-much",
+      reason: `It takes ${peopleToLift(policy, objectId)} to lift. Ask for a lift together instead.`,
+      versions: move.versions,
+      objectIds: move.objectIds,
+    } as const;
+  return move;
+}
+
+/** Carried roots travel with the holder. Removing custody leaves the entire tree there.
+ * Supply the agreement's current asker only for a voluntary release. */
+export function endHoldFor(
+  policy: InstalledMap,
+  current: MobilityState,
+  objectId: ObjectId,
+  helper: Holder,
+  asker?: Visitor,
+) {
+  const { state, possessions } = current;
+  const root = possessions.find((p) => p.objectId === objectId);
+  if (!root || !sameHolder(root.holder, helper))
+    return { outcome: "lost", state, possessions } as const;
+  const thing = findEntity(state.entities, objectId);
+  if (asker && thing?.spaceId === asker.spaceId && !needsOthers(policy, current, objectId)) {
+    const holder = personaHolder(asker.personaId);
+    if (!burden(policy, current, holder, objectId))
+      return {
+        outcome: "returned",
+        state,
+        possessions: possessions.map((p) => (p === root ? { objectId, holder } : p)),
+      } as const;
+  }
+  return {
+    outcome: "set-down",
+    state: fitPart(state, objectId, true),
+    possessions: possessions.filter((p) => p !== root),
+  } as const;
+}

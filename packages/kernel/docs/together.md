@@ -14,6 +14,19 @@ the thing takes.
 - `leg-up`: one adds their reach to the other's, through a `high` way;
 - `steady`: one keeps a `steady` way still for the other. Bracing is the same act.
 
+## Holding a thing for someone
+
+`decideHoldFor` checks a proposed handoff under the giver's mobility rules.
+Call it again when a player accepts, using current possessions and presence.
+A resident must be free and heed `hold`. Its own refusal takes precedence.
+The helper takes the whole load, including contents, alongside anything
+already borne. A handoff grants no ownership.
+
+For a voluntary release, pass the current asker to `endHoldFor`. The root
+returns only in the same room and at its present load. Omit the asker for
+a forced set-down. A lost root requires reconciliation by the command owner.
+Neither decision records an agreement or chooses who can end it.
+
 ## Shared loads
 
 A player asked to lift a load they cannot identify gets an invitation for
