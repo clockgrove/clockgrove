@@ -16,7 +16,7 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors";
-      thing: "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
+      thing: "leftOnDeparture" | "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
     };
   }
 }
@@ -28,6 +28,8 @@ declare module "../world.js" {
   interface WorldEntity {
     /** Personas this resident has agreed not to speak about. */
     readonly quietFor?: readonly WorldPersonaId[];
+    /** Loose after a visitor left. Residents wait for someone to move it. */
+    readonly leftOnDeparture?: true;
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
     /** A temporary handoff to a resident. Ownership stays unchanged. */
@@ -82,6 +84,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
     carriage: {
       check: (thing) => validateOwnedPart(thing.carriage, carriage.parse),
+      kept: () => true,
+    },
+    leftOnDeparture: {
+      check: (thing) => validateOwnedPart(thing.leftOnDeparture, z.literal(true).parse),
       kept: () => true,
     },
     heldFor: {

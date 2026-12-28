@@ -96,6 +96,7 @@ export function beliefPlaceMatches(thing: WorldEntity, place: WorldEntity): bool
  */
 export function movable(state: WorldState, thing: WorldEntity): boolean {
   return (
+    !thing.leftOnDeparture &&
     thing.containment !== undefined &&
     thing.needs === undefined &&
     (thing.resource === undefined || !isBuiltInKind(thing.resource.kind)) &&

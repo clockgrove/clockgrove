@@ -138,6 +138,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly leftOnDeparture?: true;
   readonly acceptedGiftId?: string;
   readonly offered?: NonNullable<WorldState["gifts"]>[number];
   readonly tracks?: readonly Track[];
@@ -389,7 +390,7 @@ export function putDownPossessions(
     personaId,
     spaceId,
     held.map((objectId) => ({ kind: "drop", objectId })),
-    acts,
+    (action) => ({ ...acts(action), leftOnDeparture: true as const }),
   );
 }
 

@@ -133,3 +133,23 @@ it("ends overlapping help together and sets down an absent asker's load", async 
   expect(world.thing(hammer)?.heldBy).toBeUndefined();
   expect(world.thing(hammer)?.heldFor).toBeUndefined();
 });
+
+it("lets the returning player initiate another shared lift of a departure drop", async () => {
+  const world = await rounds();
+  const lift = () =>
+    world.act("ada", "visitor.commons", {
+      action: { kind: "lift", objectId: chest, personId: keeper },
+    });
+  expect((await lift()).types).toContain("lift.raised");
+  expect((await world.act("ada", "visitor.leave", {})).refusal).toBeUndefined();
+  expect(world.thing(chest)?.leftOnDeparture).toBe(true);
+  await world.join("ada");
+  const request = await world.act(keeper, "character.lift", {
+    objectId: chest,
+    personId: PLAYERS.ada,
+  });
+  expect(request.refusal).toBeDefined();
+  expect(world.thing(chest)?.leftOnDeparture).toBe(true);
+  expect((await lift()).types).toContain("lift.raised");
+  expect(world.thing(chest)?.leftOnDeparture).toBeUndefined();
+});
