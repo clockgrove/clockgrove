@@ -357,6 +357,7 @@ import {
   clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
   isWorldWatcher,
+  OVERDUE_DEADLINE_LIMIT,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -1853,7 +1854,7 @@ export class SpaceDO extends OwnerAdapter {
     // re-read after admission. Never join the alarm's mailbox slot: one alarm
     // might only send a reminder, or might be waiting for played time.
     let previous: bigint | undefined;
-    for (;;) {
+    for (let steps = 0; ; steps++) {
       await this.lived();
       const more = await this.admit({ kind: "resume", scope }, scope, async () => {
         const generation = await this.claimAlarmGeneration(scope);
@@ -1870,7 +1871,8 @@ export class SpaceDO extends OwnerAdapter {
           );
           if (!read || !due(read)) return;
           await this.retainAlarm(scope, generation);
-          // A fixed horizon and strictly advancing deadlines bound the work.
+          // As on command catch-up, leave excess work to recovery or the next read.
+          if (steps >= OVERDUE_DEADLINE_LIMIT) throw new WorldCatchingUpError();
           const at = next.gameDeadline;
           if (at === undefined || (previous !== undefined && at <= previous))
             throw new WorldCatchingUpError();

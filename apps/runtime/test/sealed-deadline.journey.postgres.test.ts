@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { expect, it, type TestContext } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   lighthouseSource,
@@ -16,21 +16,21 @@ import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture
 import { roundsGame } from "./rounds-game.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
-it("settles before the first read when the alarm misses both reminder and deadline", async ({
-  onTestFinished,
-}) => {
+const objectId = "beacon.hammer";
+const kinds = ["take", "drop"];
+const deadlineMs = 120_000;
+async function roundPack(onTestFinished: TestContext["onTestFinished"], cycle = false) {
   const directory = await mkdtemp(join(tmpdir(), "late-round-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const objectId = "beacon.hammer";
-  const kinds = ["take", "drop"];
-  const deadlineMs = 120_000;
   const game = roundsGame(objectId, {
     deadlineMs,
     remindMs: deadlineMs / 2,
     orders: { most: 2, kinds },
   });
   const night = game.turns.phases[0]!;
-  const phases = [night, { ...night, id: "dawn" }, { ...night, id: "day", missing: "leave" }];
+  const phases = cycle
+    ? [night]
+    : [night, { ...night, id: "dawn" }, { ...night, id: "day", missing: "leave" }];
   const games = [
     { ...game, players: { min: 2, max: 2 }, turns: { ...game.turns, phases, acts: kinds } },
   ];
@@ -42,9 +42,44 @@ it("settles before the first read when the alarm misses both reminder and deadli
     await sha256Hex(source.resources[path]);
   await writePack(directory, source);
 
+  return directory;
+}
+
+it("leaves a backlog of sealed wakes to recovery instead of serving a stale read", async ({
+  onTestFinished,
+}) => {
+  const directory = await roundPack(onTestFinished, true);
+  await runNativeWorldOwnerJourney(directory, async (town) => {
+    const world = await startPrivateWorld(town, true);
+    await world.act("visitor.join", {}, PERSON);
+    await world.act("visitor.join", {});
+    const games = () => world.post("visitors/games", {}, PERSON);
+    const deadline = Number(((await games()).body as any).playing[0].turn.deadline);
+    // Twelve rounds with reminders exceed the owner's eight inline steps even
+    // if native alarms run between admissions.
+    const moved = await town.request("/test/clock", {
+      offsetMs: deadline + 11 * deadlineMs + 10_000 - Date.now(),
+      shiftMs: 0,
+    });
+    expect(moved.status).toBe(200);
+    expect(await games()).toMatchObject({ status: 503, body: { error: "world_catching_up" } });
+    const opened = () =>
+      town.sql(`SELECT count(*) FROM clockgrove.events
+      WHERE world_id='${world.scope.worldId}' AND payload #>> '{fact,news}' = 'opened'`);
+    await expect.poll(opened).toBe("13");
+    expect((await games()).body).toMatchObject({
+      playing: [{ turn: { round: 13, deadline: String(deadline + 12 * deadlineMs) } }],
+    });
+  });
+});
+
+it("settles before the first read when the alarm misses both reminder and deadline", async ({
+  onTestFinished,
+}) => {
+  const directory = await roundPack(onTestFinished);
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const results: unknown[] = [];
-    for (const delivery of ["alarm", "games", "look"]) {
+    for (const delivery of ["alarm", "games", "look", "perceptions"]) {
       if (results.length) await town.reset();
       const mine = await startPrivateWorld(town, true);
       const world = delivery === "games" ? await privateWorld(town, town.scope) : mine;
@@ -83,6 +118,15 @@ it("settles before the first read when the alarm misses both reminder and deadli
       } else {
         await delay(deadline);
         expect(await news()).toBe("opened");
+        if (delivery === "perceptions") {
+          const feed = await world.post("guests/perceptions", { latest: 10 }, PERSON);
+          expect(feed.status).toBe(200);
+          expect(feed.body).toMatchObject({
+            items: expect.arrayContaining([
+              expect.objectContaining({ text: "Round 1 of Valleys closed: its time was up." }),
+            ]),
+          });
+        }
         if (delivery === "look") {
           const look = await world.post("visitors/look", {}, PERSON);
           expect(look.status).toBe(200);
@@ -146,5 +190,6 @@ it("settles before the first read when the alarm misses both reminder and deadli
     }
     expect(results[1]).toEqual(results[0]);
     expect(results[2]).toEqual(results[0]);
+    expect(results[3]).toEqual(results[0]);
   });
 });
