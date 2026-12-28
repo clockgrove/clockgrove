@@ -86,7 +86,7 @@ type Draft = Pick<
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
 >;
 
-type Evidence = Hearing & { readonly eventId: EventId };
+type Evidence = Hearing & { readonly eventId: EventId; readonly own: boolean };
 
 function crossing(
   transition: Extract<VisitorTransition, { kind: "moved" }>,
@@ -163,7 +163,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       payload,
       payloadHash: computePayloadHash(payload),
     });
-    if ("commandId" in payload) hearings.push({ ...payload, eventId });
+    if ("commandId" in payload)
+      hearings.push({ ...payload, eventId, own: sameVisitor(payload, input) });
   }
   const found: { id: ObjectId; name: string }[] = [];
   let after: WorldState | ThingLookup = before;
@@ -416,7 +417,11 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
 
 /** What a `visitor.hearing` event says its one listener heard, and by whose act. */
 export function decodeVisitorHearing(
-  event: VisitorFactEvent & { readonly eventId: string; readonly commandId: string },
+  event: VisitorFactEvent & {
+    readonly eventId: string;
+    readonly commandId: string;
+    readonly sequence: string;
+  },
 ): Evidence {
   const payload = privatePayload(event, VISITOR_HEARING);
   const { kind, soundId, commandId, text, act, exit, distanceM } = payload;
@@ -434,12 +439,18 @@ export function decodeVisitorHearing(
     !isAct(act)
   )
     return malformed();
-  return {
-    kind,
-    eventId: decodeOpaqueId(event.eventId, "EventId"),
+  const listener = {
     personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId"),
     principalId: decodeOpaqueId(payload.principalId, "PrincipalId"),
     worldMembershipId: decodeOpaqueId(payload.worldMembershipId, "WorldMembershipId"),
+  };
+  const own = event.attribution !== undefined && sameVisitor(listener, event.attribution);
+  // Journal IDs contain the command ID. Cite just this perception for another listener.
+  return {
+    ...listener,
+    own,
+    kind,
+    eventId: decodeOpaqueId(own ? event.eventId : `hearing:${event.sequence}`, "EventId"),
     spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
     soundId,
     commandId: decodeOpaqueId(commandId, "CommandId"),
@@ -457,11 +468,10 @@ export function visitorSoundChanges(
 ) {
   return history.hearings
     .filter((h) => sameVisitor(h, visitor))
-    .map(({ kind, text, commandId, act, eventId }) => ({
+    .map(({ kind, text, commandId, act, eventId, own }) => ({
       kind,
       text,
-      cause: commandId,
-      act,
+      ...(own && { cause: commandId, act }),
       eventId,
     }));
 }

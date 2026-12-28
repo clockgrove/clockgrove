@@ -14,9 +14,9 @@ import {
   decideAskedAct,
   decideVisitorAction,
   heldByCharacter,
-  hidesVisitorItems,
   knownTo,
   resolveVisitorTarget,
+  usesVisitorHandles,
   visitorDark,
   visitorItem,
   visitorItemById,
@@ -111,7 +111,7 @@ function decodeAsked(value: unknown): AskedAct | undefined {
  */
 function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
   const { policy, current, spaceId, senses } = act;
-  if (!hidesVisitorItems(policy) || asked.kind === "go" || asked.kind === "teach")
+  if (!usesVisitorHandles(policy) || asked.kind === "go" || asked.kind === "teach")
     return { ok: true, asked } as const;
   let missing: { readonly ok: false; readonly code: string; readonly reason: string } | undefined;
   const lit = !visitorDark(policy, spaceId, current.state, senses);
@@ -323,7 +323,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     let characterId = asked.characterId;
-    if (hidesVisitorItems(act.policy)) {
+    if (usesVisitorHandles(act.policy)) {
       const found = resolveVisitorTarget(act.policy, current, act, characterId);
       if (!found.ok) return refused(found);
       characterId = found.objectId;

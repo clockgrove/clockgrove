@@ -647,12 +647,14 @@ An empty list means none are audible. Beside it `heard` gives each one's descrip
 (`sound`, never its ID), its `text` and, from another room, the `exit` it comes through.
 The runtime's sensory look includes `soundChanges`
 in journal order through the same sequence as the room and inventory. Each
-`{ kind, text, cause, act, eventId, sound, exit? }` explains the change inline, `sound`
+`{ kind, text, cause?, act?, eventId, sound, exit? }` explains the change inline, `sound`
 and `exit` being as `heard` gave them where and when it was heard: a source carried elsewhere
 since changes neither. A hearing journaled before exits were recorded gives one only for a
-sound of a place. The `cause`
-identifies the command, `act` names the action and `eventId` cites the private
-hearing. Reading the list leaves it intact. This grants no inspector access.
+sound of a place. Only for the listener's own act does `cause` identify the command,
+`act` name the action and `eventId` cite the journal event. Otherwise `eventId`
+cites the hearing alone. The feed and reasons give only the sound change, without a
+`Why?` suffix. A witness can still see the act separately.
+In sealed rounds each hearing uses the actor of its order. Reading the list leaves it intact. This grants no inspector access.
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
 and entities. Inventory uses the same public handles and lit groups as movement.
 

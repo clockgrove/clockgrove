@@ -52,6 +52,7 @@ export interface Standing {
 
 /** What the pack's map becomes this persona's by. */
 export interface MapSight {
+  readonly possessions: Sight["possessions"];
   readonly state: WorldState;
   readonly identity: VisitorIdentity;
   readonly anchor: SpaceId | null;

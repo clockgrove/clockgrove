@@ -15,6 +15,7 @@ import {
   visitorBodySenses,
   visitorHandle,
   visitorItemById,
+  visitorNames,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
@@ -139,6 +140,14 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
     ...(policy.standingSounds?.length ? actsOf("listen") : []),
     ...(hidesVisitorItems(policy) ? actsOf("touch") : []),
   ],
+  // Issue handles after the other families have added their items and rooms.
+  map: {
+    order: 40,
+    see: (map, { state, possessions, identity: { personaId }, senses, anchor }) =>
+      anchor
+        ? visitorNames(map, { state, possessions }, { personaId, senses }, anchor).policy
+        : map,
+  },
   glanced: ({ observer }) => observer.senses.burning,
   reads: { visitorTurn: (read) => readVisitorTurn(read) },
   looks: [

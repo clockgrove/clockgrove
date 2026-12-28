@@ -734,7 +734,7 @@ export function visitorHeard(
     const { rows } = await withVisitorEvidence(client, authorization, () =>
       client.query(
         `SELECT partition_sequence::text AS sequence, simulation_time::text AS "simulationTime",
-                event_id AS "eventId", command_id AS "commandId", event_type AS type, payload,
+                event_id AS "eventId", command_id AS "commandId", attribution, event_type AS type, payload,
                 payload_hash AS "payloadHash"
            ${lineage} AND event_type='visitor.hearing' AND partition_sequence<=$10
            AND payload->>'principalId'=clockgrove.runtime_principal_id()

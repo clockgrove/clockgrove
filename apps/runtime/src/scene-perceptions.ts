@@ -1144,7 +1144,8 @@ export async function readScenePerceptions(
     // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
     if (sequence <= previous) continue;
     if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) break;
-    const why = ` Why? ${change.act} (${change.cause}).`;
+    const why =
+      request.notebook || change.act === undefined ? "" : ` Why? ${change.act} (${change.cause}).`;
     const suffix = why.length < CAPTION_LIMIT ? why : ` Why? ${change.act}.`;
     const available = CAPTION_LIMIT - suffix.length;
     const text =
@@ -1156,8 +1157,7 @@ export async function readScenePerceptions(
       sequence,
       simulationTime,
       spaceId,
-      // A notebook says what was heard; the command behind it is no part of that.
-      description: request.notebook ? text : text + suffix,
+      description: text + suffix,
     });
   }
   // Merge private evidence with public events before advancing the socket cursor.
