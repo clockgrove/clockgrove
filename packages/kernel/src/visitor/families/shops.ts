@@ -4,6 +4,7 @@ import {
   changeAmounts,
   characterHolder,
   DomainValidationError,
+  findEntity,
   hasCharacter,
   MAX_STALLS,
   ownerOf,
@@ -45,7 +46,7 @@ export type StallAction =
 type Stall = NonNullable<WorldState["stalls"]>[number];
 
 function pile(state: WorldState, id: string, space: string) {
-  const thing = state.entities.find((row) => row.objectId === id);
+  const thing = findEntity(state.entities, id);
   return thing &&
     active(thing) &&
     !hasCharacter(thing) &&
@@ -220,8 +221,7 @@ function residentPayment(
     if (terms.amount !== unitPrice)
       return `The posted amount is now ${terms.amount} ${shops.money}.`;
   }
-  // A listing without an explicit account pays the seller's own money, even in
-  // a private world where consent alone would allow using another person's pile.
+  // Permission to use someone else's pile does not make it the seller's account.
   const tillId =
     terms.tillId ??
     policy.ownership?.belongings?.find(({ objectId, owner }) => {

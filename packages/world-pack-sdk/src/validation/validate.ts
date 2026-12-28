@@ -1916,7 +1916,7 @@ export async function validateWorldPackSource(
   const inputs = new Set(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
-  const plants = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
+  const unavailable = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
   const accounts = new Map<string, { placement: ActorPlacement; room: number }>();
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
   const rounds = new Map(
@@ -1970,19 +1970,21 @@ export async function validateWorldPackSource(
         behaviorPolicy?.shops?.money
     )
       fail("INVALID_POLICY", item.located.loc, "shop till must hold the declared money");
-    if (
-      behaviorPolicy?.shops &&
-      item.placement &&
-      !components["clockgrove.needs"] &&
-      !components["clockgrove.conversation-mode"] &&
-      !plants.has(actorId)
-    ) {
+    if (behaviorPolicy?.shops && item.placement) {
+      if (
+        components["clockgrove.needs"] ||
+        components["clockgrove.conversation-mode"] ||
+        resolved.state.containerId
+      )
+        unavailable.add(actorId);
       const pile = resourceSchema.safeParse(components["clockgrove.resource"]?.state).data;
-      if (pile?.kind === behaviorPolicy.shops.money)
+      if (pile?.kind === behaviorPolicy.shops.money && !unavailable.has(actorId))
         accounts.set(actorId, {
           placement: item.placement,
           room: (pile.capacity ?? Number.MAX_SAFE_INTEGER) - pile.quantity,
         });
+      if (pile && pile.quantity > 1 && amountKind(behaviorPolicy, pile.kind)?.splits === false)
+        unavailable.add(actorId);
     }
     if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
       const resource = resourceSchema.safeParse(
@@ -2014,12 +2016,16 @@ export async function validateWorldPackSource(
         seller.space.id === place.space.id &&
         seller.coordinates.every((value, i) => value === place.coordinates[i]);
       const path = `policy.shops.listings.${index}`;
+      const maximum =
+        listing.unitPrice +
+        (listing.pricing?.replacementCost ?? 0) +
+        (listing.pricing?.premium ?? 0);
       const owner = behaviorPolicy.ownership?.belongings?.find(
         (row) => row.objectId === listing.stockId,
       )?.owner;
       if (
         !beside(positions.get(listing.stockId)) ||
-        plants.has(listing.stockId) ||
+        unavailable.has(listing.stockId) ||
         (owner && (owner.kind !== "character" || owner.objectId !== listing.actorId))
       )
         fail("INVALID_POLICY", path + ".stockId", "expected available stock beside the seller");
@@ -2031,7 +2037,7 @@ export async function validateWorldPackSource(
             owner.objectId === listing.actorId &&
             account &&
             beside(account.placement) &&
-            account.room >= listing.unitPrice
+            account.room >= maximum
           );
         })
       )

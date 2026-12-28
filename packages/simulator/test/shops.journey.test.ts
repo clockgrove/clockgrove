@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: A pack prices real stock in its own counted money and refuses invalid shop terms.
+// test-claim: A pack prices stock, pays the seller without a till and refuses invalid shop terms.
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { createWorldState, withEntities } from "@clockgrove/domain";
 import { applyStallFact, decideStall, shopStockTag } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -104,12 +105,24 @@ it("pays the seller without a till and rejects a pack with only someone else's m
   const purse = held("purse", "sec.cash", 9);
   const basket = held("basket", "sec.crate", 0);
   const map = { entrySpaceId: "sec.hall", spaces: [], entities: [], spaceDefinitions: [] };
-  for (const sharedWorld of [false, true]) {
-    const state = {
+  for (const people of [["visitor"], ["visitor", "witness"]]) {
+    const state = createWorldState({
       ...initial,
-      ...(sharedWorld && { sharedWorld: true as const }),
-      entities: [...initial.entities, purse, basket],
-    };
+      visitors: people.map((id) => ({
+        principalId: decodeOpaqueId(id, "PrincipalId"),
+        worldMembershipId: decodeOpaqueId(id, "WorldMembershipId"),
+        personaId: decodeOpaqueId(id, "WorldPersonaId"),
+        spaceId: purse.spaceId,
+        placedBy: decodeOpaqueId(id, "EventId"),
+        turn: 1,
+        discoveries: [],
+        crossings: [],
+      })),
+      entities: withEntities(initial.entities, [
+        [purse.objectId, purse],
+        [basket.objectId, basket],
+      ]),
+    });
     const result = decideStall(
       pack.value.behaviorPolicy,
       map,
