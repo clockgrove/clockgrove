@@ -129,6 +129,7 @@ import {
   PostgreSqlWorldMcpAdmission,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
+  playerMentions,
   previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
@@ -255,6 +256,7 @@ import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
+import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
@@ -527,15 +529,22 @@ function personalDetailsPort<
     decider: (scope, context) =>
       policy === undefined
         ? undefined
-        : personalDetailsDecider(
-            env,
-            policy,
+        : privateDecision(
+            personalDetailsDecider(
+              env,
+              policy,
+              scope,
+              {
+                principalId: context.principalId,
+                ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
+              },
+              connect,
+            ),
+            account,
             scope,
-            {
-              principalId: context.principalId,
-              ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
-            },
-            connect,
+            context.personaId
+              ? { personaId: context.personaId, principalId: context.principalId }
+              : undefined,
           ),
     world,
     admit: async (scope, context, call, granted) =>
@@ -1354,7 +1363,7 @@ export function composeConversations(
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
             pairedFixture || !worldModelGateway(modelBindings).key
               ? undefined
-              : async (text, signal, principal) => {
+              : async (text, signal, principal, players = []) => {
                   // The turn's principal is the cause: the vendor sees its safety identifier.
                   const safetyIdentifier =
                     principal === undefined
@@ -1365,7 +1374,7 @@ export function composeConversations(
                           principal.principalId,
                         );
                   return memoryEmbeddingRoute(modelBindings).embed({
-                    text,
+                    text: modelPlayers(players).mask(text),
                     signal,
                     ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
                   });
@@ -5884,7 +5893,9 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client, embeddingSentence).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            memoryEmbeddingRoute(env, item.worldId),
+            memoryEmbeddingRoute(env, item.worldId, async (text) =>
+              modelPlayers(await playerMentions(client, item)).mask(text),
+            ),
             new AbortController().signal,
           ),
         ),
@@ -5979,6 +5990,7 @@ type ModelGatewayBinding = "MODEL_GATEWAY" | "VERCEL_AI_GATEWAY_API_KEY" | "OPEN
 function memoryEmbeddingRoute(
   env: Pick<RuntimeEnvironment, ModelGatewayBinding>,
   worldId?: string,
+  project?: (text: string) => Promise<string>,
 ): CognitiveEmbeddingRoute {
   const choice = worldModelGateway(env);
   const adapter = choice.key
@@ -5987,9 +5999,9 @@ function memoryEmbeddingRoute(
   return {
     ...adapter.route,
     embed: ({ text, signal, safetyIdentifier }) => {
-      const invoke = () =>
+      const invoke = async () =>
         adapter.embed({
-          text,
+          text: project && adapter !== offlineEmbeddings ? await project(text) : text,
           ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
           signal: AbortSignal.any([
             signal,

@@ -92,8 +92,10 @@ import {
   withStances,
 } from "@clockgrove/contracts";
 import {
+  type PlayerMention,
   PostgreSqlActorDocuments,
   PostgreSqlContextManifests,
+  playerMentions,
 } from "./postgres-actor-documents.js";
 import { actorMuted } from "./postgres-actor-mutes.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
@@ -344,6 +346,7 @@ export type StanceReader = (
   fiber: TurnFiber,
   message: string,
   reading: NonNullable<Hearing["reading"]>,
+  players?: readonly PlayerMention[],
 ) =>
   | undefined
   | {
@@ -2874,7 +2877,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (!this.readStances) return stances.heard;
     const reading = stances.reading;
     if (!reading) return stances.heard;
-    const plan = this.readStances(participant, fiber, input, reading);
+    const plan = this.readStances(
+      participant,
+      fiber,
+      input,
+      reading,
+      await playerMentions(this.client, fiber.scope),
+    );
     if (!plan) return stances.heard;
     const key = [participant.tenantId, fiber.sessionId, fiber.messageId, fiber.leaseEpoch];
     const policy = plan.policy;

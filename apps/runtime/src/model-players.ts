@@ -1,12 +1,14 @@
+import type { ShadowDecider } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { guestLabel } from "@clockgrove/domain";
+import {
+  type PlayerMention as ModelPlayer,
+  type PostgreSqlClient,
+  playerMentions,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 
-export interface ModelPlayer {
-  readonly personaId: string;
-  readonly principalId: string;
-  readonly worldMembershipId?: string;
-  readonly playerName?: string;
-}
-
+export type { ModelPlayer };
 /** Local to one inference. Never enumerate players to the model or derive a label from an id. */
 export function modelPlayers(players: readonly ModelPlayer[]) {
   const labels = new Map<string, string>();
@@ -77,5 +79,66 @@ export function modelPlayers(players: readonly ModelPlayer[]) {
       );
     return typeof value === "string" ? restore(value) : value;
   }
-  return { mask, restore, command };
+  function encode(values: unknown) {
+    return JSON.stringify(values, (_key, value: unknown) =>
+      typeof value === "string" ? mask(value) : value,
+    );
+  }
+  function json(text: string) {
+    return JSON.stringify(
+      JSON.parse(text, (_key, value: unknown) => (typeof value === "string" ? mask(value) : value)),
+    );
+  }
+  function framed(text: string) {
+    return text
+      .split("\n")
+      .map((line) => {
+        if (line.startsWith("{") || line.startsWith("[")) {
+          try {
+            return json(line);
+          } catch {
+            /* A line of prose can begin with punctuation. */
+          }
+        }
+        return mask(line);
+      })
+      .join("\n");
+  }
+  return { mask, restore, command, json, encode, framed };
+}
+
+type Scope = Parameters<typeof playerMentions>[1];
+type Connection = <T>(read: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
+
+/** Other judges run outside the conversation transaction and have no scene of their own. */
+export function privateDecision(
+  decider: ShadowDecider | undefined,
+  connect: Connection,
+  scope: Scope,
+  speaker?: ModelPlayer,
+): ShadowDecider | undefined {
+  if (!decider) return;
+  return {
+    async pick(request) {
+      const authorization = {
+        tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(
+          speaker?.principalId ?? `system:world:${scope.worldId}`,
+          "PrincipalId",
+        ),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      } as const;
+      const players = await connect((client) =>
+        withClientTransaction(client, { authorization }, () => playerMentions(client, scope)),
+      );
+      const { mask, framed } = modelPlayers(speaker ? [speaker, ...players] : players);
+      return decider.pick({
+        ...request,
+        state: framed(request.state),
+        options: Object.fromEntries(
+          Object.entries(request.options).map(([key, value]) => [key, mask(value)]),
+        ),
+      });
+    },
+  };
 }

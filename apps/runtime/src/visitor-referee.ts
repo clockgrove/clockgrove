@@ -325,7 +325,7 @@ function listQuestion(request: WordsRequest) {
 async function answerWords(
   model: WordsModel,
   request: WordsRequest,
-  { mask }: ReturnType<typeof modelPlayers>,
+  { mask, json }: ReturnType<typeof modelPlayers>,
   admit: (ceilingMicrousd: number) => Promise<Refusal | undefined>,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
@@ -335,7 +335,7 @@ async function answerWords(
       asked &&
       model.plan({
         ...asked,
-        state: mask(asked.state),
+        state: json(asked.state),
         questions: Object.fromEntries(
           Object.entries(asked.questions).map(([name, q]) => [
             name,

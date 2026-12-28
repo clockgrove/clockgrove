@@ -66,6 +66,33 @@ interface MemoryRecallState {
   readonly selection: { readonly callId: string; readonly selected: string | null } | null;
 }
 
+/** Only for substituting existing mentions on the way out. Never include this list in context. */
+export interface PlayerMention {
+  readonly personaId: string;
+  readonly principalId: string;
+  readonly worldMembershipId?: string;
+  readonly playerName?: string;
+}
+
+export async function playerMentions(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: { tenantId: string; worldId: string; timelineId: string },
+): Promise<readonly PlayerMention[]> {
+  const result = await client.query(
+    `SELECT DISTINCT (
+       SELECT jsonb_object_agg(field->>0, field#>>'{1,1}')
+         FROM jsonb_array_elements(body.value->1) AS field
+        WHERE field->>0 IN ('principalId','personaId','worldMembershipId','playerName')
+     ) AS identity
+       FROM clockgrove.partition_state_rows body
+       JOIN clockgrove.timeline_partitions home USING (tenant_id,timeline_id,partition_id)
+      WHERE body.tenant_id=$1 AND home.world_id=$2 AND body.timeline_id=$3
+        AND body.collection='visitor'`,
+    [tenantId, worldId, timelineId],
+  );
+  return (result.rows as { identity: PlayerMention }[]).map((row) => row.identity);
+}
+
 export type MemorySelector = (
   request: TurnFiber,
   callId: string,
@@ -74,6 +101,7 @@ export type MemorySelector = (
   signal: AbortSignal,
   participant: ConversationParticipant,
   candidates: readonly MemoryCandidate[],
+  players?: readonly PlayerMention[],
 ) => Promise<string | undefined>;
 
 /** Runtime composition owns the embedding route and its cancellation signal. */
@@ -82,6 +110,7 @@ export type QueryEmbedding = (
   signal: AbortSignal,
   /** The principal whose turn asks (issue 270): its vendor safety identifier is derived from it. */
   principal?: { readonly tenantId: string; readonly principalId: string },
+  players?: readonly PlayerMention[],
 ) => Promise<{
   readonly alias: string;
   readonly version: string;
@@ -736,6 +765,9 @@ export class PostgreSqlActorDocuments {
             query,
             turn ? modelSignal() : signal,
             principalId === undefined ? undefined : { tenantId, principalId },
+            turn
+              ? [turn.participant, ...(await playerMentions(this.client, turn.request.scope))]
+              : [],
           );
           signal.throwIfAborted();
         } catch (error) {
@@ -905,6 +937,7 @@ export class PostgreSqlActorDocuments {
                 modelSignal(),
                 turn.participant,
                 menu,
+                await playerMentions(this.client, turn.request.scope),
               );
               picked = menu.find((_, index) => answer === `m${index}`);
             } catch {

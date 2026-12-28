@@ -11,6 +11,7 @@ import { observeGateway } from "./engine-telemetry.js";
 import type { MemorySelectionAdmission } from "./memory-selection.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
+import { modelPlayers } from "./model-players.js";
 import { modelTrace } from "./traced-model-gateway.js";
 
 const INSTRUCTIONS = [
@@ -27,7 +28,7 @@ export function stanceReader(
   admission: MemorySelectionAdmission,
   connect: FeatureConnection,
 ): StanceReader {
-  return (participant, fiber, message, reading) => {
+  return (participant, fiber, message, reading, players = []) => {
     const gateway = actorGateway(keys);
     if (!gateway) return undefined;
     const config = actorConfigurationThroughGateway(
@@ -38,6 +39,7 @@ export function stanceReader(
     const route = alias?.routes[0];
     if (!route || !alias) return undefined;
     const { scope, sessionId, actorId, principalId, personaId } = fiber;
+    const { mask, restore } = modelPlayers([participant, ...players]);
     const request = {
       alias: alias.alias,
       callId: crypto.randomUUID(),
@@ -51,7 +53,12 @@ export function stanceReader(
         ...modelTrace(),
       },
       system: INSTRUCTIONS,
-      messages: [{ role: "user" as const, text: JSON.stringify({ menu: reading.menu, message }) }],
+      messages: [
+        {
+          role: "user" as const,
+          text: JSON.stringify({ menu: reading.menu, message: mask(message) }),
+        },
+      ],
       schema: stanceSelection,
       admitFallback: async () => false,
     };
@@ -64,7 +71,16 @@ export function stanceReader(
       async send() {
         const result = await observeGateway("stance-hearing", gateway).generateObject(request);
         await featureAccounting(connect, scope, "stance-hearing").record(result.record);
-        const picked = result.status === "completed" ? reading.resolve(result.value) : undefined;
+        const picked =
+          result.status === "completed"
+            ? reading.resolve({
+                ...result.value,
+                claims: result.value.claims.map((claim) => ({
+                  ...claim,
+                  quote: restore(claim.quote),
+                })),
+              })
+            : undefined;
         return {
           usage: callUsage(result.record),
           picked: picked && { ...picked, hearingModel: route.model },
