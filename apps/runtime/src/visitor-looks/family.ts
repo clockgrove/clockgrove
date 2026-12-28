@@ -159,7 +159,9 @@ export interface LookFamily<K extends keyof LookFamilies = keyof LookFamilies> {
   readonly acts?: (world: ActsRead) => readonly OpenAct[] | Promise<readonly OpenAct[]>;
   readonly reads?: {
     readonly [Name in keyof LookReads]?: LookReads[Name] extends (...asked: infer Asked) => infer A
-      ? (read: SightedRead, ...asked: Asked) => A
+      ? Asked extends [HydratedWorldOwner]
+        ? { readonly at: (read: SightedRead) => A }
+        : (read: SightedRead, ...asked: Asked) => A
       : never;
   };
 }

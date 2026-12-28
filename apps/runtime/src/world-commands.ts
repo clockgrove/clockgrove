@@ -180,7 +180,6 @@ import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
-import { describePast } from "./historical-look.js";
 import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -996,7 +995,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
+      ownerReads((scope, context, name, stored) => this.sightedRead(scope, context, name, stored)),
     );
   }
   /**
@@ -1210,11 +1209,13 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     name: string,
+    stored?: SightedRead["stored"],
   ): Promise<SightedRead> {
     const read = await this.visitorRead(
       scope,
       context,
-      name === "visitorHint" ? "hint" : undefined,
+      stored ? "look" : name === "visitorHint" ? "hint" : undefined,
+      stored,
     );
     const { authorization, state, installed, resources, visitor } = read;
     return {
@@ -1359,43 +1360,6 @@ export class PostgreSqlCommandOwner {
     const view = await this.reader.visitorView(authorization, visitor, state);
     const self = { ...visitor, principalId: authorization.principalId };
     return sightOf(installed, state.document.state, view, self, view.brought);
-  }
-
-  async pastLook(
-    scope: RuntimeScope,
-    context: TrustedExecutionContext,
-    stored: HydratedWorldOwner,
-    moment: { state: WorldState; through: bigint },
-  ) {
-    const { state, through: head } = moment;
-    const read = await this.visitorRead(scope, context, "look", {
-      ...stored,
-      coveredHeadSequence: head,
-      document: { ...stored.document, state },
-    });
-    const { authorization, visitor, resources } = read;
-    const sight = await this.visitorSight(read);
-    const view = lookAsVisitor(
-      sight.policy,
-      sight.anchor,
-      state,
-      sight.possessions,
-      sight.observer,
-    );
-    if (!view.ok) return;
-    return describePast({
-      client: this.client,
-      authorization,
-      visitor,
-      head,
-      state,
-      resources,
-      sight,
-      view,
-      person: (id) => publicVisitor(state, id),
-      watching: false,
-      clockPolicy: undefined,
-    });
   }
 
   private async projectLook(
