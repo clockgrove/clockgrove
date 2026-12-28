@@ -12,7 +12,16 @@ import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winn
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 
-it("finds and replays a win that requires buying a barrel", async () => {
+it("finds and replays a win that requires buying a barrel", () => market("buy"));
+it("earns the barrel price by working for the cooper", () => market("shop-work"));
+it("funds the purchase by selling oak", () => market("shop-sell"));
+it("wins by accepting another player's exchange", () => market("trade"));
+
+async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
+  const trade = mode === "trade";
+  const earn = mode === "shop-work" || mode === "shop-sell";
+  const price = earn ? (mode === "shop-work" ? 6 : 5) : 1;
+  const players = trade ? 2 : 1;
   const cwd = await mkdtemp(join(tmpdir(), "purchase-win-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const files = await readPackDirectory(join(import.meta.dirname, "../../../worlds/tallowmere"));
@@ -22,8 +31,7 @@ it("finds and replays a win that requires buying a barrel", async () => {
   manifest.rules = [];
   for (const { path } of manifest.cognitiveSeeds) delete resources[path];
   manifest.cognitiveSeeds = [];
-  // One coin buys one barrel. Keep the yard game finite without needing
-  // to guess how many coins can be split from an uncounted purse.
+  // A single log pays for exactly one barrel. Trade whole objects in the swap game.
   for (const entry of [...manifest.policies, ...manifest.actors]) {
     const path = entry.path;
     const doc = decodeResource(resources[path]!, path) as Json;
@@ -31,8 +39,14 @@ it("finds and replays a win that requires buying a barrel", async () => {
     else if (path === "policies/behavior.json") {
       const listing = doc.policy.shops.listings[0];
       delete listing.pricing;
-      listing.unitPrice = 1;
-    } else if (path === "actors/purse.json") doc.overrides[0].state.quantity = 1;
+      listing.unitPrice = price;
+      if (trade) {
+        delete doc.policy.shops;
+        delete doc.policy.amounts;
+        doc.policy.trading = {schemaVersion: 1};
+      }
+    } else if (path === "actors/purse.json") doc.overrides[0].state.quantity = earn ? 0 : 1;
+    else if (path === "actors/oak.json" && earn) doc.overrides = [{type:"clockgrove.resource", version:1, state:{kind:"oak",quantity:1}}];
     else continue;
     resources[path] = encodeResource(doc);
     entry.sha256 = await sha256Hex(resources[path]);
@@ -46,7 +60,8 @@ it("finds and replays a win that requires buying a barrel", async () => {
       livingOnly: true,
       entrySpaceId: "tallowmere.yard",
       spaces: policy.spaces.map((space) => ({ ...space, exits: [] })),
-      entities: policy.entities.filter((item) => item.id !== "tallowmere.oak"),
+      maximumPlayers: players,
+      entities: policy.entities.filter((item) => earn || item.id !== "tallowmere.oak"),
       mobility: {
         ...policy.mobility,
         bindings: policy.mobility!.bindings!.map((binding) => ({
@@ -58,9 +73,10 @@ it("finds and replays a win that requires buying a barrel", async () => {
         {
           id: "market",
           name: "Market",
-          about: "Buy a barrel.",
-          players: { min: 1, max: 1 },
-          start: { on: "world" },
+          about: trade ? "Swap the purse and hamper." : "Buy a barrel.",
+          players: { min: players, max: players },
+          start: { on: trade ? "players" : "world" },
+          ...(trade && { starts: { allocation: {by:"order" as const}, initial: [{id:"buyer",held:[purseId]}, {id:"seller",held:[goodsId]}], late:{refuse:"Full."} } }),
           endings: [
             {
               id: "paid",
@@ -68,7 +84,7 @@ it("finds and replays a win that requires buying a barrel", async () => {
               how: "Pay the cooper.",
               says: "Sold.",
               result: "win",
-              when: {
+              when: trade ? {is:"acted",act:"trade-accept"} : {
                 is: "all",
                 of: [
                   { is: "amount", thing: goodsId, atLeast: 1 },
@@ -85,20 +101,28 @@ it("finds and replays a win that requires buying a barrel", async () => {
     throw Error("Expected flat steps");
   });
   const options = { "--pack": cwd, "--game": "market" };
-  const found = await commands.get("pack winnability")!.run(options);
-  expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
+  const found = await commands.get("pack winnability")!.run({...options,...(trade && {"--max-positions":"60"})});
+  if (!trade) expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
+  else expect(found.result).toMatchObject({reached:["paid"]});
   const route = (found.result as { walkthrough: object[] }).walkthrough;
   const purchase = {
     player: 1,
     kind: "offer",
-    act: { kind: "shop-buy", stockId: "tallowmere.barrels", unitPrice: 1, purseId, goodsId },
+    act: { kind: "shop-buy", stockId: "tallowmere.barrels", unitPrice: price, purseId, goodsId },
   };
-  expect(route.at(-1)).toEqual(purchase);
+
   const replay = (steps: object[]) =>
     commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(steps) });
   expect(await replay(route)).toMatchObject({ status: "ok", result: { ending: "paid" } });
   const pickup = route.slice(0, -1);
+  if (trade) {
+    expect(route.slice(-2)).toMatchObject([{act:{kind:"trade-offer"}},{act:{kind:"trade-accept"}}]);
+    expect(await replay(pickup)).toMatchObject({refusal:{code:"NOT_WON"}});
+    return;
+  }
+  expect(route.at(-1)).toEqual(purchase);
+  if (earn) expect(pickup).toContainEqual({player:1,kind:"offer",act:{kind:mode,offerId: mode==="shop-work"?"cut":"log",goodsId:"tallowmere.oak",purseId,unitPrice:price}});
   const changed = { ...purchase, act: { ...purchase.act, unitPrice: 2 } };
   expect(await replay([...pickup, changed])).toMatchObject({ refusal: { code: "STEP_FAILED" } });
   expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });
-});
+}
