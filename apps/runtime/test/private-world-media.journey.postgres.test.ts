@@ -9,9 +9,7 @@ import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { readings } from "../../media-desk/test/fixtures/painting/answers.json" with {
-  type: "json",
-};
+import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
 import { call, serve } from "./private-game-http.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -36,7 +34,14 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
     });
   const { factory, inputs, results } = recordedFactory({
     clips: true,
-    readings: [false, true, false, true].flatMap((held) => [readings.board, room(held)]),
+    readings: [
+      art.readings.board,
+      room(false),
+      art.readings.board,
+      room(true),
+      room(false),
+      room(true),
+    ],
   });
   // Reserve room for three paintings in a single strip.
   factory.mediaFactory.paid.limitMicrousd *= 3;
@@ -106,14 +111,19 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       for (const kind of ["pickup", "drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
       const panels = await collect("strip");
+      expect(panels.content[1]?.type, JSON.stringify(results.at(-1))).toBe("image");
       const strip = await collect("strip", true);
       expect(inputs.at(-1)?.panels?.map((panel: { turn: number }) => panel.turn)).toEqual([
         1, 2, 3,
       ]);
-      expect(
-        strip.content.map((part: { type: string }) => part.type),
-        JSON.stringify(results.at(-1)),
-      ).toEqual(["text", "image", "text", "image", "text", "image"]);
+      expect(strip.content.map((part: { type: string }) => part.type)).toEqual([
+        "text",
+        "image",
+        "text",
+        "image",
+        "text",
+        "image",
+      ]);
       expect([0, 2, 4].map((i) => strip.content[i].text.includes("You carry: Hammer"))).toEqual([
         true,
         false,
