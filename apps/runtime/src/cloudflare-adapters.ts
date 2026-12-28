@@ -3309,12 +3309,12 @@ export class SpaceDO extends OwnerAdapter {
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {
-            look: await owner.visitorLook(
+            look: await owner.look(
               scope,
               context,
               this.looks,
               hasMemberPlay(this.environment),
-              remember && !rested,
+              remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
             ),
             rested,
           };

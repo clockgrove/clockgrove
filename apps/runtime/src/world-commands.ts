@@ -1239,33 +1239,23 @@ export class PostgreSqlCommandOwner {
 
   /** Only a look delivered to a visitor advances read progress. Internal looks and the
    * guest tools (which acknowledge the combined feed separately) leave it alone. */
-  async visitorLook(
+  lookCheckpoint(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-    kept: KeptLooks | undefined,
-    play: boolean,
-    remember: boolean,
-  ): Promise<VisitorLook> {
-    const record =
-      remember &&
-      !isWorldWatcher(context) &&
-      context.grants.some((grant) => grant === "runtime:world-observe") &&
-      context.privacyCeiling.allowedCategories.includes("public_scene");
-    return this.look(
-      scope,
-      context,
-      kept,
-      play,
-      record
-        ? (partitionId, through) =>
-            rememberVisitorLook(
-              this.client,
-              worldAuthorization(context),
-              { ...scope, partitionId },
-              through,
-            )
-        : undefined,
-    );
+  ): ((partitionId: string, through: bigint) => Promise<void>) | undefined {
+    if (
+      isWorldWatcher(context) ||
+      !context.grants.some((grant) => grant === "runtime:world-observe") ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene")
+    )
+      return undefined;
+    return (partitionId, through) =>
+      rememberVisitorLook(
+        this.client,
+        worldAuthorization(context),
+        { ...scope, partitionId },
+        through,
+      );
   }
 
   /** With `kept`, the space owner's memory, a look reads the things in view rather than every row. */
