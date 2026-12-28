@@ -41,7 +41,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
   await pickup(b);
   await go(b,"north");
   await run(a,"shared_carry",{act:"recall",thingId:thing});
-  expect(await why(a)).toMatchObject({by:{id:a.personaId},text:expect.stringContaining("called Hammer back")});
+  expect(await why(a)).toMatchObject({by:{id:a.personaId},text:expect.stringContaining("called the Hammer back")});
   await go(c,"south");
   expect((await why(c,chest)).by).toBeNull();
   expect((await why(c)).by).toBeNull();
@@ -50,7 +50,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
   await go(a,"north");
   await run(a,"shared_commons",{kind:"let-go"});
   await go(a,"south");
-  expect(await why(a)).toMatchObject({by:{id:a.personaId},text:expect.stringContaining("put Hammer down")});
+  expect(await why(a)).toMatchObject({by:{id:a.personaId},text:expect.stringContaining("put the Hammer down")});
   await pickup(a);
   const held=await run(a,"play_act",{action:{kind:"ask-hold",personId:keeper,objectId:thing}});
   await go(a,"north");
