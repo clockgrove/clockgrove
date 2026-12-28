@@ -1,3 +1,25 @@
 #!/usr/bin/env node
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 import "../../packages/client/conformance/typescript-hooks.mjs";
+
+// Every foreground job starts a fresh process. Compile the client's source graph
+// in one call instead of synchronously transforming each transitive import.
+const client = import.meta.resolve("@clockgrove/client");
+registerHooks({
+  load(url, context, next) {
+    if (url !== client) return next(url, context);
+    const { outputFiles } = buildSync({
+      entryPoints: [fileURLToPath(url)],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "esnext",
+      write: false,
+    });
+    return { format: "module", source: outputFiles[0].contents, shortCircuit: true };
+  },
+});
+
 await import("./src/command.ts");
