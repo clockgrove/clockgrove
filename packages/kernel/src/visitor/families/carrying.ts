@@ -23,7 +23,7 @@ function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
   if (
     held.has(object.objectId) ||
     parent !== undefined ||
-    (visitor.asked && object.leftOnDeparture)
+    (visitor.asked && object.leftOnDeparture && !visitor.shared?.includes(object.objectId))
   )
     return refuse("wrong-placement", "That object is not available at that location.");
   const rule = visitorConditionsOf(act.policy, object.objectId).find(

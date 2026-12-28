@@ -32,5 +32,6 @@ A resident who sees who hurt them forms a direct episode. The recognition
 decision is recorded at contact so recovery cannot reveal a hidden attacker.
 
 Things set down because a visitor leaves or steps out stay available to players.
-Residents pass them by, including on swaps and fetch orders, until someone
+Residents pass them by, including on swaps, fetch orders and belief-driven takes, until someone
 moves them. Picking one up and dropping it in the same room counts.
+A player can enlist a resident to lift a shared load again. Only raising it clears protection.

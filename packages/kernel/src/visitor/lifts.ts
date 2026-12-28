@@ -382,6 +382,9 @@ export function decideLiftAsk(
   const { state } = current;
   const { person: by, spaceId, roles } = lifter;
   if (sameHolder(by, person)) return refuse("same-person", "Choose someone else to lift with.");
+  // A player can move a departure drop with help, but a character cannot start the lift.
+  if (by.kind === "character" && findEntity(state.entities, objectId)?.leftOnDeparture)
+    return refuse("wrong-placement", "That object is not available at that location.");
   const open = openLifts(state).find((lift) => lift.objectId === objectId);
   const theirs = open?.bearers.some((one) => sameHolder(one, by));
   if (open?.up)
