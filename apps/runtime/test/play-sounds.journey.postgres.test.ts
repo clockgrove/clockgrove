@@ -93,8 +93,10 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(witnessed.world.performed).toBeUndefined();
       expect(witnessed.effects).toMatchObject([{ name: "A door." }]);
       expect((await play({}, other.token)).effects).toEqual([]);
-      await tool("play_act", { token, action: { kind: "fasten", target: "east" } });
+      const closed = await tool("play_act", { token, action: { kind: "fasten", target: "east" } });
+      expect(closed.outcome).toMatchObject({ status: "committed", fastening: "fastened" });
       await tool("play_look", { token: other.token, turnMedia: "sound", presents: "sound" });
+      expect(inputs.at(-1)).toMatchObject({ kind: "clip", door: true });
       expect(results.at(-1)!.transcript).toContainEqual(
         expect.objectContaining({ words: "A door." }),
       );

@@ -57,7 +57,7 @@ export function rememberLook(
        RETURNING old.last_look`,
       [...key, JSON.stringify(look)],
     );
-    const previous = rows[0]?.last_look as TurnLook | null;
+    const { last_look: previous } = rows[0] as { last_look: TurnLook | null };
     if (!previous || previous.answer.guestId !== look.answer.guestId) return {};
     const door =
       previous.pendingDoor ||

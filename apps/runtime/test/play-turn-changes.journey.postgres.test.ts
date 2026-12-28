@@ -41,11 +41,12 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
       const go = (exit: string) => ({ kind: "go", exit });
       expect(await picture(go("north"))).toContain("you came from Lighthouse hall");
       await tool("play_act", { token, action: go("up") });
-      await tool("play_act", { token, action: { kind: "extinguish", target } });
+      const out = await tool("play_act", { token, action: { kind: "extinguish", target } });
+      expect(out.look.light).toBe("dark");
       const dark = await picture(go("down"));
       expect(dark).toContain("You are in Darkness");
       expect(dark).toContain("Since your last look: you moved");
-      expect(dark).not.toMatch(/Lantern room|Chart gallery/);
+      expect(dark.split("Since your last look: ").at(-1)).toBe("you moved.");
     },
     { factory, effects: true, darkTower: true },
   );

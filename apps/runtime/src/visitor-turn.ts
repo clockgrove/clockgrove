@@ -21,9 +21,7 @@ import { peopleHere } from "./visitor-looks/people.js";
  * The factory reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
  * world has no turn or score of its own to tell, and the factory draws neither.
  */
-export async function readVisitorTurn(
-  read: SightedRead,
-): Promise<
+export async function readVisitorTurn(read: SightedRead): Promise<
   | {
       readonly ok: true;
       readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
