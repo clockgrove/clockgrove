@@ -24,7 +24,7 @@ export interface LivingReport {
 
 type Player = { token: string };
 type Entry = { token?: string; name?: string };
-/** Acts are supplied by the world's registered families. Fill in the fields of a may.act choice. */
+/** Acts are supplied by the world's registered families. Send a may.act choice unchanged. Supply missing fields only for may.inputs. */
 export type LivingAction = {
   kind: string;
   exit?: string | undefined;
@@ -162,7 +162,7 @@ const item = fields({
   speech: maybe(speech),
 });
 const state = {
-  may: maybe(fields({ act: list(action), undo: flag })),
+  may: maybe(fields({ act: list(action), inputs: maybe(list(action)), undo: flag })),
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
   unobserved: maybe(record),
 };

@@ -103,10 +103,10 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     code: "missing-support",
     reason: expect.stringContaining("Check Chair."),
   });
-  expect((await ask("play_look", { token })).may.act).toContainEqual({ kind: "restore" });
-  expect((await ask("play_look", { token: friend.token })).may.act).not.toContainEqual({
-    kind: "restore",
-  });
+  expect((await ask("play_look", { token })).may.act).toContainEqual(restore(chair));
+  expect((await ask("play_look", { token: friend.token })).may.act).not.toContainEqual(
+    restore(chair),
+  );
   // A piece can break in turn. Its name lives on the piece, outside the pack.
   const board = chair + ".piece-1";
   const hitBoard = { ...hit, targetId: board };

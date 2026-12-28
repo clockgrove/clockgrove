@@ -72,6 +72,8 @@ export { perceptionNames } from "./reads/perception.js";
 
 /** A visitor's admitted act, as the kernel step is handed it. */
 export interface Visit {
+  /** Inspect the scene as the admitted actor before a projected action. */
+  readonly inspect?: (act: VisitorAct) => void;
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
   readonly wallTime?: () => bigint;
@@ -362,6 +364,7 @@ export function runVisit(
   if (named.refusal) return named.refusal;
   const { act, decision } = named;
   const skip = standing ? undefined : rosterSkip(act, timed);
+  visit.inspect?.(act);
   standing?.inspect?.(act);
   const sent = carried
     ? {

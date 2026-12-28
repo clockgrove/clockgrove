@@ -116,7 +116,8 @@ it("lists and commits plain acts in an app and a text program with models off", 
     expect(born.error).toBeUndefined();
     let current = born;
     const play = async (offer: object, input: object = {}, status = "committed") => {
-      expect(current.may.act).toContainEqual(offer);
+      const form = ["sound", "game-account", "game-writing"].includes(Reflect.get(offer, "kind"));
+      expect(form ? current.may.inputs : current.may.act).toContainEqual(offer);
       current = await send("play_act", { token, action: { ...offer, ...input } });
       expect(
         current.outcome,
@@ -131,17 +132,17 @@ it("lists and commits plain acts in an app and a text program with models off", 
     await play(fight, {}, "refused");
     expect(current.outcome.code).toBe("confirmation-required");
     await play(fight, { confirm: current.outcome.confirm });
-    await play({ kind: "put", containerId: cart }, { objectId: load });
+    await play({ kind: "put", containerId: cart, objectId: load });
     expect(current.look.things).toContainEqual(
       expect.objectContaining({ id: load, container: expect.objectContaining({ id: cart }) }),
     );
     await play({ kind: "take-out", objectId: load, containerId: cart });
-    await play({ kind: "put", containerId: cart }, { objectId: load });
+    await play({ kind: "put", containerId: cart, objectId: load });
     const tip = { kind: "brace", objectId: cart, exit: "north" };
     await play(tip);
     expect(current.outcome.fastening).toBe("tipped");
     expect(current.may.act).not.toContainEqual(tip);
-    await play({ kind: "carry" }, { act: "pickup", thingId: cart });
+    await play({ kind: "carry", act: "pickup", thingId: cart });
     expect(current.look.inventory).toContain(cart);
     await play(tip);
     expect(current.look.inventory ?? []).not.toContain(cart);
@@ -149,7 +150,8 @@ it("lists and commits plain acts in an app and a text program with models off", 
     await play({ kind: "sound" }, { sound: "hum" });
     await play({ kind: "game-account", gameId }, { answers: [{ answer: personaId, citation }] });
     const writing = { kind: "game-writing", gameId };
-    expect(current.may.act).toEqual([writing]);
+    expect(current.may.inputs).toEqual([writing]);
+    expect(current.may.act).toEqual([]);
     await play(writing, { text: "Too many words" }, "refused");
     expect(current.outcome.code).toBe("writing-refused");
     if (text) await play(writing, { text: "Lamp" });

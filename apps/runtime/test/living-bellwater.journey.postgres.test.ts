@@ -69,6 +69,10 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           }
         };
         const refused = async (exit: string, code = "state-condition") => {
+          expect((await call("play_look", { token })).value.may.act).not.toContainEqual({
+            kind: "go",
+            exit,
+          });
           const reply = await call("play_act", { token, action: { kind: "go", exit } });
           expect(reply.value.outcome, exit).toMatchObject({ status: "refused", code });
         };
