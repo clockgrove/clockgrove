@@ -70,12 +70,11 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   const give = async (token: string, orders: object[], round = 1) =>
     (await call("play_act", { token, action: { kind: "game-orders", gameId, round, orders } }))
       .value;
-  const turnOf = async (token: string) =>
-    (await call("play_games", { token })).value.playing[0].turn;
+  const gamesOf = async (token: string) => (await call("play_games", { token })).value;
+  const turnOf = async (token: string) => (await gamesOf(token)).playing[0].turn;
   const opened = await turnOf(ada.token);
   expect(opened).toMatchObject({ round: 1, of: 2, deadline: expect.any(String) });
 
-  const gamesOf = async (token: string) => (await call("play_games", { token })).value;
   const before = await gamesOf(bo.token);
   const given = await give(ada.token, [mobility(PLANTED), mobility("beacon.hammer")]);
   expect(given.outcome, JSON.stringify(given)).toMatchObject({ status: "committed" });
@@ -92,15 +91,12 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   expect(answers.join("\n")).not.toContain(PLANTED);
   expect(JSON.parse(answers[1]!).playing[0].turn).toMatchObject({ done: false, of: 2 });
 
-  const old = "beacon.replaced-secret";
-  expect((await give(ada.token, [mobility(old)])).outcome.status).toBe("committed");
-  expect((await turnOf(ada.token)).yours.orders).toEqual([mobility(old)]);
   expect((await give(ada.token, [])).outcome.status).toBe("committed");
   expect((await turnOf(ada.token)).yours).toEqual({ private: true, orders: [] });
   expect(await gamesOf(bo.token)).toEqual(before);
   for (const token of [ada.token, bo.token])
     for (const tool of ["play_games", "play_recap", "shared_notebook"])
-      expect((await call(tool, { token })).text).not.toContain(old);
+      expect((await call(tool, { token })).text).not.toContain(PLANTED);
 
   // Ada takes theirs back, which the round waits for again, and gives them once Bo is done. The world's
   // own alarm then settles them all, and a new round opens.
@@ -111,7 +107,7 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   expect(await gamesOf(bo.token)).toEqual(before);
   expect((await give(bo.token, [])).outcome).toMatchObject({ status: "committed" });
   expect(await turnOf(bo.token)).toMatchObject({ round: 1, done: true, of: 2 });
-  const last = await give(ada.token, [mobility(PLANTED), mobility("beacon.hammer")]);
+  const last = await give(ada.token, [mobility("beacon.nothing"), mobility("beacon.hammer")]);
   const rounds = () =>
     sql(`SELECT string_agg(payload #>> '{fact,turn,round}', ',' ORDER BY partition_sequence)
       FROM clockgrove.events WHERE payload #>> '{fact,news}' = 'opened'`);
@@ -132,7 +128,7 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   const [adas, bos] = [await heard(ada.token, last.items), await heard(bo.token)];
   expect(
     JSON.stringify([adas, bos, await gamesOf(ada.token), await gamesOf(bo.token)]),
-  ).not.toContain(old);
+  ).not.toContain(PLANTED);
   const closing = "Round 1 of Valleys closed: everyone's orders were in.";
   const waiting = expect.stringMatching(/^Round 2 of Valleys is open and waits for your orders\./);
   // The order that worked is an act like any other once it is carried out, so Bo sees the take.
