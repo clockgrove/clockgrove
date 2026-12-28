@@ -206,7 +206,7 @@ function wordsMenu(scene: VisitorScene): VisitorWordsMenu {
       id,
       name,
       description,
-      carried: held,
+      ...(held && { carried: true }),
     })),
     people,
   };
