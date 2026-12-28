@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDesk } from "../src/desk.js";
-import { REFUSAL_REASONS, type RefusalCategory } from "../src/refusals.js";
+import { REFUSAL_REASONS, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
 import { recordedDeps, smallPhoto, startDesk } from "./recorded.js";
 
 const refused = (category: RefusalCategory) => ({

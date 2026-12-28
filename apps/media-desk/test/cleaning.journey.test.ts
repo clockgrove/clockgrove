@@ -21,7 +21,7 @@ import {
   cleanSound,
   EditedError,
   sniffType,
-} from "../src/clean.js";
+} from "@clockgrove/media-factory/clean.js";
 import { withEdits } from "./recorded.js";
 
 const fixture = (name: string) =>

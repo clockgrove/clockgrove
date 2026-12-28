@@ -32,7 +32,7 @@ import { allowedMediaOf, guestMediaOf } from "../../runtime/src/visitors.js";
 import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
-import { createPictures, readLook, type Sounds } from "../src/picture/index.js";
+import { createPictures, readLook, type Sounds } from "@clockgrove/media-factory/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

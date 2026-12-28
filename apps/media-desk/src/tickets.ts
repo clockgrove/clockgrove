@@ -9,8 +9,8 @@ import type {
   MediaKind,
   TranscriptTimes,
   WorldMode,
-} from "./ports.js";
-import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
+} from "@clockgrove/media-factory/ports.js";
+import { REFUSAL_CATEGORIES, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";

@@ -3,7 +3,7 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
 import { AnswerHistory, type PrivateGameAnswer } from "@clockgrove/client";
-import type { Desk, PassHolder } from "../desk.js";
+import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";

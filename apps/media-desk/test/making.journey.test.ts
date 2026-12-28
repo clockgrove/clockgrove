@@ -1,9 +1,9 @@
 import { globSync, readFileSync } from "node:fs";
-import type { PreparedCall } from "@clockgrove/assetgrove-make";
+import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AssetgroveMakerConfig, assetgroveMaker } from "../src/adapters/assetgrove.js";
+import { type AssetgroveMakerConfig, assetgroveMaker } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { createDesk, type DeskDeps } from "../src/desk.js";
-import type { Maker } from "../src/ports.js";
+import type { Maker } from "@clockgrove/media-factory/ports.js";
 import { fixture, recordedDeps, smallPhoto } from "./recorded.js";
 
 type Recorded = {
@@ -240,16 +240,16 @@ describe("the desk makes pictures and sound through Assetgrove, within the owner
     const dependents = manifests.filter((path) =>
       readFileSync(new URL(path, root), "utf8").includes('"@clockgrove/assetgrove-make"'),
     );
-    expect(dependents).toEqual(["apps/media-desk/package.json"]);
-    const sources = globSync("apps/media-desk/src/**/*.ts", { cwd: root });
+    expect(dependents).toEqual(["apps/media-factory/package.json"]);
+    const sources = globSync("apps/media-{desk,factory}/src/**/*.ts", { cwd: root });
     const importing = sources.filter((path) =>
       readFileSync(new URL(path, root), "utf8").includes("@clockgrove/assetgrove-make"),
     );
-    expect(importing).toEqual(["apps/media-desk/src/adapters/assetgrove.ts"]);
+    expect(importing).toEqual(["apps/media-factory/src/adapters/assetgrove.ts"]);
     // The desk loads its adapter only once making is turned on, and never statically.
     const main = readFileSync(new URL("apps/media-desk/src/main.ts", root), "utf8");
-    expect(main).not.toMatch(/from "\.\/adapters\/assetgrove\.js"/);
-    expect(main).toContain('await import("./adapters/assetgrove.js")');
+    expect(main).not.toMatch(/from "@clockgrove\/media-factory\/adapters\/assetgrove\.js"/);
+    expect(main).toContain('await import("@clockgrove/media-factory/adapters/assetgrove.js")');
     expect(fixture("making/answers.json").byteLength).toBeGreaterThan(0);
   });
 });

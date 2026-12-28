@@ -15,7 +15,7 @@ import type {
   MediaKeep,
   MediaKind,
   WorldMode,
-} from "../src/ports.js";
+} from "@clockgrove/media-factory/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
 

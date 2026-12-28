@@ -8,7 +8,7 @@ import {
   type WhyPanel,
   whyPanels,
 } from "@clockgrove/client";
-import type { Desk, PassHolder } from "../desk.js";
+import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
 import { base64, label, svg } from "./draw.js";

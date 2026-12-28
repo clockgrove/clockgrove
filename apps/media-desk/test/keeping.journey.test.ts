@@ -14,7 +14,7 @@ import {
 } from "@clockgrove/grovestore";
 import { decodeJwt, importJWK, jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
-import { noKnownImageMatcher } from "../src/adapters/none.js";
+import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
 import { memoryAnswers } from "../src/answers.js";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";

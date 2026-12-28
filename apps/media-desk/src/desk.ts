@@ -1,8 +1,11 @@
+import {checksFor, MAX_BYTES, Refused, type ItemCheck, validateType, within} from "@clockgrove/media-factory/upload.js";
+export {MAX_BYTES,placeable} from "@clockgrove/media-factory/upload.js";
+import {makingJobs,type MakingJobs} from "@clockgrove/media-factory/making.js";
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, a connected matcher, the refusals or the cleaning.
 
 import { createHash, randomUUID } from "node:crypto";
-import { noKnownImageMatcher } from "./adapters/none.js";
+import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
 import {
   ANSWER_MS,
   type DeskAnswer,
@@ -11,16 +14,7 @@ import {
   memoryAnswers,
 } from "./answers.js";
 import type { AuthoredFile, AuthoredFiles } from "./authored.js";
-import {
-  blurBoxes,
-  CleanError,
-  cleanPhoto,
-  cleanSound,
-  EditedError,
-  type SniffedType,
-  sniffType,
-} from "./clean.js";
-import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
+import { CleanError,EditedError } from "@clockgrove/media-factory/clean.js";
 import { emptyLedgerState } from "./ledger.js";
 import type {
   Appeal,
@@ -50,11 +44,10 @@ import type {
   SpokenLine,
   Transcriber,
   TranscriptTimes,
-} from "./ports.js";
-import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
+} from "@clockgrove/media-factory/ports.js";
+import { type Refusal, type RefusalCategory, refusal } from "@clockgrove/media-factory/refusals.js";
 import type { TellWorld } from "./tell.js";
 import { type IntakeRequest, type TicketBook, TicketError } from "./tickets.js";
-import { photoWords, screenText, soundWords } from "./words.js";
 
 /**
  * The id of the item an intake request gives, as a UUID (version 8): a request is used once, so it
@@ -77,29 +70,6 @@ function itemOf(upload: {
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/u, "$1-$2-$3-$4-");
 }
 
-/** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
-export function placeable(box: { left: number; top: number; width: number; height: number }) {
-  const { left, top, width, height } = box;
-  return (
-    [left, top, width, height].every(Number.isFinite) &&
-    width > 0 &&
-    height > 0 &&
-    left < 1 &&
-    top < 1 &&
-    left + width > 0 &&
-    top + height > 0
-  );
-}
-
-/** Decision: an iPhone 48 MP HEIC is under 25 MB, a 5-minute voice memo under 10 MB. */
-export const MAX_BYTES: Readonly<Record<MediaKind, number>> = {
-  photo: 25 * 1024 * 1024,
-  sound: 10 * 1024 * 1024,
-};
-const ACCEPTED_TYPES: Readonly<Record<MediaKind, readonly SniffedType[]>> = {
-  photo: ["heic", "jpeg", "png", "webp"],
-  sound: ["m4a"],
-};
 /** An owner reviews appeals by hand, so a longer list is never read. */
 const MAX_APPEALS = 1000;
 const COMPARED_AT_ONCE = 10;
@@ -168,7 +138,7 @@ export interface Admission {
   readonly signal: AbortSignal;
 }
 
-export interface Desk {
+export interface Desk extends MakingJobs {
   intake(ticketToken: string, bytes: Uint8Array): Promise<IntakeResult>;
   /** Verifies the world's request and reserves a slot, so a caller knows the kind's cap before reading. */
   admit(ticketToken: string): Promise<Admission | Refusal>;
@@ -226,32 +196,6 @@ export interface Desk {
    */
   missing(
     worldRequestToken: string,
-    items: readonly string[],
-  ): Promise<readonly string[] | undefined>;
-  /**
-   * Makes a picture or a sound through the maker, after reserving its route's most from the
-   * owner's budget. A reference that is a file a player sent is refused before any call. Once
-   * `signal` aborts the answer is `cancelled`, and a result that lands later is zeroed and dropped.
-   */
-  make(request: MakeRequest, options: { readonly signal: AbortSignal }): Promise<Making<MadeMedia>>;
-  /** Has the maker's reader read a picture, as `make` reserves; a failed reading is read once more. */
-  read<T>(
-    request: ReadRequest<T>,
-    options: { readonly signal: AbortSignal },
-  ): Promise<Making<T | null>>;
-  /**
-   * Speaks a radio play's lines through the maker in one call, after reserving the speech route's
-   * most per line from the owner's budget; as `make` for cancelling. `off` without speech set.
-   */
-  speak(
-    lines: readonly SpeechLine[],
-    options: { readonly signal: AbortSignal },
-  ): Promise<Making<SpokenLine[]>>;
-  /** Checks one spoken line against its words, as `make` reserves. */
-  checkLine(
-    line: SpokenLine,
-    options: { readonly signal: AbortSignal },
-  ): Promise<Making<LineCheck>>;
   /** The answer to one file, for the world and sender of its intake request only. */
   answer(answerRequestToken: string): Promise<DeskAnswerView | undefined>;
   /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
@@ -266,51 +210,10 @@ export interface Desk {
     kind: "picture" | "ambient_sound" | "comic_strip" | "voice",
   ): Promise<PassHolder | "not-allowed" | "budget-spent">;
   /** The painter and reader when making is on, and whether it speaks. */
-  makers():
-    | { readonly painter: string; readonly reader: string; readonly speaks: boolean }
-    | undefined;
-  /** Counts one painting's check for the owner, per world and painter model. */
-  countPainting(world: string, model: string, passed: boolean): void;
 }
-
-/** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
-class Refused extends Error {
-  constructor(readonly category: RefusalCategory) {
-    super(category);
-  }
-}
-
-/** Refusals no person can overturn: spending stopped by the owner's budget. */
-/** A filter's finding refuses with its own category; an unanswered question can't be checked. */
-function filtered(status: FilterStatus): void {
-  if (status === "unjudged") throw new Refused("check-failed");
-  if (status !== "clear") throw new Refused(status);
-}
-
 const UNAPPEALABLE: ReadonlySet<RefusalCategory> = new Set(["budget"]);
 const MAX_ERASE_RETRY_MS = 30_000;
 const noop = () => undefined;
-
-/** Rejects when the signal aborts, even if the work never settles. */
-function within<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    Promise.resolve()
-      .then(work)
-      .then(
-        (value) => {
-          signal.removeEventListener("abort", onAbort);
-          resolve(value);
-        },
-        (error: unknown) => {
-          signal.removeEventListener("abort", onAbort);
-          reject(error);
-        },
-      );
-  });
-}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
@@ -334,13 +237,6 @@ async function verified<T>(work: () => Promise<T>): Promise<T | undefined> {
     if (error instanceof TicketError) return undefined;
     throw error;
   }
-}
-
-/** A check's deadline and any budget stop it met. */
-interface ItemCheck {
-  readonly signal: AbortSignal;
-  /** A budget stop or an adapter with no stated maximum, met inside a check that hides throws. */
-  stopped?: Refused;
 }
 
 interface AdmissionState {
@@ -591,41 +487,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return within(item.signal, () => startPaid(item, adapter, size, work, cost));
   }
 
-  /** The item's own adapters: every call reserves from the budget and stops at the deadline. */
-  function budgeted(item: ItemCheck) {
-    const judge: ShadowDecider = {
-      pick: (request) =>
-        paid(
-          item,
-          decider,
-          { bytes: new TextEncoder().encode(request.state).byteLength },
-          () => decider.pick(request),
-          (outcome) => outcome.costMicrousd ?? outcome.reservedMicrousd ?? null,
-        ),
-    };
-    const describe: Describer = {
-      describe: (jpeg, options) =>
-        paid(
-          item,
-          describer,
-          { bytes: jpeg.byteLength },
-          () => describer.describe(jpeg, options),
-          (result) => result.costMicrousd,
-        ),
-    };
-    const transcribe = (durationS: number): Transcriber => ({
-      transcribe: (m4a, options) =>
-        paid(
-          item,
-          transcriber,
-          { bytes: m4a.byteLength, durationS },
-          () => transcriber.transcribe(m4a, options),
-          (result) => result.costMicrousd,
-        ),
-    });
-    return { judge, describe, transcribe };
-  }
 
+const checks=checksFor({classifier,describer,transcriber,decider},paid,sentByPlayer);
   function refuse(category: RefusalCategory, appealToken?: string): Refusal {
     counts.refused[category] = (counts.refused[category] ?? 0) + 1;
     return refusal(category, appealToken);
@@ -751,7 +614,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const { signal } = item;
     const options = { signal };
     const { ticket } = state;
-    const { judge, describe } = budgeted(item);
+
     if (!unmatched) {
       // The original bytes go to the matcher before cleaning or any other adapter sees them.
       const matching = startPaid(
@@ -781,70 +644,14 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (match.status !== "clear") throw new Refused("check-failed");
       state.photoCleared = true;
     }
-    const clean = await within(signal, () => cleanPhoto(held));
-    sentByPlayer(clean.jpeg);
-    const classified = await paid(
-      item,
-      classifier,
-      { bytes: clean.jpeg.byteLength },
-      () => classifier.classify(clean.jpeg, options),
-      (result) => result.costMicrousd,
-    );
-    const { findings } = classified;
-    if (findings.sexualContent) throw new Refused("sexual-content");
-    if (findings.bankCard) throw new Refused("bank-card");
-    if (findings.idDocument) throw new Refused("id-document");
-    if (findings.text.length > 0) {
-      const screen = await within(signal, () => screenText(findings.text, judge, { signal }));
-      if (item.stopped) throw item.stopped;
-      if (screen.status !== "clear") throw new Refused("personal-text");
-    }
-    const open = ticket.mode === "open";
-    if (findings.child && open) throw new Refused("child");
-    const boxes = [...findings.faces, ...findings.plates];
-    // An open world blurs every face and plate, so each must have a place in the picture: four
-    // finite numbers, a real size, and some part inside. A box partly outside is cut to the picture.
-    if (open && !boxes.every(placeable)) throw new Refused("check-failed");
-    const jpeg =
-      open && boxes.length > 0
-        ? await within(signal, () => blurBoxes(clean.jpeg, boxes))
-        : clean.jpeg;
-    const words = await within(signal, () =>
-      photoWords(jpeg, { describer: describe, decider: judge }, { signal }),
-    );
-    if (item.stopped) throw item.stopped;
-    if (words.status === "refused") throw new Refused(words.category);
-    // The author's filters run only once every fixed check has passed.
-    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
-    if (item.stopped) throw item.stopped;
-    return keepAndReceipt(ticket, jpeg, words.text, signal);
-  }
 
-  async function sound(
-    ticket: IntakeRequest,
-    held: Uint8Array,
-    item: ItemCheck,
-  ): Promise<IntakeResult> {
-    const { signal } = item;
-    const { judge, transcribe } = budgeted(item);
-    const clean = await within(signal, () => cleanSound(held));
-    sentByPlayer(clean.m4a);
-    const words = await within(signal, () =>
-      soundWords(
-        clean.m4a,
-        { transcriber: transcribe(clean.durationS), decider: judge },
-        { signal },
-      ),
-    );
-    if (item.stopped) throw item.stopped;
-    if (words.status === "refused") throw new Refused(words.category);
-    filtered(
-      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
-    );
-    if (item.stopped) throw item.stopped;
-    return keepAndReceipt(ticket, clean.m4a, words.text, signal, words.times);
-  }
-
+const result=await checks.photo(ticket,held,item);
+return keepAndReceipt(ticket,result.bytes,result.words,signal);
+}
+async function sound(ticket:IntakeRequest,held:Uint8Array,item:ItemCheck):Promise<IntakeResult>{
+const result=await checks.sound(ticket,held,item);
+return keepAndReceipt(ticket,result.bytes,result.words,item.signal,result.times);
+}
   async function run(state: AdmissionState, body: Uint8Array | "too-large"): Promise<IntakeResult> {
     const { ticket } = state;
     if (body === "too-large" || body.length > MAX_BYTES[ticket.kind]) return refuse("too-large");
@@ -862,10 +669,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       signal: AbortSignal.any([deadline, finished.signal]),
     };
     try {
-      const type = sniffType(body);
-      if (type === undefined || !ACCEPTED_TYPES[ticket.kind].includes(type))
-        throw new Refused("unsupported-type");
-      return ticket.kind === "photo"
+validateType(ticket.kind,body);
+return ticket.kind==="photo"
         ? await photo(state, body, drop, item)
         : await sound(ticket, body, item);
     } catch (error) {
@@ -1190,64 +995,6 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         cause: failure,
       });
   }
-
-  /**
-   * One making call: refused before any call when making is off, the desk is closing or `media`
-   * holds a file a player sent; else reserved from the budget like every paid call. `close` waits
-   * for it.
-   */
-  function making<T>(
-    call: MakeKind | "read" | "speech" | "check",
-    media: readonly Uint8Array[],
-    signal: AbortSignal,
-    work: (maker: Maker) => Promise<MakeAnswer<T>>,
-    drop: (value: T) => void,
-    calls = 1,
-  ): Promise<Making<T>> {
-    const answered = makeOnce(call, media, signal, work, drop, calls);
-    checking.add(answered);
-    void answered.finally(() => checking.delete(answered)).catch(noop);
-    return answered;
-  }
-
-  async function makeOnce<T>(
-    call: MakeKind | "read" | "speech" | "check",
-    media: readonly Uint8Array[],
-    signal: AbortSignal,
-    work: (maker: Maker) => Promise<MakeAnswer<T>>,
-    drop: (value: T) => void,
-    calls: number,
-  ): Promise<Making<T>> {
-    if (maker === undefined || closing) return { ok: false, error: "off", costMicrousd: 0 };
-    if ((call === "speech" || call === "check") && !maker.speaks)
-      return { ok: false, error: "off", costMicrousd: 0 };
-    if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
-    if (media.some((bytes) => playerMedia.has(digest(bytes))))
-      return { ok: false, error: "player-media", costMicrousd: 0 };
-    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) * calls };
-    try {
-      const answer = await paid(
-        { signal },
-        ceiling,
-        { bytes: media.reduce((sum, bytes) => sum + bytes.byteLength, 0) },
-        () => work(maker),
-        (late) => {
-          // A result that lands after the caller cancelled is never handed on or kept.
-          if (signal.aborted && late.ok) drop(late.value);
-          return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
-        },
-      );
-      if (!signal.aborted) return answer;
-      if (answer.ok) drop(answer.value);
-      return { ok: false, error: "cancelled", costMicrousd: answer.costMicrousd };
-    } catch (error) {
-      if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: "unknown" };
-      // A budget stop, or a reservation the ledger could not save: no call went out.
-      if (error instanceof Refused) return { ok: false, error: "budget", costMicrousd: 0 };
-      return { ok: false, error: "provider", costMicrousd: "unknown" };
-    }
-  }
-
   function trimAppeals(): void {
     while (appeals.length > MAX_APPEALS) {
       const decided = appeals.findIndex((appeal) => appeal.status !== "open");
@@ -1346,53 +1093,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       return shutdown;
     },
 
-    make(request, { signal }) {
-      return making(
-        request.kind,
-        (request.references ?? []).map((reference) => reference.bytes),
-        signal,
-        (chosen) => chosen.make(request, { signal }),
-        (made) => made.bytes.fill(0),
-      );
-    },
-
-    async read(request, { signal }) {
-      const once = () =>
-        making(
-          "read",
-          [request.picture.bytes],
-          signal,
-          (chosen) => chosen.read(request, { signal }),
-          noop,
-        );
-      const first = await once();
-      // A picture that fails its reading is read once more before anyone pays to paint it again.
-      if (first.ok || first.error !== "output") return first;
-      const second = await once();
-      const costMicrousd =
-        typeof first.costMicrousd === "number" && typeof second.costMicrousd === "number"
-          ? first.costMicrousd + second.costMicrousd
-          : "unknown";
-      return { ...second, costMicrousd };
-    },
-
-    speak(lines, { signal }) {
-      return making(
-        "speech",
-        [],
-        signal,
-        (chosen) => chosen.speak(lines, { signal }),
-        (spoken) => {
-          for (const line of spoken) line.bytes.fill(0);
-        },
-        lines.length,
-      );
-    },
-
-    checkLine(line, { signal }) {
-      return making("check", [], signal, (chosen) => chosen.checkLine(line, { signal }), noop);
-    },
-
+...makingJobs(maker,paid,()=>closing,(bytes)=>playerMedia.has(digest(bytes)),checking),
     async file(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "file"));
       if (request === undefined) return undefined;

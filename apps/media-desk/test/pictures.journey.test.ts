@@ -10,7 +10,7 @@ import {
   LookError,
   parseLook,
   readLook,
-} from "../src/picture/index.js";
+} from "@clockgrove/media-factory/picture/index.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const styleDir = (style: string) => here(`fixtures/pictures/${style}/picture`);

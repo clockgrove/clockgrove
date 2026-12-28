@@ -4,7 +4,7 @@
 
 import { afterEach, expect, it } from "vitest";
 import wavefile from "wavefile";
-import { assetgroveMixer } from "../src/adapters/assetgrove.js";
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { answer, closeRadioDesks, radioDesk, sha } from "./radio-desk.js";
 
 afterEach(closeRadioDesks);

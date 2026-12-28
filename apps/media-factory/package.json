@@ -1,0 +1,30 @@
+{
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "name": "@clockgrove/media-factory",
+  "exports": {
+    "./*.js": "./src/*.ts"
+  },
+  "bin": {
+    "clockgrove-media": "./clockgrove-media"
+  },
+  "scripts": {
+    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@aws-sdk/client-rekognition": "3.1195.0",
+    "@clockgrove/application": "workspace:*",
+    "@clockgrove/assetgrove-make": "1.6.0",
+    "@clockgrove/client": "workspace:*",
+    "@clockgrove/model-gateway": "workspace:*",
+    "@clockgrove/runtime": "workspace:*",
+    "heic-decode": "2.1.0",
+    "mediabunny": "1.66.8",
+    "openai": "7.80.0",
+    "sharp": "0.35.6",
+    "wavefile": "11.0.0"
+  }
+}

@@ -18,8 +18,8 @@ import { handleGuestMcpRequest } from "../../runtime/src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../../runtime/src/private-game-store.js";
 import { openPrivateGames } from "../../runtime/src/private-games.js";
 import { objectStorage } from "../../runtime/test/object-storage.js";
-import { assetgroveMixer } from "../src/adapters/assetgrove.js";
-import { createSounds, readLook } from "../src/picture/index.js";
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
+import { createSounds, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { deskAndWorld } from "./allowed-world.js";
 import { tone } from "./radio-desk.js";
 

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
 import { expect, it, vi } from "vitest";
 import { createDesk } from "../src/desk.js";
-import { createPictures, readLook } from "../src/picture/index.js";
+import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

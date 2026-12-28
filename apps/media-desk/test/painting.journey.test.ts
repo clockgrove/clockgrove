@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PreparedCall } from "@clockgrove/assetgrove-make";
+import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import {
   decodePrivateGameAnswer,
   MediaDeskPictures,
@@ -14,11 +14,11 @@ import { openBlobStore } from "@clockgrove/grovestore";
 import { decodeJwt } from "jose";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { type AssetgroveMakerConfig, assetgroveMaker } from "../src/adapters/assetgrove.js";
+import { type AssetgroveMakerConfig, assetgroveMaker } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { createDesk, type DeskDeps } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
-import { createPaintings, createPictures, DARK_SVG, readLook } from "../src/picture/index.js";
-import type { MakeRequest, Maker } from "../src/ports.js";
+import { createPaintings, createPictures, DARK_SVG, readLook } from "@clockgrove/media-factory/picture/index.js";
+import type { MakeRequest, Maker } from "@clockgrove/media-factory/ports.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

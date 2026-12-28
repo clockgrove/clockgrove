@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { memoryAnswers } from "../src/answers.js";
 import { createDesk } from "../src/desk.js";
 import { groveAnswers } from "../src/keep.js";
-import { REFUSAL_REASONS } from "../src/refusals.js";
+import { REFUSAL_REASONS } from "@clockgrove/media-factory/refusals.js";
 import { fixture, startDesk } from "./recorded.js";
 
 const sound = fixture("voice-memo.m4a");

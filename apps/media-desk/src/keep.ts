@@ -12,7 +12,7 @@ import type {
   LedgerState,
   MediaKind,
   PaintingShelf,
-} from "./ports.js";
+} from "@clockgrove/media-factory/ports.js";
 import type { UsedTokens } from "./tickets.js";
 
 /**

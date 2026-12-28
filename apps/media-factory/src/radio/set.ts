@@ -8,7 +8,7 @@ import wavefile from "wavefile";
 // wavefile is CommonJS: Node gives its exports as the default.
 const { WaveFile } = wavefile;
 
-import type { Desk } from "../desk.js";
+import type { MakingJobs as Desk } from "../making.js";
 import type { PaintingShelf } from "../ports.js";
 
 /** A sound to play: its bytes, and whether a model made it because the set lacked it. */

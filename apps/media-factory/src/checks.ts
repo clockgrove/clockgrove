@@ -10,7 +10,34 @@ import { anthropicDescriber } from "./adapters/anthropic.js";
 import { gatewayJudge } from "./adapters/judge.js";
 import { openaiTranscriber } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
-import type { UploadsConfig } from "./main.js";
+import type {TranscriptionBilling} from "./adapters/openai.js";
+interface TokenPrice {
+  readonly inputMicrousdPerToken: number;
+  readonly outputMicrousdPerToken: number;
+}
+
+/** The upload part's checks: every one of them, each with its provider's key. */
+export interface UploadsConfig {
+  readonly allowUnmatchedPhotos?: boolean;
+  readonly aws: {
+    readonly region: string;
+    readonly accessKeyId: string;
+    readonly secretAccessKey: string;
+    readonly sessionToken?: string;
+  };
+  readonly describe: { readonly apiKey: string; readonly model: string } & TokenPrice;
+  readonly transcribe: {
+    readonly apiKey: string;
+    readonly model: string;
+    readonly billing: TranscriptionBilling;
+  };
+  readonly judge: {
+    readonly apiKey: string;
+    readonly model: string;
+    readonly priceUsdPerMTok: { readonly input: number; readonly output: number };
+  };
+}
+
 import type { Describer, ImageClassifier, Judge, Transcriber } from "./ports.js";
 import { MEDIA_WORDS_POLICY } from "./words.js";
 

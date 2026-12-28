@@ -3,7 +3,7 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PreparedCall } from "@clockgrove/assetgrove-make";
+import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import {
   decodeVisitorCommandResult,
   decodeWorldLook,
@@ -16,11 +16,11 @@ import {
   worldTurnRecord,
 } from "@clockgrove/client";
 import { afterEach, expect, it } from "vitest";
-import { assetgroveMaker } from "../src/adapters/assetgrove.js";
+import { assetgroveMaker } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { MIN_CHECK_MICROUSD } from "../src/main.js";
-import { LookError } from "../src/picture/look.js";
-import { readySet } from "../src/radio/set.js";
-import { VOICE_STYLES } from "../src/radio/voices.js";
+import { LookError } from "@clockgrove/media-factory/picture/look.js";
+import { readySet } from "@clockgrove/media-factory/radio/set.js";
+import { VOICE_STYLES } from "@clockgrove/media-factory/radio/voices.js";
 import { ALL, visitorWorld } from "./allowed-world.js";
 import {
   answer,

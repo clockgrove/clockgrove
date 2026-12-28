@@ -14,7 +14,7 @@ import { XMLParser } from "fast-xml-parser";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { createDesk } from "../src/desk.js";
-import { createPaintings, createPictures } from "../src/picture/index.js";
+import { createPaintings, createPictures } from "@clockgrove/media-factory/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { cave, worldOf } from "./living-turn.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";

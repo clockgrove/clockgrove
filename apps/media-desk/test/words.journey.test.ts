@@ -1,7 +1,7 @@
 import type { ShadowDecider, ShadowModelOutcome } from "@clockgrove/application";
 import { describe, expect, it } from "vitest";
-import type { Describer, Transcriber } from "../src/ports.js";
-import { DESCRIBE_INSTRUCTIONS, hasClearWords, photoWords, soundWords } from "../src/words.js";
+import type { Describer, Transcriber } from "@clockgrove/media-factory/ports.js";
+import { DESCRIBE_INSTRUCTIONS, hasClearWords, photoWords, soundWords } from "@clockgrove/media-factory/words.js";
 
 type PickRequest = Parameters<ShadowDecider["pick"]>[0];
 const call = { model: "recorded", latencyMs: 4, costMicrousd: 30 };

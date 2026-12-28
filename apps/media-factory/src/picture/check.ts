@@ -4,7 +4,7 @@
 // returned when it is asked for again. Every call goes through the desk's making, so it spends from
 // the owner's one budget.
 import { createHash } from "node:crypto";
-import type { Desk } from "../desk.js";
+import type { MakingJobs as Desk } from "../making.js";
 import type { MadeMedia, MakeRequest, Making, PaintingShelf, ReadRequest } from "../ports.js";
 import type { Look } from "./look.js";
 import type { Verdict } from "./paint.js";
