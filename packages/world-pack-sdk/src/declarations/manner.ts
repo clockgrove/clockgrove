@@ -1,7 +1,7 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
 import { fail } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
-import { exact } from "../validation/shape.js";
+import { exact, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -41,6 +41,7 @@ const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
   /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
+  readonly promise?: { readonly want: string; readonly ask: string; readonly kept: string };
   readonly wants?: readonly string[];
   /** What it holds and won't part with when asked: entity or mobility archetype ids. */
   readonly keeps?: readonly string[];
@@ -49,7 +50,13 @@ export interface VisitorManner {
 }
 
 function manner(value: unknown, path: string): VisitorManner {
-  const raw = exact(value, [], ["wants", "keeps", "heeds", "declines"], path, "INVALID_POLICY");
+  const raw = exact(
+    value,
+    [],
+    ["wants", "keeps", "heeds", "declines", "promise"],
+    path,
+    "INVALID_POLICY",
+  );
   const things = (key: "wants" | "keeps") => {
     const seen = new Set<string>();
     return Object.hasOwn(raw, key)
@@ -64,12 +71,23 @@ function manner(value: unknown, path: string): VisitorManner {
     ...(Object.hasOwn(raw, "declines") && {
       declines: readDecline(raw.declines, path + ".declines"),
     }),
+    ...(Object.hasOwn(raw, "promise") && { promise: readPromise(raw.promise, path + ".promise") }),
     ...things("wants"),
     ...things("keeps"),
     ...(Object.hasOwn(raw, "heeds") && {
       heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
     }),
   };
+}
+
+function readPromise(value: unknown, path: string) {
+  const raw = exact(value, ["want", "ask", "kept"], [], path, "INVALID_POLICY");
+  const want = text(raw.want, path + ".want", "INVALID_POLICY");
+  const ask = spokenLine(raw.ask, path + ".ask");
+  const kept = spokenLine(raw.kept, path + ".kept");
+  if (ask.trim() === kept.trim())
+    fail("INVALID_POLICY", path + ".kept", "expected a different line after the gift");
+  return { want, ask, kept };
 }
 
 function readDecline(value: unknown, path: string) {
@@ -82,7 +100,19 @@ function readDecline(value: unknown, path: string) {
 
 function checkManners({ policy, path, entityIds }: PolicyReading): void {
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
-  policy.entities.forEach(({ manner }, i) => {
+  policy.entities.forEach(({ id, manner }, i) => {
+    if (manner?.promise) {
+      const { want } = manner.promise;
+      const at = path + ".entities[" + i + "].manner.promise";
+      if (!policy.mobility?.acceptsGifts.includes(id))
+        fail("INVALID_POLICY", at, "expected a resident who accepts gifts");
+      if (
+        want === id ||
+        (!entityIds.has(want) && !kinds.has(want)) ||
+        (manner.wants && !manner.wants.includes(want))
+      )
+        fail("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
+    }
     for (const key of ["wants", "keeps"] as const)
       manner?.[key]?.forEach((id, j) => {
         if (!entityIds.has(id) && !kinds.has(id))

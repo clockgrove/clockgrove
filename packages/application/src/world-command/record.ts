@@ -38,7 +38,12 @@ import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
 import type { DamageNotice } from "../visitor/damage.js";
-import { VISITOR_HOLDING, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
+import {
+  VISITOR_HOLDING,
+  VISITOR_MOBILITY,
+  VISITOR_SPEECH,
+  VISITOR_USE,
+} from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
@@ -77,6 +82,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly promisedSpeech?: import("@clockgrove/kernel").VisitorSpeech;
   readonly notices?: readonly DamageNotice[];
   readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
     kind: "noise";
@@ -170,6 +176,7 @@ export function appendControl(
   if (payload !== null) journalAct(type, payload);
   if (record.sound) journalAct("visitor.sound", record.sound);
   if (movement) journalMobility(movement.payload);
+  if (record.promisedSpeech) journalAct(VISITOR_SPEECH, record.promisedSpeech);
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
   for (const event of lifecycle) {
