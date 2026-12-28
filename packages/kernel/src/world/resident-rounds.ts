@@ -385,7 +385,7 @@ export function roundStep(
         : (when as SimTimeMs),
   };
   const departure = result?.moves.find((move) => move.type === "place.departed");
-  if (departure) {
+  if (result && departure?.type === "place.departed") {
     const { cargo } = departure.payload;
     const residentRounds = [
       ...(cargo.residentRounds ?? []).filter((row) => row.actorId !== actorId),
@@ -397,7 +397,7 @@ export function roundStep(
       ...(due.completedLap && { completedLap: true as const }),
       nextAt: when > MAX_TIME ? null : (when as SimTimeMs),
     };
-    const moves = result!.moves.map((move) =>
+    const moves = result.moves.map((move) =>
       move === departure
         ? {
             ...departure,
@@ -408,7 +408,7 @@ export function roundStep(
     return {
       moves,
       actions,
-      mutations: result && "mutations" in result ? result.mutations : undefined,
+      mutations: "mutations" in result ? result.mutations : undefined,
     };
   }
   actions.push({ type: "resident.stepped", payload: cursor });
