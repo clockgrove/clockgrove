@@ -442,6 +442,10 @@ revision, adding `payload.confirmCommandId` equal to the warning command ID.
 A different act cannot use the warning. The confirmed event payload and Why’s
 `visitorUse` carry `confirmed: true`. An exact retry reads its receipt.
 
+The same receipt is required before holding a flame to a thing sets it
+burning or a hand drop breaks the dropped item. Warming or drying a thing
+without igniting it needs no fire warning.
+
 A visitor who can see a support and what will fall gets the same confirmation
 before bringing it down, including by pickup, a joint lift or asking a character.
 One warning names the foreseeable falls in settling order. Repeat the command

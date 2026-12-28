@@ -59,7 +59,17 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
   expect(world.thing(mend.materialId)).toBeUndefined();
   const glass = "beacon.glass";
   for (const kind of ["pickup", "drop"]) {
-    const moved = await world.act("ada", "visitor.mobility", { action: { kind, objectId: glass } });
+    const action = { kind, objectId: glass };
+    let moved = await world.act("ada", "visitor.mobility", { action });
+    if (kind === "drop") {
+      expect(moved.code).toBe("confirmation-required");
+      expect(moved.events).toEqual([]);
+      expect(world.thing(glass)).toBeDefined();
+      moved = await world.act("ada", "visitor.mobility", {
+        action,
+        confirmCommandId: moved.commandId,
+      });
+    }
     expect(moved.refusal).toBeUndefined();
     expect(moved.events.find((event) => event.type === "visitor.mobility")?.payload).toMatchObject({
       kind,

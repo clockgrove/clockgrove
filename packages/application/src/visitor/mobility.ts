@@ -590,7 +590,11 @@ export function moveThing(
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
   }
-  const warning = confirmFalls(act, moved.notices);
+  const warning = confirmFalls(
+    act,
+    moved.notices,
+    moved.payload.prior ? "This will permanently break the dropped item." : undefined,
+  );
   if (warning) return warning;
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.

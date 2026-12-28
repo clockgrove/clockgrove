@@ -150,9 +150,13 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
 }
 
 /** Include the whole request (including a carried act's skill claim), except the receipt itself. */
-export function confirmFalls(act: VisitorAct, notices: readonly DamageNotice[] = []) {
+export function confirmFalls(
+  act: VisitorAct,
+  notices: readonly DamageNotice[] = [],
+  loss?: string,
+) {
   const payload = act.request.command.payload as VisitorPayload;
   const confirmed = "confirmCommandId" in payload;
-  if (!confirmed && !notices.length) return;
-  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices);
+  if (!confirmed && !notices.length && !loss) return;
+  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices, loss);
 }
