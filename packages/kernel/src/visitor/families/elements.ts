@@ -1,9 +1,7 @@
 import {
   DomainValidationError,
-  type ThingElements,
   type VisitorElementFact,
   type WorldBehaviorPolicy,
-  type WorldElements,
   type WorldState,
 } from "@clockgrove/domain";
 import type { ElementRefusal } from "../../elements.js";
@@ -18,11 +16,9 @@ import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
 import { consentDenial, fireDenial } from "../owning.js";
-import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
-import type { ExaminedFact } from "./examining.js";
 
 export type VisitorElementAction =
   | { readonly kind: "pour"; readonly objectId: string; readonly into?: string }
@@ -184,51 +180,3 @@ export const elementsFamily: VisitorFamily<"elements"> = {
   id: "elements",
   lengths: { pour: 10_000, hold: 10_000 },
 };
-
-/** A material reading never includes the setter, elapsed burn time or sealed rules. */
-export function sensedElements(
-  thing: ThingElements,
-  fuel: WorldElements["fuels"][number] | undefined,
-  available: readonly FactSense[],
-): ExaminedFact[] {
-  const facts: ExaminedFact[] = [];
-  const tell = (fact: string, value: string | number, words: string, ...by: FactSense[]) => {
-    const senses = available.filter((sense) => by.includes(sense));
-    if (senses.length) facts.push({ fact, value, words, senses });
-  };
-  const { heat, wetness, ash, holds, amount = 0 } = thing;
-  if (wetness === "soaked") tell("wetness", wetness, "It is soaked through.", "sight", "touch");
-  else tell("wetness", wetness, `It feels ${wetness}.`, "touch");
-  switch (heat) {
-    case "cold":
-    case "warm":
-      tell("heat", heat, `It feels ${heat}.`, "touch");
-      break;
-    case "frozen":
-      tell("heat", heat, "It is frozen.", "sight", "touch");
-      break;
-    case "hot":
-      if (fuel?.material === "wax")
-        tell("heat", heat, "It is hot and has gone soft.", "sight", "touch");
-      else tell("heat", heat, "It is hot to the touch.", "touch");
-      break;
-    case "burning":
-      tell("heat", heat, "It is burning.", "sight", "touch", "smell");
-      break;
-    case "charred":
-      if (ash) tell("heat", heat, "It has burned to ash.", "sight", "touch", "smell");
-      else tell("heat", heat, "It is charred.", "sight", "smell");
-      break;
-  }
-  if (!ash && fuel?.capacity !== undefined) {
-    tell(
-      "holds",
-      holds ?? "nothing",
-      holds ? `It holds ${holds}.` : "It is empty.",
-      "sight",
-      "touch",
-    );
-    tell("amount", amount, `It holds ${amount} of ${fuel.capacity} measures.`, "sight");
-  }
-  return facts;
-}
