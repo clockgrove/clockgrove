@@ -152,10 +152,14 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
           ruling: "not-playing",
         },
       ]);
-      expect((await ask(saved, { history: true })).history).toMatchObject([
-        own[0],
-        { text: nudge },
-      ]);
+      const all = (await ask(saved, { history: true })).history;
+      const owner = await poster(world.origin)(
+        "/v1/runtime/visitors/hint-history",
+        { version: 1, ...fresh.world },
+        world.owner.credential,
+      );
+      expect(await owner.json()).toEqual({ history: all });
+      expect(all).toMatchObject([own[0], { text: nudge }]);
       expect((await ask(saved, { history: true, before: own[0].position })).history).toMatchObject([
         { text: nudge },
       ]);
