@@ -100,6 +100,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   // The author's own recording may be played where visitors may bring none.
   expect(seen.may.act).toContainEqual({ kind: "play", target: "beacon.desk" });
   expect(seen.may.act).not.toContainEqual({ kind: "bring" });
+  expect(seen.may.inputs).not.toContainEqual({ kind: "bring" });
   const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
 
   // Nothing of hers is there to take back until she has acted, and never in a town.
@@ -203,6 +204,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   // A test of skill is offered in the game that has one, and a poor try leaves her where she was.
   const test = began.may.inputs.find(({ kind }: { kind: string }) => kind === "try");
   expect(test).toEqual({ kind: "try", gameId: expect.any(String) });
+  expect(began.may.inputs).toContainEqual({ kind: "game-invite", gameId: test.gameId });
   const poor = { ...test, result: "poor", act: "go", exit: go.exit };
   const slipped = await play("play_act", { action: poor });
   expect(slipped).toMatchObject({

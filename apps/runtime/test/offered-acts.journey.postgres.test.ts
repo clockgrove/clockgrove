@@ -5,16 +5,23 @@ import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("offers complete current actions in a town and a private world", async ({ onTestFinished }) => {
+  const characterId = "beacon.master";
   const hammer = "beacon.hammer";
   const glass = "beacon.glass";
   const { call } = await (await guestWorlds(onTestFinished))("choices", true, undefined, {
     policy: ({ entities }) => ({
+      bringing: {
+        level: "words",
+        photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+      },
       entities: entities.map((item) =>
-        item.id === hammer
-          ? { ...item, light: true, toolUses: ["open"] }
-          : item.id === glass
-            ? { ...item, visitorUses: ["open"], targetUses: ["open"] }
-            : item,
+        item.id === characterId
+          ? { ...item, manner: { heeds: ["go"] } }
+          : item.id === hammer
+            ? { ...item, light: true, toolUses: ["open"] }
+            : item.id === glass
+              ? { ...item, visitorUses: ["open"], targetUses: ["open"] }
+              : item,
       ),
     }),
   });
@@ -32,6 +39,9 @@ it("offers complete current actions in a town and a private world", async ({ onT
       answer = (await call("play_act", { token, action })).value;
       expect(answer.outcome).toMatchObject({ status: "committed" });
     };
+    expect(answer.may.inputs).toEqual(
+      expect.arrayContaining([{ kind: "bring" }, { kind: "ask" }, { kind: "order" }]),
+    );
     expect(answer.may.act).not.toContainEqual(out);
     expect(answer.may.act).not.toContainEqual({ kind: "say" });
     expect(answer.may.act.filter((act: object) => Object.keys(act).length === 1)).toEqual([
@@ -42,8 +52,23 @@ it("offers complete current actions in a town and a private world", async ({ onT
     await play(light);
     expect(answer.may.act).not.toContainEqual(light);
     await play(out);
+    expect(answer.may.inputs).toEqual(
+      expect.arrayContaining([{ kind: "bring" }, { kind: "ask" }, { kind: "order" }]),
+    );
     expect(answer.may.act).not.toContainEqual(out);
     await play(open);
     expect(answer.may.act).not.toContainEqual(open);
+    const action = {
+      kind: "order",
+      act: "send",
+      characterId,
+      place: "beacon.gallery",
+      task: "find",
+      thing: "beacon.lamp",
+    };
+    answer = (await call("play_act", { token, action })).value;
+    expect(answer.outcome).toMatchObject({ status: "committed" });
+    await play({ kind: "order", act: "question", characterId });
+    await play({ kind: "order", act: "detain", characterId });
   }
 });

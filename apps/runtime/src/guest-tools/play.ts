@@ -43,25 +43,6 @@ async function openActs(
   }
 }
 
-// Player-authored choices stay discoverable without suggesting invented words,
-// orders, amounts or results. A missing thing or person alone is never a prompt.
-const playerInputs = new Set([
-  "text",
-  "instruction",
-  "sound",
-  "result",
-  "answers",
-  "orders",
-  "option",
-  "quantity",
-  "times",
-  "name",
-  "description",
-  "word",
-  "label",
-  "price",
-  "pieceIds",
-]);
 function missingFields(choice: Fields) {
   const spec = playedActs.get(String(choice.kind));
   if (!spec) return [];
@@ -97,9 +78,8 @@ async function tell(
     // timed command and also works in worlds that declare no rousing events.
     if (world.steppedOut === true && offered.some((a) => a.kind === "sleep"))
       act.push({ kind: "sleep", minutes: 1 });
-    const inputs = offered.filter((choice) =>
-      missingFields(choice).some((field) => playerInputs.has(field)),
-    );
+    // A player may still need to choose a recipient or supply an external receipt.
+    const inputs = offered.filter((choice) => missingFields(choice).length > 0);
     if (offered.length)
       for (const choice of list(world.ready)) {
         const spec = playedActs.get(String(choice.kind));

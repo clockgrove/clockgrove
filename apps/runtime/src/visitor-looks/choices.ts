@@ -8,8 +8,14 @@ import { withVisitorSnapshot } from "./way-back.js";
 
 type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
 
+const orderActs = new Set(["visitor.question", "visitor.detain", "visitor.hear"]);
+
 /** Translate a fully bound family offer to the corresponding guest tool inputs. */
 function played({ act, type, payload }: Candidate) {
+  if (orderActs.has(type)) {
+    const { kind, ...fields } = act;
+    return { kind: "order", act: kind, ...fields };
+  }
   if (type === "visitor.move") return { kind: "go", exit: act.exit };
   if (type === "visitor.mobility" && ["pickup", "drop", "give"].includes(act.kind))
     return { kind: "carry", act: act.kind, thingId: act.objectId, ...(act.to && { toId: act.to }) };
@@ -127,6 +133,7 @@ export async function choices(
       return false;
     if (type === "visitor.commons")
       return extra.includes(candidate) || act.kind.startsWith("game-") || kinds.has(act.kind);
+    if (orderActs.has(type)) return true;
     return [
       "visitor.move",
       "visitor.use",
