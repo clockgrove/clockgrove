@@ -223,7 +223,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
           };
         });
       const stop = changes(true, 2);
-      const silence = stop.map(({ text }) => `${text} Why? light (ignite).`);
+      const silence = stop.map(({ text }) => text);
       await expect.poll(() => listener.hearings).toEqual(silence.slice(0, 128));
       // Lose the volatile delivery ledger between the full page and its acknowledgement.
       const query = new URLSearchParams(owner.scope);
@@ -289,9 +289,25 @@ it("replays personal discoveries and hearing evidence after shared light changes
       const guestRoom = await describe(guest);
       expect(guestRoom).toMatchObject({ name: "Lighthouse hall" });
       expect(JSON.stringify(guestRoom)).not.toMatch(/Axe|visitor-object-9|beacon\.axe/);
-      const guestStop = changes(true, 1);
+      const heardOnly = (list: typeof stop) =>
+        list.map(({ kind, text }) => ({
+          kind,
+          text,
+          eventId: expect.stringMatching(/^hearing:\d+$/),
+        }));
+      const guestStop = heardOnly(stop);
       const guestView = await look(guest);
       expect(guestView).toMatchObject({ name: "Lighthouse hall", soundChanges: guestStop });
+      const guestTurn = {
+        look: decodeWorldLook(guestView),
+        perceived: silence.map((text) => ({ category: "hearing", text })),
+      };
+      expect(worldTurnRecord(guestTurn).lines).toEqual(
+        stop.map(({ kind, text }) => ({
+          text,
+          change: { kind, sound: "A low hum.", exit: "north", distanceM: 3 },
+        })),
+      );
       expect(JSON.stringify(guestView)).not.toMatch(
         /Axe|visitor-object-9|beacon\.axe|persona-runtime/,
       );
@@ -313,7 +329,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       ).toMatchObject({ events: [], value: { soundChanges: resume } });
       await expect
         .poll(() => listener.hearings)
-        .toEqual([...silence, ...resume.map(({ text }) => `${text} Why? extinguish (snuff).`)]);
+        .toEqual([...silence, ...resume.map(({ text }) => text)]);
       const guestProjections = listener.projections.map((message) => {
         const wire = JSON.parse(message);
         const spatial = new Set<object>();
@@ -341,7 +357,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       });
       expect(await look(guest)).toEqual({
         ...dark,
-        soundChanges: described([...guestStop, ...changes(false, 1)]),
+        soundChanges: described([...guestStop, ...heardOnly(resume)]),
       });
     } finally {
       listener.socket.close();

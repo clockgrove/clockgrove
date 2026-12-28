@@ -639,8 +639,8 @@ it("settles private hearings with the act and replays each listener at the reque
       expect(await read(alice, end)).toEqual({
         senses: { burning: [], discoveries: [], crossings: [] },
         soundChanges: [
-          { ...stop, eventId: "ignite:event:1" },
-          { ...resume, eventId: "snuff:event:1" },
+          { kind: stop.kind, text: stop.text, eventId: expect.stringMatching(/^hearing:\d+$/) },
+          { kind: resume.kind, text: resume.text, eventId: expect.stringMatching(/^hearing:\d+$/) },
         ],
       });
       const verifier = {

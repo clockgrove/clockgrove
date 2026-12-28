@@ -1,0 +1,74 @@
+// test-tier: 1
+// test-seconds: 15
+// test-claim: After sealed orders only the player who lit the lamp hears why the hum stopped.
+// test-reason: Settlement by the alarm and subsequent reads of personal history need a served world.
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+import { roundsGame } from "./rounds-game.js";
+
+it("cites only the hearing across answers, reasons, notebook and recap after sealed orders", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const target = "beacon.hammer";
+  const game = roundsGame(target, { orders: { most: 1, kinds: ["light"] } });
+  const { call } = await start("hear", true, undefined, {
+    time: "play",
+    policy: ({ entities }) => ({
+      notebook: true,
+      games: [{ ...game, turns: { ...game.turns, acts: ["light"] } }],
+      entities: entities.map((item) => (item.id === target ? { ...item, light: true } : item)),
+      standingSounds: [
+        {
+          id: "hum",
+          spaceId: "beacon.hall",
+          radius: 0,
+          silentWhenBurningIn: ["beacon.hall"],
+          description: "A low hum.",
+          stopped: "The hum stops.",
+          returned: "The hum returns.",
+        },
+      ],
+    }),
+  });
+  const join = async () => (await call("shared_join")).value.token as string;
+  const actor = await join();
+  const token = await join();
+  const give = async (player: string, orders: object[]) => {
+    const { value } = await call("play_act", {
+      token: player,
+      action: { kind: "game-orders", gameId: "game-1", round: 1, orders },
+    });
+    expect(value.outcome, JSON.stringify(value)).toMatchObject({ status: "committed" });
+    return value.items;
+  };
+  await give(actor, [{ type: "visitor.sense", payload: { action: { kind: "light", target } } }]);
+  const last = await give(token, []);
+  await expect
+    .poll(async () => (await call("play_games", { token })).value.playing[0].turn.round)
+    .toBe(2);
+  const hearing = ({ category }: { category: string }) => category === "hearing";
+  const answer = [...last, ...(await call("play_look", { token })).value.items].filter(hearing);
+  const text = "The hum stops.";
+  expect(answer).toEqual([
+    { category: "hearing", text, eventIds: [expect.stringMatching(/^hearing:\d+$/)] },
+  ]);
+  const { eventIds } = answer[0];
+  const why = await call("play_why", { token, eventIds });
+  expect(why.value.events).toEqual([
+    {
+      eventId: eventIds[0],
+      category: "hearing",
+      text,
+      why: { reasonCode: "direct-target", modality: "sound", causes: [] },
+    },
+  ]);
+  const notes = (await call("play_notebook", { token })).value.entries;
+  expect(notes.filter((entry: { eventId: string }) => entry.eventId === eventIds[0])).toMatchObject(
+    [{ kind: "perceived", heard: true, text }],
+  );
+  expect((await call("play_recap", { token })).value.latest.filter(hearing)).toEqual(answer);
+  expect((await call("play_look", { token: actor })).value.items.filter(hearing)).toMatchObject([
+    { text: expect.stringMatching(/^The hum stops\. Why\? light /) },
+  ]);
+});
