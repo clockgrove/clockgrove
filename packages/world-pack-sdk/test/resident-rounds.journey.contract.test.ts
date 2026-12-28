@@ -546,3 +546,62 @@ it("checks refill object roles against the expedition's actual fuel processes an
     error: { code: "INVALID_POLICY", path: "manifest.policies[2].playerNeeds.dangers[0].spaceId" },
   });
 });
+
+it("reports together the conflicting fields in a game, round and placed cast", async () => {
+  const game = {
+    id: "home",
+    name: "Home",
+    about: "Return.",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    score: {
+      name: "Visits",
+      points: [{ id: "home", when: { is: "player-in", space: "port.hall" } }],
+      ranks: [
+        { score: 2, title: "Guest" },
+        { score: 3, title: "Host" },
+      ],
+    },
+    hints: [{ point: "lost", nudge: "Near", pointer: "Here", answer: "Hall" }],
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Return.",
+        result: "win",
+        when: { is: "score", atLeast: 4 },
+      },
+    ],
+  };
+  const result = await pack(
+    "port.courier",
+    "port.hall",
+    "play",
+    {
+      games: [game],
+      entities: describeEntity("port.courier", { light: true }),
+      spaces: [
+        policy.spaces[0],
+        { ...policy.spaces[1], exits: [{ name: "inside", to: "port.pier" }] },
+      ],
+    },
+    "port.keeper",
+  );
+  if (result.ok) throw new Error("accepted contradictory pack");
+  expect(result.error.code).toBe("INVALID_POLICY");
+  const paths = result.error.message.split("\n").map((line) => line.split(": ")[0]);
+  expect(result.error.path).toBe(paths[0]);
+  expect(paths.sort()).toEqual(
+    [
+      "games[0].endings[0].when.atLeast",
+      "games[0].hints[0].point",
+      "games[0].score.ranks[0].score",
+      "games[0].score.ranks[1].score",
+      "residentRounds[0].actorId",
+      "residentRounds[0].repeat",
+      "residentRounds[0].steps[3].exit",
+      "residentRounds[0].steps[6].recipientId",
+    ].map((field) => "manifest.policies[1]." + field),
+  );
+});

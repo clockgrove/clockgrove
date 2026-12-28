@@ -20,7 +20,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
   policy: {
     games: {
       order: 160,
-      read: (value, at, { spaceIds, entityIds, policy }) =>
+      read: (value, at, { spaceIds, entityIds, policy, report }) =>
         parseGames(
           value,
           at,
@@ -28,6 +28,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           entityIds,
           policy.holdings,
           new Set(policy.standingSounds?.map((sound) => sound.id)),
+          report,
         ),
     },
   },

@@ -51,7 +51,7 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   function other(field: string) {
     const id = text(raw[field], at + "." + field, "INVALID_POLICY");
     if (id === actorId || !reading.entityIds.has(id))
-      fail("INVALID_POLICY", at + "." + field, "expected another visitor entity");
+      reading.report("INVALID_POLICY", at + "." + field, "expected another visitor entity");
     return id;
   }
   const objectId = other("objectId");
@@ -70,13 +70,13 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   if (kind === "give") {
     const recipientId = other("recipientId");
     if (recipientId === objectId || !reading.policy.mobility?.acceptsGifts.includes(recipientId))
-      fail("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
+      reading.report("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
     return { kind, objectId, recipientId };
   }
   if (kind === "swap") {
     const leaveId = other("leaveId");
     if (leaveId === objectId)
-      fail("INVALID_POLICY", at + ".leaveId", "expected a different thing to leave");
+      reading.report("INVALID_POLICY", at + ".leaveId", "expected a different thing to leave");
     return { kind, objectId, leaveId };
   }
   return { kind, objectId };
@@ -124,12 +124,12 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       if (step.kind === "go") {
         const to = exits.get(room)?.get(step.exit);
         if (!to || to === room || !spaceIds.has(to))
-          fail(
+          reading.report(
             "INVALID_POLICY",
             here + ".exit",
             "expected an exit to another visitor space from " + room,
           );
-        room = to;
+        else room = to;
       }
       return step;
     });
@@ -137,7 +137,11 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     if (learnFromDrops && steps[0]?.kind !== "inspect")
       fail("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
     if (repeat && room !== startSpaceId)
-      fail("INVALID_POLICY", at + ".repeat", "a repeating round must return to its start");
+      reading.report(
+        "INVALID_POLICY",
+        at + ".repeat",
+        "a repeating round must return to its start",
+      );
     return {
       actorId,
       startSpaceId,

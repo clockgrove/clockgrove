@@ -74,6 +74,7 @@ export function parseGames(
   things: ReadonlySet<string>,
   holdings: readonly HoldingDeclaration[] = [],
   sounds: ReadonlySet<string> = new Set(),
+  report: NonNullable<GameReader["report"]> = fail,
 ): readonly GameDeclaration[] {
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
@@ -82,7 +83,7 @@ export function parseGames(
   };
   const thing = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
-    if (!things.has(known)) fail(CODE, at, "expected a listed visitor entity");
+    if (!things.has(known)) report(CODE, at, "expected a listed visitor entity");
     return known;
   };
 
@@ -90,6 +91,7 @@ export function parseGames(
     record,
     text,
     fail,
+    report,
     isRecord,
     told,
     whole,

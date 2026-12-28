@@ -1,5 +1,5 @@
 import type { GameCondition, WorldBehaviorPolicy } from "@clockgrove/domain";
-import { fail } from "../errors.js";
+import type { PolicyConflicts } from "../errors.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
 
@@ -16,6 +16,7 @@ export interface RoleActor {
 export function checkLivingRoles(
   policy: VisitorPolicy,
   path: string,
+  report: PolicyConflicts["report"],
   actors?: ReadonlyMap<string, RoleActor>,
   processes: WorldBehaviorPolicy["processes"] = [],
 ) {
@@ -24,19 +25,20 @@ export function checkLivingRoles(
   const residents = new Set<string>();
   const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
   function resident(id: string, at: string) {
-    const entity = entities.get(id)!;
+    const entity = entities.get(id);
+    if (!entity) return report(code, at, "expected a visitor entity");
     const actor = actors?.get(id);
     const profile = actor && profiles.get(actor.kind);
     const why = characterEntityMovable(entity, policy.mobility?.bindings, profile);
-    if (why) fail(code, at, "a resident cannot be " + why);
+    if (why) report(code, at, "a resident cannot be " + why);
     if (
       entity.discoverBy ||
       entity.group ||
       entity.targetUses?.includes("consume") ||
       actor?.resource
     )
-      fail(code, at, "expected a visible, individual resident who cannot be carried or used up");
-    if (actors && !actor?.space) fail(code, at, "expected a placed resident");
+      report(code, at, "expected a visible, individual resident who cannot be carried or used up");
+    if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }
   policy.residentRounds?.forEach(({ actorId }, i) =>
@@ -48,7 +50,7 @@ export function checkLivingRoles(
     if (walkers.has(actorId))
       choices.forEach(({ effect }, j) => {
         if (effect.kind === "go")
-          fail(
+          report(
             code,
             `${at}.choices[${j}].effect.exit`,
             "a decision cannot divert a resident from a round",
@@ -60,14 +62,14 @@ export function checkLivingRoles(
       const at = `${path}.games[${i}].turns.characters[${j}].actorId`;
       resident(actorId, at);
       if (turns.pieces.includes(actorId))
-        fail(code, at, "a seated character cannot be a playing piece");
+        report(code, at, "a seated character cannot be a playing piece");
     }),
   );
   policy.entities.forEach(({ id, manner, unavailable, pursuitMs }, i) => {
     if (pursuitMs) {
       const at = `${path}.entities[${i}].pursuitMs`;
       resident(id, at);
-      if (walkers.has(id)) fail(code, at, "a pursuer cannot follow a fixed round");
+      if (walkers.has(id)) report(code, at, "a pursuer cannot follow a fixed round");
     }
     if (manner || unavailable)
       resident(id, `${path}.entities[${i}].${manner ? "manner" : "unavailable"}`);
@@ -108,14 +110,14 @@ export function checkLivingRoles(
   function portable(id: string, at: string, light = false) {
     const entity = entities.get(id);
     if (!entity || residents.has(id) || (light && !entity.light))
-      fail(code, at, light ? "expected a portable light" : "expected a carryable thing");
+      report(code, at, light ? "expected a portable light" : "expected a carryable thing");
     if (!canCarry(id) || (light && !canCarry(id, "crossSpace")))
-      fail(code, at, "expected a placed, movable thing");
+      report(code, at, "expected a placed, movable thing");
   }
 
   const spent = new Map<string, string>();
   function spend(id: string, at: string) {
-    if (spent.has(id)) fail(code, at, "already committed at " + spent.get(id));
+    if (spent.has(id)) report(code, at, "already committed at " + spent.get(id));
     spent.set(id, at);
   }
   const banks = new Map<string, string>();
@@ -134,7 +136,7 @@ export function checkLivingRoles(
     const at = `${path}.entities[${i}].manner.promise.want`;
     // An archetype request is satisfiable by any one of its available instances.
     if (!entities.has(want) && !actors) {
-      if (profiles.get(want)?.mobility === "anchored") fail(code, at, "expected a movable kind");
+      if (profiles.get(want)?.mobility === "anchored") report(code, at, "expected a movable kind");
       return;
     }
     const candidates = entities.has(want)
@@ -143,7 +145,7 @@ export function checkLivingRoles(
     const gifts = candidates.filter(
       (id) => !residents.has(id) && !spent.has(id) && canCarry(id) && canCarry(id, "give"),
     );
-    if (!gifts.length) fail(code, at, "expected an available, movable gift");
+    if (!gifts.length) report(code, at, "expected an available, movable gift");
     const only = gifts[0]!;
     if (
       gifts.length === 1 &&
@@ -153,7 +155,7 @@ export function checkLivingRoles(
   });
   function available(id: string, at: string, light = false) {
     portable(id, at, light);
-    if (spent.has(id)) fail(code, at, "already committed at " + spent.get(id));
+    if (spent.has(id)) report(code, at, "already committed at " + spent.get(id));
   }
   policy.spaces.forEach(({ exits }, i) =>
     exits.forEach(({ requires }, j) => {
@@ -169,7 +171,7 @@ export function checkLivingRoles(
       if (step.kind === "swap") {
         available(step.leaveId, at + ".leaveId");
         if (!canCarry(step.leaveId, "drop"))
-          fail(code, at + ".leaveId", "expected a thing the resident can leave");
+          report(code, at + ".leaveId", "expected a thing the resident can leave");
       }
     }),
   );
@@ -194,13 +196,13 @@ export function checkLivingRoles(
             actors.get(when.thing)?.space !== when.space &&
             !canCarry(when.thing, "crossSpace"))
         )
-          fail(code, at + ".thing", "expected a thing that can be dropped there");
+          report(code, at + ".thing", "expected a thing that can be dropped there");
         break;
       case "thing-in":
         if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
           available(when.thing, at + ".thing");
           if (!canCarry(when.thing, "crossSpace"))
-            fail(code, at + ".thing", "expected a thing that can leave its room");
+            report(code, at + ".thing", "expected a thing that can leave its room");
         }
         break;
       case "player-holds":
@@ -214,25 +216,25 @@ export function checkLivingRoles(
             actors.get(when.thing)?.space !== destination &&
             !canCarry(when.thing, "crossSpace")
           )
-            fail(code, at + ".thing", "expected a thing that can reach the destination");
+            report(code, at + ".thing", "expected a thing that can reach the destination");
         }
         break;
       case "thing-inside": {
         if (banks.get(when.thing) === when.container) portable(when.thing, at + ".thing");
         else available(when.thing, at + ".thing");
         if (!canCarry(when.thing, "placeInContainer"))
-          fail(code, at + ".thing", "expected a thing that can be put away");
+          report(code, at + ".thing", "expected a thing that can be put away");
         const actor = actors?.get(when.container);
         if (
           when.thing === when.container ||
           (actors && (!actor?.space || !profiles.get(actor.kind)?.container))
         )
-          fail(code, at + ".container", "expected a separate placed container");
+          report(code, at + ".container", "expected a separate placed container");
         break;
       }
       case "thing-state":
         if (when.state === "burning" && !entities.get(when.thing)?.light)
-          fail(code, at + ".thing", "expected a light");
+          report(code, at + ".thing", "expected a light");
         break;
     }
   }
@@ -242,12 +244,14 @@ export function checkLivingRoles(
     );
     endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
   });
-  if (actors && policy.playerNeeds?.dangers) checkFuelSources(policy, path, actors, processes);
+  if (actors && policy.playerNeeds?.dangers)
+    checkFuelSources(policy, path, report, actors, processes);
 }
 
 function checkFuelSources(
   policy: VisitorPolicy,
   path: string,
+  report: PolicyConflicts["report"],
   actors: ReadonlyMap<string, RoleActor>,
   processes: NonNullable<WorldBehaviorPolicy["processes"]>,
 ) {
@@ -275,7 +279,7 @@ function checkFuelSources(
   );
   policy.playerNeeds?.dangers?.forEach(({ spaceId }, i) => {
     if (sources.has(spaceId))
-      fail(
+      report(
         code,
         `${path}.playerNeeds.dangers[${i}].spaceId`,
         "a refill source must be outside danger",

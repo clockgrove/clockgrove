@@ -84,6 +84,8 @@ export interface GameReader {
   readonly endingOptions: readonly EndingOption[];
   readonly record: (value: unknown, path: string, needed: string[], optional?: string[]) => Rec;
   readonly text: (value: unknown, path: string, code: string) => string;
+  /** Record a semantic conflict when the declaration is still safe to read. */
+  readonly report?: (code: string, path: string, message: string) => void;
   readonly fail: (code: string, path: string, message: string) => never;
   readonly isRecord: (value: unknown) => value is Rec;
   readonly told: (value: unknown, path: string) => string;

@@ -110,3 +110,13 @@ it("applies game defaults for points, maximum, orders and missed deadlines", () 
     }).score?.maximum,
   ).toBe(3);
 });
+
+it("keeps negation through nested score conditions and checks double negatives", () => {
+  const threshold = { is: "score", atLeast: 2 };
+  const below = { is: "not", of: { is: "any", of: [threshold, when] } };
+  const timeout = { is: "all", of: [{ is: "elapsed", ms: 1000 }, below] };
+  expect(read({ endings: [{ ...ending, when: timeout }] }).endings[0]?.when).toEqual(timeout);
+  expect(() => read({ endings: [{ ...ending, when: { is: "not", of: below } }] })).toThrow(
+    expect.objectContaining({ path: "visitorPolicy.games[0].endings[0].when.of.of.of[0].atLeast" }),
+  );
+});

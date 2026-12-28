@@ -39,7 +39,7 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
-import { fail, WorldPackError } from "../errors.js";
+import { fail, PolicyConflicts, WorldPackError } from "../errors.js";
 import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
@@ -1021,6 +1021,7 @@ export async function validateWorldPackSource(
   const clocks: ClockPolicy[] = [];
   const behaviors: WorldBehaviorPolicy[] = [];
   const visitorNames = new VisitorNames();
+  const conflicts = new PolicyConflicts();
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
   let aiDisclosurePolicySeen = false;
@@ -1179,7 +1180,7 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === VISITOR_POLICY_TYPE) {
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
-      const visitor = readVisitorPolicy(decoded, policy.loc, visitorNames);
+      const visitor = readVisitorPolicy(decoded, policy.loc, visitorNames, conflicts);
       const hidden = visitor.entities.findIndex(({ media }) => media?.withheld);
       if (hidden >= 0 && !withheld)
         fail(
@@ -1473,7 +1474,8 @@ export async function validateWorldPackSource(
         visitorPolicyLoc + ".residentDecisions",
         "resident decisions require time to move with play",
       );
-    if (!actorIds.has(point.actorId)) fail("INVALID_POLICY", at + ".actorId", "expected an actor");
+    if (!actorIds.has(point.actorId))
+      conflicts.report("INVALID_POLICY", at + ".actorId", "expected an actor");
     deciding.set(point.actorId, at);
     point.choices.forEach(({ effect }, j) => {
       if (effect.kind === "go" && leavesPlace(point.spaceId, effect.exit))
@@ -1517,7 +1519,7 @@ export async function validateWorldPackSource(
   games?.forEach((game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {
       if (!actorIds.has(actorId))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `${visitorPolicyLoc}.games[${i}].turns.characters[${j}].actorId`,
           "expected an actor declared by the pack",
@@ -1936,7 +1938,7 @@ export async function validateWorldPackSource(
         (!resolved.state.components["clockgrove.needs"] &&
           !resolved.state.components["clockgrove.conversation-mode"]))
     )
-      fail(
+      conflicts.report(
         "INVALID_POLICY",
         point + ".actorId",
         "expected a placed character with needs or conversation",
@@ -1946,9 +1948,17 @@ export async function validateWorldPackSource(
       const at = `${visitorPolicyLoc}.residentRounds[${assigned.i}]`;
       const components = resolved.state.components;
       if (!components["clockgrove.needs"] && !components["clockgrove.conversation-mode"])
-        fail("INVALID_POLICY", at + ".actorId", "expected a character with needs or conversation");
+        conflicts.report(
+          "INVALID_POLICY",
+          at + ".actorId",
+          "expected a character with needs or conversation",
+        );
       if (item.placement?.space.id !== assigned.round.startSpaceId)
-        fail("INVALID_POLICY", at + ".startSpaceId", "expected the resident's initial space");
+        conflicts.report(
+          "INVALID_POLICY",
+          at + ".startSpaceId",
+          "expected the resident's initial space",
+        );
     }
     if (
       inputs.has(item.located.entry.id) &&
@@ -1993,7 +2003,14 @@ export async function validateWorldPackSource(
   }
 
   if (visitorPolicy)
-    checkLivingRoles(visitorPolicy, visitorPolicyLoc, roleActors, behaviorPolicy?.processes);
+    checkLivingRoles(
+      visitorPolicy,
+      visitorPolicyLoc,
+      conflicts.report,
+      roleActors,
+      behaviorPolicy?.processes,
+    );
+  conflicts.refuseIfAny();
   const entries = (list: Located<ResourceEntry>[]) =>
     list.map(({ entry }) => ({ ...entry })).sort(byIdentity);
   const traitDocuments = traitDefinitions

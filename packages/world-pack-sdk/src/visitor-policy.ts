@@ -5,7 +5,7 @@ import {
   readPolicyFields,
   SPACE_FIELDS,
 } from "./declaration-list.js";
-import { fail } from "./errors.js";
+import { fail, PolicyConflicts } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { checkLivingRoles } from "./validation/living-roles.js";
 import { list, unique } from "./validation/policy-fields.js";
@@ -263,6 +263,7 @@ export function readVisitorPolicy(
   value: unknown,
   path: string,
   names: VisitorNames,
+  packConflicts?: PolicyConflicts,
 ): VisitorPolicy {
   const raw = exact(
     value,
@@ -283,7 +284,8 @@ export function readVisitorPolicy(
   const policy = { type: VISITOR_POLICY_TYPE, schemaVersion: 1, entrySpaceId } as {
     -readonly [Key in CorePolicyField]: VisitorPolicy[Key];
   };
-  const reading = { path, policy, spaceIds, entityIds };
+  const conflicts = packConflicts ?? new PolicyConflicts();
+  const reading = { path, policy, spaceIds, entityIds, report: conflicts.report };
   readPolicyFields(raw, reading, true);
   const spaces = list(raw.spaces, `${path}.spaces`).map((item, i) =>
     readSpace(item, `${path}.spaces[${i}]`, spaceIds),
@@ -307,6 +309,9 @@ export function readVisitorPolicy(
         placed.add(id);
       }
     }
-  checkLivingRoles(policy, path);
+  if (!packConflicts) {
+    checkLivingRoles(policy, path, conflicts.report);
+    conflicts.refuseIfAny();
+  }
   return deepFreeze<VisitorPolicy>(policy);
 }

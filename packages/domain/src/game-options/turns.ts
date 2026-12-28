@@ -330,7 +330,8 @@ export const option: GameOption = {
         (value, at): Character => {
           const seat = record(value, at, ["actorId"], ["fallback", "model", "moves"]);
           const actorId = thing(seat.actorId, at + ".actorId");
-          if (seated.has(actorId)) fail(CODE, at + ".actorId", "duplicate seated character");
+          if (seated.has(actorId))
+            (input.report ?? fail)(CODE, at + ".actorId", "duplicate seated character");
           seated.add(actorId);
           const preferences = (raw: unknown, path: string) => {
             const list = each(raw, path, allowed.length, (value, field) =>

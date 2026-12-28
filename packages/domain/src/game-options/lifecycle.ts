@@ -254,9 +254,15 @@ export const option: GameOption = {
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
       { tests, question, starts, turns },
     ) => {
+      const report = policy.report ?? fail;
       const earned = new Set<string>();
       const thresholds: { path: string; value: number }[] = [];
-      function condition(input: unknown, at: string, counted: Counted): GameCondition {
+      function condition(
+        input: unknown,
+        at: string,
+        counted: Counted,
+        negated = false,
+      ): GameCondition {
         counted.conditions += 1;
         if (counted.conditions > MAX_GAME_CONDITIONS)
           fail(CODE, at, `expected at most ${MAX_GAME_CONDITIONS} conditions in a game`);
@@ -292,7 +298,7 @@ export const option: GameOption = {
           case "earned": {
             const point = text(fields(["point"]).point, `${at}.point`, CODE);
             if (!earned.has(point))
-              fail(CODE, `${at}.point`, "expected an earlier point independent of skill claims");
+              report(CODE, `${at}.point`, "expected an earlier point independent of skill claims");
             return { is, point };
           }
           case "account-held":
@@ -368,9 +374,13 @@ export const option: GameOption = {
           }
           case "score": {
             const path = `${at}.atLeast`;
-            if (!counted.scored) fail(CODE, path, "expected a game that keeps a score");
-            const atLeast = whole(fields(["atLeast"]).atLeast, path, 0, counted.unclaimed);
-            thresholds.push({ path, value: atLeast });
+            if (!counted.scored) report(CODE, path, "expected a game that keeps a score");
+            const atLeast = whole(fields(["atLeast"]).atLeast, path, 0);
+            if (!negated) {
+              if (counted.unclaimed !== undefined && atLeast > counted.unclaimed)
+                report(CODE, path, "expected a score reachable without skill claims");
+              thresholds.push({ path, value: atLeast });
+            }
             return { is, atLeast };
           }
           case "elapsed":
@@ -408,11 +418,11 @@ export const option: GameOption = {
             return {
               is,
               of: each(fields(["of"]).of, `${at}.of`, MAX_GAME_CONDITIONS, (item, inner) =>
-                condition(item, inner, counted),
+                condition(item, inner, counted, negated),
               ),
             };
           case "not":
-            return { is, of: condition(fields(["of"]).of, `${at}.of`, counted) };
+            return { is, of: condition(fields(["of"]).of, `${at}.of`, counted, !negated) };
           default:
             return fail(CODE, `${at}.is`, "expected a condition on the world or a player");
         }
@@ -464,7 +474,7 @@ export const option: GameOption = {
                     ? 1
                     : whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH);
                 const id = text(given.id, `${inner}.id`, CODE);
-                if (earned.has(id)) fail(CODE, inner + ".id", "duplicate point");
+                if (earned.has(id)) report(CODE, inner + ".id", "duplicate point");
                 const when = condition(given.when, `${inner}.when`, counted);
                 if (
                   given.bank !== undefined &&
@@ -504,7 +514,8 @@ export const option: GameOption = {
         let carry: NonNullable<GameDeclaration["score"]>["carry"];
         if (input.carry !== undefined) {
           // A claim is the player's own word, so it never stands in a score kept from game to game.
-          if (tests) fail(CODE, `${at}.score.carry`, "a game with tests of skill carries no score");
+          if (tests)
+            report(CODE, `${at}.score.carry`, "a game with tests of skill carries no score");
           const to = `${at}.score.carry`;
           const until = isRecord(input.carry) && "games" in input.carry ? "games" : "points";
           const most = whole(record(input.carry, to, [until])[until], `${to}.${until}`, 1);
@@ -518,7 +529,7 @@ export const option: GameOption = {
                 const row = record(rank, path, ["score", "title"]);
                 const threshold = whole(row.score, `${path}.score`, 0);
                 if (!points.length || tests || thresholdsSeen.has(threshold))
-                  fail(
+                  report(
                     CODE,
                     path + ".score",
                     "expected a distinct threshold on points without skill claims",
@@ -575,12 +586,12 @@ export const option: GameOption = {
             optional,
           );
           const id = text(input.id, `${inner}.id`, CODE);
-          if (endingIds.has(id)) fail(CODE, inner + ".id", "duplicate ending");
+          if (endingIds.has(id)) report(CODE, inner + ".id", "duplicate ending");
           endingIds.add(id);
           if ([GAVE_UP, AGREED, ABANDONED].includes(id))
             fail(CODE, `${inner}.id`, "every game has this ending already");
           if (input.points !== undefined && !score)
-            fail(CODE, `${inner}.points`, "expected a game that keeps a score");
+            report(CODE, `${inner}.points`, "expected a game that keeps a score");
           return {
             id,
             name: told(input.name, `${inner}.name`),
@@ -608,10 +619,10 @@ export const option: GameOption = {
         const maximum = Math.min(score.maximum ?? Infinity, ceiling);
         for (const { path, value } of thresholds)
           if (value > Math.min(maximum, attainable))
-            fail(CODE, path, "expected a score reachable before ending");
+            report(CODE, path, "expected a score reachable before ending");
         score.ranks?.forEach((rank, i) => {
           if (rank.score > maximum)
-            fail(CODE, `${at}.score.ranks[${i}].score`, "rank exceeds the possible score");
+            report(CODE, `${at}.score.ranks[${i}].score`, "rank exceeds the possible score");
         });
         score = {
           ...score,

@@ -111,11 +111,11 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   },
   agrees: {
     order: 121,
-    check({ policy, path, entityIds }) {
+    check({ policy, path, entityIds, report }) {
       policy.spaces.forEach((space, i) =>
         space.exits.forEach(({ requires }, j) => {
           if (requires && !entityIds.has(requires.entityId))
-            fail(
+            report(
               "INVALID_POLICY",
               `${path}.spaces[${i}].exits[${j}].requires.entityId`,
               "expected a listed entity",
