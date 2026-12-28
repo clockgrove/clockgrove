@@ -20,6 +20,10 @@ try {
     ...manifest
   } = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
   manifest.bin = { "clockgrove-media": "./clockgrove-media.mjs" };
+  manifest.exports = {
+    "./package.json": "./package.json",
+    "./clockgrove-media": "./clockgrove-media.mjs",
+  };
   manifest.clockgroveRevision = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,
     encoding: "utf8",
@@ -46,7 +50,7 @@ try {
     path.join(stage, "clockgrove-media.mjs"),
   );
   await chmod(path.join(stage, "clockgrove-media.mjs"), 0o755);
-  await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
+  await copyFile(path.join(root, "apps/media-factory/README.md"), path.join(stage, "README.md"));
   await copyFile(path.join(root, "LICENSES/MIT.txt"), path.join(stage, "LICENSE"));
   await writeFile(
     path.join(stage, "THIRD_PARTY_NOTICES.txt"),

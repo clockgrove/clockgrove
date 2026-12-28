@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 18
+// test-seconds: 8
 // test-claim: The published factory installs alone, draws and mixes with licensed dependencies.
 // test-reason: Pack the real command and install npm's native image and sound dependencies outside the checkout.
 
@@ -17,7 +17,11 @@ import { answer, files, ink } from "./fixture.mjs";
 test("installed factory draws and mixes with licensed dependencies", () => {
   const cwd = mkdtempSync(join(tmpdir(), "factory-install-"));
   const run = (program, args, input) =>
-    execFileSync(program, args, { cwd, input, env: { ...process.env, NODE_PATH: "" } });
+    execFileSync(program, args, {
+      cwd,
+      input,
+      env: { ...process.env, NODE_PATH: "", XDG_CACHE_HOME: cwd },
+    });
   try {
     const archive = run(process.execPath, [
       join(import.meta.dirname, "../../../scripts/ci/media-factory-pack.mjs"),
@@ -57,6 +61,11 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     assert.equal(
       manifest.clockgroveRevision,
       execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+    );
+    const installed = createRequire(join(cwd, "package.json"));
+    assert.equal(
+      installed.resolve("@clockgrove/media-factory/clockgrove-media"),
+      join(dir, "clockgrove-media.mjs"),
     );
     const notices = read("THIRD_PARTY_NOTICES.txt");
     for (const [name, version] of Object.entries(manifest.dependencies))

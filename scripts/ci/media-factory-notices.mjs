@@ -35,6 +35,8 @@ const codecs = [
   "@audio/decode-opus",
   "@audio/decode-vorbis",
   "@audio/encode-mp3",
+  // Assetgrove resolves the package manifest to identify the encoder in Ogg files.
+  "@audio/encode-ogg",
   "mpg123-decoder",
 ];
 export const external = ["heic-decode", "sharp", ...codecs];
