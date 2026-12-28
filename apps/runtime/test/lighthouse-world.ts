@@ -145,11 +145,16 @@ export async function lighthouseWorld(
     hearing = true,
     art = false,
     testOwner,
+    factory,
   }: {
     hum?: boolean;
     effects?: boolean;
     hearing?: boolean;
     art?: boolean;
+    factory?: Pick<
+      import("../local/world.js").LocalWorldOptions,
+      "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
+    >;
     testOwner?: import("../local/world.js").LocalWorldOptions["testOwner"];
   } = {},
 ) {
@@ -178,13 +183,16 @@ export async function lighthouseWorld(
             "Undo the latch.": { kind: "act" as const, act: { kind: "unfasten", target: "east" } },
           },
         }),
-        mediaDesk: {
-          desk: settings,
-          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-        },
+        ...(factory ?? {
+          mediaDesk: {
+            desk: settings,
+            signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
+          },
+        }),
       },
       ready.resolve,
       stop.promise,
+      factory ? crypto.randomUUID() : undefined,
     );
     onTestFinished(async () => {
       stop.resolve();
@@ -266,5 +274,5 @@ async function opened(live: LocalWorldReady) {
   };
   const move = async (token: string, kind: string, objectId: string, scope?: Body) =>
     (await send(token, { kind: "mobility", action: { kind, objectId } }, scope)).status;
-  return { live, answers, last, tool, post, send, move };
+  return { client, live, answers, last, tool, post, send, move };
 }

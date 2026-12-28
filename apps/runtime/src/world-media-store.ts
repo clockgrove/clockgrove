@@ -27,7 +27,7 @@ interface MediaBill {
 
 type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
-  | { status: "refused" | "superseded" | "spent" | "attempted" | "failed" };
+  | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" | "failed" };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
 export function worldMediaStore(
@@ -71,7 +71,9 @@ export function worldMediaStore(
     const admission = (await transaction(
       "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [holder, medium, moment, dispatch, allowanceMicrousd, limitMicrousd, automatic],
-    )) as { status: "kept"; result: Uint8Array } | { status: "spent" | "attempted" | "reserved" };
+    )) as
+      | { status: "kept"; result: Uint8Array }
+      | { status: "spent" | "attempted" | "pending" | "reserved" };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
