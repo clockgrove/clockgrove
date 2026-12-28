@@ -72,7 +72,8 @@ export interface GuestCommand {
           | "extinguish"
           | "fasten"
           | "unfasten"
-          | "force";
+          | "force"
+          | "bar";
         target: string;
       }
     | undefined;

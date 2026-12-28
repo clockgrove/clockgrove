@@ -1,3 +1,4 @@
+import { turnAct } from "@clockgrove/contracts/client";
 import type { GuestFamily, GuestLook } from "../family.js";
 import { placeActions } from "../place-actions.js";
 import { type Fields, list, message } from "../schema.js";
@@ -43,19 +44,16 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
     "visitor.sense": {
       performed({ payload }, receipt) {
         const action = message(payload?.action);
-        if (
-          (action?.kind === "light" || action?.kind === "extinguish") &&
-          typeof action.target === "string" &&
-          receipt.lightChanged === true
-        )
-          return { kind: action.kind, target: action.target };
-        return undefined;
+        return action && turnAct(action.kind, action, receipt);
       },
     },
   },
   answered({ value }) {
     const found = list(value.found).map(({ id, name }) => ({ id, name }));
-    return found.length ? { found } : undefined;
+    return {
+      ...(found.length && { found }),
+      ...(value.lightChanged === true && { lightChanged: true }),
+    };
   },
   look: {
     remember(look, seen) {

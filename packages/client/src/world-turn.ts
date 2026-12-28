@@ -6,6 +6,7 @@ import {
   record,
   type ScenePerception,
   string,
+  turnAct,
   turnNarrator,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
@@ -269,6 +270,7 @@ export const decodeWorldTurnRecord = fields(
         "fasten",
         "unfasten",
         "force",
+        "bar",
       ),
       target: string,
     }),
@@ -293,18 +295,17 @@ function performedAct(
       return { kind: act.kind === "placeInContainer" ? "put" : act.kind, target: act.objectId };
     }
     case "sense":
-      return result.lightChanged && "target" in action.action
-        ? { kind: action.action.kind, target: action.action.target }
+      return "target" in action.action
+        ? turnAct(action.action.kind, action.action, result)
         : undefined;
+    case "referee":
+      return result.chosenEffect;
     case "fasten":
     case "unfasten":
     case "force":
-      if (
-        result.fastening === "fastened" ||
-        result.fastening === "open" ||
-        result.fastening === "forced"
-      )
-        return { kind: action.kind, target: action.target };
+    case "brace":
+    case "bar":
+      return turnAct(action.kind, action, result);
   }
   return undefined;
 }
