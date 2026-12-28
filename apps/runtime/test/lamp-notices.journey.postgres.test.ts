@@ -73,8 +73,8 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
   const heard = async (token: string) => (await see("play_look", token)).perceived;
   await heard(bo.token);
   await heard(cal.token);
-  await act(minute);
-  await act(minute);
+  expect((await act(minute)).light).toBe("lantern");
+  expect((await act(minute)).light).toBe("dark");
   expect(await heard(cal.token)).toEqual([low, out]);
   expect(await heard(bo.token)).toEqual(["The light grows dim.", "It is dark here now."]);
   await replays();
@@ -91,9 +91,11 @@ it("ends the light in the pour before the next burn", async (ctx) => {
     action: { kind: "amount-join", objectId: lamp, withObjectId: oil.id },
   });
   expect(poured.outcome).toMatchObject({ status: "committed" });
-  expect(poured.items).toContainEqual(expect.objectContaining({ text: out }));
   expect(poured.look.counted).toContainEqual(expect.objectContaining({ id: lamp, count: 0 }));
   expect(poured.look.counted).toContainEqual(expect.objectContaining({ id: oil.id, count: 2 }));
   expect(poured.look.light).toBe("dark");
+  expect(poured.items, JSON.stringify(poured.look.perceived)).toContainEqual(
+    expect.objectContaining({ text: out }),
+  );
   await replays();
 });
