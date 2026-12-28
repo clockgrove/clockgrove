@@ -465,7 +465,13 @@ export function examineThing(
   if (writing?.words)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
   // What an act made or divided off already says how many it is in its description.
-  const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
+  // Fire can be sensed both as heat and as a condition. Keep both facts but say it once.
+  const flame = facts.some(({ fact, value }) => fact === "condition" && value === "burning");
+  const more = facts.filter(
+    ({ fact, value }) =>
+      !(seen && thing.made && fact === "amount") &&
+      !(flame && fact === "heat" && value === "burning"),
+  );
   const marks =
     (seen || senses.includes("touch")) &&
     forceMarks(
@@ -489,7 +495,7 @@ export function examineThing(
     ...(sense === "listen" ? sounds : []),
     ...(marks ? [marks.trim()] : []),
     ...(more.length
-      ? [...new Set(more.map(({ words }) => words))]
+      ? more.map(({ words }) => words)
       : marks || writing?.notice || (sense === "listen" && sounds.length)
         ? []
         : ["You notice nothing more about it."]),

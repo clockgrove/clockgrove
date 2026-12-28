@@ -9,13 +9,17 @@ export function visitorCondition(
   policy: CarryingMap,
   state: WorldState,
   thing: WorldEntity,
-  lit = thing.burning,
+  lampLit = false,
 ) {
   const reading = state.elements?.things[thing.objectId];
-  if (reading?.ash) return { ash: ASH_DESCRIPTION, burning: false };
+  if (reading?.ash)
+    return { ash: ASH_DESCRIPTION, burning: false, condition: undefined, injury: undefined };
   return {
     ...visibleInjury(policy, thing),
-    burning: !!lit || (reading?.heat === "burning" && !policy.secretElements?.has(thing.objectId)),
+    burning:
+      lampLit ||
+      !!thing.burning ||
+      (reading?.heat === "burning" && !policy.secretElements?.has(thing.objectId)),
   };
 }
 
