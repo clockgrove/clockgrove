@@ -581,7 +581,8 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   if (steps?.deepWater || steps?.collapse) seeds = { ...seeds, allVisitors: true };
   if (seeds.timed !== true) return { ...seeds, referenced };
   // A joint load occupies its bearers only while everyone is still there.
-  const lifts = headerOf(input).lifts;
+  // visitorStops supplies only the schedule and policy.
+  const lifts = input.partition?.state.lifts;
   if (lifts?.length) {
     seeds = { ...seeds, personas: [...(seeds.personas ?? []), ...liftingPersonas({ lifts })] };
     for (const lift of lifts) {
