@@ -106,11 +106,11 @@ BEGIN
          CASE WHEN p_judge_call IS NOT NULL THEN clockgrove.invited_players(
            p_tenant_id, p_world_id, p_timeline_id, p_space_id) END,
          CASE WHEN p_judge_call IS NOT NULL AND v_answered.status IS NULL AND v_act.ready THEN (
-           SELECT coalesce(jsonb_agg(DISTINCT (
+           SELECT jsonb_agg(DISTINCT (
              SELECT jsonb_object_agg(field->>0, field#>>'{1,1}')
                FROM jsonb_array_elements(body.value->1) AS field
               WHERE field->>0 IN ('principalId','personaId','worldMembershipId','playerName')
-           )), '[]'::jsonb)
+           ))
              FROM clockgrove.partition_state_rows body
              JOIN clockgrove.timeline_partitions home USING (tenant_id,timeline_id,partition_id)
             WHERE body.tenant_id = p_tenant_id AND home.world_id = p_world_id

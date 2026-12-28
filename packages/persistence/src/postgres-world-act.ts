@@ -79,8 +79,9 @@ export type WorldActAnswer<TResult> =
       readonly timelineKind?: string;
       /** On a branch, the caller as `physical_branch_member` has it; absent, no member. */
       readonly branchMember?: BranchMember;
-      /** `admit_space_usage`'s row for `judgeCall`; absent, it was not asked or did not answer. */
+      /** A judged act with no visible visitors needs no further lookup. */
       readonly players?: readonly PlayerMention[];
+      /** `admit_space_usage`'s row for `judgeCall`; absent, it was not asked or did not answer. */
       readonly admission?: Readonly<Record<string, unknown>>;
       /** The resources asked for; absent, none were or the pack has none. */
       readonly resources?: readonly WorldActResource[];
@@ -147,8 +148,11 @@ export async function askForWorldAct<TResult>(
     ...(typeof row.invited_players === "boolean" ? { invitedPlayers: row.invited_players } : {}),
     ...(typeof row.timeline_kind === "string" ? { timelineKind: row.timeline_kind } : {}),
     ...(row.branch_member === null ? {} : { branchMember: row.branch_member as BranchMember }),
-    ...(Array.isArray(row.player_mentions)
-      ? { players: row.player_mentions as PlayerMention[] }
+    ...(question.judgeCall !== undefined &&
+    row.ready === true &&
+    row.status === null &&
+    (row.player_mentions === null || Array.isArray(row.player_mentions))
+      ? { players: (row.player_mentions ?? []) as PlayerMention[] }
       : {}),
     ...(row.admission === null ? {} : { admission: record(row.admission, "usage admission") }),
     ...(row.resource_paths === null ? {} : { resources: resourcesOf(row) }),
