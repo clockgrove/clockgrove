@@ -2,6 +2,7 @@
 // test-seconds: 25
 // test-claim: A lethal step repeats its private question and only confirmation ends saves and undo.
 // test-reason: A served private world must commit the wake and the history boundary together.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
@@ -77,11 +78,15 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   expect(await saves()).toBe("2");
   expect(await step(choice.yes)).toMatchObject({ status: "committed" });
   expect((await sharedLook(mine)).place.id).toBe("beacon.gallery");
-  expect(
-    await sql(
-      `SELECT value->>'spaceId' FROM clockgrove.partition_state_rows WHERE timeline_id='${scope.timelineId}' AND collection='thing' AND row_key='beacon.hammer'`,
+  const hammer = decodeCanonicalNode(
+    JSON.parse(
+      await sql(
+        `SELECT value FROM clockgrove.partition_state_rows WHERE timeline_id='${scope.timelineId}' AND collection='thing' AND row_key='beacon.hammer'`,
+      ),
     ),
-  ).toBe("beacon.hall");
+  );
+  expect(hammer).toMatchObject({ spaceId: "beacon.hall" });
+  expect(hammer).not.toHaveProperty("heldBy");
   expect((await look(token)).condition).toMatchObject({ health: 8300 });
   expect((await look(token)).condition.fatalQuestion).toBeUndefined();
   expect(await saves()).toBe("0");
