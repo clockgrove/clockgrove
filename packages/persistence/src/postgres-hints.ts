@@ -125,7 +125,8 @@ export interface HintProgress {
     visible: string[];
     found: string[];
     places: string[];
-    ways: string[][];
+    visibleWays: { from: string; exit: string }[];
+    ways: { from: string; exit: string }[];
   };
   partition: string;
   head: string;

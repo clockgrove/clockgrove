@@ -270,7 +270,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
             .filter((d) => d.personaId === visitor.personaId)
             .map((d) => d.objectId),
           places: [...route.keys()],
-          ways: [...route].flatMap(([from, exits]) => [...exits].map((exit) => [from, exit])),
+          visibleWays: knowledge?.visibleWays ?? [],
+          ways: [...route].flatMap(([from, exits]) => [...exits].map((exit) => ({ from, exit }))),
         },
       };
       const level = requested ?? (await nextHintLevel(read, id, progress, state.simulationTime));

@@ -11,7 +11,7 @@ the game's optional `noHints` sentence only if it passes the same check as a hin
 Omit level to start at nudge, then pointer, then answer. Further requests stay
 at answer. An explicit level sets the starting point for the next increase.
 Each player progresses separately in each game. New discoveries, visible
-things, passages, earned points or following a walkthrough step restart at
+things, newly visible or traveled passages, earned points or following a walkthrough step restart at
 nudge. Steps match the committed act by object identity, including public
 handles. Written hints have no machine-readable step.
 

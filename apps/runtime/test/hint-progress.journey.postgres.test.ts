@@ -15,11 +15,21 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
     time: "play",
     policy: (p) => ({
       entities: p.entities.map((item) =>
-        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
+        item.id === "beacon.axe-01"
+          ? { ...item, discoverBy: "touch" }
+          : item.id === "beacon.hammer"
+            ? { ...item, light: true }
+            : item,
       ),
       spaces: p.spaces.map(({ denyEntry, ...space }) => ({
         ...space,
-        exits: space.id === "beacon.hall" ? [{ name: "stairs", to: "beacon.tower" }] : [],
+        dark: space.id === "beacon.tower",
+        exits:
+          space.id === "beacon.hall"
+            ? [{ name: "stairs", to: "beacon.tower" }]
+            : space.id === "beacon.tower"
+              ? [{ name: "back", to: "beacon.hall" }]
+              : [],
       })),
       games: [
         {
@@ -101,4 +111,9 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   expect((await ask({ ...fetch, preview: true })).level).toBe("answer");
   await carry("visitor-object-9");
   expect(await ask(fetch)).toMatchObject({ level: "nudge", text: "Look for a way out." });
+  await act({ kind: "go", exit: "stairs" });
+  expect((await ask({ gameId })).level).toBe("nudge");
+  expect((await ask({ gameId, preview: true })).level).toBe("pointer");
+  await act({ kind: "light", target: "beacon.hammer" });
+  expect((await ask({ gameId })).level).toBe("nudge");
 });
