@@ -390,7 +390,12 @@ export function withGames(
   if (!settled.facts.length) return act;
 
   const added: JournalEventDraft[] = [];
-  const add = (type: string, payload: object, policyVersions: Record<string, string> = {},source=request) =>
+  const add = (
+    type: string,
+    payload: object,
+    policyVersions: Record<string, string> = {},
+    source = request,
+  ) =>
     added.push(
       followingEvent(source, [...events, ...added], type, payload, {
         simulationTime: time,
@@ -401,12 +406,19 @@ export function withGames(
   let injured: WorldState | undefined;
   for (const fact of settled.facts) {
     revision += 1n;
-    add(VISITOR_COMMONS, {
-      revision: revision.toString(),
-      simulationTime: time.toString(),
-      fact,
-      ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
-    },{},fact.action==="game-try" && response && trigger ? attributedTo(request, visitorOf(response.actor),trigger.eventId) : request);
+    add(
+      VISITOR_COMMONS,
+      {
+        revision: revision.toString(),
+        simulationTime: time.toString(),
+        fact,
+        ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
+      },
+      {},
+      fact.action === "game-try" && response && trigger
+        ? attributedTo(request, visitorOf(response.actor), trigger.eventId)
+        : request,
+    );
     if (
       fact.action !== "game-ended" ||
       !policy.playerNeeds?.harmSteps?.battles?.some((b) => b.gameId === fact.game)

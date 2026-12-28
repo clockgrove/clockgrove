@@ -179,8 +179,7 @@ function choicesFor(
   if (!sealed && game.tests?.length && !game.score?.ranks?.length) {
     for (const { move, kind, says } of [...candidates]) {
       const { type, payload } = move;
-      if (!TRIED.has(type))
-        continue;
+      if (!TRIED.has(type)) continue;
       const { schemaVersion: _, ...action } = payload;
       for (const result of TRY_RESULTS)
         candidates.push({

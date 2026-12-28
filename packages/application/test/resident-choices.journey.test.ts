@@ -131,10 +131,26 @@ it("plays a missed pickup, succeeds, then can only pass", async () => {
   );
   for (const result of ["poor", "good"]) {
     const events = await play();
-    const claim=events.find(e=>(e.payload as {fact?:{action?:string}}).fact?.action==="game-try");
+    const claim = events.find(
+      (e) => (e.payload as { fact?: { action?: string } }).fact?.action === "game-try",
+    );
     expect(claim).toMatchObject({
-      attribution:{principalId:"game-character",personaId:actorId,worldMembershipId:"game-character:beacon.master"},
-      payload:{fact:{action:"game-try", gameId, personaId:actorId, test:"lift", result, happens:result==="good",source:"client"}}
+      attribution: {
+        principalId: "game-character",
+        personaId: actorId,
+        worldMembershipId: "game-character:beacon.master",
+      },
+      payload: {
+        fact: {
+          action: "game-try",
+          gameId,
+          personaId: actorId,
+          test: "lift",
+          result,
+          happens: result === "good",
+          source: "client",
+        },
+      },
     });
     if (result === "poor") expect(world.thing(hammer)?.heldBy).toBeUndefined();
   }
