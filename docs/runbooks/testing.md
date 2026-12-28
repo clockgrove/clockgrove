@@ -70,7 +70,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Each runtime file goes to the lightest share, longest first by `test-seconds`. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Warnings never fail the run. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4}/timings.json` on the matching test inventory.
+`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Deal runtime files longest first by `test-seconds` to the lightest share. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4}/timings.json` or pass a single unsharded artifact from the same test inventory.
 
 [word-budget]: # (81)
 

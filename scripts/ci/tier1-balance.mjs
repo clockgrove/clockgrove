@@ -1,11 +1,14 @@
-// Replay all four timings.json files from one main run on a checkout with the same test inventory.
+// Replay one complete main run (local or four CI shares) on the matching test inventory.
 // Measurements score the deal. Only declarations may influence it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { allTierEntries, shareOfFiles, tierListDirectories } from "../test-tiers.mjs";
 
 const paths = process.argv.slice(2);
-assert.equal(paths.length, 4, "pass the four tier 1 timings.json paths");
+assert(
+  paths.length === 1 || paths.length === 4,
+  "pass one full or four sharded tier 1 timings.json paths",
+);
 const timings = paths.map((file) => JSON.parse(readFileSync(file, "utf8")));
 const { runId, runAttempt, commit } = timings[0].identity;
 assert(runId && runAttempt && commit, "missing run identity");
@@ -24,7 +27,8 @@ for (const { identity, complete, files } of timings) {
     measured.set(file, seconds);
   }
 }
-assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4"]));
+if (paths.length === 1) assert.deepEqual(lanes, new Set([null]));
+else assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4"]));
 
 const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
 assert.deepEqual([...measured.keys()].sort(), entries.map(([file]) => file).sort());
@@ -34,9 +38,9 @@ for (const [name, entry] of entries) {
   if (name.startsWith("apps/runtime/")) runtime.push({ name, seconds: entry.seconds });
   else packages += measured.get(name);
 }
-const totals = timings.map((_, i) => {
-  const files = shareOfFiles(runtime, { index: i + 1, count: timings.length }, 1);
-  return files.reduce((sum, file) => sum + measured.get(file.name), i === 0 ? packages : 0);
+const totals = [1, 2, 3, 4].map((index) => {
+  const files = shareOfFiles(runtime, { index, count: 4 }, 1);
+  return files.reduce((sum, file) => sum + measured.get(file.name), index === 1 ? packages : 0);
 });
 const average = [...measured.values()].reduce((sum, seconds) => sum + seconds, 0) / totals.length;
 const peak = Math.max(...totals);
