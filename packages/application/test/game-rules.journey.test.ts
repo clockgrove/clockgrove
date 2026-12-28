@@ -30,7 +30,7 @@ it("admits only an empty-handed walker without enabling weight rules", async () 
     reason: "You must carry nothing to go that way.",
   });
   expect((await hand("drop")).code).toBeUndefined();
-  expect((await go()).types).toContain("visitor.transition");
+  expect((await go()).types).toContain("VisitorTransition");
 });
 
 it("requires the acting player's tool in hand and accepts either key to the same lock", async () => {
@@ -39,7 +39,7 @@ it("requires the acting player's tool in hand and accepts either key to the same
     entities: policy.entities.map((item) =>
       item.id === desk
         ? { ...item, targetUses: ["strike"], visitorUses: ["strike"], heldToolUses: ["strike"] }
-        : item.id === hammer
+        : item.id === hammer || item.id === axe
           ? { ...item, toolUses: ["strike"] }
           : item,
     ),
@@ -57,25 +57,26 @@ it("requires the acting player's tool in hand and accepts either key to the same
   }));
   await world.join("ada");
   await world.join("bo");
-  const strike = () =>
-    world.act("ada", "visitor.use", { toolId: hammer, targetId: desk, use: "strike" });
+  const strike = (toolId: string) =>
+    world.act("ada", "visitor.use", { toolId, targetId: desk, use: "strike" });
   const open = () => world.act("ada", "visitor.unfasten", { target: chest });
   const hand = (kind: string, objectId: string) =>
     world.act("ada", "visitor.mobility", { action: { kind, objectId } });
-  expect((await strike()).refusal).toMatchObject({
+  expect((await strike(hammer)).refusal).toMatchObject({
     code: "tool-unreachable",
     reason: "You need to hold the tool first.",
   });
-  expect((await open()).refusal).toBeDefined();
+  expect((await open()).code).toBe("fastened");
   await hand("pickup", hammer);
-  expect((await strike()).code).toBeUndefined();
-  expect((await world.act("bo", "visitor.unfasten", { target: chest })).refusal).toBeDefined();
+  expect((await strike(hammer)).types).toContain("visitor.use");
+  expect((await world.act("bo", "visitor.unfasten", { target: chest })).code).toBe("fastened");
   expect((await open()).events).toContainEqual(
     expect.objectContaining({ payload: expect.objectContaining({ toolId: hammer }) }),
   );
   expect((await world.act("ada", "visitor.fasten", { target: chest })).code).toBeUndefined();
   await hand("drop", hammer);
   expect((await hand("pickup", axe)).code).toBeUndefined();
+  expect((await strike(axe)).types).toContain("visitor.use");
   expect((await open()).events).toContainEqual(
     expect.objectContaining({ payload: expect.objectContaining({ toolId: axe }) }),
   );
