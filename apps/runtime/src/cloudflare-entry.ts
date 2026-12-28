@@ -596,11 +596,14 @@ function mediaStore(
 
 export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
   private readonly handle;
-  constructor(state: FactoryState, env: RuntimeEnvironment) {
+  constructor(
+    state: { container: FactoryState["container"]; waitUntil(work: Promise<unknown>): void },
+    env: RuntimeEnvironment,
+  ) {
     super(state, env);
     const settings = JSON.parse(env.WORLD_MEDIA ?? "{}");
     this.handle = mediaSlot(
-      state,
+      { container: state.container, retain: (work) => state.waitUntil(work) },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings),
       env.ASSETS_BUCKET,

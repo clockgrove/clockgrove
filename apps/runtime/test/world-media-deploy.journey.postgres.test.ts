@@ -64,7 +64,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
     const retained: Promise<unknown>[] = [];
     const events: unknown[] = [];
     const state: FactoryState = {
-      waitUntil: (work) => retained.push(work),
+      retain: (work) => retained.push(work),
       container: {
         running: false,
         start(options) {

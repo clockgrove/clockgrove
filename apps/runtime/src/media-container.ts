@@ -15,7 +15,7 @@ export interface FactoryState {
     getTcpPort(port: number): { fetch(url: string, init?: RequestInit): Promise<Response> };
     destroy(): Promise<void>;
   };
-  waitUntil(work: Promise<unknown>): void;
+  retain(work: Promise<unknown>): void;
 }
 
 type Slot = { fetch(request: Request): Promise<Response> };
@@ -118,7 +118,7 @@ export function mediaSlot(
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (job === "paid") {
       const work = paid((await request.json()) as PaidJob);
-      state.waitUntil(work);
+      state.retain(work);
       return work;
     }
     if (job !== "draw" && job !== "sound") return new Response(null, { status: 404 });
