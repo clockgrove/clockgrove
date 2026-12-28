@@ -121,7 +121,7 @@ export async function readGuestPerceptions(
     consumed = head;
     watchedFrom = head;
   }
-  // The first join normally precedes the unread range. An immediate warning belongs to
+  // The first join normally precedes the unread range. An immediate warning or fire belongs to
   // that event, so include it until the ordinary feed cursor has consumed it.
   const page = again && "latest" in again ? again : undefined;
   let pageable = false;
@@ -140,14 +140,15 @@ export async function readGuestPerceptions(
     );
     if (page && entryPolicy)
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
-    if (
-      !again &&
-      consumed !== null &&
-      position.atJoin &&
-      entryPolicy?.playerNeeds?.dangers?.some((d) => d.warnings[0]?.afterMs === 0)
-    )
-      consumed -= 1n;
   }
+  if (
+    !again &&
+    consumed !== null &&
+    position.atJoin &&
+    (stored.document.state.elements?.fire ||
+      entryPolicy?.playerNeeds?.dangers?.some((d) => d.warnings[0]?.afterMs === 0))
+  )
+    consumed -= 1n;
   // What a guest perceived begins at their join, or where they began to watch.
   const changedThings =
     again && "changedThings" in again ? new Set(again.changedThings) : undefined;

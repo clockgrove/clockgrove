@@ -57,9 +57,20 @@
           "senses": ["sight", "touch", "smell"],
           "words": "It is burning."
         }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
       ]
     },
-    "perceived": [],
+    "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
     "time": {
       "moves": "play",
       "running": true
@@ -123,6 +134,17 @@
           "value": "burning",
           "senses": ["sight", "touch", "smell"],
           "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
         }
       ]
     },
@@ -193,6 +215,17 @@
           "value": "burning",
           "senses": ["sight", "touch", "smell"],
           "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
         }
       ]
     },
@@ -252,9 +285,25 @@
         }
       ],
       "inventory": ["cave.key"],
-      "people": []
+      "people": [],
+      "fireCues": [
+        {
+          "cue": "firelight",
+          "exit": "hut"
+        },
+        {
+          "cue": "smoke",
+          "exit": "hut"
+        },
+        {
+          "cue": "crackling",
+          "exit": "hut"
+        }
+      ]
     },
-    "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
+    "perceived": [
+      "Firelight flickers through the hut exit. Smoke drifts in through the hut exit. You hear fire crackling through the hut exit."
+    ],
     "time": {
       "moves": "play",
       "running": true
@@ -310,7 +359,21 @@
         }
       ],
       "inventory": ["cave.key", "cave.stone"],
-      "people": []
+      "people": [],
+      "fireCues": [
+        {
+          "cue": "firelight",
+          "exit": "hut"
+        },
+        {
+          "cue": "smoke",
+          "exit": "hut"
+        },
+        {
+          "cue": "crackling",
+          "exit": "hut"
+        }
+      ]
     },
     "perceived": [],
     "time": {
@@ -385,6 +448,17 @@
           "senses": ["sight", "touch", "smell"],
           "words": "It is burning."
         }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
       ]
     },
     "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
@@ -459,6 +533,17 @@
           "value": "burning",
           "senses": ["sight", "touch", "smell"],
           "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
         }
       ]
     },

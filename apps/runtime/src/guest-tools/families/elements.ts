@@ -6,6 +6,7 @@ declare module "../family.js" {
     elements: true;
   }
   interface GuestLook {
+    readonly fireCues?: readonly unknown[];
     readonly elementFacts?: readonly unknown[];
     readonly waterLevels?: readonly unknown[];
     readonly self?: unknown;
@@ -16,6 +17,13 @@ export const elementsGuestFamily: GuestFamily<"elements"> = {
   id: "elements",
   look: {
     fields: {
+      fireCues: {
+        order: 36,
+        value: ({ fireCues }) =>
+          Array.isArray(fireCues)
+            ? list(fireCues).map(({ cue, exit }) => ({ cue, exit }))
+            : undefined,
+      },
       elementFacts: {
         order: 36,
         value: ({ elementFacts }) =>
