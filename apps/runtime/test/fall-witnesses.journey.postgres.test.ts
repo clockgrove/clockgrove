@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 40
 // test-claim: Only full sight of a player falling identifies them in guest history and resident memory.
 // test-reason: Both projections must agree across recovery and PostgreSQL place departure.
 import { expect, it } from "vitest";
@@ -21,7 +21,6 @@ it.for(["visible", "covered", "remote"])(
       {
         time: "play",
         steadyWeather: true,
-        modelsOff: true,
         tellDeeds: true,
         behavior:
           scenario !== "remote"
@@ -96,5 +95,15 @@ it.for(["visible", "covered", "remote"])(
             ["beacon.master", "EpisodeRecorded", [personaId]],
           ],
     );
+    if (!hidden) {
+      const answer = (
+        await call("shared_talk", {
+          token: friend.token,
+          personId: "beacon.master",
+          text: "What do you remember?",
+        })
+      ).value;
+      expect(answer.outcome.reply?.text).toContain(`I saw visitor ${personaId} fall.`);
+    }
   },
 );

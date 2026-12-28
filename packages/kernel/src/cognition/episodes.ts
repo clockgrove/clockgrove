@@ -65,7 +65,7 @@ export function episodeSaliencePolicy(
         [sourceEventType]: SALIENCE_POLICY.threshold - SALIENCE_POLICY.participantBonus,
       },
     };
-  if (sourceEventType === "visitor.care")
+  if (sourceEventType === "visitor.care" && resolverVersion === "visitor-fall@1")
     return {
       ...SALIENCE_POLICY,
       version: "clockgrove-witnessed-fall@1",
