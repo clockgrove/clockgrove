@@ -302,7 +302,7 @@ export function declaredSecrets(manifest) {
   return {
     ...requiredSecrets,
     ...(manifest.mediaSearch ? { MEDIA_SEARCH_KEY: "runtime/media-search" } : {}),
-    ...(manifest.mediaFactory?.paid ? { VERCEL_AI_GATEWAY_API_KEY: "runtime/model-gateway" } : {}),
+    ...(manifest.mediaFactory?.paid ? { [modelGatewayCredentials.vercel]: "runtime/model-gateway" } : {}),
     ...(manifest.modelGateway === undefined
       ? {}
       : { [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" }),
