@@ -1,0 +1,46 @@
+// test-tier: 0
+// test-seconds: 18
+// test-claim: Town and private guests can send the listed light and use payloads unchanged and spent choices disappear.
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+
+it("offers complete current actions in a town and a private world", async ({ onTestFinished }) => {
+  const hammer = "beacon.hammer";
+  const chest = "beacon.chest";
+  const { call } = await (await guestWorlds(onTestFinished))("choices", true, undefined, {
+    policy: ({ entities }) => ({
+      entities: entities.map((item) =>
+        item.id === hammer
+          ? { ...item, light: true, toolUses: ["open"] }
+          : item.id === chest
+            ? { ...item, visitorUses: ["open"], targetUses: ["open"] }
+            : item,
+      ),
+    }),
+  });
+  for (const entry of ["play_join", "play_start"]) {
+    const { token } = (await call(entry)).value;
+    let answer = (await call("play_look", { token })).value;
+    const light = { kind: "light", target: hammer };
+    const out = { kind: "extinguish", target: hammer };
+    const open = { kind: "use", use: "open", toolId: hammer, targetId: chest };
+    const play = async (choice: object) => {
+      expect(answer.may.act).toContainEqual(choice);
+      const action = answer.may.act.find((act: object) =>
+        Object.entries(choice).every(([key, value]) => Reflect.get(act, key) === value),
+      );
+      answer = (await call("play_act", { token, action })).value;
+      expect(answer.outcome).toMatchObject({ status: "committed" });
+    };
+    expect(answer.may.act).not.toContainEqual(out);
+    expect(answer.may.act).not.toContainEqual({ kind: "say" });
+    expect(answer.may.act).toContainEqual({ kind: "examine", target: chest });
+    await play({ kind: "carry", act: "pickup", thingId: hammer });
+    await play(light);
+    expect(answer.may.act).not.toContainEqual(light);
+    await play(out);
+    expect(answer.may.act).not.toContainEqual(out);
+    await play(open);
+    expect(answer.may.act).not.toContainEqual(open);
+  }
+});

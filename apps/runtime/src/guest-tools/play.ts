@@ -62,15 +62,41 @@ async function tell(
     const world = await shared.observe(WORLD_ROUTE, token, scope);
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
-    const act = catchingUp
+    const offered = catchingUp
       ? []
       : await openActs(shared, token, scope, world, fresh ? seen : undefined);
+    const act = offered.filter(
+      ({ kind }) => kind === "wait" || (world.steppedOut === true && kind === "sleep"),
+    );
+    const inputs = offered.filter((choice) => {
+      const spec = playedActs.get(String(choice.kind));
+      return (
+        spec &&
+        Object.keys(spec.properties).some(
+          (key) => key !== "token" && !spec.optional.includes(key) && !(key in choice),
+        )
+      );
+    });
+    if (!catchingUp && offered.length)
+      for (const choice of list(world.ready)) {
+        const spec = playedActs.get(String(choice.kind));
+        if (
+          !spec ||
+          Object.keys(choice).some((key) => key !== "kind" && !(key in spec.properties)) ||
+          Object.keys(spec.properties).some(
+            (key) => key !== "token" && !spec.optional.includes(key) && choice[key] === undefined,
+          )
+        )
+          continue;
+        if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
+        act.push(choice);
+      }
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,
       ...(seen && { look }),
       time: world.time,
-      may: { act, undo: world.undo === true },
+      may: { act, ...(inputs.length && { inputs }), undo: world.undo === true },
     };
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.

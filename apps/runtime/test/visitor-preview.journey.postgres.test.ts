@@ -79,7 +79,7 @@ it("checks ordinary and skill acts and warnings without taking a turn", async ({
     await call("play_act", { token, action: { kind: "game-start", game: "ramble" } })
   ).value;
   expect(started.outcome).toMatchObject({ status: "committed" });
-  const { gameId } = started.may.act.find((a: { kind: string }) => a.kind === "try");
+  const { gameId } = started.may.inputs.find((a: { kind: string }) => a.kind === "try");
   const scope = decodeBrowserScope(await guestScope(world.origin, token));
   const access = { scope, credential: async () => token };
   const client = new WorldClient(world.origin);

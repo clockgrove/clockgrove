@@ -34,8 +34,8 @@ Player names also ignore case and spacing and cannot share equivalent Unicode sp
   `running` is false while it is paused, and `speed` is the world's milliseconds in each real one. It is
   `play` when [only acts move it](../time-with-play.md), and then there is no `speed`. `placeSpeedPercent` is how
   much of `speed` a place that [can't keep up](../runtime-world-commands.md#a-place-that-cant-keep-up) runs at.
-- `may` says what the player may do now. `may.act` lists acts as `play_act` takes them in `action`, with
-  the ids the world knows; the player fills in the rest, such as `text`. It is empty once they left. For one
+- `may` says what the player may do now. `may.act` lists complete choices to send unchanged as `play_act.action`.
+  A choice can ask for confirmation. Optional `may.inputs` describes forms that need player input, such as speech or a skill result. It is empty once they left. For one
   who [stepped out](play/play_leave.md#stepping-out-while-play-moves-time) of the world it lists what they may do once back,
   but no act that names what a look shows. Only waiting is open to someone who watches. `may.undo` is
   true when this player has an act of their own to [take back](play/play_undo.md#taking-back-an-act) now.

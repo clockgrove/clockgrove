@@ -42,9 +42,13 @@ it("offers the same tries on dark ways and gives nothing away for guessed ones",
   const { token } = (await call("play_start")).value;
   const { value } = await call("play_look", { token });
   for (const target of ["north", "east"]) {
-    expect(value.may.act).toContainEqual({ kind: "go", exit: target });
+    expect(
+      value.may.act.some(
+        (act: { kind: string; exit: string }) => act.kind === "go" && act.exit === target,
+      ),
+    ).toBe(target === "east");
     for (const kind of ["fasten", "unfasten", "force"])
-      expect(value.may.act).toContainEqual({ kind, target });
+      expect(value.may.act).not.toContainEqual({ kind, target });
   }
   expect(value.may.act).not.toContainEqual(expect.objectContaining({ target: "steps" }));
   for (const target of ["steps", "invented"]) {

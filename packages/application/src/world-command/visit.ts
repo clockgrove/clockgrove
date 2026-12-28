@@ -72,6 +72,8 @@ export { perceptionNames } from "./reads/perception.js";
 
 /** A visitor's admitted act, as the kernel step is handed it. */
 export interface Visit {
+  /** Read the admitted scene without running the seed command. */
+  readonly inspect?: (act: VisitorAct) => WorldCommandAppend;
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
   readonly wallTime?: () => bigint;
@@ -362,6 +364,7 @@ export function runVisit(
   if (named.refusal) return named.refusal;
   const { act, decision } = named;
   const skip = standing ? undefined : rosterSkip(act, timed);
+  if (visit.inspect) return visit.inspect(act);
   standing?.inspect?.(act);
   const sent = carried
     ? {
