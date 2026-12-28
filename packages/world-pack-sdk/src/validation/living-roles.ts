@@ -165,7 +165,7 @@ export function checkLivingRoles(
   );
   policy.residentRounds?.forEach(({ steps }, i) =>
     steps.forEach((step, j) => {
-      if (step.kind === "go" || step.kind === "strike") return;
+      if (!("objectId" in step) || step.kind === "strike") return;
       const at = `${path}.residentRounds[${i}].steps[${j}]`;
       available(step.objectId, at + ".objectId");
       if (step.kind === "swap") {

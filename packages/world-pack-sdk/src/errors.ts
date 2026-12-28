@@ -26,7 +26,12 @@ export class PolicyConflicts {
   private readonly fields = new Map<string, WorldPackIssue>();
 
   readonly report = (code: string, path: string, message: string) => {
-    if (!this.fields.has(path)) this.fields.set(path, { code, path, message });
+    const prior = this.fields.get(path);
+    this.fields.set(path, {
+      code,
+      path,
+      message: prior ? prior.message + ". " + message : message,
+    });
   };
 
   refuseIfAny() {

@@ -547,6 +547,15 @@ it("checks refill object roles against the expedition's actual fuel processes an
   });
 });
 
+it("accepts a learned round starting with an inspection", () => {
+  const learned = [
+    { ...round, learnFromDrops: true, steps: [{ kind: "inspect" }, ...round!.steps] },
+  ];
+  expect(parseVisitorPolicy({ ...policy, residentRounds: learned }).residentRounds).toEqual(
+    learned,
+  );
+});
+
 it("reports together the conflicting fields in a game, round and placed cast", async () => {
   const game = {
     id: "home",

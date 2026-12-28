@@ -482,22 +482,20 @@ export const option: GameOption = {
                     when.is !== "thing-inside" ||
                     when.thing === when.container)
                 )
-                  fail(CODE, `${inner}.bank`, "expected true on a deposit into another thing");
+                  report(CODE, `${inner}.bank`, "expected true on a deposit into another thing");
                 if (given.group !== undefined && given.group !== true)
                   fail(CODE, `${inner}.group`, "expected true");
                 const group = given.group === true || given.bank === true;
-                if (group && (given.repeat !== undefined || given.undo !== undefined))
-                  fail(
-                    CODE,
-                    inner + (given.repeat !== undefined ? ".repeat" : ".undo"),
-                    "a group point is earned once and follows undo",
-                  );
+                if (group && given.repeat !== undefined)
+                  report(CODE, inner + ".repeat", "a group point is earned once");
+                if (group && given.undo !== undefined)
+                  report(CODE, inner + ".undo", "a group point follows undo");
                 earned.add(id);
                 if (
                   given.repeat !== undefined &&
                   (given.repeat !== true || when.is !== "acted" || given.undo !== undefined)
                 )
-                  fail(CODE, `${inner}.repeat`, "expected true on an undoable act point");
+                  report(CODE, `${inner}.repeat`, "expected true on an undoable act point");
                 return {
                   id,
                   worth,
@@ -589,7 +587,7 @@ export const option: GameOption = {
           if (endingIds.has(id)) report(CODE, inner + ".id", "duplicate ending");
           endingIds.add(id);
           if ([GAVE_UP, AGREED, ABANDONED].includes(id))
-            fail(CODE, `${inner}.id`, "every game has this ending already");
+            report(CODE, `${inner}.id`, "every game has this ending already");
           if (input.points !== undefined && !score)
             report(CODE, `${inner}.points`, "expected a game that keeps a score");
           return {
