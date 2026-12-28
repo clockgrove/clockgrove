@@ -5,6 +5,7 @@
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
 import { screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
@@ -22,6 +23,7 @@ import { nowDate } from "./clock.js";
 import { historicalMoment } from "./historical-look.js";
 import {
   DANGER,
+  gameNotice,
   HARM_RESOLVER,
   HOLDING_ALONE,
   ROUND_ALONE,
@@ -118,6 +120,7 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
+  const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
   const page = again && "latest" in again ? again : undefined;
@@ -215,6 +218,8 @@ export async function readGuestPerceptions(
             // Count only what this player perceived. Activity elsewhere cannot move their cursor.
             if (follow && ++count <= follow.after) return;
             if (complete()) return;
+            const seat = category === "game" && frame.reasonCode === "direct-target";
+            if (seat && acrossPlaces) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
               ? {
@@ -248,7 +253,7 @@ export async function readGuestPerceptions(
                         : category === ROUND_ALONE
                           ? "round"
                           : category,
-                    ...forOnePlayer(category),
+                    ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
                     ...subject,
                   };
@@ -302,8 +307,35 @@ export async function readGuestPerceptions(
     !again &&
     consumed !== null &&
     (consumed < head || (consumed === head && !isWorldWatcher(context)))
-  )
-    await advanceGuestScenePosition(client, authorization, place, head);
+  ) {
+    const player = { principalId: context.principalId, personaId, worldMembershipId };
+    const notices = await advanceGuestScenePosition(
+      client,
+      authorization,
+      place,
+      head,
+      false,
+      acrossPlaces ? player : undefined,
+    );
+    for (const row of notices) {
+      const fact = gameFactOf(row.fact);
+      // Crossing changes the membership that names the same player.
+      const ending =
+        fact &&
+        gameEndingFor(fact, {
+          principalId: context.principalId,
+          worldMembershipId: row.membership_id,
+          personaId: row.persona_id,
+        });
+      if (ending)
+        items.push({
+          category: "game",
+          private: true,
+          text: gameNotice(ending),
+          eventIds: [row.event_id],
+        });
+    }
+  }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
   let opening =
     page && !history && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;

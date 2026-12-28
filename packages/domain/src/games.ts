@@ -51,6 +51,15 @@ if (factsByAction.size !== optionFacts.length) throw new Error("duplicate game o
 if (Object.keys(gameActFields).length !== gameActs.length)
   throw new Error("duplicate game option act");
 
+/** A seat learns its own result, never the source, table or identities of other players. */
+export function gameEndingFor(fact: GameFact, reader: GamePerson) {
+  if (fact.action !== "game-ended") return;
+  const seat = fact.players.find((one) => samePerson(one, reader));
+  if (!seat) return;
+  const { gameId, game, ending, says } = fact;
+  return { gameId, game, ending, says, result: seat.result, score: seat.score };
+}
+
 export function gameReceipt(fact: GameFact) {
   return {
     action: fact.action,

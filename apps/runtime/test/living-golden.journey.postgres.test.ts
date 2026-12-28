@@ -154,6 +154,11 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     }
     const score = game === "market" ? 1 : 2;
     const won = { result: "win", you: true, score };
+    expect(calls.at(-1)?.answer).toMatchObject({
+      outcome: {
+        endings: [{ gameId, game, ending: "home", says: "You did it.", result: "win", score }],
+      },
+    });
     expect((await run(1, "play_games")).ended[0].players).toContainEqual(
       expect.objectContaining(won),
     );
@@ -173,6 +178,17 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     const result = await play(client, steps);
     expect(result.failure).toBeUndefined();
     expect(result.ending.players).toContainEqual(expect.objectContaining(won));
+    if (game === "travel") {
+      const back = await run(2, "play_join");
+      expect(back.look.place.id).toBe("beacon.tower");
+      const notice = expect.objectContaining({
+        category: "game",
+        private: true,
+        text: `${gameId} ended. You did it. You neither won nor lost.`,
+      });
+      expect(back.items).toContainEqual(notice);
+      expect((await run(2, "play_look")).items).not.toContainEqual(notice);
+    }
   }
   const results = await Promise.allSettled([win("market"), win("travel")]);
   for (const result of results) if (result.status === "rejected") throw result.reason;
