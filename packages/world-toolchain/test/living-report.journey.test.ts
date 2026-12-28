@@ -57,6 +57,7 @@ it("explains living paths and their consequences",async()=>{
      }}),
      games:[{id:"race",name:"Race",about:"Go home.",players:{min:1,max:1},start:{on:"players"},
        ...(!danger && {score:{name:"Score",points:[{id:"charts",worth:1,when:mode==="lucky"?{is:"tried",test:"climb",result:"good"}:at(target)},
+         ...(mode==="lucky"?[{id:"summit",worth:1,when:at(tower)}]:[]),
          ...(mode==="trap"?[{id:"arrival",worth:1,when:at(hall)}]:[]),
          ...(mode==="missing"?[{id:"optional",worth:1,when:{is:"player-holds",thing:hammer}}]:[])]}}),
        ...((mode==="skill" || mode==="lucky") && {tests:[{...swingTest,poor:{happens:true,words:"Barely."},id:"climb",act:{kind:"moved",spaceId:gallery}}]}),
