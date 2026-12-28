@@ -86,8 +86,16 @@ it("names directions in words and keeps vertical and front/back sounds centered"
 it("plays successful acts by handle and way, charging nothing for an unmapped act", async () => {
   const play = await cave();
   let before = await play();
-  const route = [];
-  for (const act of [take, go("mouth"), light, light, go("seep"), out]) route.push(await play(act));
+  const route = [await play(take), await play(go("mouth")), await play(light)];
+  await expect(play(light)).rejects.toThrow(
+    JSON.stringify({
+      action: light,
+      refusal: { code: "light-unchanged", path: "payload", reason: "It is already lit." },
+    }),
+  );
+  const unchanged = await play();
+  expect(unchanged.turn).toBe(route[2]!.turn);
+  route.push(unchanged, await play(go("seep")), await play(out));
   const touch = await play({ kind: "touch" });
   const stone = decodeOpaqueId(touch.found?.[0]?.id, "ObjectId");
   const plain = await play({ kind: "pickup", objectId: stone });
@@ -116,8 +124,7 @@ it("plays successful acts by handle and way, charging nothing for an unmapped ac
   for (const now of route) {
     const start = calls.length;
     const { body } = await post("/radio", { answer: now, before });
-    // Lighting an already burning lantern commits without changing it or speaking a refusal.
-    if (now === route[3]) {
+    if (now === unchanged) {
       expect(body).toMatchObject({ sent: false, why: "quiet" });
       expect(calls).toHaveLength(start);
       effects.push([]);
