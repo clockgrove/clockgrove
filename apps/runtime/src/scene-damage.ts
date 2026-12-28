@@ -1,6 +1,47 @@
 import type { DamageNotice } from "@clockgrove/application";
 import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { type HarmChange, samePerson, type WorldEvent } from "@clockgrove/domain";
 import type { DamageEffects, RecordedUse, visitorItem } from "@clockgrove/kernel";
+
+const harmCauses = {
+  blow: "A blow",
+  fall: "A falling object",
+  collapse: "A collapse",
+  deepWater: "Deep water",
+  battle: "A lost battle",
+};
+
+/** Contact is felt directly. It does not establish who was seen or heard. */
+export function personalHarm(
+  payload: unknown,
+  kernel: WorldEvent | undefined,
+  player: Parameters<typeof samePerson>[0],
+) {
+  const record = payload as {
+    waterHarm?: WorldEvent["waterHarm"];
+    battleHarm?: { changes?: readonly HarmChange[] };
+    damage?: readonly unknown[];
+    notice?: { cascade?: readonly unknown[] };
+  };
+  const damage = record.damage ?? record.notice?.cascade;
+  const contact =
+    kernel?.type === "structure.damaged" ||
+    kernel?.type === "resident.stepped" ||
+    kernel?.type === "resident.dropped" ||
+    kernel?.type === "resident.took"
+      ? kernel.payload.damage?.harm
+      : Array.isArray(damage)
+        ? (decodeCanonicalNode(damage) as DamageEffects).harm
+        : undefined;
+  const changes = [kernel?.waterHarm ?? record.waterHarm, record.battleHarm, contact];
+  return changes.flatMap((group) =>
+    (group?.changes ?? []).flatMap((change) =>
+      !("objectId" in change.target) && samePerson(change.target, player)
+        ? [`${harmCauses[change.kind]} took your health from ${change.from} to ${change.to}.`]
+        : [],
+    ),
+  );
+}
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
 type Use = Omit<RecordedUse, "use"> & {

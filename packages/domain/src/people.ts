@@ -78,8 +78,10 @@ export function validateSupport(value: unknown) {
     throw new DomainValidationError("state.waySupport", "invalid way support");
 }
 
-/** A new ask supersedes a pending one for the same kind of help at the same exit. */
+/** Only an agreement settles competing requests for the same crossing. */
 export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
+  if (fact.action === "way-ask")
+    state = replacingRequest(state, personaHolder(fact.support.by), fact.support.helper);
   const open = state.waySupport ?? [];
   if (fact.action === "way-release") {
     const self = personaHolder(fact.by);
@@ -96,6 +98,7 @@ export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
   const left = open.filter(
     (one) =>
       one.by !== support.by ||
+      (!support.agreed && !sameHolder(one.helper, support.helper)) ||
       (one.agreed && one.forCharacterId !== support.forCharacterId) ||
       one.spaceId !== support.spaceId ||
       one.exit !== support.exit ||
@@ -142,7 +145,49 @@ export interface Lift {
   readonly bearers: readonly Holder[];
   /** Who was asked and has not answered. */
   readonly asked: readonly Holder[];
+  /** The bearer who invited each pending helper and the revision of that ask. */
+  readonly invitations?: readonly {
+    readonly by: Holder;
+    readonly helper: Holder;
+    readonly revision: string;
+  }[];
   readonly up: boolean;
+}
+
+export function invitation(lift: Lift, helper: Holder) {
+  return lift.invitations?.find((one) => sameHolder(one.helper, helper));
+}
+
+function withoutInvitation(lift: Lift, helper: Holder): Lift {
+  const { invitations, ...rest } = lift;
+  const left = invitations?.filter((one) => !sameHolder(one.helper, helper));
+  return {
+    ...rest,
+    asked: lift.asked.filter((one) => !sameHolder(one, helper)),
+    ...(left?.length && { invitations: left }),
+  };
+}
+
+/** Evaluate and replay an ask against the same state. A failed ask commits no replacement. */
+export function replacingRequest(state: WorldState, by: Holder, helper: Holder): WorldState {
+  if (by.kind === "persona" && state.waySupport) {
+    state = withSupport(
+      state,
+      state.waySupport.filter(
+        (one) => one.agreed || one.by !== by.personaId || !sameHolder(one.helper, helper),
+      ),
+    );
+  }
+  if (!state.lifts) return state;
+  return withLifts(
+    state,
+    state.lifts.flatMap((lift) => {
+      const prior = invitation(lift, helper);
+      if (!prior || !sameHolder(prior.by, by)) return [lift];
+      const next = withoutInvitation(lift, helper);
+      return next.asked.length || next.bearers.length > 1 ? [next] : [];
+    }),
+  );
 }
 
 /** How someone came to know something. */
@@ -325,6 +370,17 @@ const liftSchema = z
     people: count,
     bearers: people.min(1),
     asked: people.max(MOST_BEARERS),
+    invitations: z
+      .array(
+        z.strictObject({
+          by: holderSchema,
+          helper: holderSchema,
+          revision: z.string().regex(/^\d+$/u),
+        }),
+      )
+      .min(1)
+      .max(MOST_BEARERS)
+      .optional(),
     up: z.boolean(),
   })
   .refine(({ people, bearers, asked, up }) =>
@@ -394,7 +450,7 @@ export function withoutLiftsOf(
     const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
     if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
     if (includes(lift.bearers, gone.person)) return [];
-    return [{ ...lift, asked: lift.asked.filter((one) => !sameHolder(one, gone.person)) }];
+    return [withoutInvitation(lift, gone.person)];
   });
   return withLifts(state, left);
 }
@@ -534,6 +590,8 @@ export function reducePersonEvent(
     return withPerson(state, person, () => ({ tiredUntil: until }));
   }
   const { objectId } = event.payload;
+  if (event.type === "lift.asked")
+    state = replacingRequest(state, event.payload.by, event.payload.person);
   const lift = state.lifts?.find((one) => one.objectId === objectId);
   const others = (state.lifts ?? []).filter((one) => one !== lift);
   const set = (next: Lift) => withLifts(state, [...others, next]);
@@ -553,13 +611,18 @@ export function reducePersonEvent(
         people,
         bearers: going?.bearers ?? [by],
         asked: [...(going?.asked ?? []), person],
+        invitations: [
+          ...(going?.invitations ?? []),
+          { by, helper: person, revision: state.revision.toString() },
+        ],
         up: false,
       });
     }
     case "lift.answered": {
       const { person, agreed } = event.payload;
       if (lift === undefined || lift.up) return fail("objectId", "is not asked about");
-      const asked = lift.asked.filter((one) => !sameHolder(one, person));
+      const remaining = withoutInvitation(lift, person);
+      const { asked } = remaining;
       // Whoever agreed may think better of it until it is up.
       const agreeing = lift.bearers.filter((one) => !sameHolder(one, person));
       if (asked.length === lift.asked.length && (agreed || agreeing.length === lift.bearers.length))
@@ -567,13 +630,13 @@ export function reducePersonEvent(
       if (!agreed)
         return agreeing.length === 0 || (asked.length === 0 && agreeing.length === 1)
           ? withLifts(state, others)
-          : set({ ...lift, bearers: agreeing, asked });
+          : set({ ...remaining, bearers: agreeing });
       const bearers = [...lift.bearers, person];
       // The last who agrees raises it: `lift.raised` follows in the same command.
       return set(
         bearers.length < lift.people
-          ? { ...lift, bearers, asked }
-          : { ...lift, bearers, asked: [], up: true },
+          ? { ...remaining, bearers }
+          : { ...remaining, bearers, asked: [], up: true },
       );
     }
     case "lift.raised":

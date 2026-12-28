@@ -18,7 +18,13 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { DANGER, HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
+import {
+  DANGER,
+  HARM_RESOLVER,
+  HOLDING_ALONE,
+  ROUND_ALONE,
+  readScenePerceptions,
+} from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import {
@@ -55,6 +61,7 @@ type Perception = { category: string; private?: true } & (
 type PerceivedEvent = Perception & { eventId: string };
 
 interface Evidence {
+  injury: boolean;
   visible: PerceivedEvent;
   reasonCode: string;
   modality: string;
@@ -222,12 +229,15 @@ export async function readGuestPerceptions(
                   };
             const { eventId, causationId } = source;
             if (eventIds) {
-              evidence.set(eventId, {
-                visible: { ...item, eventId },
-                cause: causationId,
-                reasonCode: frame.reasonCode,
-                modality: frame.modality,
-              });
+              // A public description of the same event must not displace a personal injury.
+              if (!evidence.get(eventId)?.injury)
+                evidence.set(eventId, {
+                  injury: frame.resolverVersion === HARM_RESOLVER,
+                  visible: { ...item, eventId },
+                  cause: causationId,
+                  reasonCode: frame.reasonCode,
+                  modality: frame.modality,
+                });
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if (page) {

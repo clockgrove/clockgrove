@@ -1,11 +1,13 @@
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
+import { placedMaterials } from "../elements.js";
 import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
-import { applyOwnershipPass, type OwnershipPass } from "../ownership.js";
+import { applyOwnershipPass, holderKey, type OwnershipPass } from "../ownership.js";
 import { characterHolder, fitPart } from "../people.js";
 import { type PhysicalDamage, replayPhysicalDamage } from "../physical-damage.js";
+import { withContents } from "../relocation.js";
 import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
@@ -122,16 +124,11 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     )
       throw new DomainValidationError("event.payload.objectId", "invalid resident transfer");
     const { heldBy: _, ...loose } = thing;
-    const moved =
-      event.type === "resident.dropped"
-        ? loose
-        : {
-            ...loose,
-            heldBy: characterHolder(
-              event.type === "resident.gave" ? event.payload.recipientId : actorId,
-            ),
-          };
-    const after = fitPart(
+    const carrier = characterHolder(
+      event.type === "resident.gave" ? event.payload.recipientId : actorId,
+    );
+    const moved = event.type === "resident.dropped" ? loose : { ...loose, heldBy: carrier };
+    const fitted = fitPart(
       bracesAfter(state, {
         ...advanced,
         entities: state.entities.map((e) => (e === thing ? moved : e)),
@@ -139,6 +136,9 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       objectId,
       event.type === "resident.dropped",
     );
+    const after = fitted.elements
+      ? placedMaterials(fitted, withContents(fitted.entities, [objectId]), holderKey(carrier))
+      : fitted;
     return event.type === "resident.gave"
       ? event.payload.passes.reduce(applyOwnershipPass, after)
       : event.payload.damage

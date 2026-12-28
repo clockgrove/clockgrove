@@ -7,6 +7,7 @@ import {
   isBorne,
   type PhysicsState,
   personaHolder,
+  spillContents,
   type UseCondition,
   validateWorldState,
   type WorldEntity,
@@ -135,7 +136,11 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
     if (tool < 0) throw new Error("Missing the thing a visitor used up.");
     entities[tool] = used(entities[tool]!, toolCondition, toolLost);
   }
-  const next = { ...state, entities };
+  let next: WorldState = { ...state, entities };
+  if (condition?.broken || condition?.consumed)
+    next = spillContents(next, target.objectId, target.spaceId);
+  if (transition.toolId && (toolCondition?.broken || toolCondition?.consumed))
+    next = spillContents(next, transition.toolId, transition.spaceId);
   validateWorldState(next);
   return next;
 }

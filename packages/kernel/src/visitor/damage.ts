@@ -6,6 +6,7 @@ import {
   claimsAfterDamage as claimsAfter,
   entitiesInside,
   findEntity,
+  finishDamage,
   hasCharacter,
   isBorne,
   isCharacter,
@@ -13,7 +14,6 @@ import {
   madeAmountId,
   physicalFields,
   replayPhysicalDamage,
-  trackBreaks,
   visitorKey,
   WORLD_MAX_THINGS,
   type WorldEntity,
@@ -817,7 +817,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     revised: fields,
     ...(wrecks.length && { losses: wrecks }),
   };
-  state = trackBreaks(bracesAfter(current.state, state), wrecks);
+  state = finishDamage(current.state, bracesAfter(current.state, state), effects);
   return { ok: true, state, possessions, changes, effects, affected } as const;
 }
 

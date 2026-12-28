@@ -52,3 +52,18 @@ jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
 ```
 
 Use `keep:"words"` for text alone. For a photo use `kind:"photo"` with `describe` containing `model`, `inputMicrousdPerToken` and `outputMicrousdPerToken` instead of transcription settings. Supply `ANTHROPIC_API_KEY`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN` alongside the judge key. This build has no known-image matcher. Photos are refused unless the owner explicitly sets `allowUnmatchedPhotos:true`.
+
+## World hosts
+
+The local host calls `runMedia(job, frame, { gatewayKey, signal })` in
+`runner.mjs` with a Buffer containing the command input. It receives stdout
+as a Buffer. A rejected call has no usable bill. Keep the reservation and
+do not retry. Input and output are each capped at 32 MiB.
+
+For a Worker-owned container, override the image entrypoint with
+`node /clockgrove/apps/media-factory/container.mjs`. Use only the private
+container port 8080. Never publish this port or forward player requests.
+`GET /ready` returns 204. POST the same frame to `/draw`, `/paint` or
+`/sound`. A 200 carries the complete command output. A busy container
+returns 503 before dispatch, oversized input 413 and command failure 502.
+Disconnecting cancels the child. The container stores no jobs or results.

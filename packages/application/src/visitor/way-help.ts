@@ -14,6 +14,7 @@ import { answeredNo, refused, type VisitorAct } from "./act.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { recordFact, replayFact } from "./facts.js";
 import { findPerson, othersIn } from "./finding.js";
+import { staleReply, suggestHelper } from "./help-requests.js";
 import { handsMap } from "./mobility.js";
 import { offer, type VisitorScene } from "./offers.js";
 import { decodeAction } from "./reading.js";
@@ -76,8 +77,7 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
         one.help === help &&
         one.exit === exit,
     );
-  if (replying && !pending)
-    return refused({ code: "not-asked", reason: "They are not asking you for that help here." });
+  if (replying && !pending) return refused(staleReply(act, other));
   if (pending && action.kind === "decline")
     return record(act, { action: "way-answer", support: pending });
   const move = decideVisitorAction(policy, spaceId, { kind: "move", exit }, act);
@@ -118,10 +118,18 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
       support = { ...support, forCharacterId: bearer.objectId };
     }
   }
-  if (support.agreed) {
-    const denied = wayHelperDenial(handsMap(act.installed), act.current, support);
-    if (denied)
-      return other.kind === "character" ? answeredNo(act, personId, denied) : refused(denied);
+  const map = handsMap(act.installed);
+  const denied = wayHelperDenial(map, act.current, support);
+  if (denied) {
+    const reason = pending
+      ? denied
+      : suggestHelper(
+          act,
+          other,
+          denied,
+          (helper) => !wayHelperDenial(map, act.current, { ...support, helper }),
+        );
+    return other.kind === "character" ? answeredNo(act, personId, reason) : refused(reason);
   }
   return record(act, { action: pending ? "way-answer" : "way-ask", support });
 }

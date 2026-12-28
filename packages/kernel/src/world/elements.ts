@@ -179,9 +179,15 @@ export function materialScene(
   const entities = entitiesById(state.entities);
   const masses = new Map(state.elements?.masses);
   const where = new Map<string, Where>();
-  for (const { id } of state.elements?.fuels ?? []) {
+  const placements = new Map<string, string>();
+  const broken = new Set<string>();
+  for (const { id, placedBy } of state.elements?.fuels ?? []) {
     const entity = entities.get(id);
     if (!entity || !active(entity) || hasCharacter(entity)) continue;
+    if (entity.useCondition?.broken || entity.useCondition?.consumed) broken.add(id);
+    if (placedBy) placements.set(id, placedBy);
+    else if (entity.carriage?.last)
+      placements.set(id, holderKey({ kind: "persona", personaId: entity.carriage.last }));
     const container = entity.containment?.containerId;
     const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
     where.set(id, {
@@ -195,11 +201,11 @@ export function materialScene(
     where,
     was: where,
     actor,
-    broken: new Set(),
+    broken,
     pieces: new Map(),
     mass: (id) =>
       entities.get(id)?.damage?.mass ?? masses.get(id) ?? entities.get(id)?.physics?.mass,
-    placedBy: (id) => where.get(id)?.holder,
+    placedBy: (id) => where.get(id)?.holder ?? placements.get(id),
     spared,
     fireWithheld: spared,
     upholds: () => false,

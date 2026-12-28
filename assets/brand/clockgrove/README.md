@@ -1,6 +1,6 @@
 # Clockgrove logo package
 
-Mark: **The Living Rings**. A slice of tree with a friendly face is the clock: its rings stand for persistent history, a bare hour twig and a leafy minute branch for a world that keeps growing. It belongs to one set of icons with the marks of the other Clockgrove repositories.
+Mark: **The Living Rings**. A slice of tree with a friendly face is the clock: its rings stand for persistent history, a bare minute twig and a leafy hour branch for a world that keeps growing. It is drawn as a woodblock print: a bold dark green line, few inks, cut marks and wood grain. It belongs to one set of icons with the marks of the other Clockgrove repositories.
 
 The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license. Use them to refer to Clockgrove, not to brand a fork or derivative.
 
@@ -41,6 +41,7 @@ Every file except the first mark is an ordinary Git blob.
 
 - Use the transparent mark on light and dark backgrounds alike; use the pale green square where a platform wants a full square.
 - Do not add clock numerals, robot or AI motifs, or gloss.
-- Keep the dark green outline, the irregular bark, the bare hour twig, the leafy minute branch and the face.
+- Keep the woodblock look, the dark green outline, the irregular bark, the bare minute twig, the leafy hour branch and the face.
+- Set the hands at two o'clock. Both raised, they read as angry eyebrows at small sizes.
 
 [word-budget]: # (112)

@@ -13,7 +13,13 @@ import type { VisitorObserver } from "../visitor/knowledge.js";
 import { visitorDark } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { visitorItem, visitorItemById } from "../visitor/things.js";
-import { type DetailLevel, type ResolveAudienceOptions, resolveDelivery } from "./resolver.js";
+import {
+  type DetailLevel,
+  PERCEPTION_EVENT_VERSION,
+  type ResolveAudienceOptions,
+  resolveAudience,
+  resolveDelivery,
+} from "./resolver.js";
 
 export type PerceptionAnchor = NonNullable<ResolveAudienceOptions["anchor"]> & {
   /** The caller combines source visibility and the authenticated scene ceiling. */
@@ -63,5 +69,61 @@ export function resolveAnchoredPerception(
     spaceId: anchor.spaceId,
     ...(detailLevel === "full" && actorId ? { actorId } : {}),
     ...(detailLevel === "full" && targetId ? { targetId } : {}),
+  };
+}
+
+// Resolve public cues, roster entries and visitor speech at the observer’s anchor.
+export function senseSubject(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  anchor: PerceptionAnchor,
+  subject: WorldState["entities"][number] | undefined,
+  eventId: string,
+  modality: "sound" | "sight",
+) {
+  const target = subject ?? visitorAtOrigin(state, anchor);
+  const source = subject ? state : { ...state, entities: [...state.entities, target] };
+  return resolveAudience(
+    {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "object.created",
+      eventId,
+      modality,
+      sourceRevision: state.revision,
+      spaceId: target.spaceId,
+      actorId: null,
+      targetId: target.objectId,
+      regionIds: [],
+    },
+    source,
+    policy.policy,
+    {
+      anchor,
+      ...roomAcoustics(policy, target.spaceId, state),
+    },
+  );
+}
+
+export function hasFullDetail(result: ReturnType<typeof senseSubject>, observerId: string) {
+  return (
+    result.ok &&
+    result.value.perceptions.some(
+      (item) => item.observerId === observerId && item.detailLevel === "full",
+    )
+  );
+}
+
+// Visitors share the reader's room origin. Give the resolver a read-only target
+// there, so even a room without physical entities uses the installed sensory rules.
+function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
+  const reference = state.entities.find((entity) => entity.spaceId === anchor.spaceId)?.pose;
+  return {
+    objectId: `visitor:${anchor.observerId}`,
+    spaceId: anchor.spaceId,
+    pose: {
+      frameId: reference?.frameId ?? anchor.spaceId,
+      frameVersion: reference?.frameVersion ?? 1,
+      coordinates: reference?.coordinates.map(() => 0n) ?? [0n, 0n],
+    },
   };
 }
