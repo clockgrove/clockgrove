@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 5
 // test-claim: Only an upload starts the private checking host and the command receives data before EOF.
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { expect, it } from "vitest";
@@ -40,9 +41,11 @@ it("streams a player's file through a lazy check-only slot and the local runner"
       throw new Error("Unexpected restart");
     },
   };
+  const recording = randomUUID();
+  const judge = randomUUID();
   const slot = new MediaCheckDO({ container }, {
-    OPENAI_API_KEY: "recording",
-    VERCEL_AI_GATEWAY_API_KEY: "judge",
+    OPENAI_API_KEY: recording,
+    VERCEL_AI_GATEWAY_API_KEY: judge,
     WORLD_MEDIA: "private",
   } as RuntimeEnvironment);
   const policy = {
@@ -86,7 +89,7 @@ it("streams a player's file through a lazy check-only slot and the local runner"
       {
         entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs", "check"],
         enableInternet: true,
-        env: { OPENAI_API_KEY: "recording", AI_GATEWAY_API_KEY: "judge" },
+        env: { OPENAI_API_KEY: recording, AI_GATEWAY_API_KEY: judge },
       },
     ]);
     expect(
