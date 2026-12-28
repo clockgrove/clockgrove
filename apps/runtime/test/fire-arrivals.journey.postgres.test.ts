@@ -35,8 +35,8 @@ it("locates fire through an exit and tells each arriving or waiting player only 
   expect(fire(b)).toEqual([here]);
   expect(fire(await look(b.token))).toEqual([]);
   expect(fire(await look(a.token))).toEqual([]);
-  const act = async (token: string, action: object) => {
-    const { value } = await call("play_act", { token, action });
+  const act = async (token: string, action: object, play = call) => {
+    const { value } = await play("play_act", { token, action });
     expect(value.outcome).toMatchObject({ status: "committed" });
     return value;
   };
@@ -78,11 +78,7 @@ it("locates fire through an exit and tells each arriving or waiting player only 
   });
   const carrier = (await pair.call("shared_join")).value.token;
   const walker = (await pair.call("shared_join")).value.token;
-  const move = async (token: string, action: object) => {
-    const { value } = await pair.call("play_act", { token, action });
-    expect(value.outcome).toMatchObject({ status: "committed" });
-    return fire(value);
-  };
+  const move = async (token: string, action: object) => fire(await act(token, action, pair.call));
   await move(carrier, { kind: "carry", act: "pickup", thingId: wood });
   expect(await move(carrier, north)).toEqual([through("south")]);
   const read = async (token: string) => fire((await pair.call("play_look", { token })).value);

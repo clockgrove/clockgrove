@@ -95,7 +95,8 @@ splashing through one open way. No cue names a fuel, its owner or its setter.
 
 A visitor's `fireCues` pair each full cue with the first open local exit toward
 its source, omitted for a fire here. Several fires through the same way share
-a cue. Joining starts a fresh impression. Each subsequent event reports only
+a cue. Joining starts a fresh impression. Walking resets the comparison for
+all fires except those the visitor carries. Each subsequent event reports only
 cues new to this observer since the preceding state, including when a fire
 moves or a way opens. Looks continue to show all current cues.
 

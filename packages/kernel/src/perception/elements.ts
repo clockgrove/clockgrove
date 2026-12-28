@@ -32,6 +32,7 @@ interface Impression {
 
 interface Listener {
   readonly observerId: string;
+  readonly personaId?: string;
   readonly spaceId: string;
   readonly senses: readonly FactSense[];
   readonly dark: boolean;
@@ -72,8 +73,15 @@ export function elementImpressions(
     cues: readonly ElementCue[],
     reading?: WaterReading,
     flame?: FireCue,
+    carriedByListener = false,
   ) {
-    if (flame && listener?.previous) {
+    // Matching exit names (including no exit) belong to one room. Only a
+    // flame the listener brings along keeps its local cues across a walk.
+    if (
+      flame &&
+      listener?.previous &&
+      (listener.previous.spaceId === listener.spaceId || carriedByListener)
+    ) {
       const known = listener.previous;
       if (known.fireCues.some((old) => old.exit === flame.exit && old.cue === flame.cue)) return;
       if (
@@ -124,6 +132,7 @@ export function elementImpressions(
     subject: string | undefined,
     signals: typeof fire | typeof water,
     reading?: WaterReading,
+    carriedByListener = false,
   ) {
     if (signals === fire) lit.add(spaceId);
     const dark =
@@ -166,6 +175,7 @@ export function elementImpressions(
             cues,
             remote ? undefined : reading,
             flame,
+            carriedByListener,
           );
           continue;
         }
@@ -191,6 +201,7 @@ export function elementImpressions(
             cues,
             reading,
             flame,
+            carriedByListener,
           );
       }
     }
@@ -219,7 +230,9 @@ export function elementImpressions(
           ? state.visitors?.filter((body) => body.personaId === holder.personaId && body.spaceId)
           : undefined;
       const carriedAt = carriers?.length === 1 && carriers[0]!.spaceId;
-      sense(carriedAt || entity.spaceId, id, fire);
+      const carriedByListener =
+        !!carriedAt && holder?.kind === "persona" && holder.personaId === listener?.personaId;
+      sense(carriedAt || entity.spaceId, id, fire, undefined, carriedByListener);
     }
   }
   if (listener?.fireOnly) return result;

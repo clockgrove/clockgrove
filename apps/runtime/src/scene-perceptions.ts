@@ -1229,6 +1229,7 @@ export async function readScenePerceptions(
             ? commonsVisitorMap(visitors, world.commons, personaId, world.simulationTime, room)
             : visitors,
         observerId,
+        personaId,
         senses,
         spaceId: room,
       });
