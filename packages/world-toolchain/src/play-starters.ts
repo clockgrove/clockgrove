@@ -9,23 +9,27 @@ function membershipChoices(policy: VisitorPolicy, { guests, roles }: GameDeclara
   const bound = new Set(
     policy.mobility?.bindings.filter((b) => b.scopeType === "role").map((b) => b.scopeId),
   );
-  const unrestricted = !roles || roles.includes("world-member");
   const extra = [...bound].filter((role) => !GUEST_PLAYER_ROLES.includes(role));
-  const qualifying = (roles ?? []).filter((role) => !GUEST_PLAYER_ROLES.includes(role));
-  const primary = guests === false ? [] : ["world-guest"];
-  if (unrestricted) {
+  const choices = new Set<string>();
+  if (guests !== false) choices.add("world-guest");
+  for (const role of roles ?? ["world-member"]) {
     // Without a guest-specific rule, the guest already represents a plain member.
-    if (guests === false || bound.has("world-guest")) primary.push("world-member");
-    primary.push(...new Set([...qualifying, ...extra]));
-  } else primary.push(...qualifying);
-
+    if (role === "world-member" && guests !== false && !bound.has("world-guest")) continue;
+    choices.add(role);
+  }
+  if (!roles || roles.includes("world-member")) {
+    for (const role of extra) choices.add(role);
+  }
+  const primary = [...choices];
   return (opening: PlayBranches) => {
-    const first = primary[opening.pick("membership", primary.length)]!;
+    const index = opening.pick("membership", primary.length);
+    const first = primary[index]!;
     if (first === "world-guest") return GUEST_PLAYER_ROLES;
     if (first === "world-member") return [first];
     const selected = ["world-member", first];
+    const earlier = new Set(primary.slice(0, index + 1));
     for (const role of extra) {
-      if (primary.includes(role) && primary.indexOf(role) <= primary.indexOf(first)) continue;
+      if (earlier.has(role)) continue;
       if (opening.pick("membership", 2)) selected.push(role);
     }
     return selected;
