@@ -136,7 +136,7 @@ import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
-import { soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
+import { personalHarm, soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import {
   claimedThing,
@@ -452,6 +452,7 @@ const ROUND = "round";
 export const ROUND_ALONE = "round-alone";
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
+export const HARM_RESOLVER = "visitor-harm@1";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
@@ -1211,7 +1212,11 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
-      bodyChanges: !!(visitors?.playerNeeds?.dangers || visitors?.playerNeeds?.setback),
+      bodyChanges: !!(
+        visitors?.playerNeeds?.harmSteps ||
+        visitors?.playerNeeds?.dangers ||
+        visitors?.playerNeeds?.setback
+      ),
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
@@ -1246,20 +1251,20 @@ export async function readScenePerceptions(
     if (ownVisit && comesIn(decodeVisitorTransition(event)))
       request.guestEvidence?.joined(event.partitionSequence);
     const needs = visitors?.playerNeeds;
-    if (needs?.dangers && entry.before.visitors !== at.visitors) {
+    if ((needs?.dangers || needs?.harmSteps) && entry.before.visitors !== at.visitors) {
       const body = visitorsOf(at).body(identity);
       if (body?.spaceId) {
-        const texts = playerDangerWarnings(
-          visitorsOf(entry.before).body(identity),
-          body,
-          needs.dangers,
-        );
-        for (const text of texts) {
+        const texts = needs.dangers
+          ? playerDangerWarnings(visitorsOf(entry.before).body(identity), body, needs.dangers)
+          : [];
+        const injuries =
+          needs.harmSteps && !watching ? personalHarm(event.payload, kernelEvent, identity) : [];
+        for (const text of [...texts, ...injuries]) {
           await emit(event.partitionSequence, { eventId: event.eventId }, DANGER, {
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-danger@1",
+            resolverVersion: injuries.includes(text) ? HARM_RESOLVER : "visitor-danger@1",
             reasonCode: "direct-target",
             modality: "system",
             simulationTime: event.simulationTime,
