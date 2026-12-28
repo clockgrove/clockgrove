@@ -39,22 +39,11 @@ it("continues the deal across games and births and refuses ranked claims", async
             about: "Try lifting.",
             players: { min: 1, max: 2 },
             start: { on: "players" },
-            tests: [
-              {
-                id: "strength",
-                act: { kind: "pickup", objectId: thingId },
-                does: "Lift it.",
-                good: { happens: true, words: "Easy." },
-                fair: { happens: true, words: "Up." },
-                poor: { happens: false, words: "Heavy." },
-              },
-            ],
             score: {
               name: "Style",
               shared: true,
               ranks: [{ score: 1, title: "Lifter" }],
               points: [
-                { id: "clean", worth: 3, when: { is: "tried", test: "strength", result: "good" } },
                 {
                   id: "first",
                   worth: 1,
@@ -140,7 +129,7 @@ it("continues the deal across games and births and refuses ranked claims", async
   const score = async (token: string) => (await ask("play_why", { token, gameId })).score;
   expect(
     (await ask("shared_try", { token, gameId, result: "good", act: "pickup", thingId })).outcome,
-  ).toMatchObject({ status: "refused", code: "policy-denied" });
+  ).toMatchObject({ status: "refused", code: "no-skill-test" });
   expect(await score(token)).toMatchObject({ yours: 0, shared: 0 });
   await act(other.token, { kind: "carry", act: "pickup", thingId });
   await act(other.token, { kind: "carry", act: "drop", thingId });

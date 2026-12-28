@@ -87,13 +87,14 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
   ) {
     const key = `crowd-${++sequence}`;
     const kind = typeof input === "string" ? "move" : "text" in input ? "say" : "mobility";
+    const releases = typeof input === "object" && "kind" in input && input.kind === "own-release";
     const inFlight = ++pending;
     const result = await submit(
       key,
-      input,
+      releases ? { action: input } : input,
       expected,
       actor,
-      kind === "say" ? "visitor.say" : undefined,
+      kind === "say" ? "visitor.say" : releases ? "visitor.commons" : undefined,
     ).finally(() => {
       --pending;
       timings.push({ kind, ms: performance.now() - scheduled, inFlight });
@@ -120,6 +121,11 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
       });
       assert.deepEqual(result.value.inventory, [objectId]);
       assert.equal(BigInt(result.value.revision), expected! + 1n);
+    } else if ("kind" in input && input.kind === "own-release") {
+      assert.partialDeepStrictEqual(event, {
+        type: "visitor.commons",
+        payload: { fact: { action: "own-pass", objectId, owner: null } },
+      });
     } else if ("kind" in input) {
       assert.partialDeepStrictEqual(
         event,
@@ -174,7 +180,8 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
       group.slice(0, 2).map((actor) => send(actor, pickup, revision)),
     );
     const winner = results.findIndex((result) => result.status === "fulfilled");
-    assert.notEqual(winner, -1);
+    const refusals = results.map((result) => result.status === "rejected" && `${result.reason}`);
+    assert.notEqual(winner, -1, `nobody won the race: ${refusals.join("; ")}`);
     const loser = results[1 - winner]!;
     assert.equal(loser.status, "rejected");
     assert(loser.reason instanceof JournalRevisionConflictError);
@@ -221,6 +228,9 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
           if (due > performance.now()) await delay(due - performance.now());
         }
       }
+      // A gift stays its receiver's after a drop. The last one gives it up for the other hall.
+      const release = { kind: "own-release", objectId };
+      await send(hall[0]!, release, revision++);
       await wave(away, "south");
       await audit.drain();
     }

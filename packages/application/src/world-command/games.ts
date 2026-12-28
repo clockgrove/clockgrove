@@ -4,6 +4,7 @@ import {
   type GameDeclaration,
   type GamePerson,
   type GamesState,
+  gameEndingFor,
   gameFactOf,
   gameReceipt,
   personOf,
@@ -483,6 +484,7 @@ export function withGames(
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
+  const endings = sender ? settled.facts.flatMap((fact) => gameEndingFor(fact, sender) ?? []) : [];
   const scoreChanges = settled.facts.flatMap((fact) => {
     if (!sender) return [];
     if (fact.action === "game-points" && fact.credit && samePerson(fact, sender)) {
@@ -506,6 +508,9 @@ export function withGames(
     ...(clockPolicy && { clockPolicy }),
     stableResult: {
       ...result,
+      ...(endings.length && {
+        endings: [...(Array.isArray(result.endings) ? result.endings : []), ...endings],
+      }),
       ...(scoreChanges.length && {
         scoreChanges: [
           ...(Array.isArray(result.scoreChanges) ? result.scoreChanges : []),

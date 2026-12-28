@@ -73,6 +73,7 @@ export async function readVisitorTurn(
         entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
       },
       light: lighting.light,
+      ...(lighting.lightLeft && { lightLeft: lighting.lightLeft }),
       inventory: carried,
       people: [
         ...visitors,

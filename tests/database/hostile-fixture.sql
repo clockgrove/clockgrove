@@ -34,6 +34,11 @@ BEGIN
     INSERT INTO clockgrove.referee_budgets VALUES (hostile, hostile, false, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 1, 1, 'media');
+    INSERT INTO clockgrove.player_media_checks(tenant_id,world_id,sender,kind,mode,budget_world,ceiling,state,expires_at)
+      VALUES (hostile, hostile, 'viewer', 'photo', 'open', hostile, 1, 'file', NULL);
+    INSERT INTO clockgrove.player_media_counts VALUES (hostile, hostile, 'held', 1);
+    INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
+      VALUES (hostile,clockgrove.media_world_digest(hostile,hostile),gen_random_uuid());
     INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
       VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
     INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);

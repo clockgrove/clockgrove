@@ -11,6 +11,7 @@ import {
   record,
   type SpaceId,
   string,
+  turnAct,
 } from "@clockgrove/contracts/client";
 
 export interface VisitorReceipt {
@@ -47,9 +48,11 @@ export interface VisitorReceipt {
   /** The thing fell as the visitor tried to brace the passage. */
   readonly fallen?: true;
   readonly elementOutcomes?: readonly string[];
+  /** The effect confirmed by the receipt for an act chosen from the visitor's words. */
+  readonly chosenEffect?: NonNullable<ReturnType<typeof turnAct>>;
   readonly lightChanged?: true;
   readonly fasteningReason?: string;
-  readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced";
+  readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced" | "tipped";
   /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
 }
@@ -348,6 +351,7 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
       value.fastening === "fastened" ||
       value.fastening === "open" ||
       value.fastening === "held" ||
+      value.fastening === "tipped" ||
       value.fastening === "forced") && { fastening: value.fastening }),
     ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
     ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
@@ -376,8 +380,12 @@ export function decodeVisitorCommandResult(
       ? result.events.find(({ type }) => type === "visitor.commons")
       : undefined;
     const fact = act?.payload?.fact;
+    const ruling = value.ruling === undefined ? undefined : record(value.ruling, "ruling");
+    const chosen = ruling?.act === undefined ? undefined : record(ruling.act, "ruling.act");
+    const chosenEffect = chosen && turnAct(chosen.kind, chosen, value);
     return {
       status: "committed",
+      ...(chosenEffect && { chosenEffect }),
       ...(fact?.action === "game-account" &&
         typeof fact.held === "boolean" && { accountHeld: fact.held }),
       commandId,

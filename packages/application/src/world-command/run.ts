@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import type { LearnedCognition } from "@clockgrove/domain";
+import { createWorldState, type LearnedCognition, placeOfSpace } from "@clockgrove/domain";
 import {
+  answerRecall,
   type BeliefPolicy,
   executeWorldKernel,
   gamesMayStop,
@@ -9,6 +10,9 @@ import {
   learningOn,
   perceptionIdOf,
   pursuersOf,
+  visitorsOf,
+  withAmounts,
+  withOwners,
   withSharedWorld,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
@@ -33,8 +37,9 @@ import {
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
+import { handsMap } from "../visitor/mobility.js";
 import { isRecord } from "../visitor/reading.js";
 import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
@@ -139,9 +144,11 @@ export async function runWorldCommand(
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
   const pursuers = installed && pursuersOf(installed).length > 0;
+  const recalledArrival = placeMessage?.kind === "arrive" && placeMessage.crossing.departure.recall;
   const timedMap =
     placementPolicy &&
-    (placementPolicy.playerNeeds?.harmSteps?.deepWater ||
+    (recalledArrival ||
+      placementPolicy.playerNeeds?.harmSteps?.deepWater ||
       placementPolicy.playerNeeds?.harmSteps?.collapse ||
       placementPolicy.workActs?.length ||
       pursuers ||
@@ -234,6 +241,7 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(places.length > 1 && family?.id === "recalling" && { recallElsewhere: true as const }),
     ...(request.writing && { writing: request.writing }),
     ...(places.length > 1 &&
       undoActionOf(command.type, command.payload) && { everyPlace: true as const }),
@@ -329,7 +337,11 @@ export async function runWorldCommand(
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
         if (
-          (decision || residents || battles || locked.encounters?.beliefs.length) &&
+          (placeMessage?.kind === "recall" ||
+            decision ||
+            residents ||
+            battles ||
+            locked.encounters?.beliefs.length) &&
           locked.live
         ) {
           // Trials share the same immutable document, as with standing acts.
@@ -603,7 +615,53 @@ export async function runWorldCommand(
             return { settled, tried: step.tried };
           });
         }
-        const initial = perform(journalRequest, locked, visit);
+        const answer = () => {
+          if (placeMessage?.kind !== "recall") return perform(journalRequest, locked, visit);
+          const { request: call, eventId } = placeMessage;
+          const state = locked.document.state;
+          const depart = placeOfSpace(behavior.policy, call.home)?.placeId !== state.place?.placeId;
+          const map =
+            equipped &&
+            handsMap({
+              ...equipped,
+              ...(spaces && { spaceDefinitions: spaces }),
+              ...(facts && { facts }),
+            });
+          const choice =
+            map &&
+            answerRecall(
+              withOwners(
+                { ...map, ...withAmounts(map, behavior.policy.amounts, state) },
+                behavior.policy.ownership,
+                locked.sharedWorld === true || visitorsOf(state).shared(),
+              ),
+              state,
+              call,
+              depart,
+            );
+          if (choice && "depart" in choice) {
+            const sent = perform(journalRequest, locked, visit);
+            if (sent.outcome === "committed") return sent;
+          }
+          // A later transfer can win before the message arrives. Consume the request once.
+          const local = choice && "ok" in choice && choice.ok ? choice : undefined;
+          const changed = createWorldState({
+            ...(local?.state ?? state),
+            revision: state.revision + 1n,
+          });
+          return appendControl(
+            journalRequest,
+            locked,
+            VISITOR_COMMONS,
+            {
+              revision: changed.revision.toString(),
+              simulationTime: changed.simulationTime.toString(),
+              fact: local?.fact ?? { kind: "recall-missed" },
+            },
+            { changed, causationId: decodeOpaqueId(eventId, "CausationId") },
+          );
+        };
+        const initial = answer();
         const kernelStep =
           decision && equipped && !locked.physicalBranch
             ? decideEncounter(
