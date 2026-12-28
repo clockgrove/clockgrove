@@ -144,6 +144,9 @@ export function crossPlaces(
     otherRooms: [room],
     along,
     passages: installed.policy,
+    ...(installed.policy.playerNeeds?.harmSteps?.deepWater && {
+      search: { map: installed.policy },
+    }),
     player: {
       companions,
       ...{ body, as: identityOf(member, principalId) },

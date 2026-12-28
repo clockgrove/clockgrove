@@ -1,4 +1,4 @@
-import { decodeAttributionEnvelope } from "@clockgrove/contracts";
+import { decodeAttributionEnvelope, type EventId } from "@clockgrove/contracts";
 import {
   type AuthoredAssetBinding,
   type AuthoredMove,
@@ -7,14 +7,17 @@ import {
   type AuthoredSpaceChange,
   deriveComfort,
   type InstalledSuccessorPolicy,
+  reduceWorldEvent,
   type StructuralRelationshipChange,
   type WorldEntity,
   type WorldEvent,
   type WorldState,
   withoutSealed,
 } from "@clockgrove/domain";
+import { RefusalSignal, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { upsertSchedule } from "../scheduler.js";
+import { settleHarm } from "../visitor/harm.js";
 import type { WorldContext, WorldHandlerExtra, WorldKernelResult } from "./input.js";
 import { decisionSchedule } from "./schedules.js";
 
@@ -103,8 +106,8 @@ export function immediateCommandResult(
 
 export function physicalEmitter(context: WorldContext) {
   const { state, input } = context;
-  return (data: { type: string; payload: unknown }) => {
-    context.emit({
+  return (data: { type: string; payload: unknown }): "harm.consent" | undefined => {
+    const event = {
       schemaVersion: 1,
       tenantId: state.tenantId,
       worldId: state.worldId,
@@ -114,7 +117,49 @@ export function physicalEmitter(context: WorldContext) {
       attribution: decodeAttributionEnvelope(input.attribution),
       policyVersions: input.policies.policyVersions,
       ...data,
-    } as WorldEvent);
+    } as WorldEvent;
+    const map = input.search?.map;
+    if (
+      map?.playerNeeds?.harmSteps?.deepWater &&
+      (event.type === "character.arrived" ||
+        event.type === "lift.carried" ||
+        (event.type === "place.arrived" && !input.crossing?.departure.fromDeepWater))
+    ) {
+      const criticalHealth = input.pack.pack.policy.wellbeing?.criticalHealth;
+      const before = context.workingState();
+      if (
+        criticalHealth !== undefined &&
+        before.elements?.water.some(
+          ([space, depth]) => space === event.payload.spaceId && depth === "deep",
+        )
+      ) {
+        // Arrival stages players at the threshold until their individual moves.
+        // Preview the party in the receiving room without changing that replay order.
+        const preview =
+          event.type === "place.arrived"
+            ? { ...event, payload: { ...event.payload, fromSpaceId: event.payload.spaceId } }
+            : event;
+        const water = settleHarm(
+          reduceWorldEvent(before, preview),
+          map,
+          { kind: "deepWater", before },
+          ("water-" + before.revision) as EventId,
+          criticalHealth,
+        );
+        if (!water.ok) {
+          if (event.type === "place.arrived") return "harm.consent";
+          throw new RefusalSignal(
+            refusal("precondition-failed", "payload.toSpaceId", "harm.consent"),
+          );
+        }
+        if (water.changes.length) {
+          context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
+          return undefined;
+        }
+      }
+    }
+    context.emit(event);
+    return undefined;
   };
 }
 

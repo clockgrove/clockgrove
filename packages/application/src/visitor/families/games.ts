@@ -222,6 +222,9 @@ export const gamesFamily: VisitorFamily<"games"> = {
             ].filter((one) => !samePerson(one, act)),
           }
         : undefined,
+      commons.kind === "game-hint"
+        ? { policy, current: act.current, observer: act, anchor: act.spaceId }
+        : undefined,
     );
     if (!decision.ok) return recordFact(act, decision);
     const fact =
