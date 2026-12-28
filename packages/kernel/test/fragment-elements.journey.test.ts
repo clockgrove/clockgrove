@@ -16,7 +16,7 @@ import { decideVisitorUse } from "../src/visitor/families/using.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { decideRestore, replayRestore } from "../src/visitor/restore.js";
-import { initialWorldElements, materialScene } from "../src/world/elements.js";
+import { elementScene, initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
 const personaId = "ann" as WorldPersonaId;
@@ -87,7 +87,7 @@ async function start(heat: string, rain = false) {
   });
   return { ...base, state, schedules: [] };
 }
-function smash(state: WorldState, event = "hit") {
+function impact(state: WorldState, event = "hit") {
   const result = decideDamage(
     policy,
     live(state),
@@ -98,16 +98,19 @@ function smash(state: WorldState, event = "hit") {
   if (!result.ok) throw new Error(result.reason);
   expect(result.changes[0]?.pieces).toEqual(pieces);
   expect(replayDamage(state, state, result.effects)).toEqual(result.state);
-  return createWorldState(result.state);
+  return { state: createWorldState(result.state), loss: result.effects.losses![0]! };
 }
-function restore(state: WorldState) {
+function smash(state: WorldState, event = "hit") {
+  return impact(state, event).state;
+}
+function restore(state: WorldState, loss = state.breaks![0]) {
   const result = decideRestore(
     policy,
     live(state),
     "bo" as WorldPersonaId,
     jug,
     "return" as EventId,
-    state.breaks![0],
+    loss,
   );
   if (!result.ok) throw new Error(result.reason);
   expect(replayRestore(state, result.effect)).toEqual(result.state);
@@ -131,11 +134,11 @@ it("inherits soaked heat and only the remaining wood intervals", async () => {
 });
 it("spills on impact and last use without waiting or refilling", async () => {
   const { state } = await start("cold");
-  const broken = smash(state);
+  const { state: broken, loss } = impact(state);
   const spill = [{ spaceId: "zone", substance: "water", amount: 3 }];
   expect(broken.elements!.spilled).toEqual(spill);
   expect(broken.elements!.fuels.some((f) => f.capacity)).toBe(false);
-  const back = restore(broken);
+  const back = restore(broken, loss);
   expect(back.elements!.things).toEqual({ jug: { wetness: "dry", heat: "cold" } });
   expect(back.elements!.spilled).toEqual(spill);
   expect(back.elements!.fuels[0]?.capacity).toBe(5);
@@ -166,7 +169,7 @@ it("attributes exposed pieces and returned fuel to their latest placement", asyn
   const wet = await start("cold", true);
   const broken = smash(wet.state);
   const back = restore(broken);
-  const scene = (s: WorldState) => materialScene(s, "", () => false);
+  const scene = (s: WorldState) => elementScene(s, wet.template.pack.pack.policy);
   expect(scene(broken).placedBy(pieces[0]!)).toBe("persona:ann");
   expect(scene(back).placedBy(jug)).toBe("persona:bo");
   for (const state of [broken, back]) {

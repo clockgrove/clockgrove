@@ -184,9 +184,11 @@ export function materialScene(
   for (const { id, placedBy } of state.elements?.fuels ?? []) {
     const entity = entities.get(id);
     if (!entity || !active(entity) || hasCharacter(entity)) continue;
+    if (entity.useCondition?.broken || entity.useCondition?.consumed) broken.add(id);
     if (entity.useCondition?.consumed) continue;
-    if (entity.useCondition?.broken) broken.add(id);
     if (placedBy) placements.set(id, placedBy);
+    else if (entity.carriage?.last)
+      placements.set(id, holderKey({ kind: "persona", personaId: entity.carriage.last }));
     const container = entity.containment?.containerId;
     const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
     where.set(id, {
