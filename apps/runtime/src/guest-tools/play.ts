@@ -51,6 +51,28 @@ function missingFields(choice: Fields) {
   );
 }
 
+/** Resolve only a unique offer in this visitor's scene. The command judges it again. */
+export async function holdWords(shared: SharedPlay, token: string, words: string) {
+  const phrase = words
+    .trim()
+    .replace(/[.!?]$/u, "")
+    .toLowerCase();
+  if (
+    !/^(ask .+ to hold |agree to hold |decline to hold |end holding |withdraw the request to hold )/u.test(
+      phrase,
+    )
+  )
+    return;
+  const world = await shared.observe(WORLD_ROUTE, token, await shared.authorizedScope(token));
+  const matches = list(world.holdChoices).filter(
+    ({ says }) =>
+      typeof says === "string" &&
+      (says.toLowerCase() === phrase ||
+        says.toLowerCase().replace(/ for you$/u, " for me") === phrase),
+  );
+  return matches.length === 1 ? message(matches[0]!.act) : undefined;
+}
+
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
@@ -95,7 +117,9 @@ async function tell(
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,
-      ...(seen && { look }),
+      ...(seen && {
+        look: { ...look, ...(world.holdChoices && { holdChoices: world.holdChoices }) },
+      }),
       time: world.time,
       may: { act, ...(inputs.length && { inputs }), undo: world.undo === true },
     };

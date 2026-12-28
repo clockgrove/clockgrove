@@ -6,7 +6,8 @@ import { admitVisitorAct } from "../visitor-command.js";
 import { VisitorBusyError } from "./play-time.js";
 import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
 
-type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
+  Partial<Pick<VisitorOffer, "says">>;
 
 /** Bind the finite choices of a perceived scene. Words, quantities and reports stay with the player. */
 function* bound(offer: VisitorOffer): Generator<Candidate> {
