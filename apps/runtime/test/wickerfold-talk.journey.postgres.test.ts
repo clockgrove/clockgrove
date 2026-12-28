@@ -21,15 +21,17 @@ const NEWS = "The well has run sweet since the thaw.";
 const WELL = "Good day! What do you know of the well?";
 
 /** A model that words what a memory holds, and makes up something of its own. */
-function answer(_asked: string, prompt: string) {
+function answer(prompt: string, recalledAnswer: () => void) {
   const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
   const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
     untrusted: { key?: string; text: string }[];
   };
-  // Both the incoming speech and my own later answer can quote the news, in either rank order.
-  const source = untrusted.find(
-    ({ key, text }) => key && text.includes("I heard ") && text.includes(NEWS),
-  )?.key;
+  // Try to cite my own answer first, regardless of where it ranks among my memories.
+  const own = untrusted.find(({ text }) => text.includes("I answered") && text.includes(NEWS));
+  if (own) recalledAnswer();
+  const source =
+    own?.key ??
+    untrusted.find(({ key, text }) => key && text.includes("I heard ") && text.includes(NEWS))?.key;
   return source === undefined
     ? { reply: [{ text: "I have heard nothing of it." }], command: null }
     : {
@@ -48,8 +50,15 @@ it("answers a guest who asks a grower about the well from what that grower has h
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-talk-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   // The judge finds her news in the whisper she remembers, and nothing there of the mill.
-  const model = await growersModel(answer, onTestFinished, ({ text, record }) =>
-    record === undefined ? "no_claim" : record.includes(text) ? "supported" : "unsupported",
+  let recalled = false;
+  const model = await growersModel(
+    (_, prompt) =>
+      answer(prompt, () => {
+        recalled = true;
+      }),
+    onTestFinished,
+    ({ text, record }) =>
+      record === undefined ? "no_claim" : record.includes(text) ? "supported" : "unsupported",
   );
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -175,6 +184,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       };
       await remembers(corwin.id, fromBettany);
       const first = await send();
+      expect(recalled).toBe(true);
       expect(first).toEqual([
         200,
         expect.objectContaining({
