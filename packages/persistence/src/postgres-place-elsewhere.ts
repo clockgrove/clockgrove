@@ -11,18 +11,6 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
-export function isRecall({ type, payload }: { type: string; payload: unknown }) {
-  if (
-    type !== "visitor.mobility" ||
-    !payload ||
-    typeof payload !== "object" ||
-    !("action" in payload)
-  )
-    return false;
-  const { action } = payload;
-  return !!action && typeof action === "object" && "kind" in action && action.kind === "recall";
-}
-
 /** Selection only. The owner checks the actual thing under its lock before sending it. */
 export async function readRecallElsewhere(
   client: PostgreSqlClient,
@@ -30,10 +18,11 @@ export async function readRecallElsewhere(
 ) {
   const { rows } = await client.query(
     `SELECT collection, value FROM clockgrove.partition_state_rows
- JOIN clockgrove.timeline_partitions USING (tenant_id,timeline_id,partition_id)
- WHERE (tenant_id,world_id,timeline_id)=($1,$2,$3) AND partition_id <> $4
- AND (collection='visitor' OR (collection='thing' AND
- jsonb_path_exists(value, 'strict $[1][*] ? (@[0] == "carriage")')))`,
+       JOIN clockgrove.timeline_partitions USING (tenant_id, timeline_id, partition_id)
+      WHERE (tenant_id, world_id, timeline_id) = ($1, $2, $3) AND partition_id <> $4
+        AND (collection = 'visitor' OR (collection = 'thing' AND
+          jsonb_path_exists(value, 'strict $[1][*] ? (@[0] == "carriage")')))
+      ORDER BY partition_id COLLATE "C", row_key COLLATE "C"`,
     [tenantId, worldId, timelineId, partitionId],
   );
   type Other = NonNullable<LockedPartitionState["recallElsewhere"]>;

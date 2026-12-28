@@ -55,8 +55,45 @@ export interface RecallRequest extends VisitorIdentity {
 }
 
 export function recallRequestOf(value: unknown) {
-  if (value && typeof value === "object" && "kind" in value && value.kind === "recall-request")
-    return value as RecallRequest;
+  if (value && typeof value === "object" && "kind" in value && value.kind === "recall-request") {
+    const {
+      principalId,
+      worldMembershipId,
+      personaId,
+      roles,
+      spaceId,
+      objectId,
+      from,
+      home,
+      last,
+      shared,
+      held,
+      known,
+    } = value as Record<string, unknown>;
+    if (
+      typeof shared !== "boolean" ||
+      typeof held !== "boolean" ||
+      !Array.isArray(roles) ||
+      !roles.every((role) => typeof role === "string") ||
+      !Array.isArray(known)
+    )
+      throw new DomainValidationError("recall", "invalid request");
+    return {
+      kind: "recall-request",
+      principalId: decodeOpaqueId(principalId, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(worldMembershipId, "WorldMembershipId"),
+      personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
+      spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+      objectId: decodeOpaqueId(objectId, "ObjectId"),
+      from: decodeOpaqueId(from, "SpaceId"),
+      home: decodeOpaqueId(home, "SpaceId"),
+      last: decodeOpaqueId(last, "WorldPersonaId"),
+      shared,
+      held,
+      roles,
+      known: known.map((id) => decodeOpaqueId(id, "ObjectId")),
+    } satisfies RecallRequest;
+  }
   return undefined;
 }
 
@@ -78,8 +115,7 @@ export function recallFactOf(value: unknown): Recall | undefined {
   };
 }
 
-export function recallRoot(state: WorldState, thing: WorldEntity) {
-  const entities = new Map(state.entities.map((t) => [t.objectId, t]));
+function recallRoot(entities: ReadonlyMap<string, WorldEntity>, thing: WorldEntity) {
   let outer = thing;
   while (outer.containment?.containerId) {
     const parent = entities.get(outer.containment.containerId);
@@ -98,13 +134,14 @@ export function answerRecall(
   const { objectId, last, from, home, shared, held, roles, personaId, known } = request;
   const thing = state.entities.find((t) => t.objectId === objectId);
   if (
+    request.spaceId !== policy.entrySpaceId ||
     !thing ||
     thing.spaceId !== from ||
     thing.carriage?.last !== last ||
     thing.carriage.spaceId !== home
   )
     return;
-  const root = recallRoot(state, thing);
+  const root = recallRoot(new Map(state.entities.map((t) => [t.objectId, t])), thing);
   if (
     !root ||
     isBorne(state, root.objectId) ||
@@ -157,12 +194,8 @@ export function recallChoices(
   return visitorItemsOf(policy, entities.keys()).flatMap((item) => {
     const thing = entities.get(item.id);
     if (!thing?.carriage?.last || (item.discoverBy && !discovered(caller, item.id))) return [];
-    let outer = thing;
-    while (outer.containment?.containerId) {
-      const parent = entities.get(outer.containment.containerId);
-      if (!parent) return [];
-      outer = parent;
-    }
+    const outer = recallRoot(entities, thing);
+    if (!outer) return [];
     const holder = outer.heldBy;
     if (games.length || (thing.carriage.witnesses && state.games?.open.length)) {
       if (
@@ -172,7 +205,7 @@ export function recallChoices(
       )
         return [];
       // A menu must not tell a witness about distant drops, gifts or departures.
-      if (mode === "menu") return [{ thing, item, id: visitorHandle(policy, item) }];
+      if (mode === "menu") return [{ thing, item, outer, id: visitorHandle(policy, item) }];
       if (
         thing.carriage.last === caller.personaId ||
         (holder?.kind === "persona" && holder.personaId !== thing.carriage.last) ||
@@ -196,7 +229,7 @@ export function recallChoices(
       isBorne(state, outer.objectId)
     )
       return [];
-    return [{ thing, item, id: visitorHandle(policy, item) }];
+    return [{ thing, item, outer, id: visitorHandle(policy, item) }];
   });
 }
 
@@ -244,6 +277,7 @@ export function selectRecall(
   return {
     ok: true as const,
     thing: choice.thing,
+    outer: choice.outer,
     shared: sharedGamesOf(policy, state, caller).length > 0,
   };
 }
@@ -260,7 +294,7 @@ export function decideRecall(
   return finishRecall(policy, state, caller, roles, choice.thing, choice.shared);
 }
 
-export function finishRecall(
+function finishRecall(
   policy: InstalledMap,
   state: WorldState,
   caller: Caller,

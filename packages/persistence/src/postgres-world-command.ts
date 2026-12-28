@@ -91,7 +91,6 @@ import {
 } from "./postgres-partition-cognition.js";
 import {
   arrivedHands,
-  isRecall,
   PlayerElsewhereError,
   readArrivalAdmitted,
   readMembershipsAt,
@@ -1062,7 +1061,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               : undefined;
           const { place: division, breaks } = locked.document.state;
           const recallElsewhere =
-            division && isRecall(request.command)
+            division && request.recallElsewhere
               ? await readRecallElsewhere(this.client, place)
               : undefined;
           const remote =

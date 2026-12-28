@@ -6,7 +6,6 @@ import {
   recallChoices,
   recallFactOf,
   recallRequestOf,
-  recallRoot,
   selectRecall,
   withAmounts,
 } from "@clockgrove/kernel";
@@ -77,9 +76,9 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
         destination &&
         (source.placeId !== act.state.place.placeId || destination !== source)
       ) {
-        const root = recallRoot(view, thing);
+        const root = selected.outer;
         const carrier = visitors.find((v) => v.personaId === last && (v.spaceId || v.steppedOut));
-        if (!root || carrier?.principalId === act.principalId || (!root.heldBy && carrier))
+        if (carrier?.principalId === act.principalId || (!root.heldBy && carrier))
           return recordFact(act, {
             ok: false,
             code: "not-held",
@@ -121,13 +120,16 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, recallRequestOf, (s) => s) ??
       replayFact(
         state,
         payload,
-        (value) => (isRecord(value) && value.kind === "recall-missed" ? true : undefined),
-        (s) => s,
-      ) ??
-      replayFact(state, payload, recallFactOf, applyRecall),
+        (value) =>
+          recallFactOf(value) ??
+          recallRequestOf(value) ??
+          (isRecord(value) && value.kind === "recall-missed"
+            ? { kind: "recall-missed" as const }
+            : undefined),
+        (before, fact) => (fact.kind === "recalled" ? applyRecall(before, fact) : before),
+      ),
   },
 };

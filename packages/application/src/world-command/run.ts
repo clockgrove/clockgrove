@@ -238,6 +238,7 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(places.length > 1 && family?.id === "recalling" && { recallElsewhere: true as const }),
     ...(request.writing && { writing: request.writing }),
     ...(places.length > 1 &&
       undoActionOf(command.type, command.payload) && { everyPlace: true as const }),
