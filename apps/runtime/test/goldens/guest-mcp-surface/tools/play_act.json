@@ -822,6 +822,36 @@
             "additionalProperties": false,
             "description": "Feel for things here."
           },
+
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "smell"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "description": "Smell for things here."
+          },
+
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "taste"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "description": "Taste for things here."
+          },
           {
             "type": "object",
             "properties": {

@@ -137,7 +137,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
   acts: ({ installed: { policy } }) => [
     ...(hasVisitorLights(policy) ? actsOf("light", "extinguish") : []),
-    ...(policy.standingSounds?.length ? actsOf("listen") : []),
+    ...(policy.standingSounds?.length || hidesVisitorItems(policy) ? actsOf("listen") : []),
     ...(hidesVisitorItems(policy) ? actsOf("touch") : []),
   ],
   // Issue handles after the other families have added their items and rooms.

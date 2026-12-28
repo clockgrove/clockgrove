@@ -18,7 +18,7 @@ change. When a resident acts on request, witnesses see that resident as the doer
 Private `light-seen` evidence fixes the witnesses for recovery. A physical
 placement without an attributed persona names no doer.
 
-Listening and touching find local things marked with the matching `discoverBy`.
+Listening, touching, smelling and tasting find local things marked with the matching `discoverBy`.
 A found condition can override that sense with explicit actions. Free text
 requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
 opening or consumption checks the acting room's darkness and the named sound's

@@ -58,7 +58,8 @@ export async function choices(
 ) {
   const { sight, state, visitor, authorization } = read;
   const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
-  if (!view.ok || state.games?.over) return [];
+  const refused: Candidate["act"][] = [];
+  if (!view.ok || state.games?.over) return { ready: [] };
   const look: Look = { ...read, view, watching: false, clockPolicy: undefined };
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
@@ -158,8 +159,8 @@ export async function choices(
     (request, locked, installed, behavior) =>
       visitorChoices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
-        { people, shown, extra, available },
+        { people, shown, extra, available, refusedSense: (act) => refused.push(act) },
       ),
   );
-  return (judged ?? []).map(played);
+  return { ready: (judged ?? []).map(played), ...(refused.length && { refused }) };
 }

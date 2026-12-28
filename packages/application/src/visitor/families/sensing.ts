@@ -4,10 +4,12 @@ import {
   burningSpaces,
   type decideLivingSense,
   heardStandingSounds,
+  hidesVisitorItems,
   perceiveVisitorSpeech,
+  visitorDiscoveryCandidates,
   witnessedSpeech,
 } from "@clockgrove/kernel";
-import { settling } from "../act.js";
+import { settling, type VisitorAct } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -31,7 +33,11 @@ function decodeSense(value: unknown): SenseAction {
   if (value && typeof value === "object" && "kind" in value) {
     const { kind } = value;
     const length = Object.keys(value).length;
-    if ((kind === "listen" || kind === "touch") && length === 1) return { kind };
+    if (
+      (kind === "listen" || kind === "touch" || kind === "smell" || kind === "taste") &&
+      length === 1
+    )
+      return { kind };
     if (
       (kind === "light" || kind === "extinguish" || kind === "hide") &&
       length === 2 &&
@@ -44,7 +50,22 @@ function decodeSense(value: unknown): SenseAction {
 }
 
 /** What a close look is to whoever sees it: a gesture, which never says what the visitor found. */
-const SEEN = { listen: "stops to listen.", touch: "feels around with their hands." } as const;
+const SEEN = {
+  listen: "stops to listen.",
+  touch: "feels around with their hands.",
+  smell: "sniffs the air.",
+  taste: "pauses to taste.",
+} as const;
+
+function otherSenses(act: VisitorAct) {
+  if (!hidesVisitorItems(act.policy)) return [];
+  const local = visitorDiscoveryCandidates(act.policy, act.current, act);
+  return (["smell", "taste"] as const).flatMap((kind) =>
+    local?.some(({ item, rule }) => item.discoverBy === kind || rule?.actions?.includes(kind))
+      ? [offer({ kind }, `${kind} here for something hidden`, VISITOR_SENSE, { action: { kind } })]
+      : [],
+  );
+}
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
@@ -60,6 +81,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     offer({ kind: "touch" }, "feel around here for something hidden", VISITOR_SENSE, {
       action: { kind: "touch" },
     }),
+    ...otherSenses(act),
     ...things
       .filter(({ item, loose, held, entity }) => item.cover && loose && !held && !entity.heldBy)
       .map(({ id, name, item }) => {

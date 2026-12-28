@@ -76,7 +76,7 @@ const variants = {
     "plot-fill",
   ],
   putting: ["placeInContainer", "removeFromContainer"],
-  sensing: ["listen", "touch", "light", "extinguish", "hide"],
+  sensing: ["listen", "touch", "smell", "taste", "light", "extinguish", "hide"],
   shops: [
     "shop-buy",
     "shop-sell",

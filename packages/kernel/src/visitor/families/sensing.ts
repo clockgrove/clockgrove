@@ -44,7 +44,7 @@ export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact
 }
 
 type SensoryAction =
-  | { readonly kind: "listen" | "touch" }
+  | { readonly kind: "listen" | "touch" | "smell" | "taste" }
   | { readonly kind: "light" | "extinguish"; readonly target: string };
 
 export function decideVisitorSense(
@@ -77,7 +77,11 @@ export function decideVisitorSense(
       rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
     );
     if (!applicable.length) {
-      const refusal = candidates.find(({ rule }) => rule)?.rule;
+      const refusal = candidates.find(
+        ({ item, rule }) =>
+          rule &&
+          (action.kind === "listen" || action.kind === "touch" || item.discoverBy === action.kind),
+      )?.rule;
       if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
     }
     const light = lighting(policy, current.state, senses);
@@ -133,6 +137,14 @@ declare module "../family.js" {
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
-  timeless: ["listen", "touch"],
-  lengths: { listen: 0, touch: 0, hide: 10_000, light: 10_000, extinguish: 10_000 },
+  timeless: ["listen", "touch", "smell", "taste"],
+  lengths: {
+    listen: 0,
+    touch: 0,
+    smell: 0,
+    taste: 0,
+    hide: 10_000,
+    light: 10_000,
+    extinguish: 10_000,
+  },
 };

@@ -28,6 +28,16 @@ definePlayedAct("touch", {
   optional: [],
   run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "touch" } }),
 });
+for (const [kind, description] of [
+  ["smell", "Smell for things here."],
+  ["taste", "Taste for things here."],
+] as const)
+  definePlayedAct(kind, {
+    description,
+    properties: {},
+    optional: [],
+    run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind } }),
+  });
 definePlayedAct("put", {
   description: "Put a thing you hold into a container.",
   properties: { objectId: text, containerId: text, confirm: text },

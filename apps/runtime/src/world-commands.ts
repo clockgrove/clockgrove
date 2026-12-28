@@ -1155,9 +1155,9 @@ export class PostgreSqlCommandOwner {
       },
     };
     const acts = watching ? [] : await openActs(world);
-    const ready =
+    const choicesHere =
       watching || !present || steppedOut
-        ? []
+        ? { ready: [] }
         : await choices(
             {
               ...read,
@@ -1175,7 +1175,7 @@ export class PostgreSqlCommandOwner {
     return {
       version: 1,
       ...scope,
-      ready,
+      ...choicesHere,
       time: timeOf(policy),
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.

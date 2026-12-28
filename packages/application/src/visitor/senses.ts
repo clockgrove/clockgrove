@@ -353,6 +353,8 @@ function isAct(value: unknown): value is Act {
   return (
     value === "listen" ||
     value === "touch" ||
+    value === "smell" ||
+    value === "taste" ||
     value === "light" ||
     value === "extinguish" ||
     value === "hide" ||
