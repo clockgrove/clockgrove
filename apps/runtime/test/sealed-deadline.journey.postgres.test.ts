@@ -38,9 +38,10 @@ it("settles before the first read when the alarm misses both reminder and deadli
     await sha256Hex(source.resources[path]);
   await writePack(directory, source);
 
-  const results = [];
-  for (const delivery of ["alarm", "games", "look"]) {
-    await runNativeWorldOwnerJourney(directory, async (town) => {
+  await runNativeWorldOwnerJourney(directory, async (town) => {
+    const results: unknown[] = [];
+    for (const delivery of ["alarm", "games", "look"]) {
+      if (results.length) await town.reset();
       const mine = await startPrivateWorld(town, true);
       const world = delivery === "games" ? await privateWorld(town, town.scope) : mine;
       await world.act("visitor.join", {}, PERSON);
@@ -116,8 +117,8 @@ it("settles before the first read when the alarm misses both reminder and deadli
         outcomes: [{ kind: "take", result: "done" }],
       });
       results.push([first.lastRound, other.lastRound, next.lastRound]);
-    });
-  }
-  expect(results[1]).toEqual(results[0]);
-  expect(results[2]).toEqual(results[0]);
+    }
+    expect(results[1]).toEqual(results[0]);
+    expect(results[2]).toEqual(results[0]);
+  });
 });
