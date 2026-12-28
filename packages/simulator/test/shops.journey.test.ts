@@ -12,15 +12,25 @@ import { hall } from "./scenario/harness.js";
 const listing = { actorId: "sec.parent", stockId: "sec.crate", unitPrice: 6 };
 const shop = (listings: object[], money = "shell", splits = true, owner = "sec.parent") =>
   hall({
-    edit: ({ docs }) => {
+    edit: ({ docs, manifest }) => {
       const policy = (docs["policies/behavior.json"] as Json).policy;
       const counter = (docs["actors/parent.json"] as Json).placement;
       (docs["actors/crate.json"] as Json).placement = counter;
-      (docs["actors/pond.json"] as Json).placement = counter;
-      (docs["archetypes/pond.json"] as Json).components["clockgrove.resource"].state.kind = "shell";
+      const cash = structuredClone(docs["archetypes/pond.json"] as Json);
+      cash.id = "sec.cash-kind";
+      cash.components["clockgrove.resource"].state.kind = "shell";
+      docs["archetypes/cash.json"] = cash;
+      manifest.archetypes.push({ id: cash.id, version: 1, path: "archetypes/cash.json" });
+      docs["actors/cash.json"] = {
+        ...(docs["actors/pond.json"] as Json),
+        id: "sec.cash",
+        archetype: { id: cash.id, version: 1 },
+        placement: counter,
+      };
+      manifest.actors.push({ id: "sec.cash", version: 1, path: "actors/cash.json" });
       policy.ownership = {
         schemaVersion: 1,
-        belongings: [{ objectId: "sec.pond", owner: { kind: "character", objectId: owner } }],
+        belongings: [{ objectId: "sec.cash", owner: { kind: "character", objectId: owner } }],
       };
       policy.amounts = {
         schemaVersion: 1,
@@ -31,7 +41,7 @@ const shop = (listings: object[], money = "shell", splits = true, owner = "sec.p
             many: "shells",
             mass: 2,
             splits,
-            archetypeId: "sec.pond-kind@1",
+            archetypeId: "sec.cash-kind@1",
           },
         ],
       };
@@ -91,7 +101,7 @@ it("pays the seller without a till and rejects a pack with only someone else's m
       resource: { ...pile.resource!, quantity },
     };
   };
-  const purse = held("purse", "sec.pond", 9);
+  const purse = held("purse", "sec.cash", 9);
   const basket = held("basket", "sec.crate", 0);
   const map = { entrySpaceId: "sec.hall", spaces: [], entities: [], spaceDefinitions: [] };
   for (const sharedWorld of [false, true]) {
@@ -119,10 +129,10 @@ it("pays the seller without a till and rejects a pack with only someone else's m
     expect(result.fact).toMatchObject({
       action: "shop-buy",
       actorId: "sec.parent",
-      tillId: "sec.pond",
+      tillId: "sec.cash",
     });
     expect(
-      ["purse", "sec.pond", "basket", "sec.crate"].map(
+      ["purse", "sec.cash", "basket", "sec.crate"].map(
         (id) => result.state.entities.find((row) => row.objectId === id)?.resource?.quantity,
       ),
     ).toEqual([3, 11, 1, 2]);
