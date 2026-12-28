@@ -3242,6 +3242,13 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       privateGamePersonalDetailsPort(environment),
       privateGameTalkPort(environment),
       privateGameRefereePort(environment),
+      environment.MEDIA_FACTORY && environment.WORLD_MEDIA
+        ? worldFactory(
+            environment.MEDIA_FACTORY,
+            environment.WORLD_MEDIA,
+            environment.HYPERDRIVE?.connectionString ?? "",
+          )
+        : undefined,
     );
   }
 

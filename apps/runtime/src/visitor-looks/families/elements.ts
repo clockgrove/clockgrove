@@ -27,6 +27,7 @@ declare module "../family.js" {
   interface LookFields {
     readonly elementFacts: readonly (ExaminedFact & { subject: string })[];
     readonly waterLevels: readonly import("@clockgrove/contracts").WaterReading[];
+    readonly fireCues: readonly { cue: "firelight" | "smoke" | "crackling"; exit?: string }[];
     readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
     readonly self: { wetness: number; warm: boolean; cold: boolean };
     readonly elements: readonly Reading[];
@@ -83,6 +84,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         }).get(observerId);
         const ambient = {
           ...self,
+          ...(impression?.fireCues.length && { fireCues: impression.fireCues }),
           ...(impression?.cues.length && { elementCues: impression.cues }),
           ...(impression?.waterLevels.length && { waterLevels: impression.waterLevels }),
         };

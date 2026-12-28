@@ -105,6 +105,7 @@ async function tell(
     if (world.steppedOut === true && offered.some((a) => a.kind === "sleep"))
       act.push({ kind: "sleep", minutes: 1 });
     // A player may still need to choose a recipient or supply an external receipt.
+    const refused = offered.length ? list(world.refusedSenses) : [];
     const inputs = offered.filter((choice) => missingFields(choice).length > 0);
     if (offered.length)
       for (const choice of list(world.ready)) {
@@ -138,7 +139,12 @@ async function tell(
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
       time: world.time,
-      may: { act, ...(inputs.length && { inputs }), undo: world.undo === true },
+      may: {
+        act,
+        ...(refused.length && { refused }),
+        ...(inputs.length && { inputs }),
+        undo: world.undo === true,
+      },
     };
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.

@@ -1,8 +1,8 @@
 import { budget } from "./budget.js";
 import type { Paid } from "./calls.js";
 import { type MakingJobs, makingJobs } from "./making.js";
-import type { Shown } from "./picture/index.js";
 import { type Look, parseLook } from "./picture/look.js";
+import type { Shown } from "./picture/painting.js";
 import { createSounds } from "./picture/sounds.js";
 import type { Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
@@ -65,6 +65,7 @@ async function render(frames: readonly Frame[], format: unknown): Promise<Answer
 }
 
 async function picture(body: Header, look: Look | undefined, desk?: MakingJobs): Promise<Answer> {
+  // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   if (!desk) {
     if (body.notebook !== undefined) {
@@ -131,10 +132,12 @@ async function sound(
   look: Look | undefined,
   paid: Paid,
   read: (name: string) => Promise<Uint8Array>,
+  ready?: () => void,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
   const { localMixer } = await import("./adapters/assetgrove.js");
   const mixer = localMixer();
+  ready?.();
   if (body.kind === "clip") {
     const sounds = await createSounds(look, mixer);
     if (!sounds) return { error: "no-sounds" };
@@ -184,7 +187,12 @@ async function sound(
   return { ...meta, bytes: Buffer.from(audio, "base64") };
 }
 
-export async function run(job: string, body: Header, file: Uint8Array): Promise<Answer> {
+export async function run(
+  job: string,
+  body: Header,
+  file: Uint8Array,
+  ready?: () => void,
+): Promise<Answer> {
   if (
     (job === "draw" || job === "paint") &&
     body.format !== undefined &&
@@ -205,13 +213,16 @@ export async function run(job: string, body: Header, file: Uint8Array): Promise<
     return { ...(await check(body, file, account.paid)), spentMicrousd: account.spent() };
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);
-  if (job === "draw") return picture(body, look);
+  if (job === "draw") {
+    ready?.();
+    return picture(body, look);
+  }
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
       ? await picture(body, look, await makers(body, account.paid))
       : job === "sound"
-        ? await sound(body, look, account.paid, read)
+        ? await sound(body, look, account.paid, read, ready)
         : undefined;
   if (!answer) throw new ConfigError("job");
   return { ...answer, spentMicrousd: account.spent() };

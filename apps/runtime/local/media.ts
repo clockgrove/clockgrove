@@ -5,7 +5,7 @@ import type { localSpend } from "./spend.js";
 type Command = (
   job: string,
   input: Buffer,
-  options: { signal: AbortSignal; gatewayKey?: string },
+  options: { signal: AbortSignal; gatewayKey?: string; ready?: () => void },
 ) => Promise<Buffer>;
 
 /** Private service binding, never a player route. One slot, as in the container. */
@@ -20,6 +20,13 @@ export function localMedia(
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
     if (busy) return refuse(503);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
+    const deadline = new AbortController();
+    let streaming = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function release() {
+      clearTimeout(timer);
+      busy = false;
+    }
     busy = true;
     try {
       const reader = request.body
@@ -45,21 +52,65 @@ export function localMedia(
       signal.throwIfAborted();
       const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
       if (paid && !settle) return refuse(402);
-      const output = await command(job, frame, {
-        signal,
+      // The free command has two seconds of work once its modules and input are loaded.
+      // Paid work continues to settlement even after the turn has answered.
+      const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
+      const running = command(job, frame, {
+        signal: commandSignal,
+        ...(!paid && {
+          ready: () => {
+            timer ??= setTimeout(() => deadline.abort(), 2000);
+          },
+        }),
         ...(paid && account && { gatewayKey: account.key }),
       });
+      const result = paid
+        ? running
+        : Promise.race([
+            running,
+            new Promise<never>((_, reject) => {
+              commandSignal.throwIfAborted();
+              commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
+                once: true,
+              });
+            }),
+          ]);
+      const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+      // Direct private games can receive headers before the command starts.
+      // The Worker bridge buffers the body, so it uses the completed response below.
+      if (!paid && request.headers.get("Prefer") === "respond-async") {
+        let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              controller.enqueue(new Uint8Array(await result));
+              controller.close();
+            } catch (error) {
+              if (cancelled) return;
+              if (deadline.signal.aborted) controller.close();
+              else controller.error(error);
+            } finally {
+              release();
+            }
+          },
+          cancel() {
+            cancelled = true;
+            deadline.abort();
+          },
+        });
+        streaming = true;
+        return new Response(body, { headers });
+      }
+      const output = await result;
       const end = output.indexOf(10);
       if (end < 0) return refuse(502);
       if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
-      return new Response(new Uint8Array(output), {
-        headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
-      });
+      return new Response(new Uint8Array(output), { headers });
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
-      return refuse(502);
+      return refuse(deadline.signal.aborted ? 504 : 502);
     } finally {
-      busy = false;
+      if (!streaming) release();
     }
   };
 }

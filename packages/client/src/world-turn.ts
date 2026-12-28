@@ -69,6 +69,7 @@ const look = lenient(
     burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
     self: lenient({ wetness: integer, warm: flag, cold: flag }),
+    fireCues: list(lenient({ cue: choice("firelight", "smoke", "crackling") }, { exit: string })),
     elementFacts: list(
       lenient({
         subject: string,

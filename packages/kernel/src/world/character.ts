@@ -266,6 +266,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     return immediateCommandResult(context);
   }
   if ((command.type as string) !== "character.go") return runTogether(context, actor);
+  if (input.attending?.has(objectId)) return refuse("input.attribution");
   const { toSpaceId, reason } = payload as { toSpaceId: string; reason: string };
   const rooms = input.rooms ?? [];
   const room = rooms.find(({ id }) => id === toSpaceId);
@@ -306,6 +307,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     payload: {
       objectId,
       fromSpaceId: actor.spaceId,
+      ...(input.answeredCall && { answeredCall: input.answeredCall }),
       ...arrivalEvidence(state, input.people, actor, spaceId),
       spaceId,
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },

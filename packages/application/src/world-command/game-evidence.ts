@@ -52,7 +52,7 @@ export function withActEvidence(
     }
   }
   if (type === VISITOR_SENSE) {
-    if (act === "listen" || act === "touch") {
+    if (act === "listen" || act === "touch" || act === "smell" || act === "taste") {
       for (const event of result.events) {
         const fact = event.payload;
         if (

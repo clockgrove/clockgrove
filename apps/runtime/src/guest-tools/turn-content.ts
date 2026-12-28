@@ -10,6 +10,19 @@ const UNAVAILABLE: Block = {
   text: "Pictures and sound are unavailable just now.",
 };
 
+type TurnResult = { content: Block[]; clip?: string; available?: string[] };
+
+async function turnResult(response: Response): Promise<TurnResult> {
+  const body = response.ok ? message(await response.json()) : undefined;
+  if (Array.isArray(body?.content))
+    return {
+      content: body.content,
+      ...(Array.isArray(body.available) && { available: body.available }),
+      ...(typeof body.clip === "string" && { clip: body.clip }),
+    };
+  return { content: [UNAVAILABLE] };
+}
+
 export async function visitorTurn(
   shared: SharedPlay,
   token: string,
@@ -19,7 +32,7 @@ export async function visitorTurn(
     presents,
     clip,
   }: { readonly turnMedia?: unknown; readonly presents?: unknown; clip: string | undefined },
-): Promise<{ content: Block[]; clip?: string; available?: string[] }> {
+): Promise<TurnResult> {
   if (turnMedia === undefined) return { content: [] };
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
@@ -39,13 +52,7 @@ export async function visitorTurn(
       undefined,
       snapshot,
     );
-    const body = response.ok ? message(await response.json()) : undefined;
-    if (Array.isArray(body?.content))
-      return {
-        content: body.content,
-        ...(Array.isArray(body.available) && { available: body.available }),
-        ...(typeof body.clip === "string" && { clip: body.clip }),
-      };
+    return await turnResult(response);
   } catch {}
   return missing;
 }
@@ -55,19 +62,19 @@ export async function turnContent(
   shared: SharedPlay,
   gameId: string,
   token: string,
-  presents: unknown,
+  args: Fields,
   answer: Fields,
-): Promise<Block[]> {
-  if (answer.gameId !== gameId || typeof answer.guestId !== "string") return [];
+): Promise<TurnResult> {
+  if (answer.gameId !== gameId || typeof answer.guestId !== "string") return { content: [] };
   try {
+    const { presents, turnMedia, clip } = args;
     const response = await shared.send("games", `/internal/turn-media/${gameId}/render`, token, {
       answer,
       presents,
+      turnMedia: clip ? "radio" : turnMedia,
+      clip,
     });
-    if (response.ok) {
-      const blocks = await response.json();
-      if (Array.isArray(blocks)) return blocks;
-    }
+    return await turnResult(response);
   } catch {}
-  return [UNAVAILABLE];
+  return { content: [UNAVAILABLE] };
 }

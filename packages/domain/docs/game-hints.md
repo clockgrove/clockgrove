@@ -36,6 +36,14 @@ If the first act needs an exit the player cannot see or remember, or names that
 do not distinguish its operands, the player gets the free fallback.
 Each level counts as one hint position throughout the game.
 
+An author can install a `walkthroughHints.route` from the CLI's
+`pack walkthrough --hints fair`. This replaces local search with up to 512
+recorded steps. A step matches the player's seat, room, inventory, awarded points,
+lights and discoveries. Repeated positions also match elapsed game time.
+The engine compares the recorded command with acts it can describe here.
+Only the live view supplies names. An unmatched position or an act without
+words gives the free fallback.
+
 Search covers walking, taking and dropping things, containers, tools, light,
 listening, touch and waiting for elapsed-time conditions. It projects the player's
 own acts from the current snapshot. It cannot plan another player's moves, secret

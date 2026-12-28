@@ -11,14 +11,14 @@ declare module "../declaration.js" {
 }
 declare module "../visitor-policy.js" {
   interface VisitorEntity {
-    readonly discoverBy?: "listen" | "touch";
+    readonly discoverBy?: "listen" | "touch" | "smell" | "taste";
     readonly group?: string;
   }
 }
 
-function discovery(value: unknown, path: string): "listen" | "touch" {
-  if (value !== "listen" && value !== "touch")
-    fail("INVALID_POLICY", path, "expected listen or touch");
+function discovery(value: unknown, path: string): "listen" | "touch" | "smell" | "taste" {
+  if (value !== "listen" && value !== "touch" && value !== "smell" && value !== "taste")
+    fail("INVALID_POLICY", path, "expected listen, touch, smell or taste");
   return value;
 }
 

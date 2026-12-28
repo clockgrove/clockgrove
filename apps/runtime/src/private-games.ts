@@ -1,13 +1,17 @@
 import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
 import {
+  CLIENT_PRESENTS,
   ContractDecodeError,
   decodeGameMediaSettingsRequest,
   decodeOpaqueId,
   decodeRunInspectRequest,
+  exactKeys,
+  literal,
   type MediaKind,
   type Narrator,
   type RunInspectRequest,
   type RunWalk,
+  record,
 } from "@clockgrove/contracts";
 import {
   HELP_KINDS,
@@ -53,7 +57,6 @@ import {
   MEDIUM_KINDS,
   OPEN_WITHIN_S,
   readMediaSettings,
-  renderTurn,
   sendFields,
   worldDigest,
 } from "./media-desk.js";
@@ -109,6 +112,7 @@ import {
   TrustedIssuers,
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
+import { availableMedia, type WorldMedia, worldTurn } from "./world-media.js";
 
 const rules = new Map(
   Object.entries({
@@ -868,7 +872,9 @@ export function openPrivateGames(options: {
    * the definition's names, as `privateGamePersonalDetailsWorld` gives them.
    */
   personalDetails?: PersonalDetailsPort<{ readonly principalId: string }>;
-  /** The media desk photos and recordings are brought through; absent, it is off. */
+  /** The local database and command slot become available after this game host opens. */
+  worldMedia?: () => WorldMedia | undefined;
+  /** Upload consent and intake are independent of turn generation. */
   mediaDesk?: PrivateGameDesk | undefined;
 }) {
   const pending = new Set<Promise<unknown>>();
@@ -999,6 +1005,31 @@ export function openPrivateGames(options: {
       if (entry.kind === "action" || entry.kind === "warned")
         turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
+  }
+  /** Replay the same recorded choices as a recap. Only this visitor's turns can become panels. */
+  function privatePanels(journal: readonly GameEvent[], viewer: string, answer: object) {
+    let turns: Map<number, GameAnswer>;
+    if (sharedJournal(journal)) turns = sharedReplay(journal, viewer).turns;
+    else {
+      const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: viewer }) };
+      turns = new Map();
+      const game = createPrivateGameWorld(options.definition, issuer).resume(
+        issuer,
+        openingOf(journal),
+      );
+      replayPrefix(game, journal, turns);
+    }
+    // Walk back from the actual reply, skipping replaced turns after an undo or restart.
+    // The factory accepts up to six panels in strictly increasing turn order.
+    const panels: object[] = [answer];
+    let before = Number("turn" in answer ? answer.turn : 0);
+    for (const prior of [...turns.values()].reverse()) {
+      if (prior.turn >= before) continue;
+      panels.unshift(playerAnswer(prior, narrator));
+      before = prior.turn;
+      if (panels.length === 6) break;
+    }
+    return panels;
   }
   const waiters = new Map<string, Set<() => void>>();
   let closing = false;
@@ -1589,49 +1620,115 @@ export function openPrivateGames(options: {
     const media = gameMediaRoute(path);
     if (media) return mediaRoute(request, verifier, inspectOwner, media);
     if (path === MEDIA_GONE_ROUTE && request.method === "POST") return mediaGone(request);
-    // Only the MCP adapter sends this path over the private games binding. It is
-    // outside /v1/private-games so neither public router forwards it.
-    const turn = /^\/internal\/turn-media\/([a-f0-9-]{36})\/(preferences|render)$/u.exec(path);
+    // Public requests select a view. Only the private MCP binding can pass a saved act.
+    const internal = /^\/internal\/turn-media\/([a-f0-9-]{36})\/(preferences|render)$/u.exec(path);
+    const turn = internal ?? /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/turn$/u.exec(path);
     if (turn && request.method === "POST") {
       const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
       const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
       if (!credential || !player || player.callerKind === "service") return denied();
       const viewer = await viewerId(player);
       const id = turn[1]!;
-      const input = (await request.json()) as Record<string, unknown>;
-      if (turn[2] === "preferences") {
-        const choices = store.turnPreferences(id, viewer, {
-          ...(typeof input.pictures === "boolean" && { pictures: input.pictures }),
-          ...(typeof input.sound === "boolean" && { sound: input.sound }),
+      try {
+        const input = record(
+          internal ? await request.json() : JSON.parse((await body(request, MAX_COMPLETION)) ?? ""),
+          "turn",
+        );
+        if (internal?.[2] === "preferences") {
+          const choices = store.turnPreferences(id, viewer, {
+            ...(typeof input.pictures === "boolean" && { pictures: input.pictures }),
+            ...(typeof input.sound === "boolean" && { sound: input.sound }),
+          });
+          return choices ? json(choices) : denied();
+        }
+        exactKeys(
+          input,
+          internal ? ["answer"] : ["turnMedia"],
+          ["presents", "clip", ...(internal ? ["turnMedia"] : [])],
+          "turn",
+        );
+        const choices = store.turnPreferences(id, viewer);
+        if (!choices) return denied();
+        const defaults = choices.pictures
+          ? choices.sound
+            ? "both"
+            : "pictures"
+          : choices.sound
+            ? "sound"
+            : undefined;
+        if (input.turnMedia === undefined && !defaults) return json({ content: [] });
+        const asked = literal(
+          input.turnMedia === undefined ? defaults : input.turnMedia,
+          ["pictures", "sound", "both", "painting", "strip", "radio", "available"] as const,
+          "turnMedia",
+        );
+        const presents = literal(
+          input.presents === undefined ? "text" : input.presents,
+          CLIENT_PRESENTS,
+          "presents",
+        );
+        const clip = input.clip;
+        if (
+          clip !== undefined &&
+          (asked !== "radio" || typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip))
+        )
+          return json({ error: "invalid-body" }, 400);
+        const factory = options.worldMedia?.();
+        const grant = async () => ({
+          allowed: options.definition.policy.allowedMedia ?? [],
+          granted: store.membership(id, viewer)
+            ? await grantedMedia(verifier, credential, player.issuer)
+            : [],
         });
-        return choices ? json(choices) : denied();
+        if (asked === "available")
+          return json({
+            version: 1,
+            available: availableMedia(factory, await grant()),
+            content: [],
+          });
+        const saved = !internal || asked === "strip" ? store.observe(id, viewer, null) : undefined;
+        function current() {
+          if (!saved) return;
+          const game = lookedAt(id, saved.journal);
+          return playerAnswer((game.visitor(viewer) ?? game).read(), narrator);
+        }
+        const answer = internal ? record(input.answer, "answer") : current();
+        if (!answer || answer.gameId !== id || answer.guestId !== viewer) return denied();
+        const media = factory
+          ? await worldTurn(
+              factory,
+              {
+                scope: guestScope() as unknown as RuntimeScope,
+                holder: JSON.stringify(["game", id, viewer]),
+                grant,
+                presents,
+                answer,
+                ...(clip && { clip }),
+                automatic: asked === "radio",
+                privateGame: true,
+                story: async () => saved && privatePanels(saved.journal, viewer, answer),
+              },
+              asked,
+            )
+          : {
+              content: (asked === "both"
+                ? ["Picture", "Sound clip"]
+                : [asked === "sound" ? "Sound clip" : asked === "pictures" ? "Picture" : asked]
+              ).map((name) => ({ type: "text", text: name + " unavailable. Media is off." })),
+            };
+        const currentChoices = store.turnPreferences(id, viewer);
+        if (
+          !currentChoices ||
+          currentChoices.pictures !== choices.pictures ||
+          currentChoices.sound !== choices.sound
+        )
+          return denied();
+        return json({ version: 1, ...(!internal && !clip && { answer }), ...media });
+      } catch (error) {
+        if (error instanceof ContractDecodeError || error instanceof SyntaxError)
+          return json({ error: "invalid-body" }, 400);
+        throw error;
       }
-      const answer = input.answer as Record<string, unknown>;
-      if (answer.gameId !== id || answer.guestId !== viewer) return denied();
-      const choices = store.turnPreferences(id, viewer);
-      if (!choices) return denied();
-      if (!choices.pictures && !choices.sound) return json([]);
-      const content = await renderTurn(
-        options.mediaDesk,
-        choices,
-        answer,
-        input.presents,
-        async (desk, presents) =>
-          readMediaSettings(
-            desk,
-            options.scope,
-            deskSender(id, viewer),
-            {
-              allowed: options.definition.policy.allowedMedia ?? [],
-              granted: await grantedMedia(verifier, credential, player.issuer),
-            },
-            { presents },
-          ),
-      );
-      const current = store.turnPreferences(id, viewer);
-      if (!current || current.pictures !== choices.pictures || current.sound !== choices.sound)
-        return denied();
-      return json(content);
     }
     const observation = /^\/internal\/private-game-events\/([a-f0-9-]{36})$/u.exec(path);
     if (observation && request.method === "GET") {
@@ -2830,7 +2927,7 @@ export function openPrivateGames(options: {
           }
           case "look":
             return result({
-              answer: inspect ? game.read() : playerAnswer(game.read()),
+              answer: inspect ? game.read() : playerAnswer(game.read(), narrator),
               ...game.scene(),
             });
           case "way-back": {

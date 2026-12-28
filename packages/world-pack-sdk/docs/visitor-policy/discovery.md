@@ -1,6 +1,6 @@
 # Discovery
 
-Set `discoverBy` to `listen` or `touch` to withhold an individual identity until that visitor finds it.
+Set `discoverBy` to `listen`, `touch`, `smell` or `taste` to withhold an individual identity until that visitor finds it.
 In a shared game, a hidden thing a visitor carried out of the room it was hidden in is seen
 in the light by everyone, by its name, even when it has a `group`. Back in that room, or in the
 dark, it stays hidden from those who have not found it. Taking it, or being given it, in the

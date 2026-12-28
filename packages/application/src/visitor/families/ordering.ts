@@ -22,7 +22,7 @@ import {
   wordWaits,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../../world-command/types.js";
-import { answeredNo, heldBy, refused, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, stayingToHelp, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { VISITOR_TRANSITION } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -190,6 +190,8 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
         return decided.code === "unknown-space"
           ? answeredNo(act, characterId, decided, true)
           : answeredNo(act, characterId, decided);
+      const staying = stayingToHelp(act, objectId, characterId);
+      if (staying) return staying;
       const { order, says } = decided;
       return told(
         act,

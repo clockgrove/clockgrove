@@ -21,7 +21,15 @@ declare module "../games.js" {
     readonly allowNegativeHintScore?: boolean;
     /** In the order they help. */
     readonly hints?: readonly GameHint[];
-    readonly walkthroughHints?: { readonly unwinnable?: string; readonly maxAttempts: number };
+    readonly walkthroughHints?: {
+      readonly unwinnable?: string;
+      readonly maxAttempts: number;
+      readonly route?: readonly {
+        readonly at: string;
+        readonly elapsedMs: string;
+        readonly command: string;
+      }[];
+    };
     readonly hintFallback?: string;
     readonly noHints?: string;
   }
@@ -63,7 +71,8 @@ export function currentHint(
 }
 
 // Cap work on a synchronous hint read below the CLI's 1000-position search, counting refusals too.
-const MAX_ATTEMPTS = 512;
+// package-export
+export const MAX_HINT_ATTEMPTS = 512;
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   acts: [
@@ -106,7 +115,7 @@ export const option: GameOption = {
     "noHints",
   ],
   reader:
-    ({ record, fail, told, each, whole }) =>
+    ({ record, fail, told, each, whole, text }) =>
     ({ raw, at }, { score }) => {
       const costs: Partial<Record<GameHintLevel, number>> = {};
       if (raw.hintCosts !== undefined) {
@@ -138,14 +147,32 @@ export const option: GameOption = {
       if (raw.walkthroughHints !== undefined) {
         const path = at + ".walkthroughHints";
         if (raw.hints !== undefined) fail(CODE, path, "choose either written or walkthrough hints");
-        const config = record(raw.walkthroughHints, path, [], ["unwinnable", "maxAttempts"]);
+        const config = record(
+          raw.walkthroughHints,
+          path,
+          [],
+          ["unwinnable", "maxAttempts", "route"],
+        );
         return {
           ...replies,
           walkthroughHints: {
+            ...(config.route !== undefined && {
+              route: each(config.route, path + ".route", MAX_HINT_ATTEMPTS, (item, inner) => {
+                const step = record(item, inner, ["at", "elapsedMs", "command"]);
+                const elapsedMs = text(step.elapsedMs, inner + ".elapsedMs", CODE);
+                if (!/^\d+$/u.test(elapsedMs))
+                  fail(CODE, inner + ".elapsedMs", "expected elapsed milliseconds");
+                return {
+                  at: text(step.at, inner + ".at", CODE),
+                  elapsedMs,
+                  command: text(step.command, inner + ".command", CODE),
+                };
+              }),
+            }),
             maxAttempts:
               config.maxAttempts === undefined
-                ? MAX_ATTEMPTS
-                : whole(config.maxAttempts, path + ".maxAttempts", 1, MAX_ATTEMPTS),
+                ? MAX_HINT_ATTEMPTS
+                : whole(config.maxAttempts, path + ".maxAttempts", 1, MAX_HINT_ATTEMPTS),
             ...(config.unwinnable !== undefined && {
               unwinnable: told(config.unwinnable, path + ".unwinnable"),
             }),

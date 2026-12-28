@@ -50,6 +50,7 @@ export function visitorChoices(
     readonly people: readonly Named[];
     readonly shown: ReadonlyMap<string, { id: string }>;
     readonly extra: readonly Candidate[];
+    readonly refusedSense?: (act: Candidate["act"]) => void;
     readonly available: (candidate: Candidate) => boolean;
   },
 ) {
@@ -104,12 +105,23 @@ export function visitorChoices(
       }
     }
   });
-  const accepted = ({ type, payload }: Candidate) => {
+  const accepted = (candidate: Candidate) => {
+    const { type, payload } = candidate;
     try {
       const result = judge(type, payload);
       if (!result) return false;
+      const answer = result.stableResult as {
+        refusal?: { code?: string; reason?: string };
+        found?: readonly unknown[];
+        sounds?: readonly string[];
+      };
+      if (type === "visitor.sense" && !("target" in candidate.act)) {
+        if (result.outcome === "committed")
+          return !!(answer.found?.length || answer.sounds?.length);
+        if (answer.refusal?.code === "state-condition" && answer.refusal.reason)
+          view.refusedSense?.(candidate.act);
+      }
       if (result.outcome === "committed") return true;
-      const answer = result.stableResult as { refusal?: { code?: string } };
       return answer.refusal?.code === "confirmation-required";
     } catch (error) {
       if (error instanceof ContractDecodeError) return undefined;

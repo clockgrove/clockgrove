@@ -207,7 +207,12 @@ function pcmSeconds(bytes: Uint8Array): number | undefined {
       numChannels: number;
     };
     if (
-      sampleRate === MEASURE_PROFILE.sampleRate &&
+      sampleRate !== MEASURE_PROFILE.sampleRate ||
+      !(numChannels > 0) ||
+      (audioFormat !== 1 && audioFormat !== 3)
+    )
+      return undefined;
+    if (
       (numChannels === 1 || numChannels === 2) &&
       ((audioFormat === 1 && wav.bitDepth === "16") ||
         (audioFormat === 3 && wav.bitDepth === "32f"))
@@ -217,6 +222,10 @@ function pcmSeconds(bytes: Uint8Array): number | undefined {
       const frameBytes = numChannels * (wav.bitDepth === "16" ? 2 : 4);
       if (samples.byteLength && samples.byteLength % frameBytes === 0)
         return samples.byteLength / frameBytes / sampleRate;
+    } else {
+      const samples = wav.getSamples(true);
+      if (samples.length && samples.length % numChannels === 0)
+        return samples.length / numChannels / sampleRate;
     }
   } catch {
     // Let Assetgrove decode other formats and report invalid input as usual.
