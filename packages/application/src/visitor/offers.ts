@@ -37,6 +37,8 @@ export interface VisitorOffer {
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
   readonly resident?: Named;
+  /** A known operand outside the room. Its name confers no physical reach. */
+  readonly elsewhere?: Named;
   /** What the act's `action`, or its payload when it has none, still takes from their words. */
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
   /** The payload field that is the player's sentence whole; a chosen act's payload holds it. */
