@@ -2,7 +2,7 @@
 // test-seconds: 5
 // test-claim: A world charges checks alongside pictures, scopes appeals and retries abandoned and retired files until storage confirms deletion.
 
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -15,12 +15,13 @@ import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("keeps clean files only with their records and retries unconfirmed removals", async () => {
-  await runNativeWorldOwnerJourney("fixture/reference", async owner => {
-    const connect = <T>(run: (client: PostgreSqlClient) => Promise<T>) => withClient(owner.fixture.environment,run);
-    const {scope} = await startPrivateWorld(owner);
-    const store = playerMediaStore(connect,scope,100);
+  await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
+    const connect = <T>(run: (client: PostgreSqlClient) => Promise<T>) =>
+      withClient(owner.fixture.environment, run);
+    const { scope } = await startPrivateWorld(owner);
+    const store = playerMediaStore(connect, scope, 100);
     const begin = async () => {
-      const id = await store.begin("alice","photo","invited",20);
+      const id = await store.begin("alice", "photo", "invited", 20);
       if (!id) throw new Error("check refused");
       return id;
     };
@@ -29,61 +30,96 @@ it("keeps clean files only with their records and retries unconfirmed removals",
     const refused = await begin();
     const kept = await begin();
     const retired = await begin();
-    expect(await worldMediaStore(connect,owner.scope,100)({
-      holder:"bob", medium:"picture",moment:"dawn",automatic:false,limitMicrousd:1,allowed:async()=>true
-    },async()=>{ throw new Error("unexpected dispatch"); })).toEqual({status:"spent"});
-    expect(await store.finish(refused,"alice",4,{result:"refused",reason:"violence",appealable:true})).toBe(true);
-    expect(await store.appeal(refused,"bob",true)).toBeNull();
-    expect(await store.appeal(refused,"alice",true)).toBe("open");
-    expect(await store.decide(refused,"upheld")).toBe(true);
-    expect(await store.appeal(refused,"alice",true)).toBe("upheld");
-    expect(await store.appeal(refused,"alice",false)).toBe("upheld");
-    expect(await store.appeal(refused,"bob",false)).toBeNull();
-    expect(await playerMediaStore(connect,owner.scope,100).appeal(refused,"alice",false)).toBeNull();
-    const root = await mkdtemp(join(tmpdir(),"checked-"));
-    const directory = join(root,"player-media");
-    const sweep = () => sweepPlayerMedia(connect,{delete:key=>rm(join(root,key),{force:true})});
+    expect(
+      await worldMediaStore(
+        connect,
+        owner.scope,
+        100,
+      )(
+        {
+          holder: "bob",
+          medium: "picture",
+          moment: "dawn",
+          automatic: false,
+          limitMicrousd: 1,
+          allowed: async () => true,
+        },
+        async () => {
+          throw new Error("unexpected dispatch");
+        },
+      ),
+    ).toEqual({ status: "spent" });
+    expect(
+      await store.finish(refused, "alice", 4, {
+        result: "refused",
+        reason: "violence",
+        appealable: true,
+      }),
+    ).toBe(true);
+    expect(await store.appeal(refused, "bob", true)).toBeNull();
+    expect(await store.appeal(refused, "alice", true)).toBe("open");
+    expect(await store.decide(refused, "upheld")).toBe(true);
+    expect(await store.appeal(refused, "alice", true)).toBe("upheld");
+    expect(await store.appeal(refused, "alice", false)).toBe("upheld");
+    expect(await store.appeal(refused, "bob", false)).toBeNull();
+    expect(
+      await playerMediaStore(connect, owner.scope, 100).appeal(refused, "alice", false),
+    ).toBeNull();
+    const root = await mkdtemp(join(tmpdir(), "checked-"));
+    const directory = join(root, "player-media");
+    const sweep = () =>
+      sweepPlayerMedia(connect, { delete: (key) => rm(join(root, key), { force: true }) });
     try {
       await mkdir(directory);
-      const accept = (job:string) => store.finish(job,"alice",5,{
-        result:"file",
-        async record(client,key) {
-          await writeFile(join(root,key),"clean");
-          if(job===orphan) throw new Error("lost before attachment");
-          await installAuthorization(client,{
-            tenantId:decodeOpaqueId(scope.tenantId,"TenantId"),
-            principalId:decodeOpaqueId("alice","PrincipalId"),
-            privacyCeiling:{version:1,allowedCategories:["public_scene"]},
-          });
-          await client.query(`INSERT INTO clockgrove.media_desk_items
+      const accept = (job: string) =>
+        store.finish(job, "alice", 5, {
+          result: "file",
+          async record(client, key) {
+            await writeFile(join(root, key), "clean");
+            if (job === orphan) throw new Error("lost before attachment");
+            await installAuthorization(client, {
+              tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+              principalId: decodeOpaqueId("alice", "PrincipalId"),
+              privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+            });
+            await client.query(
+              `INSERT INTO clockgrove.media_desk_items
             (tenant_id,world_id,item_id,principal_id,kind,words,state)
-            VALUES ($1,$2,$3,'alice','photo','a garden','kept')`,[scope.tenantId,scope.worldId,job]);
-        }
-      });
+            VALUES ($1,$2,$3,'alice','photo','a garden','kept')`,
+              [scope.tenantId, scope.worldId, job],
+            );
+          },
+        });
       await expect(accept(orphan)).rejects.toThrow("lost before attachment");
       expect(await accept(kept)).toBe(true);
       expect(await accept(kept)).toBe(false);
       expect(await accept(retired)).toBe(true);
       expect(await store.report()).toMatchObject({
-        counts:{held:5,passed:2,violence:1},chargedMicrousd:54,
-        appeals:[{id:refused,sender:"alice",category:"violence",mode:"invited",status:"upheld"}],removals:[]
+        counts: { held: 5, passed: 2, violence: 1 },
+        chargedMicrousd: 54,
+        appeals: [
+          { id: refused, sender: "alice", category: "violence", mode: "invited", status: "upheld" },
+        ],
+        removals: [],
       });
       await sweep();
-      expect((await readdir(directory)).sort()).toEqual([kept,orphan,retired].sort());
-      await owner.sql("UPDATE clockgrove.player_media_checks SET expires_at=now() WHERE state='pending'");
+      expect((await readdir(directory)).sort()).toEqual([kept, orphan, retired].sort());
+      await owner.sql(
+        "UPDATE clockgrove.player_media_checks SET expires_at=now() WHERE state='pending'",
+      );
       expect(await accept(lost)).toBe(false);
       // A directory in place of the lost job's file makes the real unlink fail.
-      await mkdir(join(directory,lost));
+      await mkdir(join(directory, lost));
       await sweep();
-      expect((await store.report()).removals).toMatchObject([{job:lost,attempts:1}]);
-      expect((await readdir(directory)).sort()).toEqual([kept,lost,retired].sort());
-      await rm(join(directory,lost),{recursive:true});
-      await writeFile(join(directory,lost),"late");
+      expect((await store.report()).removals).toMatchObject([{ job: lost, attempts: 1 }]);
+      expect((await readdir(directory)).sort()).toEqual([kept, lost, retired].sort());
+      await rm(join(directory, lost), { recursive: true });
+      await writeFile(join(directory, lost), "late");
       await sweep();
-      expect(await readFile(join(directory,lost),"utf8")).toBe("late");
+      expect(await readFile(join(directory, lost), "utf8")).toBe("late");
       await owner.sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
-      expect(await store.drop(kept,"bob")).toBe(false);
-      expect(await store.drop(kept,"alice")).toBe(true);
+      expect(await store.drop(kept, "bob")).toBe(false);
+      expect(await store.drop(kept, "alice")).toBe(true);
       await sweep();
       expect((await store.report()).removals).toEqual([]);
       expect(await readdir(directory)).toEqual([retired]);
@@ -96,9 +132,13 @@ it("keeps clean files only with their records and retries unconfirmed removals",
       await sweep();
       expect(await readdir(directory)).toEqual([]);
       expect(await owner.sql("SELECT count(*) FROM clockgrove.player_media_checks")).toBe("0");
-      expect(await owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'")).toBe("54");
+      expect(
+        await owner.sql(
+          "SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'",
+        ),
+      ).toBe("54");
     } finally {
-      await rm(root,{recursive:true,force:true});
+      await rm(root, { recursive: true, force: true });
     }
   });
 });
