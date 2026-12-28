@@ -110,7 +110,7 @@ for (const name of ["cards", "fight"])
       expect((await games()).playing[0].turn).toMatchObject({ acts: 1, player: { you: true } });
     }
     const {
-      value: { outcome, perceived },
+      value: { outcome, perceived, items },
     } = fight
       ? await call("shared_commons", { token, gameId, kind: "game-pass" })
       : await call("shared_commons", {
@@ -124,9 +124,15 @@ for (const name of ["cards", "fight"])
     expect(outcome).toMatchObject({ status: "committed" });
     expect(perceived).toEqual(
       fight
-        ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks.", "Hit."]
-        : ["Keeper laid the red.", "Hit."],
+        ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks."]
+        : ["Keeper laid the red."],
     );
+    // A player's own ending is their private notice, with their result.
+    expect(items.at(-1)).toMatchObject({
+      category: "game",
+      private: true,
+      text: "Hit. You lost.",
+    });
     const sql = truthOf(fixture as never);
     expect((await games()).ended[0]).toMatchObject({
       ending: "won",

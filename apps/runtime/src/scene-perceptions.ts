@@ -447,7 +447,7 @@ export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>
       : ending.result === "loss"
         ? "You lost."
         : "You neither won nor lost.";
-  return `${ending.gameId} ended. ${ending.says} ${result}`;
+  return `${ending.says} ${result}`;
 }
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";

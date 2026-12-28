@@ -102,16 +102,22 @@ it("wins every recorded cave journey and lets either player move time", async ({
           undo: may.undo,
         });
         const transcript = [told(started), told(seen)];
+        let last = seen;
         expect(seen.look).toMatchObject({
           place: { id: "cave.hut" },
           elements: [{ id: "cave.lantern", heat: "burning" }],
         });
         for (const { input } of calls.slice(2)) {
-          const answer = await act(token, actionOf(input.action));
-
-          transcript.push(told(answer));
+          last = await act(token, actionOf(input.action));
+          transcript.push(told(last));
         }
         expect(transcript, file).toEqual(expected);
+        // The player's own ending is their private notice, with their result.
+        expect(last.items.at(-1)).toMatchObject({
+          category: "game",
+          private: true,
+          text: "The stone sings in the hut. You won.",
+        });
         expect((await play("play_games", token)).ended).toMatchObject([
           { ending: "home", says: "The stone sings in the hut.", players: [win] },
         ]);
