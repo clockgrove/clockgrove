@@ -448,6 +448,13 @@ it("remembers forced entry only as witnessed, live and on replay", async () => {
     latch: { id: "lid", condition: "broken" },
     displaced: [],
     outcome: "forced",
+    work: {
+      spaceId: hall,
+      seen: ["keeper", "smith"],
+      reduced: [],
+      targetId: "jar",
+      handling: { act: "forced open", name: "a visitor", thing: "jar" },
+    },
     revision: "8",
     simulationTime: "100",
   });

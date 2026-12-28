@@ -452,7 +452,7 @@ async function strikeWithHammer(
       ON e.actor_id=p.actor_id AND e.event_type='EpisodeRecorded' AND e.payload->'perceptionIds' ? p.event_id
     WHERE p.actor_id='beacon.master' AND p.event_type='PerceptionRecorded'
       AND p.payload->>'sourceEventType'='visitor.use' ORDER BY p.payload->>'sourceEventId'`),
-  ).toBe("sound|beacon.desk\nsound|beacon.glass");
+  ).toBe("sight|beacon.desk\nsight|beacon.glass");
   const look = await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
   expect(look.body).toMatchObject({
     entities: expect.arrayContaining([

@@ -115,6 +115,12 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
     await act("join", "visitor.join", { name });
     await pick(lantern);
     await pick(jug);
+    const fault = (on: boolean) =>
+      owner.request(
+        `/scene/perception-fault?${new URLSearchParams({ ...scope, on: String(on) })}`,
+        null,
+      );
+    expect((await fault(true)).status).toBe(200);
     await act("unlock", "visitor.unfasten", { target: "north" });
     await act("lock", "visitor.fasten", { target: "north" });
     await act("force", "visitor.force", { target: "north" });
@@ -131,7 +137,14 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
     });
     await act("hit", "visitor.use", use);
     await act("brace", "visitor.brace", { objectId: lantern, exit: "north" });
+    expect(
+      await sql(
+        "SELECT payload->>'bracedAt' FROM clockgrove.events WHERE command_id='brace' AND event_type='visitor.mobility'",
+      ),
+    ).toBe("north");
     await owner.replace(true);
+    expect((await fault(false)).status).toBe(200);
+    await act("leave", "visitor.leave");
     expect(
       (await owner.request(`/scene/perception-passes?${new URLSearchParams(scope)}`, null)).status,
     ).toBe(200);
@@ -147,6 +160,11 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
       "beacon.hall",
       { act, name, thing, ...(tool && { tool }) },
     ];
+    expect(
+      await sql(`SELECT string_agg(command_id,',' ORDER BY actor_sequence) FROM clockgrove.cognitive_events
+    WHERE event_type='EpisodeRecorded' AND actor_id='beacon.master' AND command_id IN ('unlock','lock','force','heat-beacon.desk','pour','miss','hit','brace')
+    AND 'beacon.hammer'=ANY(clockgrove.episode_event_refs(tenant_id,world_id,timeline_id,payload))`),
+    ).toBe("unlock,lock,heat-beacon.desk,miss,hit,brace");
     expect(JSON.parse(rows)).toEqual([
       seen("unlock", "unfastened"),
       seen("lock", "fastened"),
