@@ -217,7 +217,7 @@ function altsOf(answers: ReturnType<typeof decodePrivateGameAnswer>[]): string[]
   });
 }
 
-it("calls held things neither new nor gained when the light groups them under another handle", async () => {
+it("keeps familiar tools distinct without reporting gains when the light changes", async () => {
   const { join } = await worldOf(
     await lighthouseSource((policy) => ({
       ...policy,
@@ -251,13 +251,12 @@ it("calls held things neither new nor gained when the light groups them under an
   const alts = altsOf(answers);
   const [, , tookAxe, lit, out, , litAgain, listened] = alts;
   expect(tookAxe).toMatch(/You carry: Axe, Hammer\..*Since your last look: you now have Axe\.$/u);
-  expect(lit).toContain("You carry: tools, tools.");
-  expect(lit).not.toMatch(/tools \(new|you now have|you took|no longer in view/u);
+  expect(lit).toContain("You carry: Axe, Hammer.");
+  expect(lit).not.toMatch(/(?:tools|Axe|Hammer) \(new|you now have|you took|no longer in view/u);
   expect(out).toContain("You carry: Axe, Hammer.");
-  expect(out).not.toMatch(/new\)|you now have|you took|no longer in view: [^.]*tools/u);
-  // One is held and one lies here under the one handle; looking again changes neither.
-  expect(litAgain).toMatch(/Here: [^.]*tools.*You carry: tools\./u);
-  expect(litAgain).not.toMatch(/tools \(new|you now have|you took|you put down/u);
+  expect(out).not.toMatch(/new\)|you now have|you took|no longer in view: [^.]*(?:tools|Axe|Hammer)/u);
+  expect(litAgain).toMatch(/Here: [^.]*Axe.*You carry: Hammer\./u);
+  expect(litAgain).not.toMatch(/(?:tools|Axe|Hammer) \(new|you now have|you took|you put down/u);
   expect(listened).toMatch(/Since your last look: nothing changed\.$/u);
 });
 
