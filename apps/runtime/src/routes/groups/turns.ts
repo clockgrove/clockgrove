@@ -57,7 +57,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             if (asked === "text")
               throw new ContractDecodeError(
                 "turnMedia",
-                "expected pictures, sound, both, painting or strip",
+                "expected pictures, sound, both, painting, strip or radio",
               );
             const shows = literal(presents, CLIENT_PRESENTS, "presents");
             const factory = server.bindings.worldMedia;

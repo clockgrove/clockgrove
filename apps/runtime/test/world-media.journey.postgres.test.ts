@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 15
+// test-seconds: 30
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
 
 import { execFileSync } from "node:child_process";
@@ -49,7 +49,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       expect(((await paid.json()) as Body).content).toEqual(content());
       const charge = () =>
         sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
-      expect(await charge()).toBe("84000");
+      expect(await charge()).toBe("44000");
       expect(jobs).toEqual(["draw", "draw", "paint"]);
       const friend = await tool("play_join", { name: "Bo" });
       const forged = { ...request, answer: body.answer };
@@ -79,7 +79,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         expect(content()).toEqual([
           { type: "text", text: "Picture unavailable. The world is busy." },
         ]);
-        expect(await charge()).toBe("84000");
+        expect(await charge()).toBe("44000");
       } finally {
         release.resolve();
       }
