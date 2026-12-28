@@ -2,7 +2,6 @@ import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/c
 import {
   borneBy,
   guestLabel,
-  personaHolder,
   placeOfSpace,
   playerNameSchema,
   visitorNameKey,

@@ -14,7 +14,7 @@ it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () 
     playerNeeds: {},
     tiredness: { limit: 1, restMs: 60000 },
     spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
-    knowHow: [{ id: "knots", name: "Knots", opens: [], readIn: [book] }],
+    knowHow: [{ id: "knots", name: "Knots", opens: [{ use: "strike", targetId: "beacon.desk" }], readIn: [book] }],
     games: [
       {
         id: "table",

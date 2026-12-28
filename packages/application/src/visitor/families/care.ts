@@ -299,7 +299,7 @@ export const careFamily: VisitorFamily<"care"> = {
       const eater = findEntity(state.entities, person.objectId);
       if (!policy.playerNeeds || !eater?.needs) return unavailable("unreachable");
       if (care.kind === "condition") return act.append(CARE, { action: care });
-      if (!meal || !serving) return unavailable("unreachable");
+      if ((care.kind !== "eat" && care.kind !== "drink") || !serving) return unavailable("unreachable");
       const food = findEntity(state.entities, care.objectId);
       const eating = care.kind === "eat";
       if (

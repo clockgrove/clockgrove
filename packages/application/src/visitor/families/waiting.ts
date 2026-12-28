@@ -1,4 +1,3 @@
-import { personaHolder } from "@clockgrove/domain";
 import {
   actingHolder,
   decideVisitorWait,

@@ -9,7 +9,6 @@ import {
   type GameFact,
   type GamePerson,
   type OpenGame,
-  personaHolder,
   personOf,
   type RoundOutcome,
   type SealedGiven,

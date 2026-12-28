@@ -9,7 +9,6 @@ import {
   type AmountLoss,
   createWorldState,
   type LifecyclePolicy,
-  personaHolder,
   type WorldState,
 } from "@clockgrove/domain";
 import {

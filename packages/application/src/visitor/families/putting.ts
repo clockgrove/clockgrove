@@ -1,5 +1,4 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
 import { actingHolder, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";

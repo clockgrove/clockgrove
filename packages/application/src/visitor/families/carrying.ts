@@ -1,5 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { findEntity, giftFact, heldForSomeone, personaHolder } from "@clockgrove/domain";
+import { findEntity, giftFact, heldForSomeone } from "@clockgrove/domain";
 import { actingHolder, afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";

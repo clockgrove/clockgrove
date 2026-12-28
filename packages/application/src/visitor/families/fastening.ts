@@ -1,5 +1,5 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   actingHolder,
   afterFastening,

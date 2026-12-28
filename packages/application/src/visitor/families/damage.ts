@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, isCharacter, personaHolder } from "@clockgrove/domain";
+import { createWorldState, isCharacter } from "@clockgrove/domain";
 import {
   actingHolder,
   type DamageAct,

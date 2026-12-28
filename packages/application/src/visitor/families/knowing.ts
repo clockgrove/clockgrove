@@ -1,5 +1,4 @@
 import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
 import {
   actingHolder,
   decideReading,
@@ -91,7 +90,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     return { named, personas: named };
   },
   run(act, { knowing }) {
-    const { policy, state, current, personaId, spaceId, senses } = act;
+    const { policy, state, current, spaceId, senses } = act;
     const self = actingHolder(act);
     if (knowing.kind === "read") {
       if (visitorDark(policy, spaceId, state, senses))
