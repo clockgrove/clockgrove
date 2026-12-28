@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 11
 // test-claim: Only the starter can remove a player, who drops their inventory and needs a fresh invitation.
 // test-reason: The MCP answers depend on the same PostgreSQL transaction as the visitor transition.
 

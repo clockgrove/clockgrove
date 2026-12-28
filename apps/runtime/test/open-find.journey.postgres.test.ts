@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 9.6
 // test-claim: A gift in darkness gives no sight, and a lit drop can be named and taken by a stranger.
 // test-reason: Three separately admitted visitors share one journal through the guest tools.
 import { expect, it } from "vitest";

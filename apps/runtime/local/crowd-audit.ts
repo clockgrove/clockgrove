@@ -42,6 +42,7 @@ interface Fact {
     spaceId: string;
     text: string;
     action: { objectId: string; recipient: { personaId: string } };
+    fact: { action: string; gift: { spaceId: string } };
   };
 }
 
@@ -117,8 +118,15 @@ export async function createCrowdAudit(
             speech: { kind: "say", speakerPersonaId: persona, text: payload.text },
           });
         }
-        // Everyone else here sees a thing taken, dropped or given.
-        if (type === "visitor.mobility" && payload.spaceId === room && persona !== personaId)
+        // Everyone else here sees a thing taken, dropped or given, and whoever accepts it is told too.
+        if (
+          type === "visitor.mobility" &&
+          payload.spaceId === room &&
+          (persona !== personaId || payload.kind === "give")
+        )
+          expected.push({ sequence, spaceId: room });
+        // An offer is seen by everyone here, the two it is between among them.
+        if (type === "visitor.commons" && payload.fact.gift.spaceId === room)
           expected.push({ sequence, spaceId: room });
       }
       await withClient(fixture.environment, async (client) => {
@@ -198,13 +206,15 @@ export async function createCrowdAudit(
       if (payload.kind === "pickup") {
         assert(!held.has(objectId), key);
         held.set(objectId, persona);
+      } else if (payload.kind === "give") {
+        // The recipient's yes hands it over, from someone else's hands.
+        assert.equal(recipient.personaId, persona, key);
+        assert(held.has(objectId) && held.get(objectId) !== persona, key);
+        held.set(objectId, persona);
       } else {
+        assert.equal(payload.kind, "drop", key);
         assert.equal(held.get(objectId), persona, key);
-        if (payload.kind === "give") held.set(objectId, recipient.personaId);
-        else {
-          assert.equal(payload.kind, "drop", key);
-          held.delete(objectId);
-        }
+        held.delete(objectId);
       }
       assert.equal(result.value.status, "committed");
       assert.deepEqual(result.value.inventory, inventory(persona), key);

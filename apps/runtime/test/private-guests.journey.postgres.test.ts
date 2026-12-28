@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 20
 // test-claim: Living private guests can invite, resume on the page and change apps without entering town.
 // test-reason: Policy, guest tokens, passes and admission cross MCP, the Worker and PostgreSQL.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

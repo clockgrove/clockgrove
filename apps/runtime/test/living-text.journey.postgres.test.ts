@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 9.5
 // test-claim: The text guide compiles into a private world won through guest play.
 // test-reason: Provision the generated files and check private birth across the Worker and PostgreSQL.
 import { execFileSync } from "node:child_process";

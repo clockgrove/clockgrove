@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 20
 // test-claim: A flood, a supported account, a resident card turn and mutual consent survive journal replay.
 // test-reason: Guest views, game decisions and the saved history must agree on the local PostgreSQL Worker.
 import { expect, it } from "vitest";

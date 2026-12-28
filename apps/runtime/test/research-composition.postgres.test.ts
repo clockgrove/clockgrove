@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9.4
+// test-seconds: 13
 // test-claim: Governs encrypted queued research against malicious HTTP fixtures and reconciles lost
 //   attempts without resend
 // test-reason: Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 20
 // test-claim: Research resumes at both tool boundaries, replays recorded answers and visibly bounds
 //   the loop
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

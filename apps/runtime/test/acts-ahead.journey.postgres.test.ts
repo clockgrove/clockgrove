@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 12
 // test-claim: Private-world friends lift eight hours apart, follow through three places and hear why following stopped.
 // test-reason: The invitation, offline response, play clock and private looks cross guest MCP, Workers and PostgreSQL.
 import { expect, it } from "vitest";

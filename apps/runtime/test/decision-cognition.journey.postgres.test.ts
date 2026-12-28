@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 18
+// test-seconds: 23
 // test-claim: Follows a keeper's decision back to the world events behind the beliefs it read
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

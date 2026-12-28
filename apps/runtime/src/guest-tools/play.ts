@@ -51,6 +51,10 @@ function missingFields(choice: Fields) {
   );
 }
 
+/** Whether `choice` is `act`, with nothing or more filled in. */
+const fills = (act: Fields) => (choice: Fields) =>
+  Object.entries(act).every(([key, value]) => choice[key] === value);
+
 /** Resolve only a unique offer in this visitor's scene. The command judges it again. */
 export async function holdWords(shared: SharedPlay, token: string, words: string) {
   const phrase = words
@@ -114,6 +118,19 @@ async function tell(
         if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
         act.push(choice);
       }
+    // What is open and complete, yet was never judged, is still the player's to ask for.
+    if (Array.isArray(world.refused)) {
+      const judged = [...act, ...list(world.ready), ...list(world.refused)];
+      const withheld = Array.isArray(world.withheld) ? world.withheld : [];
+      for (const choice of offered)
+        if (
+          playedActs.has(String(choice.kind)) &&
+          !withheld.includes(choice.kind) &&
+          !missingFields(choice).length &&
+          !judged.some(fills(choice))
+        )
+          act.push(choice);
+    }
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,

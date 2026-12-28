@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 7.2
+// test-seconds: 11
 // test-claim: Opens one moderation case per kind only for confident calibrated judgements of the
 //   four case kinds, read by the operator per world
 // test-reason: A real-stack journey (native owner, PostgreSQL, scripted judges): runs after each

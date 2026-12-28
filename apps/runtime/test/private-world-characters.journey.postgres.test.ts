@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 9.1
 // test-claim: In a private world a character walks its routine from place to place, sees what others do near it, tells another what it learned, and that one answers who told it; replaying the world and the listener's mind from the journal gives the same with no model call.
 // test-reason: Routine, perception, telling, memory and replay cross the kernel, the place's owner, its perception passes and Talk.
 import {

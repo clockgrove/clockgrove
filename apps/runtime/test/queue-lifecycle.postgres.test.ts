@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12.4
+// test-seconds: 18
 // test-claim: World-reactions batches publish canonically, redeliveries deduplicate and a poison
 //   message does not block its siblings
 // test-reason: Measured 16.0 s locally, over or within reach of tier 0's 15 s on CI's slower

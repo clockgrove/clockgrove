@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 8.2
 // test-claim: Orchard's original eight moves win four distinct points in a private living world.
 // test-reason: Private birth, guest commands and the ending cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

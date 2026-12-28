@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 62
 // test-claim: A world of declared places runs one owner and one record to each; a crossing is one
 //   message with a receipt, and clock, weather, news and causes reach across places as recorded
 // test-reason: A crossing is what PostgreSQL commits in two partitions and a queue message between,

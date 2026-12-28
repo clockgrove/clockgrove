@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 12
 // test-claim: Place and body facts follow senses, and only the lifter and a whispered recipient learn a secret.
 // test-reason: The served guest tools, private receipts and other visitors' feeds share the PostgreSQL journal.
 import { expect, it } from "vitest";

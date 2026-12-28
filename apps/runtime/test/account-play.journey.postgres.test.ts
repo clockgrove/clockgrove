@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 19
 // test-claim: Members and guests play together through the living tools, with the same public names, perceptions and game.
 // test-reason: Exercises issuer verification, the real Worker and PostgreSQL from two independent MCP connections.
 import { decodeObservationRequest } from "@clockgrove/contracts";

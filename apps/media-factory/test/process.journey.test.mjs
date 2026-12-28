@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 18.2
+// test-seconds: 44
 // test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit.
 // test-reason: Each case starts a fresh Node process and some load native codecs and mix audio.
 

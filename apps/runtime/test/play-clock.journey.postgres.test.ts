@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 50
+// test-seconds: 64
 // test-claim: Where time moves with play, an accepted act and a try that fails take their lengths, refusals, looks and talk take none, a wait ends at its time or at what the pack marks as rousing, and the record alone gives the clock.
 // test-reason: An act's length passes from the guest's tool through the owner's steps to the stored clock and back into the answer.
 import { computePayloadHash } from "@clockgrove/application";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 6
 // test-claim: In a private world a person plays a recording to a character and asks about it, and the model answers from what it heard; why, status and history answer there, and the town's owner reads its journal, runtime state and the answer's context, which the person may not. Uninvited, or asked only to watch, that owner moves nothing and talks to nobody.
 // test-reason: Talk, media, why and the owner's views cross the HTTP routes, grants copied at entry, the place's owner and perception passes.
 import type { ContextInspection } from "@clockgrove/contracts";
