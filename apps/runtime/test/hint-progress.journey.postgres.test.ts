@@ -36,7 +36,7 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
           ...game,
           id: "help",
           name: "Help",
-          endings: [{ ...ending, when: { is: "elapsed", ms: 300000 } }],
+          endings: [{ ...ending, when: { is: "elapsed", ms: 600000 } }],
           hints: [{ nudge: "Look carefully.", pointer: "Look down.", answer: "Try the floor." }],
           hintCosts: { pointer: 2 },
           allowNegativeHintScore: true,
@@ -96,6 +96,7 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   async function ask(fields: object = {}, who = token) {
     const result = await call("play_hint", { token: who, ...fields });
     expect(result.error, result.text).toBe(false);
+    expect(result.value.hint, result.text).toBeDefined();
     return result.value.hint;
   }
   const games = async () => (await call("play_games", { token })).value.playing;
