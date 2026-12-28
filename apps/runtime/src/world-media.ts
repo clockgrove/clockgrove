@@ -213,7 +213,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
   // Match the existing foreground turn wait. The command host also enforces its own deadline.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const forms: Form[] = asked === "both" ? ["pictures", "sound"] : [asked];
     const content = [];
@@ -224,6 +224,8 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         content.push(...missing);
         continue;
       }
+      // Give the second command its own interval only when the first finished.
+      timer = setTimeout(() => controller.abort(), 2000);
       const running = render(
         factory,
         {
@@ -243,6 +245,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           controller.signal.addEventListener("abort", () => resolve(missing)),
         ),
       ]);
+      clearTimeout(timer);
       if (clip && (controller.signal.aborted || turn.clip)) {
         content.push(
           text(
