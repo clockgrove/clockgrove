@@ -326,7 +326,7 @@ export function actionScope(
     policy.stateConditions?.some((c) => c.dark !== undefined) ||
     policy.spaces.some((s) => s.dark) ||
     exits.some((e) => e.requires?.state === "burning");
-  const assistance=exits.some(e=>e.way?.high || e.way?.steady);
+  const assistance = exits.some((e) => e.way?.high || e.way?.steady);
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure =
@@ -374,10 +374,10 @@ export function actionScope(
     if (["fasten", "unfasten", "force", "brace"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
-    if(kind==="say" && type==="visitor.say") return true;
+    if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
-    if(assistance && ["steady","leg-up","hold-open"].includes(String(help??kind))) return true;
+    if (assistance && ["steady", "leg-up", "hold-open"].includes(String(help ?? kind))) return true;
     return kind === "lift" || kind === "let-go" || help === "lift";
   }
   return {

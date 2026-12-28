@@ -403,7 +403,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   await pack(2, "disconnected");
   expect(check("--max-positions", "16")).toMatchObject({
     refusal: { code: "UNREACHABLE" },
-    result: { complete: true, positions: 13, unreachable:["light"] },
+    result: { complete: true, positions: 13, unreachable: ["light"] },
   });
   expect(check("--max-positions", "12")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },
@@ -484,9 +484,9 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
     status: "failed",
-    refusal: {code:"UNREACHABLE"},
+    refusal: { code: "UNREACHABLE" },
     result: {
-      missingPoints:[{goal:"tool",requires:{is:"player-holds",thing:"beacon.hammer"}}],
+      missingPoints: [{ goal: "tool", requires: { is: "player-holds", thing: "beacon.hammer" } }],
       walkthrough: solo,
       elapsedMs: "2468",
       // Either player can earn charts, but reaching the tower always passes the gallery.

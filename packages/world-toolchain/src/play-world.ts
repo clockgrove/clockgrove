@@ -47,8 +47,19 @@ import type { PlayBranches } from "./play-branches.js";
 
 import { type PlayRuleState, playRules } from "./play-rules.js";
 
+function mentions(text: string, phrase: string) {
+  if (!phrase) return false;
+  const line = text.toLowerCase().replace(/\s+/gu, " ");
+  const letter = /[\p{L}\p{N}]/u;
+  for (let start = line.indexOf(phrase); start >= 0; start = line.indexOf(phrase, start + 1)) {
+    if (!letter.test(line[start - 1] ?? "") && !letter.test(line[start + phrase.length] ?? ""))
+      return true;
+  }
+  return false;
+}
+
 export interface Position {
-  words?:Record<number,string[]>;
+  words?: Record<number, string[]>;
   rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -77,7 +88,7 @@ export async function playWorld(directory: string) {
   return seededPlayWorld(source, seed.value);
 }
 
-export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftSeals=false) {
+export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftSeals = false) {
   const pack = seededPack(seed)!;
   const bundle = seed.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
@@ -108,7 +119,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       },
     } as const;
   const parsed = parseVisitorPolicy(raw);
-  const policy:typeof parsed=liftSeals && parsed.fastenings?{...parsed,fastenings:parsed.fastenings.map(({sealed,...item})=>item)}:parsed;
+  const policy: typeof parsed =
+    liftSeals && parsed.fastenings
+      ? { ...parsed, fastenings: parsed.fastenings.map(({ sealed, ...item }) => item) }
+      : parsed;
   const { state, randomState, schedules } = bundle;
   const initial: Position = {
     // Genesis has just run the kernel. Its public bundle erases the schedule payload type.
@@ -374,7 +388,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       defaultedGame,
       position: {
         document: live.document,
-        ...(before.words && {words:before.words}),
+        ...(before.words && { words: before.words }),
         clock,
         sequence,
         awards,
@@ -409,7 +423,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
 
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
-  const words=new Set(policy.fastenings?.flatMap(f=>f.word?[f.word]:[]));
+  const words = new Set(policy.fastenings?.flatMap((f) => (f.word ? [f.word] : [])));
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
   async function menu(
     position: Position,
@@ -422,21 +436,33 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       await act(position, player, "visitor.referee", { action: "What now?" }, roles);
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
-      const view=error.prepared.request.menu;
-      let offers=view?.acts;
-      if(words.size && view && offers) {
-        const known=new Set(position.words?.[player]);
-        const visible=[view.place,...view.exits,...view.things].flatMap(item=>[item.name,item.description]);
+      const view = error.prepared.request.menu;
+      let offers = view?.acts;
+      if (words.size && view && offers) {
+        const known = new Set(position.words?.[player]);
+        const visible = [view.place, ...view.exits, ...view.things].flatMap((item) => [
+          item.name,
+          item.description,
+        ]);
         // A declared answer alone is not evidence that this player has heard it.
-        const normalize=(text:string)=>" "+text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()+" ";
-        for(const word of words) if(visible.some(text=>normalize(word).trim() && normalize(text).includes(normalize(word)))) known.add(word);
-        if(known.size){
-          position.words={...position.words,[player]:[...known].sort()};
-          offers=[...offers,...offers.flatMap(offer=>{
-            if(offer.whole!=="text" || offer.act.kind!=="say") return [];
-            const {whole,...spoken}=offer;
-            return [...known].map(text=>({...spoken,act:{...offer.act,text},payload:{...offer.payload,text}}));
-          })];
+        for (const word of words) {
+          const phrase = word.trim().toLowerCase().replace(/\s+/gu, " ");
+          if (visible.some((text) => mentions(text, phrase))) known.add(word);
+        }
+        if (known.size) {
+          position.words = { ...position.words, [player]: [...known].sort() };
+          offers = [
+            ...offers,
+            ...offers.flatMap((offer) => {
+              if (offer.whole !== "text" || offer.act.kind !== "say") return [];
+              const { whole, ...spoken } = offer;
+              return [...known].map((text) => ({
+                ...spoken,
+                act: { ...offer.act, text },
+                payload: { ...offer.payload, text },
+              }));
+            }),
+          ];
         }
       }
       if (offers) {
@@ -450,8 +476,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   return {
     ok: true,
     initial,
-    hasWords:words.size>0,
-    genesis: {source,seed},
+    hasWords: words.size > 0,
+    genesis: { source, seed },
     act,
     menu,
     policy,
