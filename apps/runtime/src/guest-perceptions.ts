@@ -94,6 +94,7 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
 /** Entry consumes unread perceptions. Other selectors only reread them. */
 export type GuestPerceptionQuery =
   | { readonly entering: true }
+  | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
   | { readonly latest: number; readonly before?: number; readonly at?: string };
@@ -108,6 +109,7 @@ export async function readGuestPerceptions(
   query?: GuestPerceptionQuery,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
+  const follow = again && "after" in again ? again : undefined;
   const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
@@ -195,9 +197,9 @@ export async function readGuestPerceptions(
         ...(artifacts && { artifacts }),
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
-          ...(page && {
+          ...((page || follow) && {
             page: {
-              through,
+              through: follow ? head : through,
               complete,
             },
           }),
@@ -209,7 +211,9 @@ export async function readGuestPerceptions(
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;
-            if (!admitted || (again && sequence > through)) return;
+            if (!admitted || (again && !follow && sequence > through)) return;
+            // Count only what this player perceived. Activity elsewhere cannot move their cursor.
+            if (follow && ++count <= follow.after) return;
             if (complete()) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
@@ -317,6 +321,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(follow && { next: Math.max(count, follow.after) }),
     ...(look && selected && { past: { ...look, speech: selected.speech } }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
