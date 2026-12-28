@@ -46,6 +46,7 @@ async function lighthouse(
   effects: boolean,
   hearing: boolean,
   art: boolean,
+  games?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
@@ -72,6 +73,7 @@ async function lighthouse(
       space.id === "beacon.upper" ? { ...space, dark: true } : space,
     ),
     livingOnly: true,
+    ...(games && { games }),
     ...(effects && {
       fastenings: [
         {
@@ -144,6 +146,7 @@ export async function lighthouseWorld(
     effects = false,
     hearing = true,
     art = false,
+    games: tables,
     testOwner,
     factory,
     uploads = !factory,
@@ -153,6 +156,7 @@ export async function lighthouseWorld(
     effects?: boolean;
     hearing?: boolean;
     art?: boolean;
+    games?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
       "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
@@ -163,7 +167,7 @@ export async function lighthouseWorld(
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum, effects, hearing, art);
+  const pack = await lighthouse(hum, effects, hearing, art, tables);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
