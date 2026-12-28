@@ -10,7 +10,11 @@ import { applyCommand, commandInput } from "./environment.scenario.js";
 
 it("validates a policy proposal before reusing the utility movement plan", async () => {
   const world = await utilityWorld(
-    WITH({ actors: [["a-weather", null]], starts: [[0, 0]], items: [food("bin", [2000, 0])] }),
+    WITH({
+      actors: [["a-weather", null]],
+      starts: [[0, 0]],
+      items: [food("bin", [2000, 0]), food("basket", [0, 0])],
+    }),
   );
   const evaluationId = `policy-evaluation:${"a".repeat(64)}`;
   const input = commandInput(
@@ -29,24 +33,33 @@ it("validates a policy proposal before reusing the utility movement plan", async
   const attempt = { ...input, attribution, input: { kind: "command" as const, command } };
   expect(executeWorldKernel(attempt).ok).toBe(false);
   const helper = characterHolder(actorId);
-  const bin = world.state.entities.find((item) => item.objectId === "bin")!;
+  const basket = world.state.entities.find((item) => item.objectId === "basket")!;
   const holding = createWorldState({
     ...world.state,
-    entities: world.state.entities.map((item) => item === bin ? { ...item, heldBy: helper } : item),
-    holdsFor: [{
-      id: "hold-bin",
-      objectId: bin.objectId,
-      spaceId: bin.spaceId,
-      asker: { principalId: "pat", worldMembershipId: "member", personaId: "player" },
-      helper,
-      agreed: true,
-    }],
+    entities: world.state.entities.map((item) =>
+      item === basket ? { ...item, heldBy: helper } : item,
+    ),
+    holdsFor: [
+      {
+        id: "hold-basket",
+        objectId: basket.objectId,
+        spaceId: basket.spaceId,
+        asker: { principalId: "pat", worldMembershipId: "member", personaId: "player" },
+        helper,
+        agreed: true,
+      },
+    ],
   } as typeof world.state);
-  expect(executeWorldKernel({
-    ...attempt,
-    partition: { ...attempt.partition, state: holding },
-    policyProposalAuthorized: true,
-  })).toMatchObject({ ok: false, error: { code: "precondition-failed", path: "input.attribution.effectiveActorId" } });
+  expect(
+    executeWorldKernel({
+      ...attempt,
+      partition: { ...attempt.partition, state: holding },
+      policyProposalAuthorized: true,
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "precondition-failed", path: "input.attribution.effectiveActorId" },
+  });
   const committed = applyCommand(world, { ...attempt, policyProposalAuthorized: true });
   const outcome = committed.calls[0]!.outcome;
   expect(outcome.ok && outcome.result.decisionDrafts[0]?.decision).toMatchObject({

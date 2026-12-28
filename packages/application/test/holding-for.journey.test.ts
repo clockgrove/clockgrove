@@ -94,7 +94,9 @@ it("keeps a player holding for a friend from taking the thing into another place
   const id = await ask();
   await answer("bo", "accept-hold", id);
   const cross = () => world.act("bo", "visitor.move", { exit: "north" });
-  expect((await cross()).refusal?.reason).toBe("End the holding before taking the thing to another place.");
+  expect((await cross()).refusal?.reason).toBe(
+    "That way leads out of this place. End the holding before taking the thing to another place.",
+  );
   expect(world.body("bo")?.spaceId).toBe("beacon.hall");
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.bo });
   await answer("ada", "end-hold", id);

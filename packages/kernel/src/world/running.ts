@@ -1117,8 +1117,7 @@ export function runWorld(
     };
   }
   /**
-   * Until when `objectId` is held at `at` by an exchange with a player, or by what it bears with
-   * others, which it stays with; undefined when by neither.
+   * A conversation, shared lift or agreement to hold something postpones the next decision.
    */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
     // As the header says it: who else bears it may stand where this work reads nothing.
@@ -2929,6 +2928,8 @@ export function runWorld(
     const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
     if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
       invalid("input.attribution.effectiveActorId");
+    if (waitingToReturn(current(), actor.objectId))
+      throw new RefusalSignal(refusal("precondition-failed", "input.attribution.effectiveActorId"));
     const at = current().simulationTime;
     integrateActor(actor, at);
     integratePlants(at);
