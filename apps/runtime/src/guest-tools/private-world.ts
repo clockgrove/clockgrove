@@ -24,7 +24,11 @@ async function townGuest({ shared: { required, charge }, member }: Player, resum
 }
 
 /** Exchanges the guest's token for one whose every shared_* call is in the world `answer` names. */
-async function inWorld({ shared: { required }, member }: Player, token: string, answer: Fields) {
+export async function inWorld(
+  { shared: { required }, member }: Player,
+  token: string,
+  answer: Fields,
+) {
   const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
   const world = { worldId, timelineId, spaceId };
   if (member) return member.bind(world);
@@ -41,7 +45,10 @@ export async function playerWorlds({ shared, member }: Player, token: string) {
     version: 1,
     ...town,
   });
-  return list(answer.worlds);
+  return list(answer.worlds).map(
+    (world) =>
+      ({ ...world, tenantId: town.tenantId, town: world.worldId === town.worldId }) as Fields,
+  );
 }
 
 /** Use the ordinary look so that cover, light and the player's senses still apply. */
@@ -50,7 +57,7 @@ export async function visibleCompany(context: Player, token: string, world: Fiel
   const bound = await inWorld(context, token, { world });
   try {
     const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
-    return look.people.filter((person) => person.kind === "visitor").map(({ name }) => name);
+    return look.people.map(({ name }) => name);
   } catch (error) {
     if (!(error instanceof SharedRefusal)) throw error;
     return null;
@@ -140,6 +147,12 @@ defineSharedTool<{
         ...(invitation !== undefined && { invitation }),
         ...(worldId !== undefined && { privateWorldId: worldId }),
       });
+      if (worldId && entered.as === "play") {
+        const current = (await playerWorlds(context, token)).find(
+          (world) => world.worldId === worldId,
+        );
+        if (current) entered.world = sharedScope(current);
+      }
       const bound = await inWorld(context, token, entered);
       const { world, as, entry } = entered;
       if (as === "play")

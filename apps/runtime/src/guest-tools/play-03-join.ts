@@ -8,9 +8,10 @@ import {
   tokenOf,
 } from "./play.js";
 import { sharedRun } from "./played-acts.js";
-import { playerWorlds } from "./private-world.js";
+import { inWorld, playerWorlds } from "./private-world.js";
 import { text } from "./schema.js";
 import { join } from "./shared-join.js";
+import { sharedScope } from "./shared-play.js";
 
 definePlayTool({
   name: "play_join",
@@ -42,6 +43,21 @@ definePlayTool({
           "Choose one world from play_worlds. For duplicate names use the listed worldId.",
         );
       way.worldId = String(choices[0]!.worldId);
+    }
+    if (resumed && way.worldId && way.invitation === undefined) {
+      const town = (await playerWorlds(context, resumed)).find(
+        (world) => world.town && world.worldId === way.worldId,
+      );
+      if (town) {
+        const world = sharedScope(town);
+        const bound = await inWorld(context, resumed, { world });
+        return {
+          world,
+          worldName: town.name,
+          as: "play",
+          ...(await join(shared, bound, way.allowSkip, chosenName(way.name).name, context.member)),
+        };
+      }
     }
     if (way.invitation === undefined && way.worldId === undefined)
       return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
