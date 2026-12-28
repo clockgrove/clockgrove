@@ -184,7 +184,7 @@ export function forcedEntry(act: SettledAct, latchId: string) {
     if (!ownerId || ownerId === act.personaId) return;
     return {
       spaceId: act.spaceId,
-      targetId: latchId,
+      targetId: `scene:${act.personaId}`,
       deed: recorded(act, { kind: "forced", ownerId }),
     };
   }
