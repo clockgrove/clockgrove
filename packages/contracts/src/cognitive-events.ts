@@ -212,6 +212,7 @@ export interface PerceivedEvent {
     readonly act: (typeof HANDLING_ACTS)[number];
     readonly name?: string;
     readonly thing?: string;
+    readonly tool?: string;
     readonly container?: string;
     readonly recipient?: string;
   };
@@ -299,9 +300,17 @@ export function decodePerceptionRecorded(
     perceived?.handling &&
     (input.modality !== "sight" ||
       input.sourceEventType !==
-        (["offered", "called back"].includes(perceived.handling.act)
-          ? "visitor.commons"
-          : "visitor.mobility"))
+        (["fastened", "unfastened", "forced open", "tried to force", "barred", "tipped"].includes(
+          perceived.handling.act,
+        )
+          ? "visitor.fastening"
+          : ["used", "struck", "mended"].includes(perceived.handling.act)
+            ? "visitor.use"
+            : ["offered", "called back", "poured onto", "held to", "tried and failed"].includes(
+                  perceived.handling.act,
+                )
+              ? "visitor.commons"
+              : "visitor.mobility"))
   )
     throw new ContractDecodeError(path, "expected witnessed handling");
   if (
@@ -362,6 +371,19 @@ const HANDLING_ACTS = [
   "offered",
   "gave",
   "called back",
+  "fastened",
+  "unfastened",
+  "forced open",
+  "tried to force",
+  "barred",
+  "tipped",
+  "braced",
+  "used",
+  "struck",
+  "mended",
+  "poured onto",
+  "held to",
+  "tried and failed",
 ] as const;
 function decodeHandling(value: unknown, parent: string, reduced: boolean) {
   const path = `${parent}.handling`;
@@ -376,11 +398,28 @@ function decodeHandling(value: unknown, parent: string, reduced: boolean) {
   exactKeys(
     input,
     ["act", "name", "thing", ...(container ? ["container"] : recipient ? ["recipient"] : [])],
-    [],
+    [
+      "fastened",
+      "unfastened",
+      "forced open",
+      "tried to force",
+      "barred",
+      "tipped",
+      "braced",
+      "used",
+      "struck",
+      "mended",
+      "poured onto",
+      "held to",
+      "tried and failed",
+    ].includes(act)
+      ? ["tool"]
+      : [],
     path,
   );
   return freeze({
     act,
+    ...(input.tool !== undefined && { tool: string(input.tool, `${path}.tool`) }),
     name: string(input.name, `${path}.name`),
     thing: string(input.thing, `${path}.thing`),
     ...(container && { container: string(input.container, `${path}.container`) }),

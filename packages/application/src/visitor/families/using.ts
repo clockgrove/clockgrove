@@ -17,6 +17,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { work } from "../handling.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -87,6 +88,9 @@ function recordUse(
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
     ...facts,
+    ...("toolId" in facts &&
+      facts.toolId &&
+      work(act, facts.use === "strike" ? "struck" : "used", facts.targetId, facts.toolId)),
     revision: next.revision.toString(),
     simulationTime: next.simulationTime.toString(),
   };

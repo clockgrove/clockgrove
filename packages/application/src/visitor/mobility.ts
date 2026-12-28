@@ -576,7 +576,19 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
-  const payload = { ...moved.payload, ...acts };
+  const payload = {
+    ...moved.payload,
+    ...acts,
+    ...(placed &&
+      acts.handling && {
+        handling: {
+          ...acts.handling,
+          act: "braced" as const,
+          thing: hold.bracedAt ? `the way ${hold.bracedAt}` : "something",
+          tool: acts.handling.thing,
+        },
+      }),
+  };
   const mayStart = act.policy.games?.some(
     ({ players, space, start }) =>
       players.max > 1 &&

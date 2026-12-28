@@ -2,6 +2,7 @@ import type { PerceivedEvent } from "@clockgrove/contracts";
 import { guestLabel, type VisitorIdentity } from "@clockgrove/domain";
 import {
   type MobilityAction,
+  perceiveVisitorSpeech,
   visitorAudience,
   visitorItem,
   visitorItemById,
@@ -9,6 +10,8 @@ import {
 } from "@clockgrove/kernel";
 import type { Held, VisitorAct } from "./act.js";
 import type { SettledAct } from "./deeds.js";
+
+import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 type Handling = NonNullable<PerceivedEvent["handling"]>;
 
@@ -84,4 +87,93 @@ export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity
     ...(to && { recipient: person(act, to) }),
   };
   return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
+}
+
+export function workDetail(
+  act: VisitorAct,
+  verb: Handling["act"],
+  targetId?: string,
+  toolId?: string,
+  way?: string,
+): Handling {
+  return {
+    act: verb,
+    name: person(act, act),
+    thing: targetId ? thing(act, targetId) : (way ?? "something"),
+    ...(toolId && { tool: thing(act, toolId) }),
+  };
+}
+
+export function work(
+  act: VisitorAct,
+  verb: Handling["act"],
+  targetId?: string,
+  toolId?: string,
+  way?: string,
+) {
+  if (!act.perception) return {};
+  const { seen, reduced } = visitorAudience(
+    act.state,
+    act.spaceId,
+    act,
+    act.perception.policy,
+    targetId,
+  );
+  return {
+    work: {
+      spaceId: act.spaceId,
+      seen,
+      reduced,
+      ...(targetId && { targetId }),
+      ...(toolId && { toolId }),
+      handling: workDetail(act, verb, targetId, toolId, way),
+    },
+  };
+}
+
+export type Work = NonNullable<ReturnType<typeof work>["work"]>;
+
+/** Prefer seeing the act to hearing its effect. Keep richer sight evidence (heat, deeds) intact. */
+export function witnessedWork(
+  event: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "type" | "payload">,
+  other?: PerceiveRecorded,
+): PerceiveRecorded | undefined {
+  const { work } = event.payload as { work?: Work };
+  if (!work) return other;
+  const { seen, reduced, spaceId, handling, targetId } = work;
+  return (state, policy, options) => {
+    const prior = other?.(state, policy, options) ?? [];
+    const eyes = new Set(
+      prior
+        .filter(
+          ({ draft }) =>
+            draft.type === "PerceptionRecorded" &&
+            draft.payload.modality === "sight" &&
+            draft.payload.detailLevel !== "none",
+        )
+        .map(({ draft }) => draft.actorId),
+    );
+    const observers = [...seen, ...reduced].filter((id) => !eyes.has(id));
+    const added = perceiveVisitorSpeech(
+      state,
+      {
+        type: event.type,
+        eventId: event.eventId,
+        commandId: event.commandId,
+        spaceId,
+        handling,
+        ...(targetId && { targetId }),
+        observers: observers.map((observerId) => ({
+          observerId,
+          reducedSight: reduced.includes(observerId),
+          modality: "sight",
+          reasonCode: "space-contents",
+        })),
+      },
+      policy,
+      options,
+    );
+    const taken = new Set(added.map(({ draft }) => draft.actorId));
+    return [...prior.filter(({ draft }) => !taken.has(draft.actorId)), ...added];
+  };
 }

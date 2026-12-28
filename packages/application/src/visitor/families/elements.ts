@@ -9,6 +9,7 @@ import { settling } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { type Work, witnessedWork, work } from "../handling.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -81,8 +82,15 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       act,
       element,
     );
+    if (!decision.ok) return recordFact(act, decision);
+    const contact = decision.fact.act;
+    const acts =
+      contact.kind === "hold"
+        ? work(act, "held to", contact.targetId, contact.objectId)
+        : work(act, "poured onto", contact.into, contact.objectId, "the ground");
     return recordFact(act, decision, {
-      perceive: element.kind === "hold",
+      perceive: true,
+      acts,
       ...(decision.ok &&
         act.policy.standingSounds?.length && {
           settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
@@ -91,10 +99,19 @@ export const elementsFamily: VisitorFamily<"elements"> = {
   },
   recover(event) {
     const contact = heldToHeat(event.payload);
-    if (!contact) return;
+    if (!contact) return witnessedWork(event);
+    const { work } = event.payload as { work?: Work };
     const { type, eventId, commandId } = event;
-    return atRecordedTime(event, (state, policy, options) =>
-      perceiveVisitorElements(state, { type, eventId, commandId, contact }, policy, options),
+    return atRecordedTime(
+      event,
+      witnessedWork(event, (state, policy, options) =>
+        perceiveVisitorElements(
+          state,
+          { type, eventId, commandId, contact, ...(work && { work }) },
+          policy,
+          options,
+        ),
+      )!,
     );
   },
   replay: {

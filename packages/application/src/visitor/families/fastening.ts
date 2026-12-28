@@ -24,6 +24,7 @@ import { heldBy, refused, settling } from "../act.js";
 import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
+import { type Work, witnessedWork, work } from "../handling.js";
 import { handsMap, moveThing } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -36,6 +37,7 @@ declare module "../family.js" {
   }
 }
 export interface FasteningPayload extends FasteningChange {
+  readonly work?: Work;
   readonly targetId?: string;
   readonly entry?: ReturnType<typeof forcedEntry>;
   readonly outcome: string;
@@ -219,44 +221,77 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       payload.latch?.condition === "broken" && force
         ? forcedEntry({ ...act, after: next }, payload.latch.id)
         : undefined;
-    const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
-      changed: next,
-      settlement: { ...settling(act), action: { kind: "use", after: next } },
-      receipt: {
-        fastening: payload.outcome,
-        ...("explanation" in decision &&
-          decision.explanation && { fasteningReason: decision.explanation }),
-      },
-      ...(force && {
-        sound: {
-          kind: "noise" as const,
-          forcing: true,
-          spaceId,
-          carries: FORCING_RANGE,
-          lengthMs: VISITOR_SOUNDS.noise.lengthMs,
-          ...heardVisitorSound(
-            "noise",
-            {
-              state,
-              spaceId,
-              personaId,
-              dark: visitorDark(policy, spaceId, state, act.senses),
-              map: policy,
-              perceivers: act.perception?.policy,
-            },
-            FORCING_RANGE,
-          ),
+    const on = policy.fastenings?.find((item) => item.id === payload.latch?.id)?.on;
+    const id =
+      payload.targetId ??
+      payload.bar?.targetId ??
+      (on && "entityId" in on ? on.entityId : undefined);
+    const way = payload.tipped?.exit ?? payload.exit ?? (on && "exit" in on ? on.exit : undefined);
+    const verb =
+      fastening.kind === "fasten"
+        ? "fastened"
+        : fastening.kind === "unfasten"
+          ? "unfastened"
+          : force
+            ? payload.outcome === "held"
+              ? "tried to force"
+              : "forced open"
+            : payload.bar
+              ? "barred"
+              : "tipped";
+    const observed = work(
+      act,
+      verb,
+      id,
+      payload.toolId ?? payload.bar?.objectId ?? payload.tipped?.objectId,
+      way && `the way ${way}`,
+    );
+    const append = acting.append(
+      VISITOR_FASTENING,
+      { ...payload, ...observed, ...(entry && { entry }) },
+      {
+        changed: next,
+        settlement: { ...settling(act), action: { kind: "use", after: next } },
+        receipt: {
+          fastening: payload.outcome,
+          ...("explanation" in decision &&
+            decision.explanation && { fasteningReason: decision.explanation }),
         },
-      }),
-    });
+        ...(force && {
+          sound: {
+            kind: "noise" as const,
+            forcing: true,
+            spaceId,
+            carries: FORCING_RANGE,
+            lengthMs: VISITOR_SOUNDS.noise.lengthMs,
+            ...heardVisitorSound(
+              "noise",
+              {
+                state,
+                spaceId,
+                personaId,
+                dark: visitorDark(policy, spaceId, state, act.senses),
+                map: policy,
+                perceivers: act.perception?.policy,
+              },
+              FORCING_RANGE,
+            ),
+          },
+        }),
+      },
+    );
     return act.perceiveEvents(append);
   },
   replay: { [VISITOR_FASTENING]: replay },
   recover(event) {
-    const { entry } = event.payload as FasteningPayload;
-    if (!entry) return;
+    const { entry, work } = event.payload as FasteningPayload;
+    if (!entry) return witnessedWork(event);
     const { deed, targetId, spaceId } = entry;
-    return perceiveDeeds(event, { deeds: [deed] }, { type: VISITOR_FASTENING, targetId, spaceId });
+    return perceiveDeeds(
+      event,
+      { ...(work && { handling: work.handling }), deeds: [deed] },
+      { type: VISITOR_FASTENING, targetId, spaceId },
+    );
   },
   receipt: fasteningReceipt,
 };

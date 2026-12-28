@@ -33,7 +33,7 @@ import { type Held, type VisitorAct, withPerceptions } from "./act.js";
 import { beforeDamage, witnessedInjuries } from "./damage.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
-import { moveDetail } from "./handling.js";
+import { moveDetail, type Work, witnessedWork } from "./handling.js";
 
 /** The character that did the act because the visitor asked; absent, the visitor did it. */
 type Asked = ObjectId | undefined;
@@ -67,6 +67,7 @@ export interface RecordedAct extends BodyLimits {
 
 /** What an act's own event says it did: its deeds, and the act itself when that was none. */
 export interface RecordedActs {
+  readonly work?: Work;
   readonly handling?: ReturnType<typeof moveDetail>;
   readonly exchange?: {
     readonly spaceId: string;
@@ -398,7 +399,9 @@ export function perceiveDeeds(
         ...where,
         ...(handling && {
           handling,
-          witnesses: (payload as { witnesses: readonly string[] }).witnesses,
+          witnesses:
+            (payload as { work?: Work }).work?.seen ??
+            (payload as { witnesses: readonly string[] }).witnesses,
         }),
         eventId,
         commandId,
@@ -549,10 +552,17 @@ export function perceiveUse(
     deed,
   }: { readonly targetId: string; readonly spaceId: string; readonly deed?: RecordedDeed },
 ): PerceiveRecorded {
-  if (deed) return perceiveDeeds(event, { deeds: [deed] }, { targetId, spaceId });
+  const { work } = event.payload as { work?: Work };
+  if (deed)
+    return perceiveDeeds(
+      event,
+      { ...(work && { handling: work.handling }), deeds: [deed] },
+      { targetId, spaceId },
+    );
   const { eventId, commandId } = event;
-  return (state, policy, options) =>
-    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
+  return witnessedWork({ ...event, type: "visitor.use" }, (state, policy, options) =>
+    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options),
+  )!;
 }
 
 /** The committed use in `append`, as the residents about it perceived it. */

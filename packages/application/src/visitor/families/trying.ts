@@ -10,6 +10,7 @@ import {
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { type Work, work } from "../handling.js";
 import { doneBy, missingPiece } from "../needs.js";
 import { holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -54,6 +55,7 @@ export function plainTry(
       const done = doneBy(judged);
       if (done)
         for (const { gameId } of state.games!.open) {
+          const attempt: ReturnType<typeof work> = {};
           const decision = decideTry(
             policy.games,
             state.games,
@@ -139,9 +141,24 @@ export const tryingFamily: VisitorFamily<"trying"> = {
       !isStringArray(witnesses)
     )
       return;
+    const { work } = payload.miss as { work?: Work };
     const source = missed({ spaceId, witnesses }, event.eventId, event.commandId);
     return atRecordedTime(event, (state, policy, options) =>
-      perceiveVisitorSpeech(state, source, policy, options),
+      perceiveVisitorSpeech(
+        state,
+        work
+          ? {
+              ...source,
+              handling: work.handling,
+              observers: source.observers.map((one) => ({
+                ...one,
+                reducedSight: !work.seen.includes(one.observerId),
+              })),
+            }
+          : source,
+        policy,
+        options,
+      ),
     );
   },
   // A claim is the client's to make: a player's own words never become one.
@@ -155,7 +172,14 @@ export const tryingFamily: VisitorFamily<"trying"> = {
       const judged = carried.judge();
       if ("refused" in judged) return judged;
       if (takesFromAnother(act, judged)) return { refused: notYours() };
-      return { done: doneBy(judged) };
+      const done = doneBy(judged);
+      const target =
+        done &&
+        ("objectId" in done ? done.objectId : "targetId" in done ? done.targetId : undefined);
+      const tool =
+        done?.kind === "use" ? (judged.payload as { toolId?: string }).toolId : undefined;
+      attempt = work(act, "tried and failed", target, tool);
+      return { done };
     });
     if (!decision.ok)
       return "refused" in decision
@@ -167,6 +191,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
     // A miss has no physical deed. Only the gesture, at the starting place, can be seen.
     const spaceId = locked.visitorAnchor ?? act.spaceId;
     const miss = !fact.happens && {
+      ...attempt,
       spaceId,
       witnesses: examiningWitnesses(
         state,

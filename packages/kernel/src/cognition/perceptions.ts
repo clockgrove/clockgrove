@@ -851,6 +851,10 @@ export function perceiveElements(
     readonly eventId: string;
     readonly commandId: string;
     readonly contact: string | readonly ElementChange[];
+    readonly work?: {
+      readonly seen: readonly string[];
+      readonly handling: NonNullable<PerceivedEvent["handling"]>;
+    };
   },
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string> = declaredActors(policy),
@@ -878,6 +882,8 @@ export function perceiveElements(
         regionIds: [],
         actorId: null,
         targetId: null,
+        ...(modality === "sight" &&
+          source.work?.seen.includes(observerId) && { handling: source.work.handling }),
         elementCues: cues,
         waterLevels,
       },
