@@ -85,6 +85,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `perishable` | `ecology.perishables` | `objectId` |
   | `water` | `ecology.waterHolders` | `objectId` |
   | `lifecycle` | `lifecycle.entries` | `objectId` |
+  | `household` | `lifecycle.households` | the name itself |
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
@@ -344,8 +345,9 @@ Acts on the whole state keep every check over the whole state.
 Still whole-state: an author's edit when it is replayed, a trial of a live model's choice, a guest's perceptions
 feed, the visitor map and plot reads, which read the place from PostgreSQL each time, the
 schedule queue an owner replaces (created and checked whole as input), and reading
-`live.state` after an act on a place. The header row holds every collection not rowed, such as lifecycle
-households, so it is read and hashed whole.
+`live.state` after an act on a place. A place takes household names from the lives and lineage it holds. Empty households
+stay in their own rows. Local visitor interactions that run no decision checks read only
+the residents in their scope. The installed perception roster supplies membership tests.
 
 ## Measuring an act
 

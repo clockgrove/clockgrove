@@ -345,8 +345,8 @@ export function perceiveVisitorDeed(
     const excluded = modality === "sight" ? withoutSight : withoutHearing;
     if (!excluded)
       return perceiveWorldEvent(state, { ...source, modality }, policy, declared, deeds);
-    const able = new Set(declared);
-    for (const id of excluded) able.delete(id);
+    const absent = new Set<string>(excluded);
+    const able = { has: (id: string) => declared.has(id) && !absent.has(id) };
     return perceiveWorldEvent(state, { ...source, modality }, policy, able, deeds);
   };
   const heard = audible ? by("sound") : { perceptions: [], episodes: [] };

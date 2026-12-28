@@ -817,14 +817,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const encounters =
-            learning?.encounters &&
-            (await readDeedEvidence(
-              this.client,
-              { ...key, worldId: request.command.target.worldId },
-              learning.encounters,
-              physicalBranch,
-            ));
           const discretion =
             learning?.discretion &&
             (await readDeedEvidence(
@@ -842,7 +834,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               learning.guards,
               physicalBranch,
             ));
-          const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
+          const learners =
+            learning === undefined ? [] : dueLearners(locked, learning.actorIds, learning.decides);
           const learned =
             learners.length === 0
               ? undefined
@@ -854,7 +847,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (
-            encounters === "malformed-row" ||
             discretion === "malformed-row" ||
             learned === "malformed-row" ||
             guardEvidence === "malformed-row"
@@ -1112,6 +1104,28 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (row.prepared && row.answer) saved = row;
             }
           }
+          const meeting = learning?.meeting?.({ ...locked, ...visiting });
+          const encounterActors = meeting?.actors ?? learning?.encounters;
+          const encounters = encounterActors?.length
+            ? await readDeedEvidence(
+                this.client,
+                { ...key, worldId: request.command.target.worldId },
+                encounterActors,
+                physicalBranch,
+                undefined,
+                meeting?.holders,
+              )
+            : undefined;
+          if (encounters === "malformed-row") learnedFailure = "malformed-row";
+          // A step can expose a second pickup in a sealed round. Each retry supplies
+          // every newly requested witness, including a negative read, under the same lock.
+          const checked = new Set<string>();
+          const evidence: NonNullable<LockedPartitionState["guardEvidence"]>[number][] = [];
+          const guardEvidenceFor = (ids: readonly string[]) => {
+            const missing = ids.filter((id) => !checked.has(id) && learning?.guardsProperty?.(id));
+            if (missing.length) throw new GuardRead(missing);
+            return evidence;
+          };
           let stepped: WorldCommandAppend;
           const gameTables = new Map<string, GameTable | null>();
           try {
@@ -1169,7 +1183,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
-                ...(encounters && encounters !== "malformed-row" && { encounters }),
+                ...(encounters &&
+                  encounters !== "malformed-row" && { encounters, encounterActors }),
+                ...(learning?.guardsProperty && { guardEvidenceFor }),
+                learnedActors: learners,
                 ...(discretion &&
                   discretion !== "malformed-row" &&
                   learning?.discretion && {
@@ -1184,6 +1201,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 stepped = stepOnce();
                 break;
               } catch (error) {
+                if (error instanceof GuardRead) {
+                  const read = await readGuardEvidence(
+                    this.client,
+                    { ...key, worldId: request.command.target.worldId },
+                    error.actors,
+                    physicalBranch,
+                  );
+                  if (read === "malformed-row") learnedFailure = "malformed-row";
+                  else evidence.push(...read);
+                  for (const id of error.actors) checked.add(id);
+                  continue;
+                }
                 if (!(error instanceof GameTableForgottenError) || gameTables.has(error.key))
                   throw error;
                 gameTables.set(error.key, await readGameTable(this.client, key, error.key));
@@ -1595,13 +1624,20 @@ export async function readHeldLearnedCognition(
 }
 
 /** The learning actors that hold a pending decision schedule in the locked partition, in ID order. */
-export function dueLearners(locked: LockedPartitionState, actorIds: readonly string[]): string[] {
+export function dueLearners(
+  locked: LockedPartitionState,
+  actorIds: readonly string[],
+  decides?: WorldLearningRead["decides"],
+): string[] {
+  if (!decides && !actorIds.length) return [];
   const due = new Set(
     locked.document.schedules
       .filter((item) => item.kind === "world.decision")
       .map((item) => String(item.payload.objectId)),
   );
-  return [...new Set(actorIds)].filter((id) => due.has(id)).sort();
+  return decides
+    ? [...due].filter(decides).sort()
+    : [...new Set(actorIds)].filter((id) => due.has(id)).sort();
 }
 
 /** Reads learned inputs under the supplied timeline and privacy ceiling in its own transaction. */
@@ -1654,6 +1690,7 @@ async function readDeedEvidence(
   actors: readonly string[],
   branch: boolean,
   personaId?: string,
+  holders: readonly string[] = actors,
 ) {
   // Read ties only to possible listeners, helpers and the people named by these deeds.
   const targets = (column: string) =>
@@ -1672,7 +1709,7 @@ async function readDeedEvidence(
   // Keep the ordinary decision bound per resident, applied after filtering to the asker.
   const result = await client.query(
     `${branch ? `${inheritedBeliefs},` : "WITH"} recent AS (
-     SELECT held.payload FROM unnest($4::text[]) AS actor(actor_id)
+     SELECT held.payload FROM unnest($7::text[]) AS actor(actor_id)
      CROSS JOIN LATERAL (
        SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
         WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
@@ -1688,7 +1725,15 @@ async function readDeedEvidence(
      UNION ALL
      SELECT 'edge' AS kind, edge.payload FROM (${edges}) AS edge
       WHERE true ${stillRemembered("edge.revision_event_id")}`,
-    [key.tenantId, key.worldId, key.timelineId, actors, personaId ?? null, LEARNED_READ_LIMIT],
+    [
+      key.tenantId,
+      key.worldId,
+      key.timelineId,
+      actors,
+      personaId ?? null,
+      LEARNED_READ_LIMIT,
+      holders,
+    ],
   );
   try {
     const beliefs = [];
@@ -1702,6 +1747,12 @@ async function readDeedEvidence(
   } catch (error) {
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
+  }
+}
+
+class GuardRead extends Error {
+  constructor(readonly actors: readonly string[]) {
+    super("Guard evidence required");
   }
 }
 

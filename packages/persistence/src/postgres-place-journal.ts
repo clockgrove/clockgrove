@@ -579,6 +579,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (
       // A guard may have learned of a wrong since the last act, even without a decision due.
       learning?.discretion !== undefined ||
+      learning?.meeting !== undefined ||
       learning?.encounters !== undefined ||
       // A pending model receipt and a private response must both use the lone journal.
       (visitorPolicy?.residentDecisions?.length &&
@@ -733,7 +734,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         visitorPolicy,
         passes || (caller !== undefined && memory.clockPolicy.time === "play"),
       );
-      const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
+      const learners =
+        learning === undefined
+          ? []
+          : dueLearners(memory.locked, learning.actorIds, learning.decides);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
         // What an act needs beside the place is read once and kept; the act then looks again, since
@@ -763,6 +767,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
+          ...(learning?.guardsProperty && {
+            guardEvidenceFor: (ids: readonly string[]) => {
+              // Only a potential witness needs a fresh transaction, after preceding writes.
+              if (ids.some((id) => learning.guardsProperty?.(id)))
+                throw new Error("Guard evidence requires the locked journal");
+              return [];
+            },
+          }),
+          learnedActors: learners,
           ...(readsPossessions(request.command) || learning?.possessions || passes
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),

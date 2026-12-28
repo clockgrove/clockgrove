@@ -267,6 +267,9 @@ export interface LockedPartitionState {
   /** Private evidence for an answer about the requesting persona. */
   readonly discretion?: DeedEvidence & { readonly personaId: string };
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
+  readonly guardEvidenceFor?: (actors: readonly string[]) => readonly BeliefRevisedPayload[];
+  readonly encounterActors?: readonly string[];
+  readonly learnedActors?: readonly string[];
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
 }
@@ -277,6 +280,13 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  /** Test ids supplied by the schedule or the actual handling audience, under the lock. */
+  readonly decides?: (id: string) => boolean;
+  readonly guardsProperty?: (id: string) => boolean;
+  readonly meeting?: (locked: LockedPartitionState) => {
+    holders: readonly string[];
+    actors: readonly string[];
+  };
   readonly encounters?: readonly string[];
   readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
@@ -369,7 +379,7 @@ export interface WorldCommandAppend {
    * difference between the rows it was given and those of `state`.
    */
   readonly rowChanges?: StateRowChanges;
-  /** Where each declared perceiver stands after the act, when it ran on a live world. */
+  /** Declared perceivers in the routed room after the act, when it ran on a live world. */
   readonly perceiverSpaces?: ReadonlyMap<string, SpaceId>;
   /** The schedule mutations; present exactly when `state` is. */
   readonly schedules?: ScheduleChanges;

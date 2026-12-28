@@ -509,8 +509,9 @@ export function refusedMovement(
 /** Only a present owner who knows of harm to their property can intervene. */
 export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
   const deeds = act.perception?.policy.deeds;
-  const beliefs = act.locked.guardEvidence;
-  if (!deeds?.encounters?.includes("guard") || !beliefs?.length) return;
+  const held = act.locked.guardEvidence;
+  if (!deeds?.encounters?.includes("guard") || (!held?.length && !act.locked.guardEvidenceFor))
+    return;
   const inside = thingsInside(act.state, objectId, (container) =>
     containerOpen(act.policy.mobility, container),
   );
@@ -524,6 +525,8 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
     taking ? undefined : act,
     taking,
   );
+  const beliefs = held ?? act.locked.guardEvidenceFor?.([...seen, ...reduced]);
+  if (!beliefs?.length) return;
   for (const thingId of [objectId, ...inside]) {
     const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
     if (owner?.kind !== "character" || owner.objectId === taking) continue;
@@ -583,7 +586,7 @@ export function moveThing(
     action.kind === "pickup" ||
     action.kind === "removeFromContainer" ||
     (action.kind === "placeInContainer" &&
-      act.locked.guardEvidence?.length &&
+      (act.locked.guardEvidence?.length || act.locked.guardEvidenceFor) &&
       onDoer(act, held, action.containerId) &&
       !onDoer(act, held, action.objectId))
   ) {

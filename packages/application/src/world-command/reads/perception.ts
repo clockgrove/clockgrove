@@ -8,7 +8,9 @@ export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iter
   return textsIn([actors, policy]);
 }
 
-const perception: VisitRead = ({ perceiver }, { referenced }) => {
-  if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
+const perception: VisitRead = ({ perceiver, personaId }, { referenced }) => {
+  if (!perceiver) return;
+  referenced.add(`scene:${personaId}`);
+  for (const name of textsIn(perceiver.policy)) referenced.add(name);
 };
 export default perception;

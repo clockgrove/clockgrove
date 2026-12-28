@@ -55,7 +55,7 @@ interface RowedCollection {
    * `"dead"` belong to no thing, and each place holds all of them. Those of `"persona"` are visitors,
    * and a place holds the ones its seeds name.
    */
-  readonly of: "self" | "thing" | PlaceIndexName;
+  readonly of: "self" | "thing" | "household" | PlaceIndexName;
 }
 
 /** The table holding the one header row: everything in a state outside the rowed collections. */
@@ -92,6 +92,7 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "water", path: ["ecology", "waterHolders"], key: field("objectId"), of: "self" },
   { table: "lifecycle", path: ["lifecycle", "entries"], key: field("objectId"), of: "self" },
   { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "dead" },
+  { table: "household", path: ["lifecycle", "households"], key: () => undefined, of: "household" },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
   { table: "visitor", path: ["visitors"], key: visitorRowKey, of: "persona" },
@@ -125,6 +126,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function itemKey(collection: RowedCollection, item: unknown) {
+  if (collection.of === "household")
+    return typeof item === "string" && item.length ? item : undefined;
+  return isRecord(item) ? collection.key(item) : undefined;
+}
+
 interface Keyed {
   readonly items: readonly (readonly [string, unknown])[];
   /** Whether the items are in strictly ascending key order. */
@@ -145,7 +152,7 @@ function itemsOf(
   const seen = new Set<string>();
   let ascending = true;
   for (const item of items) {
-    const key = isRecord(item) ? collection.key(item) : undefined;
+    const key = itemKey(collection, item);
     if (key === undefined || seen.has(key)) return undefined;
     const previous = keyed.at(-1)?.[0];
     if (previous !== undefined && compare(previous, key) >= 0) ascending = false;
@@ -304,7 +311,7 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
     // The state drops the keys, so its hash cannot vouch for them.
     for (const [key, item] of held)
-      if (!isRecord(item) || collection.key(item) !== key)
+      if (itemKey(collection, item) !== key)
         throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
@@ -374,6 +381,8 @@ export interface StagedRows {
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
   readonly [beforeDeadline]?: boolean;
+  /** A room interaction outside the executor, with no queue or scripted decision checks. */
+  readonly localInteraction?: true;
   /** Policy ties may exist even when the world has no material rules. */
   readonly fastenings?: readonly Fastening[] | undefined;
   /** Things read with their whole space. */
@@ -516,7 +525,7 @@ function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown>
   if (collection === undefined) throw new RowStoreError(`rows of an unknown table ${table}`);
   return new Map(
     itemsAt(state as unknown as Record<string, unknown>, collection).flatMap((item) => {
-      const key = isRecord(item) ? collection.key(item) : undefined;
+      const key = itemKey(collection, item);
       return key === undefined ? [] : [[key, item] as const];
     }),
   );
@@ -1603,7 +1612,8 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (seeds.regions === true) for (const id of this.#indexes.keys("region", "region")) want(id);
     // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
     // portal (the sides of a guarded anchor graph), wherever they are.
-    if (!seeds[beforeDeadline]) for (const id of this.#indexes.keys("actor", "actor")) want(id);
+    if (!seeds.localInteraction && !seeds[beforeDeadline])
+      for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     const elements = (header.state as Partial<WorldState>).elements;
     if (seeds.flames && !seeds.timed) {
@@ -1657,7 +1667,12 @@ export class LiveWorld implements LiveRows<WorldState> {
     // The scripted cognition record is checked whole with each act, so each thing an entry names
     // is read too: its actor (read above), its target and whoever it is attributed to.
     const scripted = (header.state as { readonly scriptedCognition?: unknown }).scriptedCognition;
-    if (!seeds[beforeDeadline] && isRecord(scripted) && Array.isArray(scripted.entries))
+    if (
+      !seeds.localInteraction &&
+      !seeds[beforeDeadline] &&
+      isRecord(scripted) &&
+      Array.isArray(scripted.entries)
+    )
       for (const entry of scripted.entries as readonly unknown[])
         if (isRecord(entry)) {
           want(entry.targetObjectId);
@@ -1698,7 +1713,13 @@ export class LiveWorld implements LiveRows<WorldState> {
       else if (collection.of === "dead")
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
-      else if (collection.of === "persona")
+      else if (collection.of === "household") {
+        // On admission every life resolves to a household. A place needs only those
+        // names. Empty households stay in the store, including after the last death.
+        const life = state.lifecycle as NonNullable<WorldState["lifecycle"]>;
+        for (const { householdId } of [...life.entries, ...(life.lineage ?? [])])
+          rows.set(householdId, householdId);
+      } else if (collection.of === "persona")
         for (const persona of [...(seeds.personas ?? []), ...pursued])
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));

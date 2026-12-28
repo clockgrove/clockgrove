@@ -493,7 +493,7 @@ export function perceiveWorldEvent(
   state: WorldState,
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string>,
+  declared: Pick<ReadonlySet<string>, "has">,
   done: readonly DoneDeed[] = [],
   before?: WorldState,
 ) {
@@ -514,7 +514,7 @@ function eventObservations(
   state: WorldState,
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string>,
+  declared: Pick<ReadonlySet<string>, "has">,
   done: readonly DoneDeed[] = [],
   before?: WorldState,
 ): {
@@ -567,7 +567,7 @@ function ordinaryObservations(
   state: WorldState,
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string>,
+  declared: Pick<ReadonlySet<string>, "has">,
   done: readonly DoneDeed[] = [],
   before?: WorldState,
 ): {
@@ -872,7 +872,7 @@ export function perceiveElements(
     };
   },
   policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string> = declaredActors(policy),
+  declared: Pick<ReadonlySet<string>, "has"> = declaredActors(policy),
 ) {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];

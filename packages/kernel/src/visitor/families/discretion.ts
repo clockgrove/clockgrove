@@ -5,7 +5,7 @@ import type {
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, learningOn } from "../../cognition/beliefs.js";
-import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
+import { declaredActors, type WorldPerceptionPolicy } from "../../cognition/perceptions.js";
 import { deedReply } from "../../cognition/regard.js";
 import {
   DEFAULT_RELATIONSHIP_POLICY,
@@ -37,7 +37,7 @@ export function canAskDiscretion(perception: Perception | undefined, id: ObjectI
     perception?.policy.deeds?.encounters?.some(
       (choice) => choice === "tell" || choice === "warn",
     ) &&
-    perception.policy.actors.includes(id) &&
+    declaredActors(perception.policy).has(id) &&
     perception.beliefs &&
     learningOn(perception.beliefs, id) &&
     relationshipsOn(perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY, id)

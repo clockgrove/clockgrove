@@ -88,12 +88,11 @@ export function consolidationCadenceOf(
   if (perceptions === undefined || state === undefined || spaceId === undefined) return undefined;
   if (append.continuation != null) return undefined;
   const { tenantId, worldId, timelineId } = request.command.target;
-  const { actors } = perceptions.policy;
-  const spaces = append.perceiverSpaces ?? storedSpaces(state.rows, actors);
+  const spaces = append.perceiverSpaces ?? storedSpaces(state.rows, perceptions.policy.actors);
   return {
     scope: { tenantId, worldId, timelineId, spaceId },
     simulationTime: state.simulationTime,
-    present: actors.filter((actor) => spaces.get(actor) === spaceId),
+    present: [...spaces].flatMap(([actor, room]) => (room === spaceId ? [actor] : [])),
   };
 }
 

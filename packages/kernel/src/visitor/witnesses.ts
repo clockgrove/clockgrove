@@ -14,7 +14,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
   type DetailLevel,
   PERCEPTION_EVENT_VERSION,
@@ -44,7 +44,7 @@ export function examiningWitnesses(
     .map(({ objectId }): string => objectId)
     .sort();
   if (!perceivers) return here;
-  const declared = new Set(perceivers.actors);
+  const declared = declaredActors(perceivers);
   const seen = resolveVisitorSpeechAudience(state, spaceId, personaId, "sight", perceivers.policy);
   return here.filter((id) => declared.has(id) && seen.has(id));
 }
@@ -123,7 +123,7 @@ export function handlingAudience(
     !targetId && visitor && perception
       ? resolveVisitorSpeechAudience(state, spaceId, visitor.personaId, "sound", perception.policy)
       : undefined;
-  const declared = perception && new Set(perception.actors);
+  const declared = perception && declaredActors(perception);
   let target: Map<string, DetailLevel> | undefined;
   if (visible && perception && targetId) {
     const event = {
@@ -245,7 +245,7 @@ export function witnessedSpeech(
           policy.policy,
         )
       : resolveResidentSpeechAudience(state, spaceId, speakerActorId, policy.policy);
-  const declared = new Set(policy.actors);
+  const declared = declaredActors(policy);
   const deaf =
     visitor && speakerActorId
       ? new Set<string>(bodyLimits(visitor.policy, state).withoutHearing)

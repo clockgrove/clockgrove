@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/domain";
 import {
   emptyVisitorSenses,
+  handlingAudience,
   hidesVisitorItems,
   moveDenial,
   type PlaceSeeds,
@@ -92,9 +93,9 @@ export interface Visit {
 /**
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
- * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act
+ * gives to hold, what burns, what sounds, and the references its perception rules require; for an act
  * on a plot or an offer, the goods of everyone it is between, and for words that may stop a walk what
- * the kernel reads to stop it. The kernel's place adds every actor, and
+ * the kernel reads to stop it. The kernel's place adds
  * what is inside the things the act names or those people hold. `undefined` for an act that makes or
  * removes things without naming them first, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
  */
@@ -165,11 +166,43 @@ export function visitorPlace(
     (action === "drop" || action === "placeInContainer") && hidesVisitorItems(policy);
   return {
     ...seeds,
+    ...(!seeds.timed && { localInteraction: true as const }),
     ...(canReveal && { allVisitors: true }),
     fastenings: policy.fastenings,
     named: [...named],
     referenced: [...referenced],
   };
+}
+
+/** Evidence for a visitor interaction is private to possible witnesses. */
+export function meetingWitnesses(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  perception: WorldPerceptionPolicy,
+  installed: InstalledVisitorPolicy | undefined,
+  here: readonly string[],
+) {
+  const room = locked.visitorAnchor;
+  const action = actionOf(request.command.payload);
+  const pickup = action?.kind === "pickup" || action?.kind === "removeFromContainer";
+  if (!room || !installed || (!pickup && request.command.type !== "visitor.say")) return here;
+  const visitor = actingPlayer(request);
+  const map = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+  const target =
+    pickup && "objectId" in action && typeof action.objectId === "string"
+      ? action.objectId
+      : undefined;
+  const { seen, reduced, heard } = handlingAudience(
+    locked.document.state,
+    room,
+    map,
+    locked.visitorSenses ?? emptyVisitorSenses,
+    perception,
+    target,
+    visitor,
+  );
+  const eligible = new Set<string>(pickup ? [...seen, ...reduced] : heard);
+  return here.filter((id) => eligible.has(id));
 }
 
 function actingPlayer(request: JournalExecuteRequest) {
