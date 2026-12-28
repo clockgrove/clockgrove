@@ -470,6 +470,8 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  /** Only a trusted recall answer returns the root to its first placement. */
+  readonly recall?: true;
   /** The party was already exposed when it left the source partition. */
   readonly fromDeepWater?: true;
   readonly tracks?: readonly import("./footprints.js").Track[];
@@ -733,6 +735,10 @@ function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
     entities: cargo.entities.map((entity) => ({
       ...entity,
       ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+      ...(entity.carriage?.last &&
+        names.has(entity.carriage.last) && {
+          carriage: { ...entity.carriage, last: names.get(entity.carriage.last)! },
+        }),
       ...(entity.ownership?.owner && {
         ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
       }),
@@ -1023,7 +1029,19 @@ export function reducePlaceCrossing(
     const moving = withContents(state.entities, [...(objectId ? [objectId] : []), ...along]);
     if (moving.size !== ids.size || [...moving].some((id) => !ids.has(id)))
       fail("event.payload.cargo", "must be the traveller and all they carry");
-    return withoutCargo(state, cargo);
+    const left = withoutCargo(state, cargo);
+    if (!event.payload.recall || !objectId || !left.visitors) return left;
+    return {
+      ...left,
+      visitors: left.visitors.map((body) =>
+        body.needs?.worn.includes(objectId)
+          ? {
+              ...body,
+              needs: { ...body.needs, worn: body.needs.worn.filter((id) => id !== objectId) },
+            }
+          : body,
+      ),
+    };
   }
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");

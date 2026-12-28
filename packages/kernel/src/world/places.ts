@@ -20,6 +20,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldState,
   withContents,
+  withEntities,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
@@ -27,6 +28,7 @@ import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
 import { liftingPersonas, type Scope, surfaceScope } from "../scopes.js";
+import { recallPlacement } from "../visitor/families/recalling.js";
 import { fasteningCondition } from "../visitor/fastenings.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
@@ -187,7 +189,16 @@ export function departTo(
       ? [player.body.personaId, ...(player.companions ?? []).map((one) => one.body.personaId)]
       : [],
   );
-  const clearance = departureClearance(state, policy, input.passages, moving, party);
+  const travellerRoot = objectId && findThing(state, objectId);
+  let leaving = state;
+  if (input.recall && travellerRoot && travellerRoot.containment?.containerId) {
+    const { containerId: _, ...containment } = travellerRoot.containment;
+    leaving = {
+      ...state,
+      entities: withEntities(state.entities, [[objectId!, { ...travellerRoot, containment }]]),
+    };
+  }
+  const clearance = departureClearance(leaving, policy, input.passages, moving, party);
   if ("path" in clearance) return refuse(clearance.path, clearance.check);
   const { fastenings } = clearance;
   const traveller = objectId === undefined ? undefined : findThing(state, objectId)!;
@@ -239,6 +250,7 @@ export function departTo(
       ...(along.length > 0 && { along }),
       ...(isCharacter(traveller) &&
         residentTracks(input.ground, state, traveller, room.spaceId, along, "departs")),
+      ...(input.recall && { recall: true }),
       fromPlaceId: state.place!.placeId,
       fromSpaceId,
       ...(fromDeepWater && { fromDeepWater: true }),
@@ -280,7 +292,7 @@ function runDepart(context: WorldContext): HandlerOutput<WorldState, WorldHandle
   if (
     traveller === undefined ||
     !entityIsActive(traveller) ||
-    traveller.containment?.containerId !== undefined ||
+    (!input.recall && traveller.containment?.containerId !== undefined) ||
     traveller.useCondition?.lead !== undefined ||
     pendingTaskOf(state, traveller.objectId) !== undefined
   )
@@ -356,6 +368,36 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     if (check !== undefined) return turnAway(check);
     const frame = state.spatialFrames.find(({ frameId }) => frameId === departure.toFrameId)!;
     const actor = objectId && cargo.entities.find((one) => one.objectId === objectId);
+    let arriving = cargo;
+    let pose: PlaceDeparture["cargo"]["entities"][number]["pose"] = {
+      frameId: frame.frameId,
+      frameVersion: frame.version,
+      coordinates: frame.origin,
+    };
+    if (departure.recall && actor && actor.carriage && actor.containment) {
+      const { last: _last, ...carriage } = actor.carriage;
+      pose = carriage.pose;
+      const { heldBy: _held, heldFor: _for, ...root } = actor;
+      const { containerId: _container, ...base } = actor.containment;
+      const map = input.search?.map;
+      const combined = {
+        ...state,
+        entities: withEntities(
+          state.entities,
+          cargo.entities.map((t) => [t.objectId, t] as const),
+        ),
+      };
+      const destination =
+        map &&
+        recallPlacement(map, combined, actor, new Set(cargo.entities.map((t) => t.objectId)))
+          .containerId;
+      const returned = {
+        ...root,
+        carriage,
+        containment: { ...base, ...(destination && { containerId: destination }) },
+      };
+      arriving = { ...cargo, entities: cargo.entities.map((t) => (t === actor ? returned : t)) };
+    }
     const denied = emit({
       type: "place.arrived",
       payload: {
@@ -374,9 +416,9 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
         fromPlaceId,
         fromSpaceId,
         spaceId: departure.toSpaceId,
-        pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+        pose,
         ...(player && { player }),
-        cargo,
+        cargo: arriving,
       },
     });
     if (denied) return turnAway(denied);

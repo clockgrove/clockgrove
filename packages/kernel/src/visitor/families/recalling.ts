@@ -1,4 +1,9 @@
-import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   bracesAfter,
   createWorldState,
@@ -36,6 +41,25 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   lengths: { recall: 10_000 },
 };
 
+export interface RecallRequest extends VisitorIdentity {
+  kind: "recall-request";
+  roles: readonly string[];
+  spaceId: SpaceId;
+  objectId: ObjectId;
+  from: SpaceId;
+  home: SpaceId;
+  last: WorldPersonaId;
+  shared: boolean;
+  held: boolean;
+  known: readonly ObjectId[];
+}
+
+export function recallRequestOf(value: unknown) {
+  if (value && typeof value === "object" && "kind" in value && value.kind === "recall-request")
+    return value as RecallRequest;
+  return undefined;
+}
+
 type Caller = VisitorObserver & VisitorIdentity & { spaceId: SpaceId };
 interface Recall {
   kind: "recalled";
@@ -52,6 +76,55 @@ export function recallFactOf(value: unknown): Recall | undefined {
     objectId: decodeOpaqueId(value.objectId, "ObjectId"),
     ...("containerId" in value && { containerId: decodeOpaqueId(value.containerId, "ObjectId") }),
   };
+}
+
+export function recallRoot(state: WorldState, thing: WorldEntity) {
+  const entities = new Map(state.entities.map((t) => [t.objectId, t]));
+  let outer = thing;
+  while (outer.containment?.containerId) {
+    const parent = entities.get(outer.containment.containerId);
+    if (!parent) return;
+    outer = parent;
+  }
+  return outer;
+}
+
+export function answerRecall(
+  policy: InstalledMap,
+  state: WorldState,
+  request: RecallRequest,
+  depart: boolean,
+) {
+  const { objectId, last, from, home, shared, held, roles, personaId, known } = request;
+  const thing = state.entities.find((t) => t.objectId === objectId);
+  if (
+    !thing ||
+    thing.spaceId !== from ||
+    thing.carriage?.last !== last ||
+    thing.carriage.spaceId !== home
+  )
+    return;
+  const root = recallRoot(state, thing);
+  if (
+    !root ||
+    isBorne(state, root.objectId) ||
+    bankPlacement(policy, objectId, thing.containment?.containerId)
+  )
+    return;
+  const holder = root.heldBy;
+  if (
+    held
+      ? holder?.kind !== "persona" || holder.personaId !== last
+      : holder || state.visitors?.some((v) => v.personaId === last && (v.spaceId || v.steppedOut))
+  )
+    return;
+  if (shared && !thing.carriage.witnesses?.includes(visitorKey(request))) return;
+  const senses = {
+    burning: [],
+    crossings: [],
+    discoveries: known.map((objectId) => ({ kind: "discovered" as const, personaId, objectId })),
+  };
+  return finishRecall(policy, state, { ...request, senses }, roles, thing, shared, depart);
 }
 
 function loose(
@@ -144,11 +217,10 @@ export function applyRecall(state: WorldState, fact: Recall) {
   return createWorldState(bracesAfter(state, { ...released, entities }));
 }
 
-export function decideRecall(
+export function selectRecall(
   policy: InstalledMap,
   state: WorldState,
   caller: Caller,
-  roles: readonly string[],
   target: string,
 ) {
   const no = (code: string, reason: string) => ({ ok: false as const, code, reason });
@@ -169,7 +241,35 @@ export function decideRecall(
     ? choices.find(({ item }) => item === exact)
     : (choices.find(({ id }) => id === target) ?? (names.length === 1 ? names[0] : undefined));
   if (!choice) return no("not-held", "There is nothing to call back by that name.");
-  const { thing } = choice;
+  return {
+    ok: true as const,
+    thing: choice.thing,
+    shared: sharedGamesOf(policy, state, caller).length > 0,
+  };
+}
+
+export function decideRecall(
+  policy: InstalledMap,
+  state: WorldState,
+  caller: Caller,
+  roles: readonly string[],
+  target: string,
+) {
+  const choice = selectRecall(policy, state, caller, target);
+  if (!choice.ok) return choice;
+  return finishRecall(policy, state, caller, roles, choice.thing, choice.shared);
+}
+
+export function finishRecall(
+  policy: InstalledMap,
+  state: WorldState,
+  caller: Caller,
+  roles: readonly string[],
+  thing: WorldEntity,
+  shared: boolean,
+  depart = false,
+) {
+  const no = (code: string, reason: string) => ({ ok: false as const, code, reason });
   const { objectId, spaceId } = thing;
   const home = thing.carriage!;
   const moving = withContents(state.entities, [objectId]);
@@ -184,7 +284,7 @@ export function decideRecall(
     tiedToAnother(policy, state, objectId)
   )
     return unavailable;
-  const shared = sharedGamesOf(policy, state, caller).length > 0;
+
   const crossing = spaceId !== home.spaceId;
   if (
     objects.some((t) => {
@@ -203,6 +303,24 @@ export function decideRecall(
     ).denial
   )
     return unavailable;
+  if (depart) return { ok: true as const, state, fact: { kind: "recalled", objectId } as Recall };
+  const fact = recallPlacement(policy, state, thing, moving);
+  try {
+    return { ok: true as const, state: applyRecall(state, fact), fact };
+  } catch (error) {
+    if (error instanceof DomainValidationError) return unavailable;
+    throw error;
+  }
+}
+
+export function recallPlacement(
+  policy: InstalledMap,
+  state: WorldState,
+  thing: WorldEntity,
+  moving: ReadonlySet<string>,
+) {
+  const { objectId } = thing;
+  const home = thing.carriage!;
   const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
   const box = home.containerId && entities.get(home.containerId);
   const fits =
@@ -214,10 +332,5 @@ export function decideRecall(
     ).length < box.containment.capacity &&
     !(policy.carrying && fitDenial(policy, state, objectId, box.objectId));
   const fact: Recall = { kind: "recalled", objectId, ...(fits && { containerId: box.objectId }) };
-  try {
-    return { ok: true as const, state: applyRecall(state, fact), fact };
-  } catch (error) {
-    if (error instanceof DomainValidationError) return unavailable;
-    throw error;
-  }
+  return fact;
 }

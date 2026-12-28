@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 20
-// test-claim: A guest crosses between two live places, sees a factory picture there and both journals replay.
+// test-claim: A guest crosses between two live places, sees a factory picture, a friend calls back the hammer and both journals replay.
 // test-reason: Requires the MCP server, PostgreSQL place owners, delivery queue and local media command.
 import { expect, it } from "vitest";
 
@@ -27,6 +27,11 @@ it("walks to the lantern room and sees it through the running factory", async ({
   const { call, client } = running;
   const { token, look } = (await call("play_join", { name: "Ada" })).value;
   expect(look.place.id).toBe("beacon.hall");
+  const friend = (await call("play_join", { name: "Bo" })).value.token;
+  const thingId = "beacon.hammer";
+  const carry = async (who: string, act: string) =>
+    (await call("shared_carry", { token: who, act, thingId })).value.outcome;
+  expect(await carry(token, "pickup")).toMatchObject({ status: "committed" });
   const go = async (exit: string) =>
     (await call("play_act", { token, action: { kind: "go", exit } })).value;
   expect((await go("north")).look.place.id).toBe("beacon.gallery");
@@ -53,6 +58,15 @@ it("walks to the lantern room and sees it through the running factory", async ({
       data: expect.stringMatching(/^iVBOR/),
     }),
   );
+  expect(await carry(friend, "recall")).toMatchObject({ status: "committed" });
+  await expect
+    .poll(async () =>
+      (await journal.events())
+        .filter(({ type }) => type.startsWith("place."))
+        .map(({ type }) => type),
+    )
+    .toEqual(["place.departed", "place.arrived", "place.departed", "place.arrived"]);
+  expect(await carry(friend, "pickup")).toMatchObject({ status: "committed" });
   await journal.replays("beacon.gallery");
   await journal.replays(tower);
 });

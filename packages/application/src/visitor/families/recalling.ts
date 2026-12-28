@@ -1,4 +1,15 @@
-import { applyRecall, decideRecall, recallChoices, recallFactOf } from "@clockgrove/kernel";
+import { placeOfSpace, withContents } from "@clockgrove/domain";
+import {
+  applyRecall,
+  decideRecall,
+  type RecallRequest,
+  recallChoices,
+  recallFactOf,
+  recallRequestOf,
+  recallRoot,
+  selectRecall,
+  withAmounts,
+} from "@clockgrove/kernel";
 import { heldBy } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -44,6 +55,57 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   run(act, { recall }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
+    const other = act.locked.recallElsewhere;
+    if (other && act.state.place) {
+      const entities = [...act.state.entities, ...other.entities];
+      const visitors = [...(act.state.visitors ?? []), ...other.visitors];
+      const view = { ...act.state, entities, visitors };
+      const map = handsMap(act.installed);
+      const selected = selectRecall(
+        { ...map, ...withAmounts(map, act.behavior.policy.amounts, view) },
+        view,
+        act,
+        recall,
+      );
+      if (!selected.ok) return recordFact(act, selected);
+      const { thing, shared } = selected;
+      const { last, spaceId: home } = thing.carriage!;
+      const source = placeOfSpace(act.behavior.policy, thing.spaceId);
+      const destination = placeOfSpace(act.behavior.policy, home);
+      if (
+        source &&
+        destination &&
+        (source.placeId !== act.state.place.placeId || destination !== source)
+      ) {
+        const root = recallRoot(view, thing);
+        const carrier = visitors.find((v) => v.personaId === last && (v.spaceId || v.steppedOut));
+        if (!root || carrier?.principalId === act.principalId || (!root.heldBy && carrier))
+          return recordFact(act, {
+            ok: false,
+            code: "not-held",
+            reason: "There is nothing to call back by that name.",
+          });
+        const moving = withContents(entities, [thing.objectId]);
+        const fact: RecallRequest = {
+          kind: "recall-request",
+          principalId: act.principalId,
+          worldMembershipId: act.worldMembershipId,
+          personaId: act.personaId,
+          spaceId: act.spaceId,
+          from: thing.spaceId,
+          home,
+          objectId: thing.objectId,
+          last: last!,
+          held: !!root.heldBy,
+          shared,
+          roles: act.request.authorityDecision.inputs.roles,
+          known: act.senses.discoveries
+            .filter((d) => d.personaId === act.personaId && moving.has(d.objectId))
+            .map((d) => d.objectId),
+        };
+        return recordFact(act, { ok: true, state: act.state, fact }, { announced: true });
+      }
+    }
     const decision = decideRecall(
       handsMap(act.installed),
       act.state,
@@ -58,6 +120,14 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
     );
   },
   replay: {
-    [VISITOR_COMMONS]: (state, payload) => replayFact(state, payload, recallFactOf, applyRecall),
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayFact(state, payload, recallRequestOf, (s) => s) ??
+      replayFact(
+        state,
+        payload,
+        (value) => (isRecord(value) && value.kind === "recall-missed" ? true : undefined),
+        (s) => s,
+      ) ??
+      replayFact(state, payload, recallFactOf, applyRecall),
   },
 };

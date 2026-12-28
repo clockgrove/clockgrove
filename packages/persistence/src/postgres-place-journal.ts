@@ -68,7 +68,7 @@ import {
 } from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
-import { readSharedWorld } from "./postgres-place-elsewhere.js";
+import { isRecall, readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
   type GlancedPlace,
   glanceAt,
@@ -601,7 +601,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
     // An undo changes the whole place at once, which is read afresh after.
-    if (undoActionOf(request.command.type, request.command.payload)) return alone();
+    if (isRecall(request.command) || undoActionOf(request.command.type, request.command.payload))
+      return alone();
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const commandHex = hex(request.commandBytes);
