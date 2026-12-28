@@ -5,7 +5,7 @@ import {
   readPolicyFields,
   SPACE_FIELDS,
 } from "./declaration-list.js";
-import { fail, PolicyConflicts } from "./errors.js";
+import { checkGroup, fail, forEachEntry, PolicyConflicts, readableEntries } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { checkLivingRoles } from "./validation/living-roles.js";
 import { list, unique } from "./validation/policy-fields.js";
@@ -150,44 +150,50 @@ function description(record: Rec, path: string, ids: Set<string>): Description {
   };
 }
 
-function checkPassages(spaces: VisitorPolicy["spaces"], path: string) {
+function checkPassages(
+  spaces: VisitorPolicy["spaces"],
+  path: string,
+  report: PolicyConflicts["report"],
+) {
   const routes = new Map(
     spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
   );
   const pairs = new Map<VisitorExit, VisitorExit>();
   const open = new Set(spaces.flatMap((room) => (room.denyEntry === undefined ? [room.id] : [])));
-  spaces.forEach((space, i) => {
-    space.exits.forEach((exit, j) => {
-      const at = `${path}.spaces[${i}].exits[${j}]`;
-      const destination = routes.get(exit.to);
-      if (!destination)
-        fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
-      // A way that takes two leaves nobody stranded: one person alone can always come back, and
-      // the one left behind can always leave, into a place that lets them in.
-      const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
-      const out = (way: VisitorExit) => alone(way) && open.has(way.to);
-      if (
-        !alone(exit) &&
-        (!space.exits.some(out) ||
-          ![...destination.values()].some((back) => back.to === space.id && alone(back)))
-      )
-        fail(
-          "INVALID_POLICY",
-          `${at}.way`,
-          "a high or steady way needs a way out and a way back that one person can take alone",
-        );
-      if (exit.reverse === undefined) return;
-      const back = destination.get(exit.reverse);
-      if (
-        !back ||
-        back.to !== space.id ||
-        (back.reverse !== undefined && back.reverse !== exit.name) ||
-        (pairs.has(back) && pairs.get(back) !== exit)
-      )
-        fail("INVALID_POLICY", `${at}.reverse`, "expected an unambiguous return exit");
-      pairs.set(exit, back);
-      pairs.set(back, exit);
-    });
+  forEachEntry(spaces, (space, i) => {
+    forEachEntry(space.exits, (exit, j) =>
+      checkGroup(report, () => {
+        const at = `${path}.spaces[${i}].exits[${j}]`;
+        const destination = routes.get(exit.to);
+        if (!destination)
+          fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
+        // A way that takes two leaves nobody stranded: one person alone can always come back, and
+        // the one left behind can always leave, into a place that lets them in.
+        const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
+        const out = (way: VisitorExit) => alone(way) && open.has(way.to);
+        if (
+          !alone(exit) &&
+          (!space.exits.some(out) ||
+            ![...destination.values()].some((back) => back.to === space.id && alone(back)))
+        )
+          fail(
+            "INVALID_POLICY",
+            `${at}.way`,
+            "a high or steady way needs a way out and a way back that one person can take alone",
+          );
+        if (exit.reverse === undefined) return;
+        const back = destination.get(exit.reverse);
+        if (
+          !back ||
+          back.to !== space.id ||
+          (back.reverse !== undefined && back.reverse !== exit.name) ||
+          (pairs.has(back) && pairs.get(back) !== exit)
+        )
+          fail("INVALID_POLICY", `${at}.reverse`, "expected an unambiguous return exit");
+        pairs.set(exit, back);
+        pairs.set(back, exit);
+      }),
+    );
   });
 }
 
@@ -215,7 +221,12 @@ function readExit(value: unknown, path: string, names: Set<string>): VisitorExit
   };
 }
 
-function readSpace(value: unknown, path: string, ids: Set<string>): VisitorSpace {
+function readSpace(
+  value: unknown,
+  path: string,
+  ids: Set<string>,
+  report: PolicyConflicts["report"],
+): VisitorSpace {
   const raw = exact(
     value,
     [...NAMED, "exits"],
@@ -224,8 +235,10 @@ function readSpace(value: unknown, path: string, ids: Set<string>): VisitorSpace
     "INVALID_POLICY",
   );
   const names = new Set<string>();
-  const exits = list(raw.exits, `${path}.exits`).map((item, i) =>
-    readExit(item, `${path}.exits[${i}]`, names),
+  const exits = readableEntries(
+    list(raw.exits, `${path}.exits`).map((item, i) =>
+      checkGroup(report, () => readExit(item, `${path}.exits[${i}]`, names)),
+    ),
   );
   const space: VisitorSpace = {
     ...description(raw, path, ids),
@@ -256,14 +269,22 @@ function readEntity(value: unknown, path: string, ids: Set<string>): VisitorEnti
 
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
-  return readVisitorPolicy(value, path, new VisitorNames());
+  const conflicts = new PolicyConflicts();
+  try {
+    const policy = readVisitorPolicy(value, path, new VisitorNames(), conflicts);
+    checkGroup(conflicts.report, () => checkLivingRoles(policy, path, conflicts.report));
+    conflicts.refuseIfAny();
+    return policy;
+  } catch (error) {
+    return conflicts.rethrow(error);
+  }
 }
 
 export function readVisitorPolicy(
   value: unknown,
   path: string,
   names: VisitorNames,
-  packConflicts?: PolicyConflicts,
+  conflicts: PolicyConflicts,
 ): VisitorPolicy {
   const raw = exact(
     value,
@@ -276,7 +297,7 @@ export function readVisitorPolicy(
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");
   if (raw.schemaVersion !== 1)
     fail("INVALID_POLICY", `${path}.schemaVersion`, "expected visitor policy schema version 1");
-  names.checkPolicy(raw, path);
+  checkGroup(conflicts.report, () => names.checkPolicy(raw, path));
   const entrySpaceId = text(raw.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY");
   const spaceIds = new Set<string>();
   const entityIds = new Set<string>();
@@ -284,34 +305,40 @@ export function readVisitorPolicy(
   const policy = { type: VISITOR_POLICY_TYPE, schemaVersion: 1, entrySpaceId } as {
     -readonly [Key in CorePolicyField]: VisitorPolicy[Key];
   };
-  const conflicts = packConflicts ?? new PolicyConflicts();
-  const reading = { path, policy, spaceIds, entityIds, report: conflicts.report };
+  const { report } = conflicts;
+  const reading = { path, policy, spaceIds, entityIds, report };
   readPolicyFields(raw, reading, true);
-  const spaces = list(raw.spaces, `${path}.spaces`).map((item, i) =>
-    readSpace(item, `${path}.spaces[${i}]`, spaceIds),
+  // A malformed entry cannot supply an ID to dependent declarations. Keep its siblings
+  // and their original indices for the remaining checks.
+  const spaces = readableEntries(
+    list(raw.spaces, `${path}.spaces`).map((item, i) =>
+      checkGroup(report, () => readSpace(item, `${path}.spaces[${i}]`, spaceIds, report)),
+    ),
   );
   if (!spaces.some((space) => space.id === entrySpaceId && space.denyEntry === undefined))
-    fail("INVALID_POLICY", `${path}.entrySpaceId`, "entry must name an open visitor space");
-  checkPassages(spaces, path);
+    report("INVALID_POLICY", `${path}.entrySpaceId`, "entry must name an open visitor space");
+  checkPassages(spaces, path, report);
   policy.spaces = spaces;
-  policy.entities = list(raw.entities, `${path}.entities`).map((item, i) =>
-    readEntity(item, `${path}.entities[${i}]`, entityIds),
+  policy.entities = readableEntries(
+    list(raw.entities, `${path}.entities`).map((item, i) =>
+      checkGroup(report, () => readEntity(item, `${path}.entities[${i}]`, entityIds)),
+    ),
   );
+  reading.spaceIds = new Set(spaces.map(({ id }) => id));
+  reading.entityIds = new Set(policy.entities.map(({ id }) => id));
   readPolicyFields(raw, reading, false);
   const placed = new Set<string>();
-  for (const space of spaces)
-    for (const exit of space.exits) {
+  forEachEntry(spaces, (space, i) =>
+    forEachEntry(space.exits, (exit, j) => {
+      const at = `${path}.spaces[${i}].exits[${j}].way`;
       if (exit.way?.gapMm && !(policy as VisitorPolicy).carrying)
-        fail("INVALID_POLICY", path + ".spaces", "a gap needs carrying");
-      for (const id of exit.way?.covers ?? []) {
-        if (!entityIds.has(id) || placed.has(id))
-          fail("INVALID_POLICY", path + ".spaces", "expected a distinct covering thing");
+        report("INVALID_POLICY", at + ".gapMm", "a gap needs carrying");
+      exit.way?.covers?.forEach((id, k) => {
+        if (!reading.entityIds.has(id) || placed.has(id))
+          report("INVALID_POLICY", at + ".covers[" + k + "]", "expected a distinct covering thing");
         placed.add(id);
-      }
-    }
-  if (!packConflicts) {
-    checkLivingRoles(policy, path, conflicts.report);
-    conflicts.refuseIfAny();
-  }
+      });
+    }),
+  );
   return deepFreeze<VisitorPolicy>(policy);
 }

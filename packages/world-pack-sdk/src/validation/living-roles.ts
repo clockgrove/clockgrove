@@ -65,7 +65,7 @@ export function checkLivingRoles(
         report(code, at, "a seated character cannot be a playing piece");
     }),
   );
-  policy.entities.forEach(({ id, manner, unavailable, pursuitMs }, i) => {
+  forEachEntry(policy.entities, ({ id, manner, unavailable, pursuitMs }, i) => {
     if (pursuitMs) {
       const at = `${path}.entities[${i}].pursuitMs`;
       resident(id, at);
@@ -130,7 +130,7 @@ export function checkLivingRoles(
     }),
   );
 
-  policy.entities.forEach(({ manner }, i) => {
+  forEachEntry(policy.entities, ({ manner }, i) => {
     if (!manner?.promise) return;
     const want = manner.promise.want;
     const at = `${path}.entities[${i}].manner.promise.want`;
@@ -157,8 +157,8 @@ export function checkLivingRoles(
     portable(id, at, light);
     if (spent.has(id)) report(code, at, "already committed at " + spent.get(id));
   }
-  policy.spaces.forEach(({ exits }, i) =>
-    exits.forEach(({ requires }, j) => {
+  forEachEntry(policy.spaces, ({ exits }, i) =>
+    forEachEntry(exits, ({ requires }, j) => {
       if (requires?.state === "burning")
         available(requires.entityId, `${path}.spaces[${i}].exits[${j}].requires.entityId`, true);
     }),

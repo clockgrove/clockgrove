@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, forEachEntry } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
 
@@ -111,9 +111,9 @@ function readDecline(value: unknown, path: string) {
   };
 }
 
-function checkManners({ policy, path, entityIds }: PolicyReading): void {
+function checkManners({ policy, path, entityIds, report }: PolicyReading): void {
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
-  policy.entities.forEach(({ id, manner }, i) => {
+  forEachEntry(policy.entities, ({ id, manner }, i) => {
     if (manner?.promise) {
       const { want, unfasten } = manner.promise;
       const at = path + ".entities[" + i + "].manner.promise";
@@ -125,21 +125,25 @@ function checkManners({ policy, path, entityIds }: PolicyReading): void {
           latch.keyId !== undefined ||
           latch.word !== undefined
         )
-          fail("INVALID_POLICY", at + ".unfasten", "expected an exit fastening that opens by hand");
+          report(
+            "INVALID_POLICY",
+            at + ".unfasten",
+            "expected an exit fastening that opens by hand",
+          );
       }
       if (!policy.mobility?.acceptsGifts.includes(id))
-        fail("INVALID_POLICY", at, "expected a resident who accepts gifts");
+        report("INVALID_POLICY", at, "expected a resident who accepts gifts");
       if (
         want === id ||
         (!entityIds.has(want) && !kinds.has(want)) ||
         (manner.wants && !manner.wants.includes(want))
       )
-        fail("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
+        report("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
     }
     for (const key of ["wants", "keeps"] as const)
       manner?.[key]?.forEach((id, j) => {
         if (!entityIds.has(id) && !kinds.has(id))
-          fail(
+          report(
             "INVALID_POLICY",
             `${path}.entities[${i}].manner.${key}[${j}]`,
             "expected a visitor entity or a mobility archetype",

@@ -632,7 +632,7 @@ it("reports together the conflicting fields in a game, round and placed cast", a
 });
 
 it("reports together early policy errors and unreadable entries without a pack", () => {
-  expect(() =>
-    parseVisitorPolicy({ ...policy, allowRestore: 1, entities: [null, null] }),
-  ).toThrow(/visitorPolicy\.allowRestore:.*\nvisitorPolicy\.entities\[0\]:.*\nvisitorPolicy\.entities\[1\]:/);
+  expect(() => parseVisitorPolicy({ ...policy, allowRestore: 1, entities: [null, null] })).toThrow(
+    /visitorPolicy\.allowRestore:.*\nvisitorPolicy\.entities\[0\]:.*\nvisitorPolicy\.entities\[1\]:/,
+  );
 });
