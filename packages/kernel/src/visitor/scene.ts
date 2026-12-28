@@ -5,9 +5,11 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { canCount } from "./body-senses.js";
+import { visibleInjury } from "./damage-matter.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
+import { knownTo } from "./know-how.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
@@ -41,8 +43,8 @@ type Look =
       readonly description: string;
       readonly exits: readonly {
         readonly name: string;
-        readonly to: SpaceId;
-        readonly destination: string;
+        readonly to?: SpaceId;
+        readonly destination?: string;
         readonly destinationProper?: true;
         readonly destinationArticle?: string;
       }[];
@@ -92,6 +94,22 @@ function look(
       exits: [],
       entities: [],
     };
+  const visited = new Set<string>([anchor]);
+  if (visitor) {
+    for (const crossing of visitor.senses.crossings) {
+      if (crossing.personaId !== visitor.personaId) continue;
+      visited.add(crossing.fromSpaceId);
+      visited.add(crossing.spaceId);
+    }
+  }
+  const lessons =
+    visitor && current.exits.some((exit) => exit.destinationLesson)
+      ? new Set(
+          knownTo(policy, state, { kind: "persona", personaId: visitor.personaId }).map(
+            ({ id }) => id,
+          ),
+        )
+      : undefined;
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
   const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
@@ -119,7 +137,13 @@ function look(
           .join(""),
     exits: sightless
       ? []
-      : current.exits.map(({ name, to }) => {
+      : current.exits.map(({ name, to, showsDestination, destinationLesson }) => {
+          if (
+            !showsDestination &&
+            !visited.has(to) &&
+            !(destinationLesson && lessons?.has(destinationLesson))
+          )
+            return { name };
           const destination = visitorSpace(policy, to)!;
           const { proper, article } = nameReading(destination);
           return {
@@ -153,22 +177,25 @@ function look(
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
         ];
+      const { condition, injury } = visibleInjury(policy, entity);
       return [
         {
           ...view,
           description:
             view.description +
             describeAmount(policy, entity) +
-            describeUseCondition(entity.useCondition) +
+            (injury ? ` It is ${injury}.` : "") +
+            describeUseCondition(condition) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               view.name,
               nameOf,
             ) +
             (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),
-          ...(entity.useCondition?.damageEventId && {
-            damageEventId: entity.useCondition.damageEventId,
-          }),
+          ...(!injury &&
+            condition?.damageEventId && {
+              damageEventId: condition.damageEventId,
+            }),
         },
       ];
     }),

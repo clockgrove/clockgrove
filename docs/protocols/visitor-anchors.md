@@ -295,7 +295,13 @@ Send `POST /v1/runtime/visitors/look` with the same bearer credential and the ob
 request `{version: 1, tenantId, worldId, timelineId, spaceId}`. Like movement this requires
 an active person with `runtime:world-command` and `public_scene`. The response is JSON.
 On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exits` with
-`name`, `to` and `destination`, and local `entities` with `id`, `name` and `description`.
+`name`, and local `entities` with `id`, `name` and `description`.
+The local `name` identifies the way for movement even when its destination is unknown.
+Use the direction or words on the way itself, never an ID derived from the destination.
+An exit includes `to`, `destination` and any article or proper-name metadata only for a
+place the visitor has entered, an exit marked `showsDestination: true`, or a visitor who
+knows the exit's `destinationLesson` (a declared know-how ID). A built room is shown
+to its owners. A lit way in darkness need not reveal where it goes.
 The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.

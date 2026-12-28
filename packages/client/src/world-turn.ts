@@ -52,6 +52,7 @@ const look = lenient(
     spaceId: string,
     name: string,
     description: string,
+    /** Move by local name. Only known or signposted ways include to and destination. */
     exits: list(lenient({ name: string }, { to: string, destination: string })),
     entities: list(
       lenient(

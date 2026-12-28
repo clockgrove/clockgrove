@@ -115,7 +115,6 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  emptyVisitorSenses,
   executeWorldKernel,
   indexVisitorMap,
   isCharacterCommand,
@@ -126,7 +125,6 @@ import {
   sensesOf,
   sha256Hex,
   standingIn,
-  usesVisitorSenses,
   type VisitorMap,
   visitorDark,
   visitorRoute,
@@ -912,13 +910,12 @@ function timeOf(policy: TimelineClockPolicy) {
 
 /** Where the visitor stands, and what they know. */
 function standingOf(
-  installed: InstalledVisitorPolicy["policy"],
   { anchor, senses }: Pick<VisitorView, "anchor" | "senses">,
   personaId: WorldPersonaId,
 ): Standing {
   return {
     anchor,
-    observer: { personaId, senses: usesVisitorSenses(installed) ? senses : emptyVisitorSenses },
+    observer: { personaId, senses },
   };
 }
 
@@ -927,12 +924,18 @@ function sightOf(
   { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
-  personaId: WorldPersonaId,
+  identity: Parameters<typeof seenMap>[1]["identity"],
   brought: PlaceGlance["brought"],
 ) {
-  const standing = standingOf(installed, view, personaId);
+  const standing = standingOf(view, identity.personaId);
   const { anchor, observer } = standing;
-  const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
+  const policy = seenMap(installed, {
+    state,
+    identity,
+    anchor,
+    senses: observer.senses,
+    brought,
+  });
   const { possessions, beside } = view;
   return {
     policy,
@@ -1228,7 +1231,7 @@ export class PostgreSqlCommandOwner {
     await requireVisitor(this.client, authorization, visitor);
     const self = { ...visitor, principalId: authorization.principalId };
     const glance = kept.glance(scope, self, (visitors) => {
-      const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
+      const standing = standingOf(visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
         // Whoever is in the room, for what they lift together.
@@ -1263,7 +1266,7 @@ export class PostgreSqlCommandOwner {
         visitor,
         watching,
       },
-      sight: sightOf(installed, state, glance.view, personaId, brought),
+      sight: sightOf(installed, state, glance.view, self, brought),
     };
   }
 
@@ -1299,8 +1302,8 @@ export class PostgreSqlCommandOwner {
   private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
     const { authorization, state, installed, visitor } = read;
     const view = await this.reader.visitorView(authorization, visitor, state);
-    const { personaId } = visitor;
-    return sightOf(installed, state.document.state, view, personaId, view.brought);
+    const self = { ...visitor, principalId: authorization.principalId };
+    return sightOf(installed, state.document.state, view, self, view.brought);
   }
 
   private async projectLook(

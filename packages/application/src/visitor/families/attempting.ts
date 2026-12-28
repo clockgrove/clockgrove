@@ -795,7 +795,13 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     const support = transition?.condition?.broken
-      ? afterSupportChange(act, settled.state)
+      ? afterSupportChange(
+          act,
+          settled.state,
+          act.current.possessions,
+          act.eventId,
+          transition.targetId,
+        )
       : undefined;
     if (support && !support.ok) return { ...refused(support), referee: settled.evidence };
     const person = personaHolder(act.personaId);
@@ -815,7 +821,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       if (warned) return { ...warned, referee: settled.evidence };
     }
     const deed =
-      transition && deedOfUse({ ...act, after: settled.state }, { ...transition, use: "strike" });
+      transition &&
+      deedOfUse(
+        { ...act, after: support?.state ?? settled.state },
+        { ...transition, use: "strike" },
+      );
     const payload = {
       ...publicVisitorRefereePayload(settled),
       ...(transition && { historyTool: transition.toolId }),

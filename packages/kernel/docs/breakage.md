@@ -121,3 +121,11 @@ The visitor policy can set `allowRestore: false`. A game in `games` can set
 in their own game record, without changing the score.
 
 [word-budget]: # (129)
+
+## Authored harm
+
+A sealed condition refuses marks and breaks from uses and referee rulings.
+When a use or ruling breaks an object, pass its id to `settleSupports` even in a
+room without supports. Objects with mass and material facts and those made or
+damaged physically in play break as in a blow. Props with strike physics alone
+stay in place, broken. The first break or fall records the cascade for replay.

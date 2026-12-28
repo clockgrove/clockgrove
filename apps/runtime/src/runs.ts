@@ -36,8 +36,9 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
-import { type ModelCostQuery, queryModelCosts } from "./model-costs.js";
+import { inspectionSpaces, type ModelCostQuery, queryModelCosts } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
+import { type OwnerWorldQuery, queryOwnerWorlds } from "./owner-worlds.js";
 import { rebuildTalk } from "./rebuild-talk.js";
 import { type RerunEnvironment, sampleReruns, setRerunBudget } from "./rerun-model.js";
 import { validateRerunPack } from "./rerun-pack.js";
@@ -53,6 +54,7 @@ export const RUN_ROUTES = [
   "/v1/runtime/model-calls/rerun",
   "/v1/runtime/model-calls/rerun-budget",
   "/v1/runtime/model-costs/query",
+  "/v1/runtime/private-worlds/inspect",
   "/v1/runtime/why/counterfactual",
 ] as const;
 
@@ -194,6 +196,20 @@ export class PostgreSqlRunInspector {
         if (written.rows.length === 0) return unavailable;
         return { ...result, previewTimelineId, privacyClass: "private_cognition" as const };
       });
+    });
+  }
+
+  ownerWorlds(
+    input: OwnerWorldQuery,
+    context: TrustedExecutionContext,
+    reader: WorldAuthorizationPort,
+  ) {
+    return this.read(input, context, async (authorization) => {
+      const roles = context.roles.map(String);
+      if (!roles.includes("owner") || roles.includes("actor"))
+        throw new AuthorizationRefusedError("town owner required");
+      await inspectionSpaces(this.client, reader, authorization, input.scope);
+      return queryOwnerWorlds(this.client, authorization, input);
     });
   }
 
@@ -398,6 +414,7 @@ function access(
   const { worldId, timelineId, spaceId } = input.scope;
   return {
     subject: "agent-runs",
+    ...("ownerWorlds" in input ? { entryId: "private-worlds" as const } : {}),
     ...("callId" in input && "count" in input ? { entryId: "rerun" as const } : {}),
     worldId,
     timelineId,

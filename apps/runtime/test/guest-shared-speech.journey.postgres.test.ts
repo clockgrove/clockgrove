@@ -38,7 +38,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   ]);
   expect(hall).toMatchObject({
     place: { id: "beacon.hall", name: "Lighthouse hall" },
-    exits: expect.arrayContaining([{ id: "north", name: "Chart gallery", to: "beacon.gallery" }]),
+    exits: expect.arrayContaining([{ id: "north" }]),
   });
   expect(hall.people.map(({ id }: { id: string }) => id).sort()).toEqual(
     [b.personaId, c.personaId].sort(),
@@ -54,7 +54,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
     ]),
   );
   // The oil store's door is in sight, but its entry policy refuses visitors: no go is offered.
-  expect(hall.exits).toContainEqual({ id: "east", name: expect.any(String), to: "beacon.store" });
+  expect(hall.exits).toContainEqual({ id: "east" });
   expect(hall.actions).not.toContainEqual({ kind: "go", exit: "east" });
   expect(otherHall.people).toContainEqual(visitor(a.personaId));
 

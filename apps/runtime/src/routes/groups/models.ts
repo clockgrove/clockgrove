@@ -4,6 +4,7 @@ import { decodeLivingReport, REPORT_ROUTE } from "../../living-reports.js";
 import { decodeModelCallSearch } from "../../model-calls.js";
 import { decodeModelCostQuery } from "../../model-costs.js";
 import { decodeModelRerun, decodeRerunBudget } from "../../model-rerun.js";
+import { decodeOwnerWorldQuery } from "../../owner-worlds.js";
 import { stringLeaves } from "../../sensitive-text.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../../world-mcp-reads.js";
@@ -76,6 +77,20 @@ export const modelsRoutes: RouteGroup<"models"> = {
           return server.worldCommandFailure(note, error, true, true);
         }
       },
+    }),
+    route({
+      path: "/v1/runtime/private-worlds/inspect",
+      logs: "causal_chain_inspection_answered",
+      right: { grant: INSPECT_GRANT, access: "read" },
+      handle: (server, request, note, right) =>
+        runRead(
+          server,
+          request,
+          note,
+          right,
+          decodeOwnerWorldQuery,
+          server.bindings.runs?.ownerWorlds,
+        ),
     }),
     route({
       path: "/v1/runtime/model-costs/query",

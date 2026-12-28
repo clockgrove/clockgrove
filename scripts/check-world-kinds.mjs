@@ -29,6 +29,13 @@ const OBJECT =
 /** Each reason, and the places it covers, one with two differences under both: a schema object as `<file>:<name>`, or a source file. */
 export const WORLD_KINDS = [
   [
+    "An inspecting owner lists only live private worlds started from their town.",
+    [
+      "db/schema/37_owner_worlds.sql:kept_worlds_town_idx",
+      "db/schema/37_owner_worlds.sql:owner_worlds",
+    ],
+  ],
+  [
     "A game's voluntary writing goes only to later private worlds from the same town and pack.",
     [
       "db/schema/31_game_carryover.sql:freeze_game_writings",

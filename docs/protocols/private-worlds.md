@@ -62,6 +62,25 @@ A stale confirmation or an unauthorized request gets 409 `change-refused`.
 - Give-up returns `given-up`. Only the keeper confirms. Everyone loses access immediately.
   The [expiry sweep](kept-worlds.md#expiry) deletes the contents.
 
+## Inspecting worlds started here
+
+Post the town scope and `version: 1` to `/v1/runtime/private-worlds/inspect`. This separate
+owner read requires `runtime:world-inspect` and `operator_evidence` in every town space. The run inspector
+rate limit applies and the audit records `agent-runs` with entry `private-worlds`.
+
+`worlds` lists ready private worlds still available, newest play first, then descending
+world ID. Set `limit` from 1 to 100 (default 50). Pass `nextCursor` as `cursor` until null.
+New play can move a world ahead of the cursor. Each row gives
+
+- `startedAtMs` and `lastPlayedAtMs` in Unix milliseconds, counting player membership,
+  guest visits and allowed player acts.
+- `playerPseudonym`, four words for the starter, stable within this town.
+- `status` of `playing` until a game stops the world, then `won` if a human player won,
+  otherwise `ended`.
+- `cost.knownCostMicrousd` and `cost.unknownCalls` across the live timeline.
+- `scope` for [model costs](model-costs.md) or the owner's `/v1/runtime/journal`.
+  Both check the reader's rights again in that world.
+
 ## Leaving a writing
 
 After a [declared ending](../../packages/world-pack-sdk/docs/visitor-policy/games.md), offer the

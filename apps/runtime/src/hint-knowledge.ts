@@ -14,7 +14,9 @@ export function hintKnowledge({ sight, state, visitor }: SightedRead) {
     handles.add(item.id);
   }
   for (const exit of scene.ways) seen.add(exit.name);
-  for (const exit of view.exits) seen.add(exit.destination);
+  for (const exit of view.exits) {
+    if (exit.destination !== undefined) seen.add(exit.destination);
+  }
   for (const crossing of observer.senses.crossings)
     if (crossing.personaId === visitor.personaId) seen.add(crossing.exit);
   const found = new Set<string>(

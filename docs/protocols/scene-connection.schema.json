@@ -2251,8 +2251,7 @@
               }
             },
             "required": [
-              "name",
-              "to"
+              "name"
             ],
             "additionalProperties": false
           }

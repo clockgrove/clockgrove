@@ -93,10 +93,16 @@ export function madeWhole(policy: CarryingMap, piece: WorldEntity, cause: string
   return { ...thing, damage: { ...damage, ...(loadOf(policy, thing) !== mass && { mass }) } };
 }
 
+/** A live repair replaces the starting condition. A later mark can only worsen it. */
+function injuryStep(thing: WorldEntity, initial: unknown) {
+  const physical = thing.damage?.step ?? authoredStep(initial);
+  return physical === "whole" && thing.useCondition?.mark ? "marked" : physical;
+}
+
 /** A thing's matter: one unit's, or with `all` that of every unit together. */
 // package-export
 export function substance(policy: CarryingMap, thing: WorldEntity, all = false) {
-  const { objectId: id, damage, individual, made, physics, resource, useCondition } = thing;
+  const { objectId: id, damage, individual, made, physics, resource } = thing;
   const amount = isAmount(policy, thing);
   const mass = massOf(policy, thing) * (all && amount ? resource!.quantity : 1);
   const material = visitorFact(policy, id, "material") ?? physics?.material;
@@ -109,10 +115,20 @@ export function substance(policy: CarryingMap, thing: WorldEntity, all = false) 
     ((kind && (all && group ? kind.many : kind.one)) || visitorItemById(policy, id)?.name) ??
     "thing";
   const size = damage?.piece?.size ?? FACT_SIZES.find((s) => s === visitorFact(policy, id, "size"));
-  const step =
-    damage?.step ??
-    (useCondition?.mark ? "marked" : authoredStep(visitorFact(policy, id, "condition")));
+  const step = injuryStep(thing, visitorFact(policy, id, "condition"));
   return { id, name, mass, material, step, ...(size && { size }) };
+}
+
+/** A visible crack supersedes the mark without hiding other changes such as opening. */
+export function visibleInjury(policy: CarryingMap, thing: WorldEntity, reveal = false) {
+  const condition = thing.useCondition;
+  if (!condition?.mark || condition.broken) return { condition };
+  const fact = visitorFactRecord(policy, thing.objectId, "condition");
+  if (fact?.secret && !reveal) return { condition };
+  const step = injuryStep(thing, fact?.value);
+  if (step !== "cracked" && step !== "broken") return { condition };
+  const { mark: _, ...rest } = condition;
+  return { condition: rest, injury: conditionValue(step, !!thing.damage?.mended) };
 }
 
 export function sealed(policy: CarryingMap, id: string, fact: string) {
@@ -213,7 +229,7 @@ export function withDamage<Map extends CarryingMap>(
       const value =
         fact === "condition"
           ? step || piece
-            ? conditionValue(step ?? "whole", !!mended)
+            ? conditionValue(matter.step, !!mended)
             : undefined
           : piece || (fact === "mass" && damage.mass !== undefined && !isAmount(policy, thing))
             ? matter[fact]

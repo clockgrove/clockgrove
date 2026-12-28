@@ -320,7 +320,7 @@ latest anchor. Visits create no physical object, movement or schedule.
 
 - `decideVisitorAction` joins from null at entry. Rejoining resumes without a transition.
   Moves require an exact local exit name and destination entry permission. Refusals preserve the anchor.
-- `lookAsVisitor` lists exits with destination IDs and names, then active local entities'
+- `lookAsVisitor` lists exits with [perceived destinations](../../../docs/protocols/visitor-anchors.md), then active local entities'
   public descriptions in pack order. Restricted spaces hide contents but still allow permitted exits.
 - `replayVisitorTransition` folds recorded joins and moves individually from null. Reject
   duplicate joins and mismatched origins. Use recorded destinations despite route changes.

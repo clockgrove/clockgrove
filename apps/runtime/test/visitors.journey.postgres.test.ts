@@ -84,6 +84,10 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         ],
       },
     ]);
+    expect((await look()).body).toHaveProperty("exits", [{ name: "north" }, { name: "east" }]);
+    expect(
+      (await client.readVisitorLook(owner.token, scope, new AbortController().signal)).exits,
+    ).toEqual([{ name: "north" }, { name: "east" }]);
     const objectId = "beacon.hammer";
     const containerId = "beacon.chest";
     const desk = await owner.submit({
@@ -158,10 +162,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       light: "daylight",
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
-      exits: [
-        { name: "south", to: "beacon.hall", destination: "Lighthouse hall" },
-        { name: "up", to: "beacon.tower", destination: "Lantern room" },
-      ],
+      exits: [{ name: "south", to: "beacon.hall", destination: "Lighthouse hall" }, { name: "up" }],
       entities: [
         {
           id: "beacon.pilot",

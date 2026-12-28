@@ -129,7 +129,7 @@ export const connectionSchemas = {
     spaceId: opaqueId,
     name: text,
     description: text,
-    exits: z.array(z.strictObject({ name: text, to: opaqueId })),
+    exits: z.array(z.strictObject({ name: text, to: opaqueId.optional() })),
     entities: z.array(
       z.strictObject({
         id: opaqueId,

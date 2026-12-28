@@ -2347,7 +2347,7 @@ return errors === 0;
 validate743.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false};
 
 export const validateSpaceDescription: WireValidator = validate745;
-const schema40 = {"type":"object","properties":{"protocolVersion":{"$ref":"#/$defs/__schema4"},"type":{"type":"string","const":"space_description"},"spaceId":{"$ref":"#/$defs/__schema1"},"name":{"$ref":"#/$defs/__schema6"},"description":{"$ref":"#/$defs/__schema6"},"exits":{"type":"array","items":{"type":"object","properties":{"name":{"$ref":"#/$defs/__schema6"},"to":{"$ref":"#/$defs/__schema1"}},"required":["name","to"],"additionalProperties":false}},"entities":{"type":"array","items":{"type":"object","properties":{"id":{"$ref":"#/$defs/__schema1"},"name":{"$ref":"#/$defs/__schema6"},"description":{"$ref":"#/$defs/__schema6"},"visibleState":{"type":"array","items":{"$ref":"#/$defs/__schema6"}}},"required":["id","name","description","visibleState"],"additionalProperties":false}}},"required":["protocolVersion","type","spaceId","name","description","exits","entities"],"additionalProperties":false};
+const schema40 = {"type":"object","properties":{"protocolVersion":{"$ref":"#/$defs/__schema4"},"type":{"type":"string","const":"space_description"},"spaceId":{"$ref":"#/$defs/__schema1"},"name":{"$ref":"#/$defs/__schema6"},"description":{"$ref":"#/$defs/__schema6"},"exits":{"type":"array","items":{"type":"object","properties":{"name":{"$ref":"#/$defs/__schema6"},"to":{"$ref":"#/$defs/__schema1"}},"required":["name"],"additionalProperties":false}},"entities":{"type":"array","items":{"type":"object","properties":{"id":{"$ref":"#/$defs/__schema1"},"name":{"$ref":"#/$defs/__schema6"},"description":{"$ref":"#/$defs/__schema6"},"visibleState":{"type":"array","items":{"$ref":"#/$defs/__schema6"}}},"required":["id","name","description","visibleState"],"additionalProperties":false}}},"required":["protocolVersion","type","spaceId","name","description","exits","entities"],"additionalProperties":false};
 
 function validate745(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -2454,7 +2454,7 @@ const _errs10 = errors;
 if(errors === _errs10){
 if(data6 && typeof data6 == "object" && !Array.isArray(data6)){
 let missing1;
-if((((data6.name === undefined) || (!(func0.call(data6, "name")))) && (missing1 = "name")) || (((data6.to === undefined) || (!(func0.call(data6, "to")))) && (missing1 = "to"))){
+if(((data6.name === undefined) || (!(func0.call(data6, "name")))) && (missing1 = "name")){
 validate745.errors = [{instancePath:instancePath+"/exits/" + i0,schemaPath:"#/properties/exits/items/required",keyword:"required",params:{missingProperty: missing1},message:"must have required property '"+missing1+"'"}];
 return false;
 }

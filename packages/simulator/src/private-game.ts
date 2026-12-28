@@ -107,6 +107,7 @@ import {
   visitorItemsOf,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  visitorSpace,
   wayHelpDenial,
   wearSteps,
 } from "@clockgrove/kernel";
@@ -3740,14 +3741,16 @@ export function createPrivateGameWorld(
       const entities = [...look.entities, ...contained].map((entity) =>
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
-      if (!dark) return { ...look, entities };
-      const room = policy.spaces.find(({ id }) => id === spaceId)!;
+      // The separate private-game format names every visible destination.
+      if (!dark && !look.exits.length) return { ...look, entities };
+      const room = visitorSpace(policy, spaceId)!;
       const exits = room.exits
         .filter(
-          (exit) => exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
+          (exit) =>
+            !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
         )
         .map(({ name, to }) => {
-          const destination = policy.spaces.find(({ id }) => id === to)!;
+          const destination = visitorSpace(policy, to)!;
           const { proper, article } = nameReading(destination);
           return {
             name,
@@ -5407,6 +5410,16 @@ export function createPrivateGameWorld(
         }
         return undefined;
       };
+      const sealedHarm = (id: string) => {
+        // The author's sealed condition is final, for everyone: the whole act is refused.
+        if (factOf(id, "condition")?.status === "sealed")
+          return {
+            ok: false,
+            code: "sealed",
+            reason: `${capitalized(theThing(id))} cannot be marked or broken.`,
+          } as const;
+        return undefined;
+      };
       /**
        * A pack's own use that marks or breaks a thing is damage too: any change to its mark or
        * break, a stronger mark on a marked thing included, is guarded like a blow and on record.
@@ -5424,13 +5437,8 @@ export function createPrivateGameWorld(
         const previous = conditionIn(was);
         const next = conditionIn(state);
         if (previous?.mark === next?.mark && !previous?.broken === !next?.broken) return undefined;
-        // The author's sealed condition is final, for everyone: the whole act is refused.
-        if (factOf(id, "condition")?.status === "sealed")
-          return {
-            ok: false,
-            code: "sealed",
-            reason: `${capitalized(theThing(id))} cannot be marked or broken.`,
-          } as const;
+        const sealed = sealedHarm(id);
+        if (sealed) return sealed;
         const refusal = guarded(book, id);
         if (refusal) return refusal;
         const matter = matterOf(book, id);
@@ -5838,6 +5846,14 @@ export function createPrivateGameWorld(
             toolId: tool.objectId,
             targetId: target.objectId,
           });
+          // The shared use decision can now refuse harm before usedOn sees the change.
+          if (
+            !result.ok &&
+            result.code === "state-condition" &&
+            action.use !== "open" &&
+            action.use !== "consume"
+          )
+            return sealedHarm(target.objectId) ?? result;
           if (!result.ok) return result;
           const unknown = lacking(before, own, input.use, target.objectId);
           if (unknown) return { ok: false, ...lacks(unknown) } as const;

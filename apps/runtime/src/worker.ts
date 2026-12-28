@@ -204,6 +204,7 @@ import type { ModelCallPage, ModelCallSearch } from "./model-calls.js";
 import type { ModelCostQuery } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
 import { DayFeedRefusedError, EntitySelectionUnavailableError } from "./observation.js";
+import type { OwnerWorldPage, OwnerWorldQuery } from "./owner-worlds.js";
 import { SpaceDO } from "./owners.js";
 import {
   PERSONAL_DETAILS_HEADER,
@@ -482,6 +483,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     readonly walk: AuditedPort<RunInspectRequest, RunWalk>;
     readonly counterfactual?: AuditedPort<DecisionCounterfactualRequest, unknown>;
     readonly search: AuditedPort<RunSearchRequest, RunSearch>;
+    readonly ownerWorlds?: AuditedPort<OwnerWorldQuery, OwnerWorldPage>;
     readonly modelCosts?: AuditedPort<ModelCostQuery, CostTotals>;
     readonly modelCalls?: AuditedPort<ModelCallSearch, ModelCallPage>;
     readonly rerun?: AuditedPort<ModelRerun, unknown>;

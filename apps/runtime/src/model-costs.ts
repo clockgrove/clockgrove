@@ -32,11 +32,11 @@ export type ModelCostQuery = ReturnType<typeof decodeModelCostQuery>;
 
 export class ModelCostAccessRefused extends AuthorizationRefusedError {}
 
-export async function queryModelCosts(
+export async function inspectionSpaces(
   client: PostgreSqlClient,
   reader: WorldAuthorizationPort,
   authorization: RuntimeAuthorizationContext,
-  { scope, fromMs, toMs, groupBy }: ModelCostQuery,
+  scope: ModelCostQuery["scope"],
 ) {
   const { tenantId, worldId, timelineId } = scope;
   const spaces = await withClientTransaction(
@@ -65,40 +65,20 @@ export async function queryModelCosts(
       throw new ModelCostAccessRefused("world inspection refused");
     allowed.add(spaceId);
   }
-  // A Talk step surrounds the gateway call, including settlement. Match within that interval
-  // before windowing: one run may have several steps, and model_calls counts route attempts.
+  return allowed;
+}
+
+export async function queryModelCosts(
+  client: PostgreSqlClient,
+  reader: WorldAuthorizationPort,
+  authorization: RuntimeAuthorizationContext,
+  { scope, fromMs, toMs, groupBy }: ModelCostQuery,
+) {
+  const { tenantId, worldId, timelineId } = scope;
+  const allowed = await inspectionSpaces(client, reader, authorization, scope);
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `WITH settled AS (
-       SELECT c.actor_id, c.evidence, c.recorded_at
-       FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING (tenant_id,world_id,run_id)
-       WHERE c.tenant_id=$1 AND c.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
-         AND c.evidence IS NOT NULL
-       UNION ALL
-       SELECT actor_id,evidence,recorded_at FROM clockgrove.feature_model_calls
-       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=ANY($4::text[])
-         AND (NOT $7 OR evidence->>'feature' <> 'rerun')
-     ), calls AS (
-       SELECT actor_id, recorded_at, evidence->>'feature' AS feature,
-         (evidence->>'costMicrousd')::numeric AS cost, tokens.*
-       FROM settled CROSS JOIN LATERAL (
-         SELECT sum((a->>'inputTokens')::numeric) AS input,sum((a->>'outputTokens')::numeric) AS output,
-           sum((a->>'cachedInputTokens')::numeric) AS cached,sum((a->>'cacheWriteInputTokens')::numeric) AS written,
-           sum((a->>'reasoningTokens')::numeric) AS reasoning
-         FROM jsonb_array_elements(evidence->'attempts') a
-       ) tokens
-       UNION ALL
-       SELECT r.actor_id,s.ended_at,'talk',s.cost_microusd,s.input_tokens,s.output_tokens,
-         s.cached_input_tokens,s.cache_write_input_tokens,s.reasoning_tokens
-       FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
-       WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
-         AND s.kind='model_attempt' AND s.ended_at IS NOT NULL AND s.model_calls>0
-         AND NOT EXISTS (
-           SELECT 1 FROM clockgrove.model_calls c
-           WHERE c.tenant_id=s.tenant_id AND c.run_id=s.run_id AND c.evidence IS NOT NULL
-             AND c.recorded_at BETWEEN s.started_at AND s.ended_at
-         )
-     )
+      `${modelCallsSql("detail")}
      SELECT CASE WHEN $7 THEN to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD') ELSE '' END AS day,
        actor_id AS "actorId",feature,
        count(*)::text AS calls,count(*) FILTER (WHERE cost IS NULL)::text AS "unknownCalls",
@@ -113,4 +93,47 @@ export async function queryModelCosts(
     ),
   );
   return costTotals(rows as CostRow[], groupBy);
+}
+
+// $1 is the tenant. The page supplies each live timeline by a lateral join.
+// Detail also restricts calls to the spaces the reader could inspect.
+export function modelCallsSql(view: "page" | "detail") {
+  const detail = view === "detail";
+  const world = detail ? "$2" : "child.world_id";
+  const timeline = detail ? "$3" : "child.timeline_id";
+  const spaces = detail ? "AND r.space_id=ANY($4::text[])" : "";
+  const featureSpaces = detail ? "AND space_id=ANY($4::text[])" : "";
+  const excludeReruns = detail ? "AND (NOT $7 OR evidence->>'feature' <> 'rerun')" : "";
+  // A Talk step surrounds the gateway call, including settlement. Match within that interval
+  // before windowing: one run may have several steps, and model_calls counts route attempts.
+  return `WITH settled AS (
+       SELECT c.actor_id, c.evidence, c.recorded_at
+       FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING (tenant_id,world_id,run_id)
+       WHERE c.tenant_id=$1 AND c.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
+         AND c.evidence IS NOT NULL
+       UNION ALL
+       SELECT actor_id,evidence,recorded_at FROM clockgrove.feature_model_calls
+       WHERE tenant_id=$1 AND world_id=${world} AND timeline_id=${timeline} ${featureSpaces}
+         ${excludeReruns}
+     ), calls AS (
+       SELECT actor_id, recorded_at, evidence->>'feature' AS feature,
+         (evidence->>'costMicrousd')::numeric AS cost, tokens.*
+       FROM settled CROSS JOIN LATERAL (
+         SELECT sum((a->>'inputTokens')::numeric) AS input,sum((a->>'outputTokens')::numeric) AS output,
+           sum((a->>'cachedInputTokens')::numeric) AS cached,sum((a->>'cacheWriteInputTokens')::numeric) AS written,
+           sum((a->>'reasoningTokens')::numeric) AS reasoning
+         FROM jsonb_array_elements(evidence->'attempts') a
+       ) tokens
+       UNION ALL
+       SELECT r.actor_id,s.ended_at,'talk',s.cost_microusd,s.input_tokens,s.output_tokens,
+         s.cached_input_tokens,s.cache_write_input_tokens,s.reasoning_tokens
+       FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
+       WHERE r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
+         AND s.kind='model_attempt' AND s.ended_at IS NOT NULL AND s.model_calls>0
+         AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.model_calls c
+           WHERE c.tenant_id=s.tenant_id AND c.run_id=s.run_id AND c.evidence IS NOT NULL
+             AND c.recorded_at BETWEEN s.started_at AND s.ended_at
+         )
+     )`;
 }

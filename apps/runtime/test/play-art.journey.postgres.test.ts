@@ -27,8 +27,8 @@ it("paints the visitor's look and only their recent perceptions through the budg
           light: "daylight",
           pieces: [
             { kind: "place", words: "Lighthouse hall" },
-            { kind: "way", words: "Chart gallery" },
-            { kind: "way", words: "Oil store" },
+            { kind: "way", words: "north" },
+            { kind: "way", words: "east" },
             person("Keeper"),
             person("Pilot"),
             thing("Lamp"),
@@ -63,6 +63,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const painting = { token, turnMedia: "painting", presents: "pictures" };
       await tool("play_look", painting);
       expect(content()[0].text).toContain("Painting: Made by AI.");
+      expect(content()[0].text).toContain("Ways out: north, east.");
       expect(last.carried).toEqual(image);
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
         true,
