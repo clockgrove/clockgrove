@@ -6,7 +6,7 @@ import {
   personaHolder,
   sameHolder,
 } from "@clockgrove/domain";
-import { visitorBodySenses, visitorDark } from "@clockgrove/kernel";
+import { hasFullDetail, senseSubject, visitorBodySenses, visitorDark } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import { othersIn } from "./finding.js";
 import { visitorScene } from "./offers.js";
@@ -59,9 +59,25 @@ export function suggestHelper(
   const { state, spaceId, policy } = act;
   const scene = surroundings(act);
   if (!scene) return denial;
-  const lit =
-    visitorBodySenses(policy).includes("sight") && !visitorDark(policy, spaceId, state, act.senses);
-  const people = lit
+  const senses = visitorBodySenses(policy);
+  const dark = visitorDark(policy, spaceId, state, act.senses);
+  const anchor = { observerId: "scene:" + act.personaId, spaceId, ceiling: "full" } as const;
+  const recognised =
+    senses.includes("sight") &&
+    (!dark || senses.includes("hearing")) &&
+    (!act.perception ||
+      hasFullDetail(
+        senseSubject(
+          state,
+          act.perception.policy,
+          anchor,
+          undefined,
+          "presence:visitor:" + state.revision,
+          dark ? "sound" : "sight",
+        ),
+        anchor.observerId,
+      ));
+  const people = recognised
     ? (state.visitors ?? []).flatMap((body) => {
         const name = body.playerName ?? guestLabel(body.personaId);
         return name && body.spaceId === spaceId && !body.needs?.diedBy

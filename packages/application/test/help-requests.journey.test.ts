@@ -85,14 +85,12 @@ it("checks shared loads and full hands before asking and names a capable replace
   await ask(lift);
   expect((await answer({ help: "lift", objectId: chest })).types).toContain("lift.raised");
   expect((await act("cal", { ...steady, personId: PLAYERS.bo })).refusal?.reason).toBe(
-    "The helper is already carrying something with others. Try asking The keeper.",
+    "The helper is already carrying something with others. Try asking Keeper.",
   );
   await act("ada", { kind: "let-go" });
   await ask(wall);
   await answer({ help: "leg-up", exit: "wall" });
-  expect((await ask(lift)).refusal?.reason).toBe(
-    "The helper has no hand free. Try asking The keeper.",
-  );
+  expect((await ask(lift)).refusal?.reason).toBe("The helper has no hand free. Try asking Keeper.");
   expect(world.lifts()).toBeUndefined();
 });
 it("distinguishes a handless helper from one too weak for their share", async () => {

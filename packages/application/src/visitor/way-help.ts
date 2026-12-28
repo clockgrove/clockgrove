@@ -118,20 +118,18 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
       support = { ...support, forCharacterId: bearer.objectId };
     }
   }
-  {
-    const denied = wayHelperDenial(handsMap(act.installed), act.current, support);
-    if (denied) {
-      const reason = pending
-        ? denied
-        : suggestHelper(
-            act,
-            other,
-            denied,
-            (helper) =>
-              !wayHelperDenial(handsMap(act.installed), act.current, { ...support, helper }),
-          );
-      return other.kind === "character" ? answeredNo(act, personId, reason) : refused(reason);
-    }
+  const map = handsMap(act.installed);
+  const denied = wayHelperDenial(map, act.current, support);
+  if (denied) {
+    const reason = pending
+      ? denied
+      : suggestHelper(
+          act,
+          other,
+          denied,
+          (helper) => !wayHelperDenial(map, act.current, { ...support, helper }),
+        );
+    return other.kind === "character" ? answeredNo(act, personId, reason) : refused(reason);
   }
   return record(act, { action: pending ? "way-answer" : "way-ask", support });
 }
