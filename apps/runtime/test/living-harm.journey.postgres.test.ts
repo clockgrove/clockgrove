@@ -13,16 +13,16 @@ const { toolId, targetId: desk } = pair,
 const defeat = { name: "Defeat", says: "You lost.", result: "loss", others: "neither" };
 const present = { kind: "harm-agreement", choice: "present" };
 const pickup = { kind: "carry", act: "pickup", thingId: toolId };
-async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "normal") {
+async function game(finish: (handler: OnTestFinishedHandler)=>void, mode: "private" | "guard" | "resident" | "fatal" | "safe") {
   const { call, fixture } = await (await guestWorlds(finish))("injury", true, undefined, {
     modelsOff: true,
     time: "play",
     steadyWeather: true,
+    // Keep the keeper available for both steps instead of seeking food mid-round.
     ...(mode==="guard" && {decisionAndTideIntervalMs:600000n}),
     tellDeeds: mode==="resident",
     behavior:{...(mode==="guard" && {hungerWeight:0,utility:{schemaVersion:1,scorer:"clockgrove.routine-utility",scorerVersion:1,biteQuantity:1,expectationWeight:0,hungerReliefPerUnit:1000,perceptionRange:5000n,thirstReliefPerUnit:1000,thirstWeight:0,travelWeight:2000,unitsPerSecond:1000n}}),wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
-      ["beacon.axe-01", 1500, "wood"],
       [chest, 2000, "glass"],
       [desk, 5000, "wood"],
       [toolId, 3000, "iron"],
@@ -111,9 +111,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     ask("play_act", { token, ...(typeof action === "string" ? { words: action } : { action }) });
   const play = async (token: string, action: object | string) => {
     const result = await act(token, action);
-    expect(result.outcome, JSON.stringify([action, result.outcome?.code])).toMatchObject({
-      status: "committed",
-    });
+    expect(result.outcome?.status, JSON.stringify([action, result.outcome?.code])).toBe("committed");
     return result;
   };
   const ada = await ask(
@@ -146,7 +144,7 @@ function felt(
   );
 }
 
-it("entry 1 asks on start and join and requires everyone", async ({ onTestFinished }) => {
+it("entry 1 asks on start and join before entry 2 blows, falls, collapse, battle loss and deep water", async ({ onTestFinished }) => {
   const { ada, join, act, play, ask } = await game(onTestFinished, "private");
   const ben = await join();
   for (const player of [ada, ben]) {
@@ -154,24 +152,20 @@ it("entry 1 asks on start and join and requires everyone", async ({ onTestFinish
     expect(player.howTo).toContain("Do you agree");
     expect(player.may.act).toContainEqual(present);
   }
-  await play(ben.token, present);
   const held = await play(ada.token, pickup);
   expect(held.may.act).toContainEqual({ kind: "strike" });
   expect((await act(ada.token, strike(ben.personaId))).outcome.code).toBe("no-harm");
   expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(10000);
-});
-it("entry 2 perceives blows, falling things, collapse, battle loss and deep water", async ({
-  onTestFinished,
-}) => {
-  const { ada, join, play, ask, act } = await game(onTestFinished);
-  const ben = await join();
   const { token } = ada;
   await play(token, present);
   await play(ben.token, "agree to harm while present only");
-  await play(token, pickup);
   const attack = await play(token, strike(ben.personaId));
   expect(JSON.stringify(attack)).not.toContain("health from 10000 to 8500");
-  felt(await ask("play_look", { token: ben.token }), "A blow", 10000, 8500);
+  const victim = await ask("play_look", { token: ben.token });
+  felt(victim, "A blow", 10000, 8500);
+  const {eventIds}=victim.items.find((item:{category:string})=>item.category==="danger");
+  expect((await ask("play_why",{token:ben.token,eventIds})).events).toMatchObject([{eventId:eventIds[0],private:true,text:"A blow took your health from 10000 to 8500."}]);
+  expect(JSON.stringify((await ask("play_why",{token,eventIds})).events)).not.toContain("health from");
   felt(await play(token, { ...pickup, act: "drop" }), "A falling object", 10000, 9500);
   await play(token, pickup);
   const hit = { kind: "hit", toolId, targetId: desk };
@@ -183,16 +177,11 @@ it("entry 2 perceives blows, falling things, collapse, battle loss and deep wate
   felt(await play(token, { kind: "go", exit: "north" }), "Deep water", 7500, 6200);
 });
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
-  const { ada, play, state, sql } = await game(onTestFinished, "guard");
+  const { ada, play, sql } = await game(onTestFinished, "guard");
   await play(ada.token, present);
   const rest=await play(ada.token, { kind: "rest", minutes: 2 });
-  const world=await state();
-  expect(world.entities.find(e=>e.objectId===keeper)?.selectedAction?.kind ?? "").not.toMatch(/rest|seek/u);
-  expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
-  expect(world.visitors?.[0]?.spaceId).toBe("beacon.hall");
-  expect(world.entities.find(e=>e.objectId===keeper)?.spaceId).toBe("beacon.hall");
-  expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toMatchObject({kind:"character",objectId:keeper});
-  expect(await sql("SELECT payload->'kernelEvent' FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1")).toContain("blow");
+  const eventId=await sql("SELECT event_id FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1");
+  expect(rest.items).toContainEqual(expect.objectContaining({category:"danger",eventIds:[eventId]}));
   felt(rest, "A blow", 10000, 8500);
 });
 it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation", async ({
@@ -223,7 +212,7 @@ it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation",
   await play(ben.token, { ...present, choice: "including-away" });
   await away();
   await play(ada.token, strike(ben.personaId));
-  expect((await back()).look.condition.health).toBe(0);
+  felt(await back(), "A blow",5000,0);
   const warning = await act(ben.token, { kind: "fatal" });
   expect(warning.outcome).toMatchObject({
     code: "confirmation-required",

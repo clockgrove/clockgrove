@@ -452,6 +452,7 @@ const ROUND = "round";
 export const ROUND_ALONE = "round-alone";
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
+export const HARM_RESOLVER = "visitor-harm@1";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
@@ -1263,7 +1264,7 @@ export async function readScenePerceptions(
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-danger@1",
+            resolverVersion: injuries.includes(text) ? HARM_RESOLVER : "visitor-danger@1",
             reasonCode: "direct-target",
             modality: "system",
             simulationTime: event.simulationTime,

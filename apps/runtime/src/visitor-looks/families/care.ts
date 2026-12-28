@@ -37,7 +37,7 @@ function harmQuestion(needs: NonNullable<VisitorMap["playerNeeds"]>) {
     ...(steps.battles ?? []).map((b) => `losing ${b.gameId} costs ${b.loss}`),
   ].filter(Boolean);
   const death = needs.setback ? "you die and wake again" : "death is permanent";
-  return `You can be hurt here. Out of 10000 health, ${risks.join(", ")}. Repeated injuries can take you to zero. A fatal step requires separate confirmation and ${death}. Everyone present must agree. Do you agree to harm while present only, including while away, or neither? You can withdraw at any time.`;
+  return `You can be hurt here. Out of 10000 health, ${risks.join(", ")}. Repeated injuries can take you to zero. At zero, you decide whether to take a fatal step. If you confirm, ${death}. Everyone present must agree. Do you agree to harm while present only, including while away, or neither? Without your agreement these injuries are refused. You can withdraw at any time.`;
 }
 
 function feeling(condition: Condition) {
