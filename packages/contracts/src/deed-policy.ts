@@ -151,7 +151,11 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
     (raw, at) => {
       const given = record(raw, at);
       exactKeys(given, [], ["refuse", "question"], at);
-      const line = (value: unknown, key: string) => string(string(value, key).trim(), key);
+      const line = (value: unknown, key: string) => {
+        const words = string(value, key);
+        if (!words.trim()) throw new ContractDecodeError(key, "expected words");
+        return words;
+      };
       const refuse = optional(given, "refuse", line, at);
       const question = optional(given, "question", line, at);
       return freeze({ ...(refuse && { refuse }), ...(question && { question }) });

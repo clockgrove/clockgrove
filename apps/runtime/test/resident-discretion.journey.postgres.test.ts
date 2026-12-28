@@ -144,16 +144,20 @@ it.each(["height", "named"])(
         true,
         (source) => configure(source, mode),
       );
-      Object.assign(visitors, { facts: [{ subject: "visitor", fact: "height", value: "tall" }] });
+      const height = (value: string) =>
+        Object.assign(visitors, { facts: [{ subject: "visitor", fact: "height", value }] });
+      height("tall");
       await submit("join");
-      const ask = async (key: string, revision: bigint, reason: string) => {
-        const result = await submit(
+      const go = (key: string, revision: bigint) =>
+        submit(
           key,
           { characterId, action: { kind: "go", exit: "north" } },
           revision,
           undefined,
           "visitor.ask",
         );
+      const ask = async (key: string, revision: bigint, reason: string) => {
+        const result = await go(key, revision);
         expect(result.value).toMatchObject({
           status: "refused",
           refusal: { code: "declined", reason },
@@ -178,6 +182,11 @@ it.each(["height", "named"])(
           ? "Was it you who took something of mine?"
           : "No, I cannot trust you at sea.",
       );
+      if (mode === "height") {
+        // Same persona, different appearance. Only the height was visible.
+        height("short");
+        expect((await go("different", 2n)).value).toMatchObject({ status: "committed" });
+      }
     });
   },
 );
