@@ -65,14 +65,14 @@ export function checkLivingRoles(
         report(code, at, "a seated character cannot be a playing piece");
     }),
   );
-  forEachEntry(policy.entities, ({ id, manner, unavailable, pursuitMs }, i) => {
+  forEachEntry(policy.entities, ({ id, manner, pursuitMs }, i) => {
     if (pursuitMs) {
       const at = `${path}.entities[${i}].pursuitMs`;
       resident(id, at);
       if (walkers.has(id)) report(code, at, "a pursuer cannot follow a fixed round");
     }
-    if (manner || unavailable)
-      resident(id, `${path}.entities[${i}].${manner ? "manner" : "unavailable"}`);
+    // An unavailable line only customizes a reply when someone cannot talk.
+    if (manner) resident(id, `${path}.entities[${i}].manner`);
   });
 
   // A gift permission alone does not identify a resident to the player.
