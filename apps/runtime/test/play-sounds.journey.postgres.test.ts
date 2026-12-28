@@ -11,6 +11,7 @@ import { recordedFactory } from "./recorded-factory.js";
 it("speaks the change and sounds only the visitor's performed acts", async () => {
   const target = "beacon.lamp";
   const { factory, inputs, results, mixes } = recordedFactory({
+    clips: true,
     radio: {
       ...RADIO,
       places: { "Lighthouse hall": { floor: "stone" } },
@@ -88,6 +89,16 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         performed: { kind: "unfasten", target: "east" },
       });
       expect(door.effects).toMatchObject([{ name: "A door." }]);
+      const witnessed = await play({}, other.token);
+      expect(witnessed.world.performed).toBeUndefined();
+      expect(witnessed.effects).toMatchObject([{ name: "A door." }]);
+      expect((await play({}, other.token)).effects).toEqual([]);
+      await tool("play_act", { token, action: { kind: "fasten", target: "east" } });
+      await tool("play_look", { token: other.token, turnMedia: "sound", presents: "sound" });
+      expect(results.at(-1)!.transcript).toContainEqual(
+        expect.objectContaining({ words: "A door." }),
+      );
+      expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
       const carry = (act: string) => play({ action: { kind: "carry", act, thingId: target } });
       const picked = await carry("pickup");
       expect(picked.world.performed).toEqual({ kind: "pickup", target });

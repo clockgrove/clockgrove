@@ -7,7 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { story } from "../../turn-art.js";
-import type { TurnChoices } from "../../turn-choices.js";
+import type { rememberLook, TurnChoices, TurnLook } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
@@ -19,6 +19,12 @@ import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
+    readonly rememberLook?: (
+      scope: RuntimeScope,
+      context: TrustedContext,
+      look: TurnLook,
+      listening: boolean,
+    ) => ReturnType<typeof rememberLook>;
     readonly turnChoices?: (
       scope: RuntimeScope,
       context: TrustedContext,
@@ -67,6 +73,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 turnMedia,
                 record(body, "turn"),
               );
+            let textOnly = false;
             let selection = turnMedia;
             if (turnMedia === "choices" || turnMedia === "preferred") {
               if (
@@ -94,7 +101,9 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               if (!server.bindings.turnChoices) return { answer: { content: [] }, ok: !change };
               const saved = await server.bindings.turnChoices(scope, context, choices);
               if (change) return { answer: saved, ok: true };
-              if (!saved.pictures && !saved.sound) return { answer: { content: [] }, ok: true };
+              textOnly = !saved.pictures && !saved.sound;
+              if (textOnly && !guestTurns.has(request))
+                return { answer: { content: [] }, ok: true };
               selection = saved.pictures ? (saved.sound ? "both" : "pictures") : "sound";
             }
             const asked = literal(
@@ -132,6 +141,18 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               };
             const saved = guestTurns.get(request);
             const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
+            const listening =
+              !textOnly && (asked === "radio" || asked === "sound" || asked === "both");
+            const prior =
+              !clip && !saved?.replay && factory && server.bindings.rememberLook
+                ? await server.bindings.rememberLook(
+                    scope,
+                    context,
+                    { answer, openings: turn.openings },
+                    listening,
+                  )
+                : undefined;
+            if (textOnly) return { answer: { content: [] }, ok: true };
             const media = factory
               ? await worldTurn(
                   factory,
@@ -141,6 +162,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     grant,
                     presents: shows,
                     answer,
+                    before: prior?.before,
+                    door: turn.hearing && prior?.door,
                     radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),

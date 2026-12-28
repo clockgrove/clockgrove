@@ -43,6 +43,7 @@ export interface HeardTurn {
 export interface TurnBody {
   readonly answer?: unknown;
   readonly world?: unknown;
+  readonly door?: unknown;
   readonly before?: unknown;
 }
 
@@ -54,6 +55,7 @@ export function readTurn(body: TurnBody): HeardTurn | "invalid" | "nothing" {
       return worldTurn(
         decodeWorldTurnRecord(body.world),
         body.before === undefined ? undefined : decodeWorldTurnRecord(body.before),
+        body.door === true,
       );
     return gameTurn(
       decodeAnswer(body.answer),
@@ -204,6 +206,7 @@ function darkPlace(place: WorldTurnRecord["place"]) {
 function worldTurn(
   turn: WorldTurnRecord,
   before: WorldTurnRecord | undefined,
+  witnessedDoor: boolean,
 ): HeardTurn | "nothing" {
   const { place } = turn;
   const loose = turn.things.filter(({ contained }) => !contained);
@@ -211,7 +214,7 @@ function worldTurn(
   const moved =
     turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
   return {
-    moment: ["world", turn, before],
+    moment: ["world", turn, before, ...(witnessedDoor ? ["door"] : [])],
     place: place.name,
     dark: darkPlace(place),
     lines: [
@@ -225,6 +228,7 @@ function worldTurn(
     fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
     door:
+      (witnessedDoor && !turn.withoutHearing) ||
       turn.performed?.kind === "fasten" ||
       turn.performed?.kind === "unfasten" ||
       turn.performed?.kind === "force",

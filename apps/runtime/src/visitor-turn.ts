@@ -4,8 +4,12 @@
 import {
   burningSpaces,
   heardStandingSounds,
+  livingDoor,
   lookAsVisitor,
+  thingFasteningHold,
   visitorBodySenses,
+  visitorHandle,
+  visitorItemById,
 } from "@clockgrove/kernel";
 
 import { radioRecord } from "./turn-radio.js";
@@ -20,7 +24,13 @@ import { peopleHere } from "./visitor-looks/people.js";
 export async function readVisitorTurn(
   read: SightedRead,
 ): Promise<
-  | { readonly ok: true; readonly answer: object; readonly radio: object }
+  | {
+      readonly ok: true;
+      readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
+      readonly radio: object;
+      readonly openings: Record<string, boolean>;
+      readonly hearing: boolean;
+    }
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
   const { visitor, state, sight } = read;
@@ -37,6 +47,21 @@ export async function readVisitorTurn(
   });
   const { policy, observer } = sight;
   const hearing = visitorBodySenses(policy).includes("hearing");
+  const openings: Record<string, boolean> = {};
+  if (hearing && lighting.light !== "dark") {
+    for (const { name } of ways) {
+      const hold = livingDoor(policy, state, view.spaceId, name);
+      if (hold?.condition)
+        openings[JSON.stringify([view.spaceId, "exit", name])] = hold.condition !== "fastened";
+    }
+    for (const [id, thing] of scene.shown) {
+      const item = visitorItemById(policy, id);
+      if (!item || thing.id !== visitorHandle(policy, item)) continue;
+      const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state);
+      if (hold)
+        openings[JSON.stringify([view.spaceId, "thing", thing.id])] = hold.condition !== "fastened";
+    }
+  }
   const visitors = people.map(read.person);
   const radio = radioRecord({
     place: { id: view.spaceId, name: view.name, description: view.description },
@@ -57,6 +82,8 @@ export async function readVisitorTurn(
   });
   return {
     ok: true,
+    openings,
+    hearing,
     radio,
     answer: {
       gameId: visitor.worldId,

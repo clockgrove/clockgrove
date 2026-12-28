@@ -106,6 +106,12 @@ function plainSteps(): SetSound {
   return { bytes: wav(samples) };
 }
 
+export function doorSound() {
+  const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
+  strike(door, 1.05, 70, 0.12, 0.6);
+  return wav(door);
+}
+
 /** The ready-made set, made by code: the same bytes on every start. */
 export function readySet(): SoundSet {
   const set = new Map<string, SetSound>();
@@ -126,9 +132,7 @@ export function readySet(): SoundSet {
   }
   set.set("footsteps", set.get("footsteps.stone") as SetSound);
   set.set("footsteps.dark", plainSteps());
-  const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
-  strike(door, 1.05, 70, 0.12, 0.6);
-  add("door", door);
+  set.set("door", { bytes: doorSound() });
   for (const material of SET_MATERIALS)
     for (const floor of SET_FLOORS) {
       const fall = new Float32Array(Math.round(1 * RATE));

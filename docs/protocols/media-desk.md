@@ -170,9 +170,11 @@ Use `play_media` with either or both booleans `pictures` and `sound` to change t
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. Never share the file or its words with other players.
 
+Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. A painting that fails verification returns the drawing and its description. Collecting a clip or repeating a keyed act does not advance the comparison.
+
 ## Sounds
 
-Request `sound` for the place’s clip and transcript or `both` to include a drawing.
+Request `sound` for the place’s clip and transcript or `both` to include a drawing. A visible door or lid changing between looks sounds in the next clip or radio play for a player who can hear. When the app cannot play a collected clip, the transcript comes with a notice.
 
 ## Radio play
 

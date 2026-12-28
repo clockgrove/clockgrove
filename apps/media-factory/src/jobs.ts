@@ -132,7 +132,17 @@ async function picture(
       : await paintings.strip(holder, { panels: body.panels, before: body.before }, signal);
   if (typeof result === "string") return { error: result };
   return {
-    ...(await render("panels" in result ? result.panels : [result], body.format)),
+    ...(await render(
+      "panels" in result
+        ? result.panels
+        : body.drawOnFailure === true &&
+            !result.painted &&
+            result.why !== "budget" &&
+            result.why !== "dark"
+          ? [{ svg: result.svg, alt: result.alt }]
+          : [result],
+      body.format,
+    )),
     reader,
     qualifiedReader: qualification.model ?? null,
   };
@@ -150,6 +160,12 @@ async function sound(
   const mixer = localMixer();
   ready?.();
   if (body.kind === "clip") {
+    if (look?.sounds.size && body.door === true) {
+      const { doorSound } = await import("./radio/set.js");
+      const sounds = new Map(look.sounds);
+      sounds.set("door", { key: "door", path: "", bytes: doorSound() });
+      look = { ...look, sounds };
+    }
     const sounds = await createSounds(look, mixer);
     if (!sounds) return { error: "no-sounds" };
     const clip = await sounds.clip(body.answer, body.before, body.seen);

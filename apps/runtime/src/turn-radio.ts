@@ -2,6 +2,7 @@ import { type Fields, list, message } from "./guest-tools/schema.js";
 
 /** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
 export interface GuestTurn {
+  replay?: boolean;
   view: object;
   radio: object;
 }
@@ -50,6 +51,7 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   const ids = new Set(residents.map(({ id }) => id));
   return {
     view: {
+      moves: look.moves,
       look: {
         ok: true,
         spaceId: place?.id,

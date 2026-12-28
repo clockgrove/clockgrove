@@ -388,7 +388,7 @@ import {
   refusingAuthenticationProvider,
   type TrustedIssuerPort,
 } from "./trusted-issuers.js";
-import { turnChoices } from "./turn-choices.js";
+import { rememberLook, turnChoices } from "./turn-choices.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { admitSpaceSpend } from "./usage-admission.js";
@@ -4331,6 +4331,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         if (ports) await finishDue(ports, thing);
       },
       ...(worldMedia && { worldMedia }),
+      rememberLook: (scope, context, look, listening) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          rememberLook(client, scope, context, look, listening),
+        ),
       turnChoices: (scope, context, choices) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           turnChoices(client, scope, context, choices),

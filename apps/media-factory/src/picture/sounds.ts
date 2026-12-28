@@ -63,6 +63,7 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
     },
   ];
   const effects: { key: string; name: string }[] = [];
+  if (sounds.has("door")) effects.push({ key: "door", name: "A door." });
   const fresh = [...view.things, ...view.carried, ...view.people].filter((entry) => entry.new);
   if (fresh.length > 0)
     effects.push({ key: "new", name: `New since your last look: ${names(fresh)}.` });
