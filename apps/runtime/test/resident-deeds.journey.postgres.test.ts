@@ -315,11 +315,8 @@ it("brings the free resident who trusts the caller most and keeps them until for
           },
         ),
       );
-      expect(
-        advanced.commands.map((command) =>
-          command.value.status === "committed" ? command.value.status : command.value,
-        ),
-      ).not.toContainEqual(expect.objectContaining({ status: "rejected" }));
+      for (const command of advanced.commands)
+        expect(command.value).toMatchObject({ status: "committed" });
       expect(advanced.status).toBe("advanced");
       const value = advanced.commands.at(-1)!.value;
       if (value.status !== "committed") throw new Error("advance refused");
