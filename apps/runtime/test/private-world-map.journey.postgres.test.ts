@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9
+// test-seconds: 18
 // test-claim: Undo and restart keep the player's earlier rooms until seen again.
 // test-reason: The guest changes histories across the Worker, PostgreSQL and a replacement membership.
 import { decodeVisitorMap } from "@clockgrove/contracts/client";
@@ -10,7 +10,14 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("town", true, undefined, {
     time: "either",
-    policy: { maximumPlayers: 2 },
+    policy: ({ spaces }) => ({
+      maximumPlayers: 2,
+      spaces: spaces.map((room) =>
+        room.id === "beacon.store"
+          ? { id: room.id, name: room.name, description: room.description, exits: room.exits }
+          : room,
+      ),
+    }),
   });
   const post = poster(world.origin);
   const map = async (token: string) => {
@@ -39,6 +46,7 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   const before = { ...gallery, fromBefore: true };
   expect(await map(token)).toEqual([expect.objectContaining({ name: "Lighthouse hall" }), before]);
   await go(token, "east");
+  await go(token, "west");
   const restart = { token, operation: "restart", privateWorldId: first.world.worldId };
   const { confirmation } = (await call("play_start", restart)).value;
   const fresh = (await call("play_start", { ...restart, confirmation })).value;
@@ -46,7 +54,13 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   expect(await map(fresh.token)).toEqual([
     expect.objectContaining({ name: "Lighthouse hall" }),
     before,
-    expect.objectContaining({ fromBefore: true }),
+    {
+      spaceId: "beacon.store",
+      name: "Oil store",
+      light: "daylight",
+      fromBefore: true,
+      exits: [{ name: "west", taken: true, to: "beacon.hall" }],
+    },
   ]);
   const friend = (await call("play_join", { invitation: fresh.invitation })).value;
   expect(await map(friend.token)).toEqual([expect.objectContaining({ name: "Lighthouse hall" })]);
