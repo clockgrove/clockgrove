@@ -117,7 +117,8 @@ it("holds for friends in a town and undoes a resident handoff in private", async
     status: "refused",
     reason: "That is being held for someone. End the holding first.",
   });
-  notice(await act(b, end), "Bo gives Hammer back to Ada.");
+  expect((await look(b)).may.act).toContainEqual(end);
+  notice(await act(b, "end holding Hammer for Ada"), "Bo gives Hammer back to Ada.");
   const back = await look(a);
   notice(back, "Bo gives Hammer back to Ada.");
   expect(back.look.inventory).toEqual([objectId]);
