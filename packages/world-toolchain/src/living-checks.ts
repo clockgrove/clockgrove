@@ -65,7 +65,7 @@ async function check(
   }
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
-  const { policy } = world;
+  const { policy, hasWords, menu } = world;
   const game =
     replay && !options["--game"] && policy.games?.length === 1
       ? policy.games[0]
@@ -201,14 +201,14 @@ async function check(
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
   // Learn from each seat's own view before computing its comparison key or replaying a step.
   async function observeWords(position: Position) {
-    if (world.hasWords)
+    if (hasWords)
       for (let player = 1; player <= players; player++) {
         if (
           position.document.state.visitors?.some(
             (v) => v.personaId === person(player).personaId && v.spaceId,
           )
         )
-          await world.menu(position, player, roles);
+          await menu(position, player, roles);
       }
   }
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
@@ -237,7 +237,7 @@ async function check(
         (step.kind === "game-invite" && step.guest > players)
       )
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
-      if (world.hasWords) await observeWords(position);
+      if (hasWords) await observeWords(position);
       const branches = new PlayBranches(step.outcomes);
       const next = await play(position, step, branches);
       if (step.outcomes && !branches.valid())
@@ -285,7 +285,7 @@ async function check(
   const pending = new Map<number, Position>();
   let started = false;
   async function admit(position: Position) {
-    if (world.hasWords && !ending(position)) await observeWords(position);
+    if (hasWords && !ending(position)) await observeWords(position);
     const index = visits.length;
     const known = positions.find(position, index);
     if (known !== undefined) return known;
