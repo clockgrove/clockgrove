@@ -1227,7 +1227,15 @@ export async function readScenePerceptions(
       (handled || media) && visitors ? thingAct(event, entry.before, at, visitors) : undefined;
     // Placements outside the mobility commands have their own witnesses. Decide at
     // the event cut, while the former holder and both sides of a departure are known.
-    if (media && visitors && placeIn(at)) {
+    if (
+      media &&
+      visitors &&
+      (event.type === VISITOR_COMMONS ||
+        event.type === VISITOR_TRANSITION ||
+        kernelEvent?.type === "lift.set-down" ||
+        entry.before.holdsFor !== at.holdsFor) &&
+      placeIn(at)
+    ) {
       const id = media.objectId;
       const fact =
         event.type === VISITOR_COMMONS ? (event.payload as { fact?: unknown }).fact : undefined;
@@ -1237,11 +1245,11 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         actingPersona === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      const prior = () => findEntity(entry.before.entities, id);
+      const prior = findEntity(entry.before.entities, id);
       const room = anchorIn(at);
       const observer = observerIn(at, heard !== undefined);
       const visible = async () =>
-        prior()?.spaceId === room &&
+        prior?.spaceId === room &&
         !(observer && visitorDark(observer.policy, room, at, observer.senses)) &&
         (await sees()) &&
         (!policy ||
@@ -1254,13 +1262,13 @@ export async function readScenePerceptions(
           )) &&
         (await shownThing(entry.before, observer, id, true));
       if (recall?.objectId === id && actingPersona) {
-        const holder = prior()?.heldBy;
+        const holder = prior?.heldBy;
         if (
           own ||
           (holder?.kind === "persona" &&
             holder.personaId === personaId &&
-            prior()?.spaceId === room &&
-            (await shownThing(entry.before, observer, id)))
+            prior?.spaceId === room &&
+            (await shownThing(entry.before, observer, id, true)))
         )
           media.placed(event, "recalled", actingPersona);
       } else if (
@@ -1280,7 +1288,7 @@ export async function readScenePerceptions(
         )
           media.placed(event, "drop", by.personaId);
       } else if (event.type === VISITOR_TRANSITION && actingPersona && !own) {
-        const holder = prior()?.heldBy;
+        const holder = prior?.heldBy;
         const held = holder?.kind === "persona" && holder.personaId === actingPersona;
         const lifted = entry.before.lifts?.some(
           (l) =>
@@ -1539,34 +1547,45 @@ export async function readScenePerceptions(
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
     if ((request.notebook || request.mediaHistory) && !placeIn(at)) continue;
-    // Erasure is personal news. It reveals neither the item's location nor the deleting caller.
-    if (event.type === VISITOR_WITHDRAWN) {
-      if (watching || !placeIn(at)) continue;
-      const { objectId, by } = event.payload as WithdrawnPayload;
+    // A tear has an ordinary visible act too. Its private notice never identifies an unseen holder.
+    const use = event.type === VISITOR_USE ? (event.payload as VisitorUsePayload) : undefined;
+    const erased =
+      event.type === VISITOR_WITHDRAWN
+        ? (event.payload as WithdrawnPayload)
+        : use?.use === "tear" &&
+            isBroughtArchetype(findEntity(entry.before.entities, use.targetId)?.archetypeId ?? "")
+          ? { objectId: use.targetId, by: "tear" as const }
+          : undefined;
+    if (erased && !watching && placeIn(at) && !media) {
+      const { objectId, by } = erased;
       const holder = findEntity(entry.before.entities, objectId)?.heldBy;
-      const sender = await visitorBroughtItem(client, caller, visitorScope, objectId);
-      if (!sender && !(holder?.kind === "persona" && holder.personaId === personaId)) continue;
-      const description = sender
-        ? {
-            owner: "The world's owner deleted something you brought. It is gone.",
-            desk: "The file of something you brought was deleted by the media desk. It is gone.",
-            bringer: "You deleted something you brought. It is gone.",
-          }[by]
-        : "Something you held is gone: it was deleted.";
-      await emit(event.partitionSequence, { eventId: event.eventId }, "handling", {
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-withdrawal@1",
-        reasonCode: "direct-target",
-        modality: "system",
-        simulationTime: event.simulationTime,
-        spaceId,
-        detailLevel: "full",
-        description,
-      });
-      continue;
+      const sender = await unlessRefused(
+        visitorBroughtItem(client, caller, visitorScope, objectId),
+      );
+      if (sender || (holder?.kind === "persona" && holder.personaId === personaId)) {
+        const description = sender
+          ? {
+              owner: "The world's owner deleted something you brought. It is gone.",
+              desk: "The file of something you brought was deleted by the media desk. It is gone.",
+              bringer: "You deleted something you brought. It is gone.",
+              tear: "Something you brought was torn up. Its file and words are gone.",
+            }[by]
+          : "Something you held is gone: it was deleted.";
+        await emit(event.partitionSequence, { eventId: event.eventId }, "withdrawal", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-withdrawal@1",
+          reasonCode: "direct-target",
+          modality: "system",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description,
+        });
+      }
     }
+    if (event.type === VISITOR_WITHDRAWN) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     if (!media && visitors && placeIn(at) && entry.before.holdsFor !== at.holdsFor) {

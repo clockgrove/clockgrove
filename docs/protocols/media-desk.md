@@ -122,7 +122,7 @@ The desk's store of kept items is the index of them. An item can go from it with
 
 What is gone waits in `clockgrove.media_desk_gone` until it is finished, so a failure between the steps is tried again, later each time. An item in the state `words` has no file at the desk and is never compared. A private game does the same for its own items at its Durable Object's alarm. `pnpm dev:world` compares each minute what is due.
 
-When a brought thing is withdrawn, its bringer learns whether they, the owner or the desk deleted it. Another player holding it learns only that it was deleted. Both hear this in their own perceptions even in different rooms.
+When a brought thing is withdrawn, its bringer learns whether they, the owner or the desk deleted it, or that it was torn up. Another player holding it learns only that it was deleted. Both hear this in their own perceptions even in different rooms.
 
 ### What deleting can't undo
 

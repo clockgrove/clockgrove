@@ -50,6 +50,7 @@ const forOnePlayer = (kind: string) =>
   kind === "whisper" ||
   kind === "skip" ||
   kind === "turn" ||
+  kind === "withdrawal" ||
   kind === HOLDING_ALONE ||
   kind === ROUND_ALONE
     ? { private: true as const }

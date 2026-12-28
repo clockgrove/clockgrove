@@ -11,10 +11,10 @@ import type { TurnChoices } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
-import type { PostgreSqlCommandOwner } from "../../world-commands.js";
+import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
 import { availableMedia, type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
-import { assertContextScope } from "../requests.js";
+
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
@@ -69,7 +69,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               );
             let selection = turnMedia;
             if (turnMedia === "choices" || turnMedia === "preferred") {
-              assertContextScope(context, scope);
+              if (
+                turnMedia === "preferred" &&
+                !context.grants.some((grant) => grant === "runtime:world-command")
+              )
+                return { answer: { content: [] }, ok: true };
+              assertWorldCommandContext(context, scope);
               const options = record(body, "turn");
               const change = turnMedia === "choices";
               exactKeys(
