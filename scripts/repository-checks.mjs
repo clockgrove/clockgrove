@@ -205,7 +205,7 @@ function environment() {
     [names]: digest(files.sort().join("\0")),
     CHECK_RUNTIME_TESTS: digest(
       files
-        .filter((file) => file.startsWith("apps/runtime/test/") && file.endsWith(".test.ts"))
+        .filter((file) => file.startsWith("apps/runtime/test/") && /\.test\.ts$/u.test(file))
         .sort()
         .join("\0"),
     ),
