@@ -30,7 +30,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -168,6 +168,12 @@ export function visitorPlace(
   const { receivers: _, referenced, ...seeds } = place;
   // A drop or a load can spill hidden contents. Record discoveries for every witness.
   const action = actionOf(payload)?.kind;
+  // Explicit event subscriptions still carry a use (such as a bell) beyond
+  // the room. They do not extend the audience of words or handling.
+  const subscribers = perceiver?.policy.subscribers;
+  if (family.id !== "speech" && type !== VISITOR_MOBILITY && Array.isArray(subscribers))
+    for (const subscriber of subscribers)
+      if (typeof subscriber?.observerId === "string") referenced.add(subscriber.observerId);
   const modalities = perceiver?.policy.modalities;
   const sound =
     type === "visitor.say" && !seeds.timed && Array.isArray(modalities)

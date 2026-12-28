@@ -189,7 +189,7 @@ moved is counted.
 A place is part of the live state. Its own things are every thing in some spaces (those named, and
 those of the things named), the things named without their spaces (`seeds.named`), and whatever
 is held or sheltered by one of those. Beside them are the header, their per-thing
-records, and the things a rule only asks about: every actor and its chosen target, every portal,
+records, and the things a rule only asks about, including chosen targets, every portal,
 whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these, and each
 of `seeds.named`, comes with only
 what holds or shelters it, never with what else that shelter or container holds. Only a step running full decision queue, wellbeing
