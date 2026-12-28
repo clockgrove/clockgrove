@@ -509,9 +509,8 @@ export function withInside(
 }
 
 /**
- * What passes when `from` hands `objectId` to `to`: the thing, and each thing inside it, that is by a
- * record or the pack's word the giver's own. What is only theirs because it was on them follows
- * whoever has it now, and what is another's stays that other's.
+ * The recipient acquires the thing even when nobody claimed it first. Contents inherit
+ * its new title unless separately owned. Only the giver's own separate titles travel.
  */
 export function passedAlong(
   state: OwnedWorld,
@@ -521,15 +520,18 @@ export function passedAlong(
   to: Holder,
   by: "gift" | "trade",
 ): readonly OwnershipPass[] {
+  // A resident picking something up can be recorded as a give to self.
+  if (sameOwner(from, to)) return [];
   return withInside(state, objectId).flatMap((id) => {
     const found = ownerOf(state, policy, id);
+    const root = id === objectId;
+    const free = root && !found?.owner && found?.by !== "pack";
     const own =
-      found?.on === id &&
-      found.by !== "kept" &&
-      found.owner !== null &&
+      found?.owner &&
+      (root || (found.on === id && found.by !== "kept")) &&
       found.owner.kind !== "side" &&
       owns(state, policy, found.owner, from) &&
       !sameOwner(found.owner, to);
-    return own ? [passTo(state, policy, id as ObjectId, to, by)] : [];
+    return free || own ? [passTo(state, policy, id as ObjectId, to, by)] : [];
   });
 }

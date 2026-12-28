@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
+  applyOwnershipPass,
   changeAmounts,
   characterHolder,
   DomainValidationError,
@@ -17,7 +18,7 @@ import {
 import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
-import { carries } from "../../world/held-trades.js";
+import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopPrice } from "../../world/prices.js";
 import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
@@ -101,6 +102,18 @@ function canTransfer(policy: WorldBehaviorPolicy, state: WorldState, leg: Return
   );
 }
 
+type Purchase =
+  | Exclude<PaymentFact, { action: "shop-rent" }>
+  | Extract<StallFact, { action: "stall-buy" }>;
+
+function receivingPile(fact: Purchase) {
+  return fact.action === "stall-buy"
+    ? fact.receiveId
+    : fact.action === "shop-buy"
+      ? fact.goodsId
+      : fact.purseId;
+}
+
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   if (fact.action !== "stall-buy") {
     const { purseId, tillId, money, unitPrice } = fact;
@@ -124,6 +137,19 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   if (fact.action === "stall-post") {
     const other = without(fact.stall.personaId).filter((row) => row.stockId !== fact.stall.stockId);
     return { ...state, stalls: [...other, fact.stall] };
+  }
+  if ("receipt" in fact && fact.receipt) {
+    const { owner, objectId, by, from } = fact.receipt;
+    const buyer = fact.action === "stall-buy" ? fact.buyerId : fact.personaId;
+    if (
+      owner?.kind !== "persona" ||
+      owner.personaId !== buyer ||
+      by !== "trade" ||
+      from !== null ||
+      objectId !== receivingPile(fact)
+    )
+      throw new DomainValidationError("receipt", "only the player's receiving pile may pass");
+    state = applyOwnershipPass(state, fact.receipt);
   }
   if ("actorId" in fact) {
     const after = legs(fact).reduce(
@@ -284,6 +310,13 @@ export function decideStall(
     for (const move of legs(fact)) {
       if (!canTransfer(policy, state, move))
         return refuse("The goods or payment cannot be transferred.");
+    }
+    if (fact.action !== "shop-rent") {
+      const receipt = receiptTitle(state, policy, receivingPile(fact), {
+        kind: "persona",
+        personaId,
+      });
+      if (receipt) fact = { ...fact, receipt };
     }
     const decision = accept(fact);
     if (

@@ -113,6 +113,11 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     }
   }
   expect(replay([...handoff, pickup, open, move])).toMatchObject({
+    refusal: { code: "STEP_FAILED" },
+    result: { index: 5 },
+  });
+  const allow = { player: 2, kind: "offer", act: { kind: "own-allow", objectId, to: "guest-1" } };
+  expect(replay([...handoff, allow, pickup, open, move])).toMatchObject({
     status: "ok",
     result: { ending: "light" },
   });
