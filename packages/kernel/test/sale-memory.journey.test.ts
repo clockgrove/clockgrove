@@ -5,6 +5,7 @@ import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  createWorldSchedules,
   executeWorldKernel,
   LiveWorld,
   type WorldKernelInput,
@@ -25,7 +26,7 @@ it("remembers only a seen sale and carries the witness's story to another place"
     place: { placeId: "market", first: true },
     entities: [
       ...world.state.entities,
-      ...["witness", "away"].map((id) => ({
+      ...["witness", "away", "screened", "denied"].map((id) => ({
         objectId: id as ObjectId,
         archetypeId,
         pose,
@@ -36,15 +37,15 @@ it("remembers only a seen sale and carries the witness's story to another place"
   });
   const perception = {
     policyVersion: "sale-test@1",
-    actors: ["buyer", "cooper", "witness", "away"],
+    actors: ["buyer", "cooper", "witness", "away", "screened", "denied"],
     modality: "sight",
     modalities: {},
     policy: {
       version: 3,
       modalities: [{ modality: "sight", range: 4000 }],
-      access: [],
+      access: [{ observerId: "denied", effect: "deny" }],
       attention: [],
-      occlusions: [],
+      occlusions: [{ observerId: "screened", modality: "sight" }],
       subscribers: [],
       viewers: [],
     },
@@ -55,8 +56,9 @@ it("remembers only a seen sale and carries the witness's story to another place"
     payload: object,
     extra: Partial<WorldKernelInput> = {},
   ) {
+    const live = LiveWorld.from(state);
     const base = containmentInput(
-      advanceInput({ ...world, state }, type, state.simulationTime),
+      advanceInput({ ...world, state: live.state }, type, state.simulationTime),
       type,
       { schemaVersion: 1, ...payload },
       type,
@@ -64,10 +66,10 @@ it("remembers only a seen sale and carries the witness's story to another place"
     if (base.input.kind !== "command") throw new Error("command required");
     const { command } = base.input;
     const by = { effectiveActorId: type === "shop.pay" ? "buyer" : "witness" };
-    const live = LiveWorld.from(state);
     const result = executeWorldKernel(
       {
         ...base,
+        schedules: createWorldSchedules(state, base.pack.pack, base.ids),
         ...extra,
         attribution: { ...base.attribution, ...by },
         input: {
@@ -79,8 +81,11 @@ it("remembers only a seen sale and carries the witness's story to another place"
     );
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.result.events.reduce(reduceWorldEvent, state).saleStories).toEqual(
-      live.state.saleStories,
+      result.result.state.saleStories,
     );
+    const replay = LiveWorld.from(state);
+    for (const event of result.result.events) replay.replay(event);
+    expect(replay.state.saleStories).toEqual(live.state.saleStories);
     return result.result;
   }
   const sale = act(
@@ -141,6 +146,7 @@ it("remembers only a seen sale and carries the witness's story to another place"
     ...world.state,
     place: { placeId: "outside" },
     entities: [],
+    wellbeing: { ...world.state.wellbeing!, entries: [] },
     spatialFrames: here.spatialFrames.map((frame) => ({ ...frame, frameId })),
   });
   const arrival = act(

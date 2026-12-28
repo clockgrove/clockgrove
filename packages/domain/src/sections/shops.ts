@@ -6,6 +6,7 @@ import { materialQuantitySchema, resourceKindSchema } from "../components/catalo
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { ContainmentEventData } from "../events/containment-events.js";
 import { declare } from "../events/declaration.js";
+import { livesKept } from "../lifecycle/lifecycle.js";
 import { isOwnershipPass, type OwnershipPass } from "../ownership.js";
 import type { WorldSection } from "../section.js";
 
@@ -231,8 +232,12 @@ export const shopsSection: WorldSection<"shops"> = {
     },
     saleStories: {
       order: 91,
-      check({ saleStories }) {
-        if (saleStories !== undefined && !sales.safeParse(saleStories).success)
+      check(state) {
+        const { saleStories } = state;
+        if (
+          saleStories !== undefined &&
+          (saleStories.length > livesKept(state) || !sales.safeParse(saleStories).success)
+        )
           throw new DomainValidationError("state.saleStories", "invalid resident sale");
       },
     },
@@ -269,19 +274,16 @@ export const shopsSection: WorldSection<"shops"> = {
     const audience = new Set<string>(participants);
     if (audience.size !== participants.length)
       throw new DomainValidationError("event.payload.witnesses", "duplicate sale observer");
-    const stories = participants.map((actorId) => ({
-      actorId,
-      kind: p.goods.kind,
-      money: p.money.kind,
-      unitPrice: p.unitPrice,
-      quantity: p.goods.quantity,
-      side:
-        actorId === p.actorId
-          ? ("bought" as const)
-          : actorId === p.payeeId
-            ? ("sold" as const)
-            : ("saw" as const),
-    }));
+    const stories = participants.map(
+      (actorId): z.infer<typeof sale> => ({
+        actorId,
+        kind: p.goods.kind,
+        money: p.money.kind,
+        unitPrice: p.unitPrice,
+        quantity: p.goods.quantity,
+        side: actorId === p.actorId ? "bought" : actorId === p.payeeId ? "sold" : "saw",
+      }),
+    );
     return {
       ...changeAmounts(paid, { type: "resource.transferred", payload: p.goods }),
       saleStories: [
