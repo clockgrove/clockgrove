@@ -61,19 +61,19 @@ export function moveDetail(
 /** Offers and calls are commons facts, without a move or its deed witnesses. */
 export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity) {
   if (!act.perception) return {};
-  const { seen } = visitorAudience(
+  const { seen, reduced } = visitorAudience(
     act.state,
     act.spaceId,
     act,
     act.perception.policy,
     to ? objectId : undefined,
   );
-  if (!seen.length) return {};
+  if (!seen.length && !reduced.length) return {};
   const handling: Handling = {
     act: to ? "offered" : "called back",
     name: person(act, act),
     thing: thing(act, objectId),
     ...(to && { recipient: person(act, to) }),
   };
-  return { handling, exchange: { spaceId: act.spaceId, seen } };
+  return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
 }

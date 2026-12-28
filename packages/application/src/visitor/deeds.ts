@@ -68,7 +68,11 @@ export interface RecordedAct extends BodyLimits {
 /** What an act's own event says it did: its deeds, and the act itself when that was none. */
 export interface RecordedActs {
   readonly handling?: ReturnType<typeof moveDetail>;
-  readonly exchange?: { readonly spaceId: string; readonly seen: readonly string[] };
+  readonly exchange?: {
+    readonly spaceId: string;
+    readonly seen: readonly string[];
+    readonly reduced: readonly string[];
+  };
   readonly deeds?: readonly RecordedDeed[];
   readonly did?: RecordedAct;
   /** The amount that what the thing went into or came out of was divided from, when it is part of one. */
@@ -443,7 +447,8 @@ function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined
           commandId: event.commandId,
           spaceId: exchange.spaceId,
           handling,
-          observers: exchange.seen.map((observerId) => ({
+          observers: [...exchange.seen, ...exchange.reduced].map((observerId, index) => ({
+            reducedSight: index >= exchange.seen.length,
             observerId,
             modality: "sight",
             reasonCode: "space-contents",

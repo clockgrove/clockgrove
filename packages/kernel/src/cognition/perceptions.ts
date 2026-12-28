@@ -892,6 +892,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly reducedSight?: boolean;
   readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly observerId: string;
@@ -939,7 +940,15 @@ export function perceiveRecordedSpeech(
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
   const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
-  for (const { observerId, modality, reasonCode, faintlyIn, sound, standingSound } of observers) {
+  for (const {
+    observerId,
+    modality,
+    reasonCode,
+    faintlyIn,
+    reducedSight,
+    sound,
+    standingSound,
+  } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -949,7 +958,7 @@ export function perceiveRecordedSpeech(
       reason: {
         observerId,
         code: reasonCode,
-        detailLevel: faintlyIn === undefined ? "full" : "reduced",
+        detailLevel: faintlyIn === undefined && !reducedSight ? "full" : "reduced",
       },
       modality,
       ...(standingSound && { standingSound }),

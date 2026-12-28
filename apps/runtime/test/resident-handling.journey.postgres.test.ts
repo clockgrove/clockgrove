@@ -5,9 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TalkReceipt } from "@clockgrove/contracts";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
@@ -33,7 +33,19 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
     for (const entry of [...spaces, ...actors, ...policies]) {
       const bytes = fixture.resources[entry.path]!;
       const text = new TextDecoder().decode(bytes);
-      const renamed = text.replaceAll('"beacon.gallery"', '"beacon.upper"');
+      if (entry.path === "policies/perception.json") {
+        const perception = decodeResource(bytes, entry.path) as Json;
+        perception.actors.push("beacon.lamp");
+        perception.policy.access.push({ observerId: "beacon.pilot", effect: "reduce" });
+        const resource = encodeResource(perception);
+        fixture.resources[entry.path] = resource;
+        entry.sha256 = await sha256Hex(resource);
+        continue;
+      }
+      const renamed =
+        entry.id === "beacon.pilot"
+          ? text.replaceAll('"beacon.gallery"', '"beacon.hall"')
+          : text.replaceAll('"beacon.gallery"', '"beacon.upper"');
       if (renamed === text) continue;
       if (entry.id === "beacon.gallery") entry.id = "beacon.upper";
       const resource = new TextEncoder().encode(renamed);
@@ -44,7 +56,10 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
     const resource = encodeResource({
       type: "clockgrove.disclosure-policy",
       schemaVersion: 1,
-      actors: ["beacon.master", "beacon.pilot"].map((actorId) => ({ actorId, withhold: [] })),
+      actors: ["beacon.master", "beacon.pilot", "beacon.lamp"].map((actorId) => ({
+        actorId,
+        withhold: [],
+      })),
     });
     fixture.resources[path] = resource;
     fixture.manifest.policies.push({
@@ -129,18 +144,20 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await scene();
       const memories = async () =>
         JSON.parse(
-          await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}',e.payload->'participants') ORDER BY p.actor_sequence)
+          await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}',e.payload->'participants',p.payload->>'detailLevel') ORDER BY p.actor_id,p.actor_sequence)
  FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
  WHERE p.event_type='PerceptionRecorded' AND p.payload->>'sourceEventType' IN ('visitor.mobility','visitor.commons')`),
         );
-      const seen = (key: string, act: string, extra: object = {}) => [
-        "beacon.master",
-        key,
-        "sight",
-        "beacon.hall",
-        { act, name, thing: "Hammer", ...extra },
-        [],
-      ];
+      const seen = (key: string, act: string, extra: object = {}) =>
+        [
+          "beacon.master",
+          key,
+          "sight",
+          "beacon.hall",
+          { act, name, thing: "Hammer", ...extra },
+          [],
+          "full",
+        ] as const;
       const to = { recipient: "Guest abcdef" };
       const expected = [
         seen("lift", "picked up"),
@@ -153,13 +170,26 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         seen("call", "called back"),
         seen("hidden", "picked up", { thing: "something" }),
       ];
-      expect(await memories()).toEqual(expected.slice(0, 5));
+      // The pilot sees the same acts without names. The lamp remains in the tower.
+      const witnessed = (acts: typeof expected) => [
+        ...acts,
+        ...acts.map(([, key, sense, place, { act }]) => [
+          "beacon.pilot",
+          key,
+          sense,
+          place,
+          { act },
+          [],
+          "reduced",
+        ]),
+      ];
+      expect(await memories()).toEqual(witnessed(expected.slice(0, 5)));
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
       await act("gone", "visitor.leave", {}, other);
       await scene();
       await expectHistoryReplayInert(owner);
-      expect(await memories()).toEqual(expected);
+      expect(await memories()).toEqual(witnessed(expected));
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, {
           version: 1,
