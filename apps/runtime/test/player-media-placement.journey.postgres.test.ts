@@ -13,10 +13,8 @@ it("credits only perceived placements through recall, a lift, resident help and 
     chest = "beacon.chest",
     keeper = "beacon.master";
   const { call } = await (await guestWorlds(onTestFinished))("placements", true, undefined, {
-    time: "play",
+    time: "own",
     modelsOff: true,
-    // Keep the keeper available before their first search for water.
-    decisionAndTideIntervalMs: 3_600_000n,
     policy: ({ entities, mobility }) => ({
       carrying: true,
       entities: entities.map((e) =>
@@ -39,7 +37,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const a = (await call("play_start", { name: "Ada", time: "play" })).value;
+  const a = (await call("play_start", { name: "Ada", time: "own" })).value;
   const join = async (name: string) =>
     (await call("play_join", { invitation: a.invitation, name })).value;
   const b = await join("Bo"),
