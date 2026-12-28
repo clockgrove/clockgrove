@@ -247,6 +247,8 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
+  /** The actor remembers hearing its own spoken answer. */
+  readonly ownAnswer?: true;
   /** A personal transfer supported by this admitted record. */
   readonly transfer?: {
     readonly action: "found" | "left" | "gave away" | "received";
