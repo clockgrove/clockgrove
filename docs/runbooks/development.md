@@ -5,7 +5,7 @@
 | Tool | Version | Needed for |
 | --- | --- | --- |
 | Node | 26.15.0 | Everything (`mise.toml`, `package.json` `engines`) |
-| pnpm | 12.9.1 | Everything (`packageManager`, through Corepack) |
+| pnpm | 12.31.0 | Everything (`packageManager`, through Corepack) |
 | PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 1.0.x or 0.8.6+, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
 | Python 3 | any | `verify:docs` |
 | Git and Git LFS | any | LFS inputs of the checks |
@@ -25,7 +25,7 @@
   command -v git >/dev/null || { echo 'Git is required.' >&2; exit 1; }
   command -v git-lfs >/dev/null || { echo 'Git LFS is required (git-lfs.com).' >&2; exit 1; }
   corepack enable
-  pnpm --version | grep -qx '12.9.1' || { echo 'pnpm 12.9.1 is required (packageManager in package.json).' >&2; exit 1; }
+  pnpm --version | grep -qx '12.31.0' || { echo 'pnpm 12.31.0 is required (packageManager in package.json).' >&2; exit 1; }
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
