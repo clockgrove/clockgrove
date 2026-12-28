@@ -56,6 +56,7 @@ function configure(mode: string) {
     if (mode !== "unknown") perception.knownSounds = { [pilot]: [keeper] };
     if (mode === "rank") {
       const visitors = read("policies/visitors.json");
+      visitors.entities.find((item: Json) => item.id === pilot).manner = { heeds: ["go"] };
       visitors.carrying = true;
       visitors.livingOnly = true;
       visitors.mobility.archetypes.push(
@@ -303,6 +304,17 @@ it("brings the free resident who trusts the caller most and keeps them until for
     expect(await arrivals()).toMatchObject([
       { objectId: pilot, spaceId: "beacon.hall", answeredCall: keeper },
     ]);
+    const competing = await submit(
+      "leave",
+      { characterId: pilot, action: { kind: "go", exit: "north" } },
+      revision,
+      undefined,
+      "visitor.ask",
+    );
+    expect(competing.value).toMatchObject({
+      status: "refused",
+      refusal: { code: "declined", reason: "I need to stay here and help." },
+    });
     async function advance(through: bigint) {
       const advanced = await withClient(fixture.environment, (client) =>
         advanceDueWork(

@@ -22,7 +22,7 @@ import {
   visitorItemById,
   walkMarks,
 } from "@clockgrove/kernel";
-import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, settling, stayingToHelp, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { confirmFalls, withoutConfirmation } from "../confirming.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
@@ -332,6 +332,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
     if (!decided.ok) return answeredNo(act, asked.characterId, decided);
+    if (named.asked.kind === "go") {
+      const staying = stayingToHelp(act, characterId, asked.characterId);
+      if (staying) return staying;
+    }
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;

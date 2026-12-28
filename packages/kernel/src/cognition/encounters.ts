@@ -1,6 +1,10 @@
 // package-export: *
 
-import type { BeliefRevisedPayload, RelationshipRevisedPayload } from "@clockgrove/contracts";
+import type {
+  BeliefRevisedPayload,
+  ObjectId,
+  RelationshipRevisedPayload,
+} from "@clockgrove/contracts";
 import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import type { TellPayload } from "../world/input.js";
 import { tellOfDeed } from "./deeds.js";
@@ -77,7 +81,7 @@ function willing(
     .map((r) => r.holderId);
 }
 
-export function encounterResponses(input: DeedEncounterInput): Responses {
+export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigint): Responses {
   const { holderId, listenerId, deeds, policy } = input;
   const choices = deeds.encounters;
   if (!choices?.length || !relationshipsOn(policy, holderId)) return { guard: false, words: [] };
@@ -131,7 +135,14 @@ export function encounterResponses(input: DeedEncounterInput): Responses {
     });
     if (personId === listenerId) listenerTrust = regard.trust;
     if (!regard.wrongs.length) continue;
-    if (regard.fear >= deeds.responses.avoidAtFear) frightened = true;
+    if (
+      regard.fear >= deeds.responses.avoidAtFear &&
+      (answeredAt === undefined ||
+        regard.wrongs.some(
+          ({ deed }) => deed?.atRevision === undefined || BigInt(deed.atRevision) <= answeredAt,
+        ))
+    )
+      frightened = true;
     if (choices.includes("warn") && regard.distrust >= deeds.responses.refuseAtDistrust)
       for (const wrong of regard.wrongs) warnings.add(wrong.beliefId);
   }
@@ -162,23 +173,26 @@ export function attendingCalls(
   state: WorldState,
   evidence: Omit<RegardInput, "personId" | "holderId" | "at">,
 ) {
-  const attending = new Set<import("@clockgrove/contracts").ObjectId>();
+  const attending = new Set<ObjectId>();
   const beliefs = Map.groupBy(Array.from(evidence.beliefs), (b) => b.provenance.ownerActorId);
   const ties = Map.groupBy(Array.from(evidence.relationships), (edge) => edge.fromActorId);
   for (const actor of state.entities) {
-    const holderId = actor.answeredCall;
-    if (!holderId || !isCharacter(actor)) continue;
+    if (!actor.answeredCall || !isCharacter(actor)) continue;
+    const { callerId: holderId, revision } = actor.answeredCall;
     const caller = findEntity(state.entities, holderId);
     if (!isCharacter(caller) || caller.spaceId !== actor.spaceId) continue;
-    const { respondents } = encounterResponses({
-      ...evidence,
-      holderId,
-      at: Number(state.simulationTime),
-      away: new Set(),
-      quiet: new Set(),
-      beliefs: beliefs.get(holderId) ?? [],
-      relationships: ties.get(holderId) ?? [],
-    });
+    const { respondents } = encounterResponses(
+      {
+        ...evidence,
+        holderId,
+        at: Number(state.simulationTime),
+        away: new Set(),
+        quiet: new Set(),
+        beliefs: beliefs.get(holderId) ?? [],
+        relationships: ties.get(holderId) ?? [],
+      },
+      revision,
+    );
     if (respondents) attending.add(actor.objectId);
   }
   return attending;

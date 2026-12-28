@@ -89,7 +89,8 @@ export function meetResidents(
     return act;
   };
   const policy = perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
-  const choices = (holderId: string, away: ReadonlySet<string>, listenerId?: string) =>
+  const nobody = new Set<string>();
+  const choices = (holderId: string, listenerId: string) =>
     deedChoices({
       beliefs: beliefs.get(holderId) ?? [],
       relationships: ties.get(holderId) ?? [],
@@ -97,15 +98,14 @@ export function meetResidents(
       deeds,
       policy,
       at: Number(after.state.simulationTime),
-      away,
+      away: nobody,
       quiet: new Set(resident(holderId)?.quietFor),
-      ...(listenerId && { listenerId }),
+      listenerId,
     });
   // A helper must recognize the caller through ordinary perception before choosing to move.
-
   if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch")) {
     const called = attendingCalls(after.state, { ...evidence, policy, deeds });
-    const answered = new Set(Array.from(called, (id) => resident(id)!.answeredCall));
+    const answered = new Set(Array.from(called, (id) => resident(id)!.answeredCall?.callerId));
     const busy = helpingResidents(after.state);
     for (const { actorId } of openExchanges(after.state)) busy.add(actorId);
     const rooms = characterRooms(installed.policy, installed.spaceDefinitions, after.state);
@@ -180,14 +180,13 @@ export function meetResidents(
       }
     }
   }
-  const nobody = new Set<string>();
   for (const holder of actors) {
     if (!known.get(holder)?.size) continue;
     for (const listener of actors) {
       if (holder === listener || resident(holder)?.spaceId !== resident(listener)?.spaceId)
         continue;
       const heard = known.get(listener)!;
-      for (const { payload } of choices(holder, nobody, listener).words) {
+      for (const { payload } of choices(holder, listener).words) {
         if (!heard.has(payload.subjectId) && respond(holder, "social.tell", payload))
           heard.add(payload.subjectId);
       }

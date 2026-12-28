@@ -200,7 +200,10 @@ export function reduceCharacterEvent(
           changed.set(
             id,
             id === objectId && event.payload.answeredCall
-              ? { ...arrived, answeredCall: event.payload.answeredCall }
+              ? {
+                  ...arrived,
+                  answeredCall: { callerId: event.payload.answeredCall, revision: state.revision },
+                }
               : arrived,
           );
         }
