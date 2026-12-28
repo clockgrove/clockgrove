@@ -357,12 +357,15 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const moved = transition?.kind === "moved" ? transition : undefined;
     const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
-      const denied = moveDenial(act, moved, inventory);
+      const denied = moveDenial(act, moved, inventory, person);
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
     }
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
-    if (moved && !resident && borneBy(state, person, moved.fromSpaceId))
+    if (moved && borneBy(state, person, moved.fromSpaceId)) {
+      if (resident)
+        return refused({ code: "policy-denied", reason: "You are carrying something together." });
       return carryTogether(act, moved);
+    }
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && (resident || inventory.length > 0)) {
       const held = heldBy(act);

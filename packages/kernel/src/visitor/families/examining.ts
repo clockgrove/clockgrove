@@ -406,7 +406,7 @@ export function feltOnLift(
 export function examineThing(
   policy: CarryingMap,
   current: MobilityState,
-  visitor: Here,
+  visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
   target: string,
   sense?: ExaminationSense,
 ):
@@ -459,7 +459,12 @@ export function examineThing(
   }
   const seen = senses.includes("sight") && !reading?.ash;
   const writing = seen
-    ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
+    ? examinedWriting(
+        policy,
+        current.state,
+        visitor.person ?? personaHolder(visitor.personaId),
+        objectId,
+      )
     : undefined;
   if (writing?.words)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });

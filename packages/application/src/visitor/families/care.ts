@@ -182,7 +182,7 @@ export function careOffers({
         : entity.resource.kind === "water" && (resident || needs?.thirst)
           ? "drink"
           : undefined;
-    if (kind && !consentDenial(policy, state, act, [objectId]))
+    if (kind && !consentDenial(policy, state, { ...act, resident }, [objectId]))
       offers.push(
         offer({ kind, objectId: id }, kind + " from " + name, CARE, {
           action: { kind, objectId },
@@ -286,7 +286,7 @@ export const careFamily: VisitorFamily<"care"> = {
         food.useCondition?.consumed ||
         food.heldBy?.kind !== "character" ||
         food.heldBy.objectId !== person.objectId ||
-        consentDenial(policy, state, act, [care.objectId])
+        consentDenial(policy, state, { ...act, resident: true }, [care.objectId])
       )
         return unavailable("unreachable");
       const events = fed(

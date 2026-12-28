@@ -215,16 +215,16 @@ export const usingFamily: VisitorFamily<"using"> = {
     });
     if (protectedTarget) return protectedTarget;
     const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
+    const person = actingHolder(act);
     const settled = decideVisitorUse(
       policy,
       current,
-      { ...act, person: actingHolder(act) },
+      { ...act, person, resident: person.kind === "character" },
       action,
       act.eventId,
     );
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
-    const person = actingHolder(act);
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
 

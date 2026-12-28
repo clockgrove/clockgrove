@@ -10,60 +10,67 @@ const food = "beacon.hammer";
 const book = "beacon.chest";
 const pass = { action: { kind: "game-pass", gameId: "game-1" } };
 it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () => {
-  const world = await living((policy) => ({
-    ...policy,
-    playerNeeds: {},
-    tiredness: { limit: 1, restMs: 60000 },
-    spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
-    knowHow: [
-      {
-        id: "knots",
-        name: "Knots",
-        opens: [{ use: "strike", targetId: "beacon.desk" }],
-        readIn: [book],
-      },
-    ],
-    games: [
-      {
-        id: "table",
-        name: "Table",
-        about: "Carry a meal.",
-        start: { on: "players" },
-        players: { min: 2, max: 2 },
-        turns: {
-          acts: ["read", "take", "care", "move"],
-          pieces: [food, book],
-          leaveOnExit: false,
-          characters: [
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      playerNeeds: {},
+      tiredness: { limit: 1, restMs: 60000 },
+      spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
+      knowHow: [
+        {
+          id: "knots",
+          name: "Knots",
+          opens: [{ use: "strike", targetId: "beacon.desk" }],
+          readIn: [book],
+        },
+      ],
+      games: [
+        {
+          id: "table",
+          name: "Table",
+          about: "Carry a meal.",
+          start: { on: "players" },
+          players: { min: 2, max: 2 },
+          turns: {
+            acts: ["read", "take", "care", "move"],
+            pieces: [food, book],
+            leaveOnExit: false,
+            characters: [
+              {
+                actorId,
+                fallback: ["read", "take", "care", "move"],
+                moves: [
+                  {
+                    type: "visitor.commons",
+                    payload: { action: { kind: "read", objectId: book } },
+                  },
+                  {
+                    type: "visitor.mobility",
+                    payload: { action: { kind: "pickup", objectId: food } },
+                  },
+                  { type: "visitor.care", payload: { action: { kind: "eat", objectId: food } } },
+                  { type: "visitor.move", payload: { exit: "north" } },
+                ],
+              },
+            ],
+            phases: [{ id: "turn", rule: "ordered", end: { count: 1 } }],
+          },
+          actRules: [{ id: "carry food", act: "care", when: { is: "player-holds", thing: food } }],
+          endings: [
             {
-              actorId,
-              fallback: ["read", "take", "care", "move"],
-              moves: [
-                { type: "visitor.commons", payload: { action: { kind: "read", objectId: book } } },
-                {
-                  type: "visitor.mobility",
-                  payload: { action: { kind: "pickup", objectId: food } },
-                },
-                { type: "visitor.care", payload: { action: { kind: "eat", objectId: food } } },
-                { type: "visitor.move", payload: { exit: "north" } },
-              ],
+              id: "top",
+              name: "Top",
+              how: "Climb.",
+              says: "Done.",
+              when: { is: "player-in", space: "beacon.tower" },
+              result: "win",
             },
           ],
-          phases: [{ id: "turn", rule: "ordered", end: { count: 1 } }],
         },
-        endings: [
-          {
-            id: "top",
-            name: "Top",
-            how: "Climb.",
-            says: "Done.",
-            when: { is: "player-in", space: "beacon.tower" },
-            result: "win",
-          },
-        ],
-      },
-    ],
-  }));
+      ],
+    }),
+    [{ subject: "visitor", fact: "senses", value: ["touch", "hearing"] }],
+  );
   await world.join("ada");
   world.set((state) => ({
     ...state,
@@ -185,7 +192,7 @@ it("settles a sealed pickup and crossing on the same character", async () => {
   );
   expect(result.refusal).toBeUndefined();
   expect(world.state().games?.open[0]?.turn?.closed).toBe("everyone");
-  await world.alarm(clock,1000n);
+  await world.alarm(clock, 1000n);
   expect(world.thing(food)).toMatchObject({
     spaceId: "beacon.gallery",
     heldBy: { kind: "character", objectId: actorId },
