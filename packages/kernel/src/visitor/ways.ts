@@ -67,8 +67,8 @@ export function heldWords(
   const hold = livingDoor(policy, visitor.state, anchor, exit);
   if (!sensing || !hold || !holdsFast(hold)) return "That way is held shut.";
   const { fastening, condition, inside, own, far } = hold;
-  const carries = (id: string) =>
-    visitorInventory(visitor.possessions ?? [], visitor.personaId).some((key) => key === id);
+  const keys = new Set<string>(visitorInventory(visitor.possessions ?? [], visitor.personaId));
+  const carries = (id: string) => keys.has(id) && !visitor.state.elements?.things[id]?.ash;
   const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
   const name =
     own.length && sensing === "sight"

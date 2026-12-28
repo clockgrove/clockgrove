@@ -226,7 +226,7 @@ export function goingAlong(
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;
-      if (exit.way?.emptyHanded && (cargo.length || loose)) return false;
+      if (exit.way?.emptyHanded && cargo.length) return false;
       if (!policy.carrying) return true;
       // They bear it already, so only the way is judged, with all that crosses it at once.
       const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };
