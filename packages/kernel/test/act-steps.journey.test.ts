@@ -601,7 +601,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
       const quiet = look.result.events.every((event) => event.type === "time.advanced");
       looks[quiet ? "nothing" : "something"] += 1;
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
-      if (name === "lives" && look.result.schedules === world.schedules) {
+      if ((name === "lives" || name === "walks") && look.result.schedules === world.schedules) {
         looks.indexed++;
         expect(look.result.scheduleMutations).toEqual([]);
         expect(world.schedules.every((item) => item.dueAt > look.result.state.simulationTime)).toBe(
@@ -621,7 +621,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
     if (name === "water") expect(looks.nothing).toBe(0);
     else expect(looks.nothing, name).toBeGreaterThan(10);
     expect(looks.something, name).toBeGreaterThan(5);
-    if (name === "lives") expect(looks.indexed).toBeGreaterThan(0);
+    if (name === "lives" || name === "walks") expect(looks.indexed).toBeGreaterThan(0);
     if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }
