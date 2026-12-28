@@ -9,6 +9,7 @@ export interface RoleActor {
   kind: string;
   space?: string;
   resource: boolean;
+  character: boolean;
 }
 
 /** Check author-visible roles as soon as the policy is read. Pack validation adds
@@ -29,7 +30,12 @@ export function checkLivingRoles(
     if (!entity) return report(code, at, "expected a visitor entity");
     const actor = actors?.get(id);
     const profile = actor && profiles.get(actor.kind);
-    const why = characterEntityMovable(entity, policy.mobility?.bindings, profile);
+    // The kernel bars pickup of characters even when their own travel requires world mobility.
+    const why = characterEntityMovable(
+      entity,
+      policy.mobility?.bindings,
+      actor?.character && !profile?.container ? undefined : profile,
+    );
     if (why) report(code, at, "a resident cannot be " + why);
     if (
       entity.discoverBy ||
@@ -93,6 +99,7 @@ export function checkLivingRoles(
     if (
       actors &&
       (!actor?.space ||
+        actor.character ||
         !profile ||
         profile.mobility === "anchored" ||
         (action === "crossSpace" && profile.mobility !== "world"))

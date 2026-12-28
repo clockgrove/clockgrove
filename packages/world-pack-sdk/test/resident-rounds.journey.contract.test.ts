@@ -395,21 +395,39 @@ it("checks resident roles against visitor actions, movement and seeded mobility"
     ],
   };
   refusal({ games: [game] }, "games[0].turns.characters[0].actorId");
-  for (const profile of [
-    { mobility: "world" },
-    { mobility: "anchored", container: { open: true } },
-  ])
-    expect(
-      await pack("port.courier", "port.hall", "play", {
-        mobility: {
-          ...policy.mobility,
-          archetypes: [...policy.mobility.archetypes, { id: "port.person", ...profile }],
-        },
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { code: "INVALID_POLICY", path: "manifest.policies[1].residentRounds[0].actorId" },
-    });
+  const withPerson = (profile: object) => ({
+    mobility: {
+      ...policy.mobility,
+      archetypes: [...policy.mobility.archetypes, { id: "port.person", ...profile }],
+    },
+  });
+  expect(
+    await pack("port.courier", "port.hall", "play", withPerson({ mobility: "world" })),
+  ).toMatchObject({ ok: true });
+  expect(
+    await pack(
+      "port.courier",
+      "port.hall",
+      "play",
+      withPerson({ mobility: "anchored", container: { open: true } }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[1].residentRounds[0].actorId" },
+  });
+  // The pin has world mobility too, but nothing prevents a visitor from picking it up.
+  expect(
+    await pack("port.courier", "port.hall", "play", {
+      entities: describeEntity("port.pin", { manner: { heeds: ["hold"] } }),
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[1].entities[2].manner",
+      message: "a resident cannot be portable",
+    },
+  });
 });
 
 it("checks object roles for required lights, promises, trades and retrieval", async () => {

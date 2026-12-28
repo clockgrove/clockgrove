@@ -59,7 +59,10 @@ function configure(mode: string) {
       visitors.entities.find((item: Json) => item.id === pilot).manner = { heeds: ["go"] };
       visitors.carrying = true;
       visitors.livingOnly = true;
-      // The sailors walk on their own. Leave their archetypes out of visitor pickup.
+      visitors.mobility.archetypes.push(
+        { id: "beacon.keeper-kind", mobility: "world" },
+        { id: "beacon.pilot-kind", mobility: "world" },
+      );
       for (const id of [mate, porter]) {
         const path = "actors/" + id + ".json";
         manifest.actors.push({ id, path, version: 1 });
