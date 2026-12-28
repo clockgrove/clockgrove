@@ -1111,19 +1111,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (row.prepared && row.answer) saved = row;
             }
           }
-          const meeting = physicalBranch
-            ? undefined
-            : learning?.meeting?.(
-                { ...locked, ...visiting },
-                visiting.visitorAnchor
-                  ? []
-                  : dueLearners(
-                      locked,
-                      [],
-                      () => true,
-                      learning.through ?? locked.document.state.simulationTime,
-                    ),
-              );
+          // A preview still needs the caller's evidence at the cut to keep an
+          // answering resident attending, even though it creates no new meetings.
+          const meeting = learning?.meeting?.(
+            { ...locked, ...visiting },
+            visiting.visitorAnchor
+              ? []
+              : dueLearners(
+                  locked,
+                  [],
+                  () => true,
+                  learning.through ?? locked.document.state.simulationTime,
+                ),
+          );
           const encounterActors = meeting?.actors ?? learning?.encounters;
           const encounters = encounterActors?.length
             ? await readDeedEvidence(
