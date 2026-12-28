@@ -872,8 +872,9 @@ export function openPrivateGames(options: {
    * the definition's names, as `privateGamePersonalDetailsWorld` gives them.
    */
   personalDetails?: PersonalDetailsPort<{ readonly principalId: string }>;
-  /** The media desk photos and recordings are brought through; absent, it is off. */
+  /** The local database and command slot become available after this game host opens. */
   worldMedia?: () => WorldMedia | undefined;
+  /** Upload consent and intake are independent of turn generation. */
   mediaDesk?: PrivateGameDesk | undefined;
 }) {
   const pending = new Set<Promise<unknown>>();
@@ -1004,6 +1005,31 @@ export function openPrivateGames(options: {
       if (entry.kind === "action" || entry.kind === "warned")
         turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
+  }
+  /** Replay the same recorded choices as a recap. Only this visitor's turns can become panels. */
+  function privatePanels(journal: readonly GameEvent[], viewer: string, answer: object) {
+    let turns: Map<number, GameAnswer>;
+    if (sharedJournal(journal)) turns = sharedReplay(journal, viewer).turns;
+    else {
+      const issuer = { issue: () => ({ gameId: crypto.randomUUID(), guestId: viewer }) };
+      turns = new Map();
+      const game = createPrivateGameWorld(options.definition, issuer).resume(
+        issuer,
+        openingOf(journal),
+      );
+      replayPrefix(game, journal, turns);
+    }
+    // Walk back from the actual reply, skipping replaced turns after an undo or restart.
+    // The factory accepts up to six panels in strictly increasing turn order.
+    const panels: object[] = [answer];
+    let before = Number("turn" in answer ? answer.turn : 0);
+    for (const prior of [...turns.values()].reverse()) {
+      if (prior.turn >= before) continue;
+      panels.unshift(playerAnswer(prior, narrator));
+      before = prior.turn;
+      if (panels.length === 6) break;
+    }
+    return panels;
   }
   const waiters = new Map<string, Set<() => void>>();
   let closing = false;
@@ -1632,7 +1658,7 @@ export function openPrivateGames(options: {
             : undefined;
         if (input.turnMedia === undefined && !defaults) return json({ content: [] });
         const asked = literal(
-          input.turnMedia ?? defaults,
+          input.turnMedia === undefined ? defaults : input.turnMedia,
           ["pictures", "sound", "both", "painting", "strip", "radio", "available"] as const,
           "turnMedia",
         );
@@ -1680,29 +1706,7 @@ export function openPrivateGames(options: {
                 ...(clip && { clip }),
                 automatic: asked === "radio",
                 privateGame: true,
-                story: async () => {
-                  if (!saved) return;
-                  const { journal } = saved;
-                  const turns = new Map<number, GameAnswer>();
-                  if (sharedJournal(journal)) {
-                    for (const [key, value] of sharedReplay(journal, viewer).turns)
-                      turns.set(key, value);
-                  } else {
-                    const issuer = { issue: () => ({ gameId: id, guestId: viewer }) };
-                    const game = createPrivateGameWorld(options.definition, issuer).resume(
-                      issuer,
-                      openingOf(journal),
-                    );
-                    replayPrefix(game, journal, turns);
-                  }
-                  // The command accepts up to six strictly increasing turns from this player.
-                  const panels = new Map<number, object>();
-                  for (const value of turns.values())
-                    if (value.turn < Number(answer.turn))
-                      panels.set(value.turn, playerAnswer(value, narrator));
-                  panels.set(Number(answer.turn), answer);
-                  return [...panels.values()].slice(-6);
-                },
+                story: async () => saved && privatePanels(saved.journal, viewer, answer),
               },
               asked,
             )
