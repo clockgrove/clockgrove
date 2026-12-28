@@ -69,6 +69,7 @@ function session(
   offer = false,
   borrowed = false,
   {
+    battle,
     hazard,
     tired = false,
     harmSteps,
@@ -76,12 +77,14 @@ function session(
     unattended = false,
     occluded = false,
   }: {
+    battle?: "instant" | "timed";
     hazard?: "rise" | "enter" | "burn";
     unattended?: boolean;
     tired?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
     harmSteps?: {
+      battles?: { gameId: string; loss: number }[];
       residents?: boolean;
       deepWater?: number;
       blow?: number;
@@ -232,7 +235,34 @@ function session(
       ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
     })),
   });
+  const defeat = { name: "Defeat", says: "You lost.", result: "loss", others: "neither" };
   const installed = {
+    ...(battle && {
+      games: [
+        {
+          id: "siege",
+          name: "Siege",
+          about: "Hold out.",
+          players: { min: 1, max: 2 },
+          start: { on: "players" },
+          atOnce: 1,
+          endings: [
+            {
+              ...defeat,
+              id: "end",
+              how: "Defeated.",
+              who: "any",
+              when:
+                battle === "instant"
+                  ? { is: "thing-state", thing: "nowhere", state: "gone" }
+                  : { is: "elapsed", ms: 100 },
+            },
+          ],
+          givingUp: defeat,
+          agreeing: defeat,
+        },
+      ],
+    }),
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
     ...(hazard === "enter" && {
@@ -425,7 +455,9 @@ function session(
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
-              ...((round || hazard) && !visiting && { live: new LivePartition(document) }),
+              ...(battle && { players: document.state.visitors }),
+              ...((round || hazard || battle) &&
+                !visiting && { live: new LivePartition(document) }),
               clockPolicy,
               revision,
               schedules: document.schedules,
@@ -1261,3 +1293,59 @@ it("compensates denied arrivals and charges imported health only on first entry 
   expect(wet.events[0]?.waterHarm).toBeUndefined();
   expect(wet.state.visitors).toMatchObject([{ personaId: "swimmer", needs: { health: 9100 } }]);
 });
+
+it.each(["instant", "timed"] as const)(
+  "settles only the agreed loser at a private %s battle ending",
+  async (battle) => {
+    const { run, body, advance } = session(true, false, false, {
+      battle,
+      harmSteps: { battles: [{ gameId: "siege", loss: 10000 }] },
+    });
+    const agree = { kind: "harm-agreement", choice: "present" };
+    for (const name of ["pat", "sam", "doc"]) await run(name, agree);
+    const start = () =>
+      run("sam", { action: { kind: "game-start", game: "siege" } }, undefined, "visitor.commons");
+    await run("doc", { ...agree, choice: "withdraw" });
+    const denied = await start();
+    if (battle === "instant") {
+      expect(denied.refusal).toMatchObject({
+        code: "no-harm",
+        reason: "Everyone present must agree before a player can be hurt.",
+      });
+    } else {
+      const withheld = (await advance(100n)).events.at(-1)!;
+      expect(withheld.payload).toMatchObject({
+        fact: { action: "game-ended" },
+        battleHarm: { refusal: "Everyone present must agree before a player can be hurt." },
+      });
+      expect(withoutBeliefs(withheld).payload).not.toHaveProperty("battleHarm");
+    }
+    expect(body("sam").needs?.health).toBe(10000);
+    await run("doc", agree);
+    const played = await start();
+    expect(played.refusal).toBeUndefined();
+    const event = (battle === "instant" ? played : await advance(200n)).events.at(-1)!;
+    const gameId = battle === "instant" ? "game-1" : "game-2";
+    expect(event.payload).toMatchObject({
+      fact: { action: "game-ended", gameId },
+      battleHarm: {
+        changes: [
+          {
+            cause: event.eventId,
+            gameId,
+            kind: "battle",
+            from: 10000,
+            to: 0,
+            target: identity("sam"),
+          },
+        ],
+      },
+    });
+    expect(withoutBeliefs(event).payload).not.toHaveProperty("battleHarm");
+    expect(body().needs?.health).toBe(10000);
+    expect(body("sam").needs).toMatchObject({ health: 0, injury: { cause: event.eventId } });
+    expect(body("sam").needs?.diedBy).toBeUndefined();
+    const warning = await run("sam", { kind: "fatal", agree: ["harm", "fatal"] });
+    expect(warning.refusal?.code).toBe("confirmation-required");
+  },
+);

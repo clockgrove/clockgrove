@@ -125,6 +125,10 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     (event.type === VISITOR_COMMONS || event.type === CLOCK_POLICY_CHANGED) &&
     isRecord(event.payload)
   ) {
+    if ("battleHarm" in event.payload) {
+      const { battleHarm: _private, ...payload } = event.payload;
+      return { ...event, payload, payloadHash: computePayloadHash(payload) };
+    }
     const recorded = event.payload.fact;
     if (isRecord(recorded) && recorded.action === "undone" && "closures" in recorded) {
       const { closures: _closures, ...fact } = recorded;
