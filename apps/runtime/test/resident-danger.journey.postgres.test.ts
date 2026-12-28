@@ -34,16 +34,22 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     });
     const { world } = running;
     const journal = journalOf(running);
-    async function advance(spanMs: number) {
+    // worlds/fixture/resources/policies/clock.json starts the lighthouse at 100000.
+    async function advance(elapsed: number) {
+      const throughMs=100_000+elapsed;
+      for(;;){
       const response = await fetch(world.clock.advance, {
         method: "POST",
         headers: {
           authorization: `Bearer ${world.owner.credential}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ...world.scope, spanMs }),
+        body: JSON.stringify({ ...world.scope, throughMs }),
       });
-      expect(await response.json()).toMatchObject({ complete: true });
+      const result=await response.json() as {complete:boolean;simulationTime:string};
+      expect(response.status).toBe(200);
+      if(result.complete){expect(result.simulationTime).toBe(String(throughMs));return;}
+      }
     }
     const sql = truthOf(running.fixture as never);
     const warnings = async (worldId = world.scope.worldId) =>
@@ -77,7 +83,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
         : [],
     );
     expect(await harm()).toEqual([]);
-    await advance(3000);
+    await advance(4000);
     expect(await warnings()).toEqual(
       residents
         ? [
@@ -97,7 +103,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       expect(mine.worldId).not.toEqual(world.scope.worldId);
       let reply = (await call("play_act", { token, action: { kind: "wait", minutes: 1 } })).value;
       while (reply.outcome?.status === "pending")
-        reply = (await call("play_retry", { token, retry: reply.outcome.retry })).value;
+        reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
       expect(reply.outcome?.status, reply.error ?? reply.outcome?.code).toBe("committed");
       expect(await warnings(mine.worldId)).toEqual(await warnings());
     }

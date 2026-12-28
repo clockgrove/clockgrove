@@ -36,6 +36,7 @@ With `game.harm` set to true, the SDK accepts either or both of these fields in
 {
   "dangers": [{
     "spaceId": "mine.shaft",
+    "residents": true,
     "warnings": [
       { "afterMs": 0, "text": "The air stings." },
       { "afterMs": 5000, "text": "Leave now!" }
@@ -54,6 +55,10 @@ With `game.harm` set to true, the SDK accepts either or both of these fields in
 Each space may appear once. Count continuous exposure in whole world milliseconds.
 Give at least one warning, in increasing order, before fatal risk. Zero means on
 entry. The threshold cannot confirm a death for the player.
+
+Set `residents` on a danger to include living residents and animals with needs.
+Each gets the warnings in its own room and loses all health at the deadline.
+Leaving resets exposure. Omit the flag or set it to false for players alone.
 
 Omit `setback` for final death. Otherwise name an open visitor space outside the
 dangers. Drop all directly carried things with `"all"`, or list distinct visitor

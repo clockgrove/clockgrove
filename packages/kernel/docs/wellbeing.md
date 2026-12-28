@@ -32,12 +32,16 @@ actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainde
 
 ## Events
 
-Version 1, one reducer each. None is perceivable. `resource.event-authority.<world command>@1`
+Version 1, one reducer each. Only the exposed actor perceives an authored `dangerWarning`.
+Place dangers with `residents` set use the same clock barriers as other timed effects.
+On entry, each warning and the fatal instant, record exposure on `wellbeing.integrated`.
+The last step takes health to zero once per stay and triggers health death under lifecycle rules.
+ `resource.event-authority.<world command>@1`
 allows all four.
 
 | Event | Payload | Effect |
 | --- | --- | --- |
-| `wellbeing.integrated` | `{objectId, thirst, thirstRemainder, health, healthRemainder, integratedAt}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
+| `wellbeing.integrated` | `{objectId, thirst, thirstRemainder, health, healthRemainder, integratedAt, danger?, dangerWarning?}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
 | `needs.threshold-crossed` | `{objectId, need, value}` for `hunger` or `thirst` reaching its urgent level | None |
 | `comfort.changed` | `{objectId, comfort, causes}` | Sets the entry's comfort |
 | `health.threshold-crossed` | `{objectId, threshold: "critical", direction: "entered" \| "left", health}` | None |
