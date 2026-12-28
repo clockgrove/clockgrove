@@ -122,6 +122,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
  * the world as it was just before the act.
  */
 export type TakenBack =
+  | { readonly saved: true }
   | {
       readonly refused: string;
       /** The personas of the players who have yet to agree, and what they agree to. */

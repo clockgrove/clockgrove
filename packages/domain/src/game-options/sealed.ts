@@ -68,6 +68,9 @@ const NOT_ORDERED: ReadonlySet<string> = new Set([
   "undo",
   "undo-agree",
   "undo-decline",
+  "undo-replace",
+  "undo-return",
+  "undo-save",
   "withdraw",
   "write",
 ]);

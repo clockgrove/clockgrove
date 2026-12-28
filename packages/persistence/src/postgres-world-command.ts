@@ -1195,8 +1195,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             return error;
           }
           // The journal went back in this transaction, so an undo that is not recorded must not stand.
-          if (back?.aggregate !== undefined && stepped.outcome !== "committed")
-            throw new Error("an undo was refused after the world went back");
+          if (taken && !("refused" in taken) && stepped.outcome !== "committed")
+            throw new Error("a save or undo was refused after the journal changed");
           unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;

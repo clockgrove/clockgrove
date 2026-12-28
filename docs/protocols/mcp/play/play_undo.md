@@ -2,9 +2,16 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_undo {undoId?, answer?, key?}`
+`play_undo {point?, undoId?, answer?, key?}`
 
 [takes back](#taking-back-an-act) the player's last act while `may.undo` is true, or answers another's question.
+
+## Saved points
+
+In a private world pass `point: "save"` to save where you are. If asked to replace your
+[saved point](../../undo.md#saved-points), pass `answer: "replace"` with the returned `undoId`
+only if you agree. Pass `point: "return"` to go back. Everyone must agree, including friends who
+have stood still. Their look shows `undo.saved` and they answer as below.
 
 ## Taking back an act
 
