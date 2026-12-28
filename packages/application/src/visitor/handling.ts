@@ -89,6 +89,19 @@ export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity
   return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
 }
 
+export function placedDetail(
+  act: VisitorAct,
+  handling: Handling,
+  hold: { readonly barTarget: string } | { readonly bracedAt: string },
+): Handling {
+  return {
+    ...handling,
+    act: "barTarget" in hold ? "barred" : "braced",
+    thing: "barTarget" in hold ? thing(act, hold.barTarget) : `the way ${hold.bracedAt}`,
+    tool: handling.thing ?? "something",
+  };
+}
+
 function workDetail(
   act: VisitorAct,
   verb: Handling["act"],

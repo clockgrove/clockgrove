@@ -62,6 +62,7 @@ async function toolWorld() {
     [
       ["chest", "material", "pine"],
       ["chair", "material", "pine"],
+      ["chair", "size", "armful"],
       ["chair", "mass", 2000],
       ["desk", "material", "oak"],
       ["hammer", "material", "brass"],
@@ -134,7 +135,7 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
           type,
           payload: { schemaVersion: 1, ...fields },
         });
-        expect(JSON.stringify(result.body)).not.toContain('"work":');
+        expect(JSON.stringify(result.body)).not.toContain('"work"');
         expect(result.status, JSON.stringify([key, result.body])).toBe(200);
       };
       const pick = (objectId: string) =>
@@ -176,6 +177,8 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
           "SELECT payload->>'bracedAt' FROM clockgrove.events WHERE command_id='brace' AND event_type='visitor.mobility'",
         ),
       ).toBe("north");
+      await pick("beacon.chair");
+      await act("bar", "visitor.bar", { objectId: "beacon.chair", targetId: "beacon.chest" });
       await owner.replace(true);
       expect((await fault(false)).status).toBe(200);
       await act("leave", "visitor.leave");
@@ -187,7 +190,7 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
       const rows =
         await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}') ORDER BY p.actor_id,p.actor_sequence)
  FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
- WHERE p.event_type='PerceptionRecorded' AND p.command_id IN ('unlock','lock','force','heat-beacon.desk','pour','miss','hit','brace') AND (p.payload#>'{perceived,handling}' IS NOT NULL OR p.payload->>'sourceEventType'='visitor.use')`);
+ WHERE p.event_type='PerceptionRecorded' AND p.command_id IN ('unlock','lock','force','heat-beacon.desk','pour','miss','hit','brace','bar') AND (p.payload#>'{perceived,handling}' IS NOT NULL OR p.payload->>'sourceEventType'='visitor.use')`);
       const seen = (key: string, act: string, thing = "the way north", tool = "Hammer") => [
         "beacon.master",
         key,
@@ -197,7 +200,7 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
       ];
       expect(
         await sql(`SELECT string_agg(command_id,',' ORDER BY actor_sequence) FROM clockgrove.cognitive_events
-    WHERE event_type='EpisodeRecorded' AND actor_id='beacon.master' AND command_id IN ('unlock','lock','force','heat-beacon.desk','pour','miss','hit','brace')
+    WHERE event_type='EpisodeRecorded' AND actor_id='beacon.master' AND command_id IN ('unlock','lock','force','heat-beacon.desk','pour','miss','hit','brace','bar')
     AND 'beacon.hammer'=ANY(clockgrove.episode_event_refs(tenant_id,world_id,timeline_id,payload))`),
       ).toBe("unlock,lock,heat-beacon.desk,miss,hit,brace");
       expect(JSON.parse(rows)).toEqual([
@@ -209,6 +212,7 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
         seen("miss", "tried and failed", "Desk"),
         seen("hit", "struck", "Desk"),
         seen("brace", "braced"),
+        seen("bar", "barred", "Chest", "Chair"),
       ]);
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
