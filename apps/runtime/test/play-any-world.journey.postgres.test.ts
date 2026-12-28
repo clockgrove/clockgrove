@@ -221,7 +221,36 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(playing).toMatchObject([{ game: { id: "ramble" }, players: [{ score: 2 }] }]);
 
   const recap = await play("play_recap");
-  expect(recap).toMatchObject({ look: { place: { id: GALLERY } }, games: playing });
+  const [
+    {
+      endsWhen: [, gaveUp, agreed],
+      ...current
+    },
+  ] = playing;
+  expect(recap).toMatchObject({ look: { place: { id: GALLERY } }, games: [current] });
+  expect(recap.games[0].endsWhen).toEqual([
+    {
+      by: "goal",
+      who: "any",
+      how: "The game ends when the clock reaches 3600000 seconds of play.",
+      result: "neither",
+      others: "neither",
+    },
+    {
+      by: "giving-up",
+      fewerThan: gaveUp.fewerThan,
+      how: gaveUp.how,
+      result: gaveUp.result,
+      others: gaveUp.others,
+    },
+    {
+      by: "agreeing",
+      who: agreed.who,
+      how: agreed.how,
+      result: agreed.result,
+      others: agreed.others,
+    },
+  ]);
   const { latest } = await play("play_recap", {}, ben);
   expect(latest).toContainEqual(expect.objectContaining({ eventIds }));
 

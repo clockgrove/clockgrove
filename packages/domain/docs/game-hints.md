@@ -6,7 +6,7 @@ may name one of the score's points ([the pack's fields](../../world-pack-sdk/doc
 `POST /v1/runtime/visitors/hint`, or `play_hint`, takes `{level?, gameId?}` and answers
 `{hint: {gameId, game, level, text}}`: the first hint for a point the player has not earned, or for no
 point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
-the game's optional `noHints` sentence.
+the game's optional `noHints` sentence only if it passes the same check as a hint. Otherwise the reply is “Nobody here has a hint to give.”
 
 Before offering words or a price for a point, the engine checks its condition against
 the player's own view, possessions, discoveries and visited places. For a goal to reach a place, a way there that the player can see
@@ -39,8 +39,8 @@ Players can use public handles shown to them. A single unfamiliar word of an uns
 name can give it away, even with a common English plural ending.
 This checks declared names only. Authors should avoid indirect spoilers.
 A spoiler, an uncertain answer or a failed referee call gives the game's plain
-`hintFallback` or “Take another look around.” The author must keep both replies
-safe for everyone. They are shown verbatim.
+`hintFallback` or “Take another look around.” The author must keep the fallback
+safe for everyone. It is shown verbatim.
 
 A game can set `hintCosts` by level. Missing prices are zero. Unless
 `allowNegativeHintScore` is true, the price stops at the player's remaining points.

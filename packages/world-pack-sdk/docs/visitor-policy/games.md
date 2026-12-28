@@ -33,7 +33,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
-  for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
+  for when there is no hint. The referee checks `noHints` like a hint. Keep `hintFallback` safe even for a newcomer.
 - In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
   Inside it, set `unwinnable` to word the dead-end reply and `maxAttempts` to limit the search
   to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.

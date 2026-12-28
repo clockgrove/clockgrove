@@ -876,7 +876,9 @@ export function gameHint(
         }),
     };
   }
-  return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
+  const fallback = "Nobody here has a hint to give.";
+  const reason = mine[0]!.game.noHints;
+  return reason ? { ...no("no-hint", reason), fallback } : no("no-hint", fallback);
 }
 
 /** A game's condition as its players read it: that a piece decides it, never which one. */
