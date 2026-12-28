@@ -627,6 +627,7 @@ export async function mediaNotice(
   view: BringingView | undefined,
   expires?: true,
   searchable = false,
+  privateWorld = false,
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
@@ -656,6 +657,7 @@ export async function mediaNotice(
         : []),
     ],
     deleting: [
+      ...(privateWorld ? ["When this private world is erased, your file and its words are erased with it."] : []),
       ...(expires
         ? [
             "What you bring stays in this game: when the game expires, its files and words are erased.",
@@ -1682,13 +1684,14 @@ export async function answerMedia(
   context: TrustedExecutionContext,
   authorization: RuntimeAuthorizationContext,
   file?: SentFile,
+  privateWorld = false,
 ): Promise<MediaAnswer> {
   const sender = context.principalId;
   const { scope } = input;
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
     const bringing = await port.bringing(scope, context);
-    const notice = await mediaNotice(bringing, port.expires, port.searchable?.(scope));
+    const notice = await mediaNotice(bringing, port.expires, port.searchable?.(scope), privateWorld);
     if (route === "consent") {
       if (input.agree === false)
         await port.uploads((store) => store.withdraw(authorization, scope));
@@ -1715,7 +1718,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view, port.expires, port.searchable?.(scope));
+    const notice = await mediaNotice(view, port.expires, port.searchable?.(scope), privateWorld);
     const agreed = await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request

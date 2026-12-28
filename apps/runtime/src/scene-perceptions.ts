@@ -31,6 +31,8 @@ import {
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WAIT,
+  VISITOR_WITHDRAWN,
+  type WithdrawnPayload,
   type VisitorUsePayload,
   visitorOf,
   withBrought,
@@ -128,6 +130,7 @@ import {
   requireVisitor,
   tornThings,
   visitorBrought,
+  visitorBroughtItem,
   visitorHeard,
   withdrawnThings,
 } from "@clockgrove/persistence";
@@ -1439,6 +1442,25 @@ export async function readScenePerceptions(
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
     if ((request.notebook || request.mediaHistory) && !placeIn(at)) continue;
+    // Erasure is personal news. It reveals neither the item's location nor the deleting caller.
+    if (event.type === VISITOR_WITHDRAWN) {
+      if (watching || !placeIn(at)) continue;
+      const {objectId, by} = event.payload as WithdrawnPayload;
+      const holder = findEntity(entry.before.entities, objectId)?.heldBy;
+      const sender = await visitorBroughtItem(client, caller, visitorScope, objectId);
+      if (!sender && !(holder?.kind === "persona" && holder.personaId === personaId)) continue;
+      const description = sender ? {
+        owner: "The world's owner deleted something you brought. It is gone.",
+        desk: "The file of something you brought was deleted by the media desk. It is gone.",
+        bringer: "You deleted something you brought. It is gone.",
+      }[by] : "Something you held is gone: it was deleted.";
+      await emit(event.partitionSequence, {eventId:event.eventId}, "handling", {
+        protocolVersion: 1, type: "perception", cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-withdrawal@1", reasonCode:"direct-target", modality:"system",
+        simulationTime:event.simulationTime, spaceId, detailLevel:"full", description,
+      });
+      continue;
+    }
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     if (!media && visitors && placeIn(at) && entry.before.holdsFor !== at.holdsFor) {

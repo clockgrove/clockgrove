@@ -113,7 +113,9 @@ async function media(
     }
     const file = { body: request.body, length: headers.get("content-length") };
     const authorization = worldAuthorization(context);
-    const answer = await answerMedia(desk, route, input, context, authorization, file);
+    const privateWorld = (route === "status" || route === "consent" || route === "send") &&
+      !!(await server.bindings.privateWorlds?.leader(input.scope, context));
+    const answer = await answerMedia(desk, route, input, context, authorization, file, privateWorld);
     note.outcome = answer.status < 400 ? "read" : "refused";
     if (answer.withdraw !== undefined) {
       const gone = await withdrawMedia(server, original, input.scope, context, answer.withdraw);

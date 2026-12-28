@@ -20,6 +20,7 @@ import {
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_BROUGHT,
+  VISITOR_WITHDRAWN,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
   VISITOR_FASTENING,
@@ -255,6 +256,7 @@ export function turnOpening(payload: unknown) {
 const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_FASTENING ||
   type === VISITOR_BROUGHT ||
+  type === VISITOR_WITHDRAWN ||
   type === VISITOR_WRITTEN ||
   type === VISITOR_REPLIED ||
   type === VISITOR_MOBILITY ||
