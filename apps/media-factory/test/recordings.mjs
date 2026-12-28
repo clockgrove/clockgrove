@@ -60,7 +60,7 @@ export function assetgroveMaker(config) {
       called(call.operation ?? call.kind);
       const requestId = "recording";
       if (scenario === "lost") throw new Error("lost response");
-      if (call.operation === "vision")
+      if (call.kind === "vision")
         return { requestId, costUsd: 0.002, text: art.readings[queue.shift()] };
       if (call.kind === "transcribe")
         return {
@@ -74,7 +74,10 @@ export function assetgroveMaker(config) {
           1,
           24000,
           "32f",
-          Float32Array.from({ length: 24000 }, (_, i) => Math.sin(i / 10) * 0.3),
+          Float32Array.from(
+            { length: 24000 },
+            (_, i) => Math.sin(i / 10) * (0.5 + 0.4 * Math.sin(i / 900)),
+          ),
         );
         return {
           requestId,

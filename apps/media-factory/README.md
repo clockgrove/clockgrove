@@ -1,0 +1,54 @@
+# clockgrove-media
+
+Run from the checkout root after `pnpm install --frozen-lockfile`. Each invocation takes one UTF-8 JSON object on a single line ending in LF, then the original bytes for an upload. Close stdin. Read one JSON line and take the rest of stdout as bytes. A refusal has a header and exits zero. A command error has only stderr and a nonzero exit.
+
+The examples use Bash and jq. Supply a saved private game answer in `answer.json` or try the included fixture.
+
+```bash
+media=apps/media-factory/clockgrove-media
+jq '.cave[0]' apps/media-desk/test/fixtures/painting/answers.json > answer.json
+jq -cn --slurpfile a answer.json '{answer:$a[0],format:"png"}' | "$media" draw > result
+head -n1 result
+tail -n+2 result > room.png
+```
+
+Choose `png`, `jpeg` or `webp`. Add `before` and `seen` for changes. Substitute `panels` (one to six ordered answers) for `answer` for a strip. Multiple frames follow the header in order, split at each panel's byte `length`. Use `notebook` with an optional `revealed` string for the notebook board.
+
+For a style or sounds, pass the parsed look.json as `look` and a `files` object mapping each relative asset name to base64. Omit both for the plain map. For example, in a directory containing the style, make an input fragment with
+
+```bash
+python3 - <<'PY' > style.json
+import base64, json, pathlib
+look = json.load(open('look.json'))
+paths = list(look['pieces'].values()) + list(look.get('sounds', {}).values())
+print(json.dumps(dict(look=look, files={p:base64.b64encode(pathlib.Path(p).read_bytes()).decode() for p in paths})))
+PY
+```
+
+## Paid jobs
+
+Set only the listed environment variables for each run. The caller supplies trusted policy, prices and a whole `limitMicrousd` in millionths of a US dollar. Reserve that limit outside the process. Charge the returned `spentMicrousd` or keep the reservation for `"unknown"` or a lost answer. Examples below use illustrative routes and prices. Check them before spending.
+
+Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
+
+```bash
+routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":5000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
+jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
+jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
+jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"fable",words:"Welcome home."}' | "$media" sound > checked
+```
+
+A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
+
+## Uploads and filter report
+
+Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and `OPENAI_API_KEY` for recordings. Duration pricing bounds the transcription before dispatch.
+
+```bash
+policy='{"limitMicrousd":50000,"mode":"open","keep":"file","filters":{"violence":true,"hate":true,"words":null},"judge":{"model":"openai/gpt-4.1-mini","input":0.4,"output":1.6}}'
+{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"whisper-1",billing:{kind:"duration",microusdPerMinute:6000}}'; cat recording.m4a; } | "$media" check > clean
+jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
+```
+
+Use `keep:"words"` for text alone. For a photo use `kind:"photo"` with `describe` containing `model`, `inputMicrousdPerToken` and `outputMicrousdPerToken` instead of transcription settings. Supply `ANTHROPIC_API_KEY`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN` alongside the judge key. This build has no known-image matcher. Photos are refused unless the owner explicitly sets `allowUnmatchedPhotos:true`.
