@@ -252,7 +252,12 @@ export function placeBody(
   return withPlacedBody(
     crossing === "arrives" || crossing === "returns"
       ? state
-      : withoutLiftsOf(state, { person, others, from: body?.spaceId ?? null }),
+      : withoutLiftsOf(state, {
+          person,
+          others,
+          from: body?.spaceId ?? null,
+          ...(transition.kind === "moved" && { crossing: transition.exit }),
+        }),
     {
       ...identityOf(visitor),
       ...(playerName && { playerName }),

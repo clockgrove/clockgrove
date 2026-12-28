@@ -10,6 +10,7 @@ declare module "../family.js" {
       readonly exit: unknown;
       readonly help: unknown;
       readonly state: unknown;
+      readonly actions: unknown;
       readonly personId: unknown;
       readonly personName: unknown;
     }[];
@@ -18,8 +19,11 @@ declare module "../family.js" {
       readonly objectId: unknown;
       readonly name: unknown;
       readonly state: unknown;
+      readonly actions: unknown;
       readonly people: unknown;
       readonly bearers: unknown;
+      readonly asked?: unknown;
+      readonly askedBy?: unknown;
     }[];
   }
 }
@@ -32,10 +36,11 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
         order: 39,
         value: ({ wayHelp }) =>
           Array.isArray(wayHelp)
-            ? list(wayHelp).map(({ exit, help, state, personId, personName }) => ({
+            ? list(wayHelp).map(({ exit, help, state, personId, personName, actions }) => ({
                 exit,
                 help,
                 state,
+                actions,
                 personId,
                 personName,
               }))
@@ -45,13 +50,18 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
         order: 39,
         value: ({ lifts }) =>
           Array.isArray(lifts)
-            ? list(lifts).map(({ objectId, name, state, people, bearers }) => ({
-                objectId,
-                name,
-                state,
-                people,
-                bearers,
-              }))
+            ? list(lifts).map(
+                ({ objectId, name, state, people, bearers, asked, askedBy, actions }) => ({
+                  objectId,
+                  name,
+                  state,
+                  actions,
+                  people,
+                  bearers,
+                  asked,
+                  askedBy,
+                }),
+              )
             : undefined,
       },
     },

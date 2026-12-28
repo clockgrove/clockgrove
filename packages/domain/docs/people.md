@@ -18,6 +18,8 @@ their facts:
 
 `WorldState.lifts` lists each lift asked for or up, by its thing:
 `{objectId, people, bearers, asked, invitations?, up}`. It is absent while there is none.
+Pending way requests carry a reply handle until answered. Visitor withdrawal and set-down also release the acting visitor’s way commitments across rooms.
+
 Each pending invitation records its helper, the bearer who asked and the revision of the ask. A successful lift or way request replaces the pending invitation from that asker to that helper.
 
 | Event | Says |

@@ -35,7 +35,10 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   offers({ act, state }) {
     return recallChoices(handsMap(act.installed), state, act).map(({ item, id }) => {
       const action = { kind: "recall", objectId: id };
-      return offer(action, `call back ${item.name}`, VISITOR_MOBILITY, { action });
+      return {
+        ...offer(action, `call back ${item.name}`, VISITOR_MOBILITY, { action }),
+        elsewhere: { id, name: item.name },
+      };
     });
   },
   run(act, { recall }) {

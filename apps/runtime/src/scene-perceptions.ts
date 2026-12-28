@@ -59,9 +59,12 @@ import {
   type Holder,
   handCrossing,
   heldToHeat,
+  invitation,
+  parseWayFact,
   personaHolder,
   samePerson,
   sealedFactOf,
+  standsIn,
   toldText,
   visitorKey,
   type WorldBehaviorPolicy,
@@ -92,6 +95,7 @@ import {
   playerDangerWarnings,
   RESOLVER_VERSION,
   recallFactOf,
+  remembersVisitorExit,
   resolveAnchoredPerception,
   resolveVisitorSoundAudience,
   senseSubject,
@@ -146,6 +150,7 @@ import {
   placedThing,
   thingAct,
 } from "./scene-friends.js";
+import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -1476,17 +1481,21 @@ export async function readScenePerceptions(
         );
       }
     }
-    const tellChange = (description: string, modality: "sight" | "sound", personId?: string) =>
+    const tellChange = (
+      description: string,
+      modality: "sight" | "sound" | "social",
+      personId?: string,
+    ) =>
       emit(
         event.partitionSequence,
         event,
-        modality === "sound" ? "footsteps" : "light",
+        modality === "sound" ? "footsteps" : modality === "social" ? "together" : "light",
         {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
           resolverVersion: "visitor-transition@1",
-          reasonCode: "space-contents",
+          reasonCode: modality === "social" ? "direct-target" : "space-contents",
           modality,
           simulationTime: event.simulationTime,
           spaceId,
@@ -1495,6 +1504,72 @@ export async function readScenePerceptions(
         },
         personId ? { personId, placeId: spaceId } : undefined,
       );
+    const seenPerson = (one: Holder) => {
+      if (!standsIn(at, one, spaceId)) return false;
+      const subject = one.kind === "character" ? findEntity(at.entities, one.objectId) : undefined;
+      return (
+        !policy ||
+        hasFullDetail(senseSubject(at, policy, anchor, subject, event.eventId, "sight"), observerId)
+      );
+    };
+    if (
+      (entry.before.waySupport || at.waySupport || entry.before.lifts) &&
+      (entry.before.waySupport !== at.waySupport || entry.before.lifts !== at.lifts)
+    ) {
+      const visible = await seesChange(undefined);
+      const map = visitor?.policy ?? visitors;
+      const fact =
+        event.type === VISITOR_COMMONS
+          ? parseWayFact((event.payload as { fact?: unknown }).fact)
+          : undefined;
+      const lines: Promise<void>[] = [];
+      helpChanges(entry.before, at, fact, kernelEvent, {
+        self: personaId,
+        actor: actingPersona,
+        visible: (one) => visible && seenPerson(one),
+        name(one) {
+          if (one.kind === "persona" && one.personaId === personaId) return "you";
+          if (!visible) return "someone";
+          if (one.kind === "persona") return publicVisitor(entry.before, one.personaId).name;
+          return (map && identifiableItem(map, visitor, one.objectId, true)?.name) || "someone";
+        },
+        exit(one) {
+          const room = map?.spaces.find((room) => room.id === one.spaceId);
+          const way = room?.exits.find((way) => way.name === one.exit);
+          return map &&
+            room &&
+            way &&
+            ((visible && spaceId === one.spaceId) ||
+              (visitor && remembersVisitorExit(map, visitor, room, way)))
+            ? one.exit
+            : "a way";
+        },
+        load: (id) => (map && identifiableItem(map, visitor, id, visible)?.name) || "something",
+        tell(description, direct, committed) {
+          if (committed && visible)
+            request.guestEvidence?.changed?.(description, [
+              committed.kind === "persona"
+                ? committed.personaId
+                : map && identifiableItem(map, visitor, committed.objectId, true)?.id,
+            ]);
+          lines.push(
+            emit(event.partitionSequence, event, "together", {
+              protocolVersion: 1,
+              type: "perception",
+              cursor: position(event.partitionSequence),
+              resolverVersion: "together@1",
+              reasonCode: direct ? "direct-target" : "space-contents",
+              modality: direct ? "social" : "sight",
+              simulationTime: event.simulationTime,
+              spaceId,
+              detailLevel: "full",
+              description,
+            }),
+          );
+        },
+      });
+      await Promise.all(lines);
+    }
     if (
       entry.before.lifts &&
       entry.before.lifts !== at.lifts &&
@@ -1504,27 +1579,29 @@ export async function readScenePerceptions(
         if (
           !lift.up ||
           at.lifts?.some((l) => l.objectId === lift.objectId && l.up) ||
-          findEntity(at.entities, lift.objectId)?.spaceId !== spaceId
+          (findEntity(at.entities, lift.objectId)?.spaceId !== spaceId &&
+            !lift.bearers.some((one) => one.kind === "persona" && one.personaId === personaId))
         )
           continue;
-        const left = lift.bearers.find((b) =>
-          b.kind === "persona"
-            ? entry.before.visitors?.some(
-                (v) => v.personaId === b.personaId && v.spaceId === spaceId,
-              ) && !at.visitors?.some((v) => v.personaId === b.personaId && v.spaceId === spaceId)
-            : findEntity(entry.before.entities, b.objectId)?.spaceId === spaceId &&
-              findEntity(at.entities, b.objectId)?.spaceId !== spaceId,
+        const room = findEntity(entry.before.entities, lift.objectId)?.spaceId;
+        const left =
+          room &&
+          lift.bearers.find((one) => standsIn(entry.before, one, room) && !standsIn(at, one, room));
+        const involved = lift.bearers.some(
+          (one) => one.kind === "persona" && one.personaId === personaId,
         );
-        if (!left || !(await seesChange(undefined))) continue;
+        const visible = await seesChange(undefined);
+        if (!left || (!involved && !visible)) continue;
+        const leaving = left.kind === "persona" && left.personaId === personaId;
         const who =
           left.kind === "persona"
             ? publicVisitor(entry.before, left.personaId).name
             : ((await shownThing(entry.before, visitor, left.objectId))?.name ?? "Someone");
-        const load = await shownThing(entry.before, visitor, lift.objectId);
+        const load = visible && (await shownThing(entry.before, visitor, lift.objectId));
         await tellChange(
-          `${who} leaves, and ${load?.name ?? "the load"} is set down.`,
-          "sight",
-          left.kind === "persona" ? left.personaId : undefined,
+          `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? load.name : "the load"} is set down.`,
+          involved ? "social" : "sight",
+          visible && left.kind === "persona" ? left.personaId : undefined,
         );
       }
     }
@@ -1663,7 +1740,16 @@ export async function readScenePerceptions(
         if (act && event.type === VISITOR_MOBILITY)
           act.text += await visibleDamage((event.payload as MobilityPayload).damage, spaceId, show);
         const description = clipped(act ? act.text + (light ? " " + light : "") : light!);
-        if (act) request.guestEvidence?.changed?.(description, [act.targetId, act.related]);
+        if (act) {
+          const takes =
+            event.type === VISITOR_MOBILITY &&
+            (event.payload as MobilityPayload).action.kind === "pickup";
+          request.guestEvidence?.changed?.(description, [
+            act.targetId,
+            act.related,
+            takes ? (act.resident ?? actor) : undefined,
+          ]);
+        }
         await emit(
           event.partitionSequence,
           event,
@@ -2160,6 +2246,10 @@ export async function readScenePerceptions(
           )?.spaces.find(({ id }) => id === spaceId)?.name;
           const placeless = { joined: "joined", "moved into": "arrived", left: "left" }[action];
           const subject = { personId: event.attribution.personaId, placeId: spaceId };
+          const description =
+            (place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`) +
+            (footsteps ? " You hear heavy footsteps." : "");
+          if (action === "left") request.guestEvidence?.changed?.(description, [subject.personId]);
           await emit(
             event.partitionSequence,
             event,
@@ -2174,9 +2264,7 @@ export async function readScenePerceptions(
               simulationTime: event.simulationTime,
               spaceId,
               detailLevel: "full",
-              description:
-                (place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`) +
-                (footsteps ? " You hear heavy footsteps." : ""),
+              description,
             },
             subject,
           );
@@ -2243,7 +2331,8 @@ export async function readScenePerceptions(
         !request.notebook &&
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
-        event.attribution.worldMembershipId === worldMembershipId
+        event.attribution.worldMembershipId === worldMembershipId &&
+        kernelEvent.type !== "lift.set-down"
       )
         continue;
       const carry = kernelEvent.type === "lift.carried" ? kernelEvent.payload : undefined;
@@ -2274,16 +2363,25 @@ export async function readScenePerceptions(
         const item = map?.entities.find((one) => one.id === id);
         return item && visitorItem(map!, visitor, item, !dark || !!light);
       };
+      const answer = kernelEvent.type === "lift.answered" ? kernelEvent.payload : undefined;
+      const priorLift =
+        answer && entry.before.lifts?.find((one) => one.objectId === answer.objectId);
+      const invitedBy = priorLift && answer && invitation(priorLift, answer.person)?.by;
+      const knownPeople = await seesChange(light);
       const unknown =
-        kernelEvent.type === "lift.asked" &&
+        "objectId" in kernelEvent.payload &&
+        kernelEvent.type.startsWith("lift.") &&
         (!map ||
           !identifiableItem(map, visitor, kernelEvent.payload.objectId, !dark && (await sees())));
       const line = describeTogether(kernelEvent, {
-        player: (id) => (unknown ? "Someone" : publicVisitor(at, id).name),
+        visible: seenPerson,
+        invitedBy,
+        player: (id) => (knownPeople ? publicVisitor(at, id).name : "Someone"),
         personaId,
         spaceId,
         nameOf(id) {
-          if (unknown) return undefined;
+          if (unknown && "objectId" in kernelEvent.payload && id === kernelEvent.payload.objectId)
+            return undefined;
           const item = shown(id);
           return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
         },
@@ -2308,12 +2406,16 @@ export async function readScenePerceptions(
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
       const targetId = !unknown && objectId && (map ? shown(objectId)?.id : objectId);
       if (
-        targetId &&
         !bears &&
         modality === "sight" &&
-        (carry || kernelEvent.type === "lift.raised")
+        (carry || kernelEvent.type === "lift.raised" || kernelEvent.type === "lift.asked")
       )
-        request.guestEvidence?.changed?.(text, [targetId]);
+        request.guestEvidence?.changed?.(text, [
+          targetId || undefined,
+          ...(kernelEvent.type === "lift.asked" ? [] : people)
+            .filter(seenPerson)
+            .map((one) => (one.kind === "persona" ? one.personaId : shown(one.objectId)?.id)),
+        ]);
       await emit(
         event.partitionSequence,
         event,
