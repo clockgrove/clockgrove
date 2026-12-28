@@ -10,6 +10,7 @@ import type {
   RuntimeAuthorizationDenial,
   RuntimeMetrics,
   SalienceScoringCandidate,
+  WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
   type AdmittedMcpExecution,
@@ -2114,6 +2115,20 @@ export function composeRunInspector(
     session((client, artifacts) => operation(new PostgreSqlRunInspector(client, artifacts)));
   const deny: PostgreSqlRunInspector["deny"] = (input, principalId, denial, correlationId) =>
     inspector((runs) => runs.deny(input, principalId, denial, correlationId));
+  const spaces: WorldAuthorizationPort = {
+    resolveWorld: (principal, scope, metadata) =>
+      authenticationRead(
+        env.WORLD_AUTHORIZATION_DATABASE_URL,
+        "clockgrove_world_reader",
+        (reader) =>
+          new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
+            principal,
+            scope,
+            "read",
+            metadata,
+          ),
+      ),
+  };
   return {
     walk: {
       inspect: (input, context) => inspector((runs) => runs.walk(input, context, privateWalk)),
@@ -2124,24 +2139,12 @@ export function composeRunInspector(
       deny,
     },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+    ownerWorlds: {
+      inspect: (input, context) => inspector((runs) => runs.ownerWorlds(input, context, spaces)),
+      deny,
+    },
     modelCosts: {
-      inspect: (input, context) =>
-        inspector((runs) =>
-          runs.modelCosts(input, context, {
-            resolveWorld: (principal, scope, metadata) =>
-              authenticationRead(
-                env.WORLD_AUTHORIZATION_DATABASE_URL,
-                "clockgrove_world_reader",
-                (reader) =>
-                  new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
-                    principal,
-                    scope,
-                    "read",
-                    metadata,
-                  ),
-              ),
-          }),
-        ),
+      inspect: (input, context) => inspector((runs) => runs.modelCosts(input, context, spaces)),
       deny,
     },
     rerun: {

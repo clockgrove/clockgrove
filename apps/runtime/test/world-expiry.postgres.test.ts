@@ -217,13 +217,15 @@ it("starts a world only within the rule a town's owner set, and says why not", a
     AuthorizationRefusedError,
   );
   await configure(town.worldId, "host", 1);
-  expect(
-    await truth(`SELECT to_jsonb(r) - 'tenant_id' FROM (
+  const storedRule = () =>
+    truth(`SELECT to_jsonb(r) - 'tenant_id' FROM (
       SELECT * FROM clockgrove_birth.world_start_rules JOIN clockgrove_birth.guest_limits USING (tenant_id)
-    ) r`),
-  ).toBe(
-    '{"guest_limit": 1024, "guest_idle_days": 14, "person_idle_days": 365, "worlds_per_person": 1}',
-  );
+    ) r`);
+  const salt = await truth("SELECT alias_salt FROM clockgrove_birth.world_start_rules");
+  expect(salt).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const expectedRule = (limit: number) =>
+    `{"alias_salt": "${salt}", "guest_limit": 1024, "guest_idle_days": 14, "person_idle_days": 365, "worlds_per_person": ${limit}}`;
+  expect(await storedRule()).toBe(expectedRule(1));
 
   const first = await born("ana-1", "ana");
   await expect(born("ana-2", "ana")).rejects.toThrow(
@@ -234,6 +236,7 @@ it("starts a world only within the rule a town's owner set, and says why not", a
   expect((await born("ben-1", "ben")).worldId).not.toBe(first.worldId);
   // Two starts at once cannot both take the one place left.
   await configure(town.worldId, "host", 2);
+  expect(await storedRule()).toBe(expectedRule(2));
   const both = await Promise.allSettled([born("ana-3", "ana"), born("ana-4", "ana")]);
   expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
 });
