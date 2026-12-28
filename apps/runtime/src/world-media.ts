@@ -136,7 +136,10 @@ function blocksFor(header: Record<string, unknown>, bytes: Uint8Array, audio: bo
     : undefined;
 }
 
-async function render(factory: WorldMedia, turn: Turn, form: Form, signal: AbortSignal) {
+const foregroundMs = 2000;
+
+async function render(factory: WorldMedia, turn: Turn, form: Form, controller: AbortController) {
+  const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
     text(labels[form] + " unavailable. " + why),
   ];
@@ -175,11 +178,18 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
   let failure: string | undefined;
   async function run() {
     if (signal.aborted) return { spentMicrousd: 0 };
-    const response = await factory.service.fetch("https://factory/" + verb, {
-      method: "POST",
-      body: input,
-      ...(free && { signal }),
-    });
+    // Only an acknowledged command gets the cold-start allowance.
+    const admission = free ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
+    let response: Response;
+    try {
+      response = await factory.service.fetch("https://factory/" + verb, {
+        method: "POST",
+        body: input,
+        ...(free && { signal }),
+      });
+    } finally {
+      clearTimeout(admission);
+    }
     if (free && response.status === 504) {
       failure = discarded;
       return { spentMicrousd: 0 };
@@ -192,6 +202,10 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
     if (!response.ok) throw new Error("Media command failed");
     // Same maximum frame as the local runner and container.
     const frame = await readCapped(response, 32 * 1024 * 1024);
+    if (free && frame?.length === 0) {
+      failure = discarded;
+      return { spentMicrousd: 0 };
+    }
     if (!frame) throw new Error("Incomplete command");
     const { content, spentMicrousd, why } = unpack(frame, audio);
     if (why === "budget") failure = MEDIA_REFUSAL_SENTENCES.budget_spent;
@@ -269,7 +283,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       }
       // Free results have no shelf. Allow cold starts up to the media desk answer bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-      timer = setTimeout(() => controller.abort(), free ? 10_000 : 2000);
+      timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
       const running = render(
         factory,
         {
@@ -279,7 +293,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           },
         },
         form,
-        controller.signal,
+        controller,
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
       if (!free) factory.retain(running);

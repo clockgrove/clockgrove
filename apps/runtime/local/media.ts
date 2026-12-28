@@ -21,6 +21,7 @@ export function localMedia(
     if (busy) return refuse(503);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
     const deadline = new AbortController();
+    let streaming = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     busy = true;
     try {
@@ -59,28 +60,49 @@ export function localMedia(
         }),
         ...(paid && account && { gatewayKey: account.key }),
       });
-      const output = paid
-        ? await running
-        : await Promise.race([
-            running,
-            new Promise<never>((_, reject) => {
-              commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
-                once: true,
-              });
-            }),
-          ]);
+      const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+      if (!paid) {
+        // Acknowledge admission before cold startup. The body owns the slot until
+        // the command finishes. A ready-work timeout closes it without a frame.
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              const output = await Promise.race([
+                running,
+                new Promise<never>((_, reject) => {
+                  commandSignal.throwIfAborted();
+                  commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
+                    once: true,
+                  });
+                }),
+              ]);
+              controller.enqueue(new Uint8Array(output));
+              controller.close();
+            } catch (error) {
+              if (deadline.signal.aborted && controller.desiredSize !== 0) controller.close();
+              else controller.error(error);
+            } finally {
+              clearTimeout(timer);
+              busy = false;
+            }
+          },
+          cancel() {
+            deadline.abort();
+          },
+        });
+        streaming = true;
+        return new Response(body, { headers });
+      }
+      const output = await running;
       const end = output.indexOf(10);
       if (end < 0) return refuse(502);
       if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
-      return new Response(new Uint8Array(output), {
-        headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
-      });
+      return new Response(new Uint8Array(output), { headers });
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
-      return refuse(deadline.signal.aborted ? 504 : 502);
+      return refuse(502);
     } finally {
-      clearTimeout(timer);
-      busy = false;
+      if (!streaming) busy = false;
     }
   };
 }
