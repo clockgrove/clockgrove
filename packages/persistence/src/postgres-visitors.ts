@@ -32,7 +32,6 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { type VisitorCrossing, visitedPlace } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 interface VisitorScope extends WorldPartitionScope {
@@ -751,8 +750,10 @@ export function readEarlierPlaces(
     return rows.map((row) => {
       const { observation, taken } = row as { observation: unknown; taken: unknown[] };
       return {
-        place: visitedPlace.parse(decodeCanonicalNode(observation)),
-        crossings: taken.map((node) => decodeCanonicalNode(node) as VisitorCrossing),
+        place: decodeCanonicalNode(observation),
+        crossings: taken.map(
+          (node) => decodeCanonicalNode(node) as VisitorBody["crossings"][number],
+        ),
       };
     });
   });

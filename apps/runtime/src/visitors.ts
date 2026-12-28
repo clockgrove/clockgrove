@@ -1,9 +1,9 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
 import {
-  type VisitedPlace,
   type VisitorBody,
   type VisitorCrossing,
+  visitedPlace,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -145,7 +145,7 @@ export function visitorPlaces(
   state: WorldState,
   body: VisitorBody | undefined,
   observer: VisitorObserver,
-  earlier: readonly { place: VisitedPlace; crossings: readonly VisitorCrossing[] }[] = [],
+  earlier: readonly { place: unknown; crossings: readonly VisitorCrossing[] }[] = [],
 ) {
   const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
   if (body?.spaceId) {
@@ -158,7 +158,8 @@ export function visitorPlaces(
     ),
   );
   const previous = new Set<string>();
-  for (const { place, crossings } of earlier) {
+  for (const { place: prior, crossings } of earlier) {
+    const place = visitedPlace.parse(prior);
     if (places.has(place.spaceId)) continue;
     places.set(place.spaceId, place);
     previous.add(place.spaceId);
