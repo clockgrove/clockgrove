@@ -102,6 +102,20 @@ it("keeps clean files only with their records and retries unconfirmed removals",
         ],
         removals: [],
       });
+      const items = await owner.sql(
+        `SELECT coalesce(json_agg(item_id ORDER BY item_id),'[]') FROM clockgrove.media_desk_items
+           WHERE world_id='${scope.worldId}'`,
+      );
+      expect(JSON.parse(items)).toEqual([kept,retired].sort());
+      expect(await owner.sql(
+        `SELECT principal_id || '/' || words FROM clockgrove.media_desk_items WHERE item_id='${kept}'`,
+      )).toBe("principal-outsider/a garden");
+      const stopped = await begin();
+      expect(await store.finish(stopped,"principal-outsider",0,{
+        result:"refused", reason:"budget", appealable:true,
+      })).toBe(true);
+      expect(await store.appeal(stopped,"principal-outsider",true)).toBeNull();
+      expect(await owner.sql(`SELECT count(*) FROM clockgrove.player_media_checks WHERE job='${stopped}'`)).toBe("0");
       await sweep();
       expect((await readdir(directory)).sort()).toEqual([kept, orphan, retired].sort());
       await owner.sql(
