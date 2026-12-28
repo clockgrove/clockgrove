@@ -89,12 +89,11 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       });
       expect(door.effects).toMatchObject([{ name: "A door." }]);
       for (const [kind, fastening] of [
-        ["fasten", "fastened"],
         ["unfasten", "open"],
         ["fasten", "fastened"],
         ["force", "forced"],
       ] as const) {
-        const action = { kind, target: "east" };
+        const action = { kind, target: "north" };
         const turn = await play({ action });
         expect(turn.result.outcome, JSON.stringify(turn.result.outcome)).toMatchObject({
           status: "committed",
