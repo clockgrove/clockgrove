@@ -814,7 +814,11 @@ it("asks the journal for the learned read of a perception-only world's learners"
     const ports: WorldCommandPorts = {
       journal: {
         async executeWorldCommand(_request, _step, learning) {
-          reads.push(learning);
+          if (learning) {
+            expect(learning).toEqual({ actorIds: [], through: 123n, decides: expect.any(Function) });
+            const candidates = [...declared.actors, "fixture.undeclared"];
+            reads.push({ actorIds: candidates.filter((id) => learning.decides?.(id)) });
+          } else reads.push(undefined);
           throw new Error("stop before the transaction");
         },
       },
