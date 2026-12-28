@@ -21,7 +21,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
     const { scope } = await startPrivateWorld(owner);
     const store = playerMediaStore(connect, scope, 100);
     const begin = async () => {
-      const id = await store.begin("alice", "photo", "invited", 20);
+      const id = await store.begin("principal-outsider", "photo", "invited", 20);
       if (!id) throw new Error("check refused");
       return id;
     };
@@ -50,20 +50,20 @@ it("keeps clean files only with their records and retries unconfirmed removals",
       ),
     ).toEqual({ status: "spent" });
     expect(
-      await store.finish(refused, "alice", 4, {
+      await store.finish(refused, "principal-outsider", 4, {
         result: "refused",
         reason: "violence",
         appealable: true,
       }),
     ).toBe(true);
     expect(await store.appeal(refused, "bob", true)).toBeNull();
-    expect(await store.appeal(refused, "alice", true)).toBe("open");
+    expect(await store.appeal(refused, "principal-outsider", true)).toBe("open");
     expect(await store.decide(refused, "upheld")).toBe(true);
-    expect(await store.appeal(refused, "alice", true)).toBe("upheld");
-    expect(await store.appeal(refused, "alice", false)).toBe("upheld");
+    expect(await store.appeal(refused, "principal-outsider", true)).toBe("upheld");
+    expect(await store.appeal(refused, "principal-outsider", false)).toBe("upheld");
     expect(await store.appeal(refused, "bob", false)).toBeNull();
     expect(
-      await playerMediaStore(connect, owner.scope, 100).appeal(refused, "alice", false),
+      await playerMediaStore(connect, owner.scope, 100).appeal(refused, "principal-outsider", false),
     ).toBeNull();
     const root = await mkdtemp(join(tmpdir(), "checked-"));
     const directory = join(root, "player-media");
@@ -72,20 +72,20 @@ it("keeps clean files only with their records and retries unconfirmed removals",
     try {
       await mkdir(directory);
       const accept = (job: string) =>
-        store.finish(job, "alice", 5, {
+        store.finish(job, "principal-outsider", 5, {
           result: "file",
           async record(client, key) {
             await writeFile(join(root, key), "clean");
             if (job === orphan) throw new Error("lost before attachment");
             await installAuthorization(client, {
               tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-              principalId: decodeOpaqueId("alice", "PrincipalId"),
+              principalId: decodeOpaqueId("principal-outsider", "PrincipalId"),
               privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
             });
             await client.query(
               `INSERT INTO clockgrove.media_desk_items
             (tenant_id,world_id,item_id,principal_id,kind,words,state)
-            VALUES ($1,$2,$3,'alice','photo','a garden','kept')`,
+            VALUES ($1,$2,$3,'principal-outsider','photo','a garden','kept')`,
               [scope.tenantId, scope.worldId, job],
             );
           },
@@ -98,7 +98,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
         counts: { held: 5, passed: 2, violence: 1 },
         chargedMicrousd: 54,
         appeals: [
-          { id: refused, sender: "alice", category: "violence", mode: "invited", status: "upheld" },
+          { id: refused, sender: "principal-outsider", category: "violence", mode: "invited", status: "upheld" },
         ],
         removals: [],
       });
@@ -119,7 +119,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
       expect(await readFile(join(directory, lost), "utf8")).toBe("late");
       await owner.sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
       expect(await store.drop(kept, "bob")).toBe(false);
-      expect(await store.drop(kept, "alice")).toBe(true);
+      expect(await store.drop(kept, "principal-outsider")).toBe(true);
       await sweep();
       expect((await store.report()).removals).toEqual([]);
       expect(await readdir(directory)).toEqual([retired]);
