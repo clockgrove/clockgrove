@@ -116,7 +116,16 @@ it("keeps negation through nested score conditions and checks double negatives",
   const below = { is: "not", of: { is: "any", of: [threshold, when] } };
   const timeout = { is: "all", of: [{ is: "elapsed", ms: 1000 }, below] };
   expect(read({ endings: [{ ...ending, when: timeout }] }).endings[0]?.when).toEqual(timeout);
-  expect(() => read({ endings: [{ ...ending, when: { is: "not", of: below } }] })).toThrow(
+  const either = { is: "any", of: [threshold, { is: "elapsed", ms: 1000 }] };
+  const double = { is: "not", of: below };
+  for (const alternative of [either, double])
+    expect(read({ endings: [{ ...ending, when: alternative }] }).endings[0]?.when).toEqual(alternative);
+  const impossible = { is: "any", of: [threshold, { ...threshold, atLeast: 3 }] };
+  expect(() => read({ endings: [{ ...ending, when: impossible }] })).toThrow(
+    /when\.of\[0\]\.atLeast:.*\n.*when\.of\[1\]\.atLeast:/,
+  );
+  const required = { is: "not", of: { ...below, of: { is: "all", of: [threshold, when] } } };
+  expect(() => read({ endings: [{ ...ending, when: required }] })).toThrow(
     expect.objectContaining({ path: "visitorPolicy.games[0].endings[0].when.of.of.of[0].atLeast" }),
   );
 });

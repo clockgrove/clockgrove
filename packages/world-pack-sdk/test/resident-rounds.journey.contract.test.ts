@@ -588,6 +588,7 @@ it("reports together the conflicting fields in a game, round and placed cast", a
     "port.hall",
     "play",
     {
+      workActs: ["stand", "join"],
       games: [
         game,
         {
@@ -622,8 +623,16 @@ it("reports together the conflicting fields in a game, round and placed cast", a
       "games[1].hints[0].point",
       "residentRounds[0].steps[3].exit",
       "residentRounds[0].repeat",
+      "workActs[0]",
+      "workActs[1]",
       "residentRounds[0].actorId",
       "residentRounds[0].steps[6].recipientId",
     ].map((field) => "manifest.policies[1]." + field),
   );
+});
+
+it("reports together early policy errors and unreadable entries without a pack", () => {
+  expect(() =>
+    parseVisitorPolicy({ ...policy, allowRestore: 1, entities: [null, null] }),
+  ).toThrow(/visitorPolicy\.allowRestore:.*\nvisitorPolicy\.entities\[0\]:.*\nvisitorPolicy\.entities\[1\]:/);
 });
