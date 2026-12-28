@@ -699,7 +699,7 @@ type DiscardedOrder = z.infer<typeof discardedOrder>;
 /** What the journal keeps of an undo: how many acts, whose, and what stays. */
 export interface UndoneFact {
   readonly action: "undone";
-  readonly discarded?: readonly DiscardedOrder[];
+  readonly discarded?: readonly DiscardedOrder[] | undefined;
   readonly acts: number;
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];

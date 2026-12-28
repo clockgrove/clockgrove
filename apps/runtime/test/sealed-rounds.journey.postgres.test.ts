@@ -173,7 +173,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     const replacement = await asked();
     const restored = await undo({ kind: "undo-agree", undoId: replacement.undoId });
     expect(restored).not.toContain("discarded");
-    expect(restored).not.toContain(asker);
+    expect(restored.match(/"players",\["array",\[\]\]/gu)).toHaveLength(2);
     expect(
       await town.sql(`SELECT payload #>> '{fact,acts}' FROM clockgrove.events
       WHERE world_id = '${worldId}' AND payload #>> '{fact,action}' = 'undone'

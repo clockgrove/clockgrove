@@ -888,7 +888,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
         ? (@[0] == "games")[1][1][*]
         ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1]
         ? (exists (@[*] ? (@[0] == "waits")))[*]
-        ? (@[0] == "seats")[1][1][*][1][*] ? (@[0] == "principalId")[1][1]') seat
+        ? (@[0] == "seats")[1][1][*][1][*] ? (@[0] == "principalId")[1][1]', '{}', true) seat
     JOIN clockgrove.world_memberships m ON (m.tenant_id,m.timeline_id,m.principal_id) = (s.tenant_id,s.timeline_id,seat #>> '{}')
    WHERE (s.tenant_id,s.timeline_id) = (t,tl) AND 'world-member' = ANY(m.roles)
      AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))
