@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 25
 // test-claim: A lethal step repeats its private question and only confirmation ends saves and undo.
 // test-reason: A served private world must commit the wake and the history boundary together.
 import { expect, it } from "vitest";
@@ -40,7 +40,7 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
     },
   );
   const sql = truthOf(fixture as never);
-  const { start, act, undo } = undoing(world, call, sql);
+  const { start, act, undo, look: sharedLook } = undoing(world, call, sql);
   const mine = await start();
   const { token, scope } = mine;
   const saves = () =>
@@ -75,7 +75,13 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   });
   expect((await look(friend.token)).condition.fatalQuestion).toBeUndefined();
   expect(await saves()).toBe("2");
-  expect(await step(choice.yes)).toMatchObject({ status: "committed", placeId: "beacon.gallery" });
+  expect(await step(choice.yes)).toMatchObject({ status: "committed" });
+  expect((await sharedLook(mine)).place.id).toBe("beacon.gallery");
+  expect(
+    await sql(
+      `SELECT value->>'spaceId' FROM clockgrove.partition_state_rows WHERE timeline_id='${scope.timelineId}' AND collection='thing' AND row_key='beacon.hammer'`,
+    ),
+  ).toBe("beacon.hall");
   expect((await look(token)).condition).toMatchObject({ health: 8300 });
   expect((await look(token)).condition.fatalQuestion).toBeUndefined();
   expect(await saves()).toBe("0");
