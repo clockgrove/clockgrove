@@ -18,9 +18,7 @@
       ],
       "exits": [
         {
-          "id": "mouth",
-          "name": "mouth",
-          "to": "cave.mouth"
+          "id": "mouth"
         }
       ],
       "things": [
@@ -71,9 +69,7 @@
       ],
       "exits": [
         {
-          "id": "mouth",
-          "name": "mouth",
-          "to": "cave.mouth"
+          "id": "mouth"
         }
       ],
       "things": [
@@ -124,9 +120,7 @@
       ],
       "exits": [
         {
-          "id": "mouth",
-          "name": "mouth",
-          "to": "cave.mouth"
+          "id": "mouth"
         }
       ],
       "things": [
@@ -182,9 +176,7 @@
           "to": "cave.hut"
         },
         {
-          "id": "seep",
-          "name": "seep",
-          "to": "cave.seep"
+          "id": "seep"
         }
       ],
       "things": [
@@ -242,9 +234,7 @@
           "to": "cave.hut"
         },
         {
-          "id": "seep",
-          "name": "seep",
-          "to": "cave.seep"
+          "id": "seep"
         }
       ],
       "things": [
