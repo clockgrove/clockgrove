@@ -1,3 +1,4 @@
+import { visitorItemById } from "./things.js";
 // package-export: *
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
@@ -301,6 +302,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     by?: string,
   ) {
     const { objectId: id, damage } = thing;
+    if (visitorItemById(policy, id)?.protected) return;
     if (state.elements?.things[id]?.ash) return;
     // A blow has one target. A fall or a load meets every unit of a group.
     const single = (how === "blow" || how === "wear") && isGroup(policy, thing);
@@ -545,7 +547,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const struck = substance(policy, target);
     const unknown = refuse("no-matter", "The mass and material must be known.");
     if (!weight || !struck) return unknown;
-    if (sealed(policy, targetId, "condition")) return refuse("sealed", "That condition is final.");
+    if ((action.kind === "hit" && visitorItemById(policy, targetId)?.protected) || sealed(policy, targetId, "condition")) return refuse("sealed", "That condition is final.");
     if (action.kind === "hit") {
       const denied = strain(target, blowSteps(weight, struck), "blow", toolId);
       if (denied) return denied;
@@ -611,6 +613,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     return wear(get(toolId)!, weight);
   }
   function wear(tool: WorldEntity, weight: NonNullable<ReturnType<typeof substance>>) {
+    if (visitorItemById(policy, tool.objectId)?.protected) return;
     const uses = (tool.damage?.uses ?? 0) + 1;
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");

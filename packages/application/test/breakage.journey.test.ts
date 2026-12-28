@@ -33,7 +33,9 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
       ]),
     },
   });
-  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1] });
+  const warning = await world.act("ada","visitor.use",{action:chairInputs[1]});
+  expect(warning.code).toBe("confirmation-required");
+  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1],confirmCommandId:warning.commandId });
   expect(broke.refusal).toBeUndefined();
   expect(world.thing("beacon.chair")).toBeUndefined();
   expect(world.thing("beacon.chair.piece-1")?.physics?.mass).toBe(2400);
@@ -89,7 +91,9 @@ it("uncovers whoever a broken shelter covered, dry until then, to choose again",
     ),
   }));
   world.later(60_000n);
-  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1] });
+  const warning = await world.act("ada","visitor.use",{action:chairInputs[1]});
+  expect(warning.code).toBe("confirmation-required");
+  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1],confirmCommandId:warning.commandId });
   expect(broke.refusal).toBeUndefined();
   expect(broke.told.map(({ type }) => type)).toContain("needs.changed");
   const master = world.thing("beacon.master")!;

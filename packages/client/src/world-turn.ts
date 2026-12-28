@@ -47,22 +47,23 @@ function flag(value: unknown, path: string) {
   if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
   return value;
 }
+const reading = {proper:yes,article:string};
 const look = lenient(
   {
     spaceId: string,
     name: string,
     description: string,
     /** Move by local name. Only known or signposted ways include to and destination. */
-    exits: list(lenient({ name: string }, { to: string, destination: string })),
+    exits: list(lenient({ name: string }, { to: string, destination: string,destinationProper:yes,destinationArticle:string })),
     entities: list(
       lenient(
         { id: string, name: string, description: string },
-        { lit: flag, container: lenient({ id: string, name: string }) },
+        { ...reading,lit: flag, container: lenient({ id: string, name: string },reading) },
       ),
     ),
   },
   {
-    opening: string,
+    ...reading,opening: string,
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
@@ -91,7 +92,7 @@ const look = lenient(
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** One row per possession, even when several share a handle. */
-    carried: list(lenient({ id: string, name: string, description: string }, { lit: flag })),
+    carried: list(lenient({ id: string, name: string, description: string }, { ...reading,lit: flag })),
     loadGrams: integer,
     holding: lenient(
       {
@@ -102,7 +103,7 @@ const look = lenient(
     /** The visitors this player recognises. */
     people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** The characters this player can talk with. */
-    residents: list(lenient({ id: string, name: string })),
+    residents: list(lenient({ id: string, name: string },reading)),
     enterable: list(string),
     sounds: list(string),
     withoutHearing: yes,

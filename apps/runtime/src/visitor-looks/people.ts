@@ -1,3 +1,4 @@
+import {nameReading} from "@clockgrove/kernel";
 import { visitorBodySenses, visitorDark, visitorHandle, visitorItemById } from "@clockgrove/kernel";
 import { presentVisitors } from "@clockgrove/persistence";
 import { recognisesVisitorsAt } from "../scene-perceptions.js";
@@ -26,7 +27,7 @@ export function visiblePeople(look: Look, people: readonly string[]) {
     const item = visitorItemById(sight.policy, thing.objectId);
     if (!item?.discoverBy) continue;
     const items = carried.get(holder.personaId) ?? [];
-    items.push({ id: visitorHandle(sight.policy, item), name: item.name });
+    items.push({ id: visitorHandle(sight.policy, item), name: item.name,...nameReading(item) });
     carried.set(holder.personaId, items);
   }
   return people.map((id) => ({

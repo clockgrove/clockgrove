@@ -28,7 +28,7 @@ import {
 } from "@clockgrove/domain";
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
-import { visibleUse } from "./scene-damage.js";
+import { handlingName,visibleUse } from "./scene-damage.js";
 
 /** Explicit answers and releases, plus involuntary endings caused by other acts. */
 export function* holdChanges(
@@ -46,12 +46,6 @@ export function* holdChanges(
     if (hold.id !== explicit?.hold.id && !active.has(hold.id) && hold.agreed)
       yield { kind: "holding-for", action: "set-down", hold };
   }
-}
-
-export function handlingName(thing: ReturnType<typeof visitorItem>) {
-  return thing && "article" in thing
-    ? `${thing.article} ${thing.name}`
-    : (thing?.name ?? "something");
 }
 
 /** Changes are read at the event cut so a replacement and a later pickup cannot revive an old offer. */
@@ -223,7 +217,7 @@ export async function describeHandling(
         : undefined;
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
-  const who = resident?.name ?? person(actor).name;
+  const who = resident ? handlingName(resident) : person(actor).name;
   if (event.type === VISITOR_USE) {
     const act = await visibleUse(event.payload, here, who, shown, person);
     return act && { ...act, resident: resident?.id };
@@ -235,7 +229,7 @@ export async function describeHandling(
       ?.exits.find((e) => e.name === exit)
       ?.way?.covers?.includes(objectId);
     return {
-      text: `${who} ${cover ? "covers" : "braces"} the way ${exit} with ${board?.name ?? "something"}.`,
+      text: `${who} ${cover ? "covers" : "braces"} the way ${exit} with ${handlingName(board)}.`,
       targetId: board?.id,
       related: exit,
     };
@@ -244,7 +238,7 @@ export async function describeHandling(
     const target = await shown(id),
       board = await shown(objectId);
     return {
-      text: `${who} bars ${target?.name ?? "something"} with ${board?.name ?? "something"}.`,
+      text: `${who} bars ${handlingName(target)} with ${handlingName(board)}.`,
       targetId: target?.id,
       related: board?.id,
     };
@@ -267,8 +261,8 @@ export async function describeHandling(
     if (!id && !exit) return;
     const target = id ? await shown(id) : undefined;
     const tool = change.toolId ? await shown(change.toolId) : undefined;
-    const what = exit ? `the way ${exit}` : (target?.name ?? "something");
-    const withTool = change.toolId ? ` with ${tool?.name ?? "something"}` : "";
+    const what = exit ? `the way ${exit}` : (handlingName(target));
+    const withTool = change.toolId ? ` with ${handlingName(tool)}` : "";
     const verb =
       change.outcome === "held"
         ? "tries to force"
@@ -280,7 +274,7 @@ export async function describeHandling(
     let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
     for (const displaced of change.displaced ?? []) {
       if (before.entities.some((e) => e.objectId === displaced && e.spaceId === here)) {
-        text += ` ${(await shown(displaced))?.name ?? "Something"} shifts aside.`;
+        text += ` ${handlingName(await shown(displaced),"Something")} shifts aside.`;
       }
     }
     return { text, targetId: target?.id, related: exit ?? tool?.id };
@@ -288,7 +282,7 @@ export async function describeHandling(
   if (claim) {
     const thing = await shown(claim);
     if (!thing) return;
-    return { text: `${who} claims ${thing.name}.`, targetId: thing.id };
+    return { text: `${who} claims ${handlingName(thing)}.`, targetId: thing.id };
   }
   if (sense) {
     const fact = sense;
@@ -299,7 +293,7 @@ export async function describeHandling(
       return;
     const thing = await shown(fact.objectId);
     return {
-      text: `${who} ${fact.burning ? "lights" : "puts out"} ${thing?.name ?? "something"}.`,
+      text: `${who} ${fact.burning ? "lights" : "puts out"} ${handlingName(thing)}.`,
       targetId: thing?.id,
       resident: resident?.id,
     };
@@ -354,13 +348,13 @@ export async function describeHandling(
       const box = await shown(action.containerId);
       return {
         related: box?.id,
-        text: `${who} puts ${what} in ${box?.name ?? "something"}.`,
+        text: `${who} puts ${what} in ${handlingName(box)}.`,
         targetId,
       };
     }
     case "removeFromContainer":
       return {
-        text: `${who} takes ${what} from ${(await shown(action.containerId))?.name ?? "something"}.`,
+        text: `${who} takes ${what} from ${handlingName(await shown(action.containerId))}.`,
         targetId,
       };
     case "give": {
@@ -368,7 +362,7 @@ export async function describeHandling(
       if (asked && to.kind === "character" && to.objectId === asked)
         return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
       const name =
-        to.kind === "persona" ? person(to.personaId).name : (await shown(to.objectId))?.name;
+        to.kind === "persona" ? person(to.personaId).name : handlingName(await shown(to.objectId),"someone");
       return {
         text: `${who} gives ${what} to ${name ?? "someone"}.`,
         targetId,

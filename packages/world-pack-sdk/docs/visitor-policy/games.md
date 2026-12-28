@@ -96,3 +96,16 @@ Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player ga
 - The game must start `{on: "players"}`, and its score has no `carry`.
 - `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
   player whose client runs no test can finish.
+
+## Protecting a delivery
+
+Set `protected: true` on a visitor entity to keep its heat and wetness fixed
+and prevent fire, blows, wear and impacts from damaging it. This leaves
+lamp fuel use and deliberate consumption alone.
+
+A winning delivery to a room or container, a drop at a destination, or
+holding a thing while in a particular room protects that thing from the
+start. In a map with dark rooms this also protects things marked `light`.
+Set `protected: false` on any of them to allow normal damage.
+
+[word-budget]: # (85)

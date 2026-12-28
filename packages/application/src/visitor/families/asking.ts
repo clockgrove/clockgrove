@@ -26,11 +26,11 @@ import {
 } from "@clockgrove/kernel";
 import { answeredNo, heldBy, refused, settling, stayingToHelp, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
-import { confirmFalls, withoutConfirmation } from "../confirming.js";
+import { confirming, confirmFalls, withoutConfirmation } from "../confirming.js";
 import { actsOfMove, askerAppearance, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
-import type { VisitorFamily } from "../family.js";
+import type { VisitorFamily, VisitorPayload } from "../family.js";
 import {
   afterSupportChange,
   frameOf,
@@ -432,7 +432,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
         : undefined,
     );
     if (!result.ok) return refused(result);
-    const warning = confirmFalls(act, result.notices);
+    const requested = act.request.command.payload as VisitorPayload;
+    const confirmed = "confirmCommandId" in requested;
+    const warning = decided.outcome === "used"
+      ? confirming(act, withoutConfirmation(requested), confirmed).warning(
+          decided.transition.targetId, decided.transition.condition, { use: decided.transition.use }, result.notices)
+      : confirmFalls(act, result.notices);
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: state.revision + 1n });
     const person = characterHolder(characterId);
@@ -446,7 +451,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       const deed = deedOfUse({ ...act, after: next }, decided.transition, characterId);
       const append = worked(act, person, decided.transition).append(
         VISITOR_USE,
-        { ...(deed && { deed }), ...decided.transition, ...stamp },
+        { ...(deed && { deed }), ...decided.transition, ...(confirmed && {confirmed:true}), ...stamp },
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
           ...(result.notices.length ? settlingGone(act, next) : { changed: next }),

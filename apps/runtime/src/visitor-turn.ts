@@ -4,7 +4,7 @@
 import {
   burningSpaces,
   heardStandingSounds,
-  lookAsVisitor,
+  lookAsVisitor,nameReading,
   visitorBodySenses,
 } from "@clockgrove/kernel";
 
@@ -39,7 +39,7 @@ export async function readVisitorTurn(
   const hearing = visitorBodySenses(policy).includes("hearing");
   const visitors = people.map(read.person);
   const radio = radioRecord({
-    place: { id: view.spaceId, name: view.name, description: view.description },
+    place: { id: view.spaceId, name: view.name,...nameReading(view), description: view.description },
     people: visitors,
     things: view.entities,
     made,
@@ -74,8 +74,8 @@ export async function readVisitorTurn(
       inventory: carried,
       people: [
         ...visitors,
-        ...view.entities.flatMap(({ id, name }) =>
-          residents.has(id) ? [{ id, name, kind: "inhabitant" as const }] : [],
+        ...view.entities.flatMap(({ id, name,...item }) =>
+          residents.has(id) ? [{ id, name,...nameReading(item), kind: "inhabitant" as const }] : [],
         ),
       ],
     },

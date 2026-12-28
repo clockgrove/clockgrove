@@ -9,6 +9,7 @@ declare module "../declaration.js" {
         | "heldToolUses"
         | "targetUses"
         | "toolUses"
+        | "protected"
         | "irreversible"
         | "irreversibleUses"
         | "visitorUses";
@@ -21,6 +22,7 @@ declare module "../visitor-policy.js" {
     readonly heldToolUses?: readonly ObjectUse[];
     readonly targetUses?: readonly ObjectUse[];
     readonly visitorUses?: readonly ObjectUse[];
+    readonly protected?: boolean;
     readonly irreversible?: boolean;
     readonly irreversibleUses?: readonly ObjectUse[];
   }
@@ -36,6 +38,7 @@ export const usesDeclaration: VisitorDeclaration<"uses"> = {
   entity: {
     targetUses: { order: -10, read: (value, at) => actionList(value, at, uses) },
     toolUses: { order: 40, read: (value, at) => actionList(value, at, uses) },
+    protected: { read: flag },
     irreversible: { order: 50, read: flag },
     irreversibleUses: { order: 60, read: ofTarget },
     heldToolUses: { read: ofTarget },

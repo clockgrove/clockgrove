@@ -93,17 +93,16 @@ export function confirming(
       effect: VisitorUseTransition["condition"] | undefined,
       {
         use,
-        breaking,
         killed,
         torn,
-      }: { use: string; breaking?: boolean; killed?: boolean; torn?: "brought" | "authored" },
+      }: { use: string; killed?: boolean; torn?: "brought" | "authored" },
       notices: readonly DamageNotice[] = [],
     ): WorldCommandAppend | undefined {
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
         !torn &&
-        !(breaking && effect?.broken) &&
+        !effect?.broken && !effect?.consumed &&
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )

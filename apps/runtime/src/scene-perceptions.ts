@@ -1,3 +1,4 @@
+import {handlingName} from "./scene-damage.js";
 import {
   AuthorizationRefusedError,
   beforeDamage,
@@ -149,7 +150,6 @@ import {
   contactOf,
   describeHandling,
   giftChanges,
-  handlingName,
   holdChanges,
   placedThing,
   thingAct,
@@ -1449,7 +1449,7 @@ export async function readScenePerceptions(
         const helper =
           hold.helper.kind === "persona"
             ? person(hold.helper.personaId, entry.before).name
-            : ((await shownThing(entry.before, visitor, hold.helper.objectId))?.name ?? "Someone");
+            : handlingName(await shownThing(entry.before, visitor, hold.helper.objectId),"Someone");
         const thing = handlingName(await shownThing(entry.before, visitor, hold.objectId));
         const description = {
           asked: mine
@@ -1759,10 +1759,10 @@ export async function readScenePerceptions(
         const who =
           left.kind === "persona"
             ? person(left.personaId, entry.before).name
-            : ((await shownThing(entry.before, visitor, left.objectId))?.name ?? "Someone");
+            : handlingName(await shownThing(entry.before, visitor, left.objectId),"Someone");
         const load = visible && (await shownThing(entry.before, visitor, lift.objectId));
         await tellChange(
-          `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? load.name : "the load"} is set down.`,
+          `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? handlingName(load) : "the load"} is set down.`,
           involved ? "social" : "sight",
           visible && left.kind === "persona" ? left.personaId : undefined,
         );
@@ -1786,7 +1786,7 @@ export async function readScenePerceptions(
           (await seesChange(light)) &&
           (await shownThing(at, visitor, id));
         await tellChange(
-          who ? `${who.name} carries a light ${to === spaceId ? "in" : "away"}. ${light}` : light,
+          who ? `${handlingName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}` : light,
           "sight",
           who ? who.id : undefined,
         );
@@ -1806,7 +1806,7 @@ export async function readScenePerceptions(
           (mover
             ? person(mover.personaId, incoming ? at : entry.before).name
             : objectId &&
-              (await shownThing(incoming ? at : entry.before, visitor, objectId))?.name);
+              handlingName(await shownThing(incoming ? at : entry.before, visitor, objectId),""));
         await tellChange(
           who ? `${who} carries a light ${incoming ? "in" : "away"}. ${light}` : light,
           "sight",
@@ -1833,7 +1833,7 @@ export async function readScenePerceptions(
           spaceId,
           detailLevel: "full",
           targetId: shown.id,
-          description: `${shown.name} was restored.`,
+          description: `${handlingName(shown)} was restored.`,
         });
       continue;
     }
@@ -1888,10 +1888,10 @@ export async function readScenePerceptions(
         const who = element && actingPersona && item ? person(actingPersona) : undefined;
         const description = item
           ? touching && result.touch
-            ? result.touch(item.name)
+            ? result.touch(handlingName(item))
             : who && result.flame !== undefined
-              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
-              : result.words(item.name)
+              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${handlingName(item)}.`
+              : result.words(handlingName(item))
           : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
             ? "You hear a splash."
             : undefined;
@@ -2197,7 +2197,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${caller ? person(caller).name : "Someone"} called back ${item?.name ?? "something you held"}.`,
+          description: `${caller ? person(caller).name : "Someone"} called back ${handlingName(item,"something you held")}.`,
           ...(item && { targetId: item.id }),
         });
         continue;
@@ -2380,7 +2380,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${person(lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
+          description: `${person(lookerId).name} looks closely at ${handlingName(shown)}.`,
           ...(shown && { targetId: shown.id }),
         },
         { personId: lookerId, placeId: spaceId },

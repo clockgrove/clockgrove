@@ -1,3 +1,4 @@
+import {nameReading} from "@clockgrove/kernel";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -27,7 +28,7 @@ export const speechLookFamily: LookFamily<"speech"> = {
               (!actor.lifecycle || actor.lifecycle.status === "active")
             );
           })
-          .map(({ id, name }) => ({ id, name }));
+          .map(({ id, name,...item }) => ({ id, name,...nameReading(item) }));
         return residents.length > 0 ? { residents } : {};
       },
     },

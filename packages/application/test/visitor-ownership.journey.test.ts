@@ -151,6 +151,7 @@ const [ada, bob] = [visitor("ada"), visitor("bob")];
 
 /** A world whose acts are journaled, live and folded whole alike, under the pack's word on owners. */
 class World {
+  warningActHash?: string;
   readonly live: LivePartition;
   readonly journal: { readonly type: string; readonly payload: Record<string, unknown> }[] = [];
   readonly behavior;
@@ -224,7 +225,7 @@ class World {
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
-              ...{ document: live.document, live, schedules: [], revision },
+              ...{ warningActHash:this.warningActHash,document: live.document, live, schedules: [], revision },
               coveredHeadSequence: BigInt(this.journal.length),
               packContentHash: behavior.contentHash,
               holdings: {
@@ -240,7 +241,8 @@ class World {
     );
     live.settle(append.outcome === "committed");
     if (append.outcome !== "committed") {
-      const { refusal } = append.stableResult as { refusal: { code: string; reason?: string } };
+      const { refusal } = append.stableResult as { refusal: { code: string; reason?: string;actHash?:string } };
+      if(refusal.actHash)this.warningActHash=refusal.actHash;
       return `${refusal.code}: ${refusal.reason ?? JSON.stringify(refusal)}`;
     }
     for (const event of append.events)
@@ -324,7 +326,8 @@ it("refuses harm to another's thing, with the reason, until its owner says yes",
   );
   expect(await world.act(KEEPER, "object.allow", say(ada, true))).toBe("");
   expect(await world.strike(bob, "jar")).toContain(theirs);
-  expect(await world.strike(ada, "jar")).toBe("");
+  expect(await world.strike(ada, "jar")).toContain("confirmation-required");
+  expect(await world.act(ada,"visitor.use",{toolId:"hammer",targetId:"jar",use:"strike",confirmCommandId:"warning"})).toBe("");
   expect(world.thing("jar").useCondition).toMatchObject({ broken: true });
   expect(await world.act(KEEPER, "object.allow", say(ada, false))).toBe("");
   expect(await world.hand(ada, "pickup", "jar")).toContain(theirs);

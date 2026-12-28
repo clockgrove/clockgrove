@@ -225,6 +225,7 @@ function theYard({
       return personaId ? { ...entity, heldBy: { kind: "persona", personaId } } : entity;
     }),
   } as never);
+  let warningActHash: string | undefined;
   let acts = 0;
   const possessions = () => visitorsOf(state).held();
   const act = async (personaId: "ada" | "bob", type: string, payload: object) => {
@@ -279,7 +280,7 @@ function theYard({
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const document = { state, randomState: RANDOM, schedules: [] };
             const locked = {
-              document,
+              warningActHash,document,
               schedules: [],
               coveredHeadSequence: 0n,
               revision: state.revision,
@@ -303,6 +304,7 @@ function theYard({
         },
       } as never,
     );
+    warningActHash=(append.stableResult as {refusal?:{actHash?:string}}).refusal?.actHash;
     if (append.outcome === "rejected")
       return (append.stableResult as { refusal: { code: string } }).refusal.code;
     // The journaled events alone leave the world and the hands the act did.
@@ -536,7 +538,8 @@ it("lets one leave a group, tells how many a blow took, and lets it join again",
     },
   });
   const eatLamb = { ...strike, targetId: "lamb", use: "consume" };
-  expect((await lamb.act("ada", "visitor.use", eatLamb)).lost).toEqual({
+  expect(await lamb.act("ada","visitor.use",eatLamb)).toBe("confirmation-required");
+  expect((await lamb.act("ada", "visitor.use", {...eatLamb,confirmCommandId:"act-0"})).lost).toEqual({
     kind: "sheep",
     quantity: 1,
   });

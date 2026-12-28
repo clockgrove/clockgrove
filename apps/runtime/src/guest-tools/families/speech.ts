@@ -87,7 +87,7 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
       residents: {
         order: 70,
         value(seen) {
-          const residents = list(seen.residents).map(({ id, name }) => ({ id, name }));
+          const residents = list(seen.residents).map(({ id, name, proper, article }) => ({ id, name, proper, article }));
           return residents.length > 0 ? residents : undefined;
         },
       },
