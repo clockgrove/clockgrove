@@ -17,6 +17,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
+  let slowWork = true;
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
     if (stall) {
@@ -35,6 +36,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
           options.ready?.();
         },
       });
+    }
+    // One later picture also works for longer than two seconds.
+    if (args[0] === "draw" && slowWork) {
+      slowWork = false;
+      const drawn = await command(...args);
+      await delay(2100);
+      return drawn;
     }
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
