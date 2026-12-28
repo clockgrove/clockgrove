@@ -19,7 +19,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { runMedia } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
+import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
 
 const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
@@ -68,6 +70,7 @@ async function launch() {
   let refereeScript;
   let mediaDesk;
   let mediaFactory;
+  let executable;
   try {
     const { values } = parseArgs({
       options: {
@@ -189,6 +192,8 @@ async function launch() {
         throw new Error(
           `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
         );
+    if (standalone && mediaFactory)
+      executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",
       pack,
@@ -224,7 +229,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory });
+  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory, executable });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -277,6 +282,10 @@ async function child(options) {
         ...options,
         refereeScript: startup.refereeScript,
         mediaFactory: startup.mediaFactory,
+        ...(startup.executable && {
+          mediaCommand: (job, frame, options) =>
+            runMedia(job, frame, { ...options, executable: startup.executable }),
+        }),
         ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
       },
       (ready) => !stopping && process.send?.(ready),

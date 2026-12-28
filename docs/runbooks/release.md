@@ -43,7 +43,7 @@ temporary directory after review. CI only checks case structure and packaging.
 ### How a release happens
 
 Every `main` push automatically runs **Client release** (`.github/workflows/client-release.yml`)
-for `@clockgrove/client`, `clockgrove` and `create-clockgrove`.
+for `@clockgrove/client`, `@clockgrove/media-factory`, `clockgrove` and `create-clockgrove`.
 
 1. Compare packed contents against npm's latest, ignoring `version` and `clockgroveRevision`.
    Stage only changed packages, bumping npm's minor version before 1.0.
@@ -52,7 +52,9 @@ for `@clockgrove/client`, `clockgrove` and `create-clockgrove`.
    OIDC (`npm publish --provenance --access public`). Hold the `client-release` concurrency
    group until npm lists every published version and serves its archive.
 
-Publish the toolchain first. The generator embeds those exact bytes, downloading
+A maintainer publishes the first factory version and registers trusted publishing.
+If either the factory or toolchain changes, publish both from one revision, factory first.
+The toolchain pins the factory version. The generator embeds those exact bytes, downloading
 the pinned archive from npm for generator-only releases to preserve
 [lockfile integrity](../../packages/create-clockgrove/docs/scaffolding.md).
 
@@ -77,6 +79,7 @@ Use npm 11.15 or later. Run the trust command for each package that still needs 
 ```sh
 npm login --auth-type=web
 npm trust github @clockgrove/client --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
+npm trust github @clockgrove/media-factory --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
 npm trust github clockgrove --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
 npm trust github create-clockgrove --repo clockgrove/clockgrove --file client-release.yml --env npm-release --allow-publish
 npm logout

@@ -7,6 +7,11 @@ sidecar to the caller's output directory, then removes staging. The packed manif
 exact source Git revision as `clockgroveRevision`. It declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
+The CLI pins `@clockgrove/media-factory` in `clockgroveMediaVersion`. With `WORLD_MEDIA`
+enabled, world dev checks the project installation first. Otherwise npm installs it
+under `$XDG_CACHE_HOME/clockgrove/media/<revision>/<version>` (default cache `~/.cache`).
+It must match both version and revision. Clear the cache by deleting that directory.
+
 Consumers pin the version. Exported `./clockgrove` and `./web` resolve to executable files; callers
 launch them with their own Node executable rather than finding Clockgrove on PATH. Brief and pack
 commands retain the simulator CLI envelope and refusal paths. Runtime commands stay out.

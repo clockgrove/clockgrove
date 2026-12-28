@@ -26,10 +26,10 @@ export function watchReady(child, ready) {
  * Trusted world input only. Return the complete command frame, never a partial bill.
  * @param {string} job
  * @param {Buffer} frame
- * @param {{signal?: AbortSignal, gatewayKey?: string, ready?: () => void}} [options]
+ * @param {{executable?: string, signal?: AbortSignal, gatewayKey?: string, ready?: () => void}} [options]
  * @returns {Promise<Buffer>}
  */
-export async function runMedia(job, frame, { signal, gatewayKey, ready } = {}) {
+export async function runMedia(job, frame, { signal, gatewayKey, ready, executable } = {}) {
   if (!isJob(job) || !Buffer.isBuffer(frame) || frame.length > frameLimit)
     throw new Error("Invalid media job");
   signal?.throwIfAborted();
@@ -37,7 +37,7 @@ export async function runMedia(job, frame, { signal, gatewayKey, ready } = {}) {
   const env = {};
   if (ready) env.CLOCKGROVE_MEDIA_READY = "1";
   if (job !== "draw" && gatewayKey) env.AI_GATEWAY_API_KEY = gatewayKey;
-  return execute(job, frame, env, signal, ready);
+  return execute(job, frame, env, signal, ready, executable);
 }
 
 export class FrameTooLarge extends Error {}
@@ -67,11 +67,11 @@ export async function runCheck(input, credentials, signal) {
   return execute("check", input, env, signal);
 }
 
-function execute(job, frame, env, signal, ready) {
+function execute(job, frame, env, signal, ready, executable = command) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
-      [command, job],
+      [executable, job],
       {
         env,
         encoding: "buffer",
