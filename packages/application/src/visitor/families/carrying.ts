@@ -172,7 +172,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         }),
         payload,
       );
-      const { offered } = payload as MobilityPayload;
+      const { offered, keptPromise } = payload as MobilityPayload;
+      if (keptPromise && action.kind === "give" && action.recipient.kind === "character")
+        return {
+          ...passed,
+          keptPromises: [...(passed.keptPromises ?? []), action.recipient.objectId].sort(),
+        };
       if (offered) return applyGift(passed, { kind: "gift", action: "offer", gift: offered });
       const next = learnedBy ? recordDiscovery(passed, learnedBy, action.objectId) : passed;
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
