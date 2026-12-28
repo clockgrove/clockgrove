@@ -97,8 +97,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     answer,
                     radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
-                    story: async () =>
-                      saved?.moments ?? story(server.bindings.worldCommands!, scope, context),
+                    story: () => story(server.bindings.worldCommands!, scope, context),
                     automatic: asked === "radio",
                   },
                   asked,

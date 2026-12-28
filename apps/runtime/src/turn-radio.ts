@@ -4,7 +4,6 @@ import { type Fields, list, message } from "./guest-tools/schema.js";
 export interface GuestTurn {
   view: object;
   radio: object;
-  moments?: readonly object[];
 }
 export const guestTurns = new WeakMap<Request, GuestTurn>();
 
@@ -44,7 +43,6 @@ function narrator(look: Fields) {
 /** The factory's shared-space record, projected from the exact answer, including keyed replays. */
 export function turnSnapshot(result: Fields): GuestTurn | undefined {
   const look = message(result.look);
-  const outcome = message(result.outcome);
   if (!look) return;
   const place = message(look.place);
   const radio = radioRecord(look, result);
@@ -68,15 +66,6 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
       ],
     },
     radio,
-    ...(outcome && {
-      moments: list(result.items)
-        .slice(-6)
-        .flatMap<object>((item) => {
-          const speech = message(item.speech);
-          if (speech) return [{ caption: speech.text, speaker: message(speech.speaker)?.name }];
-          return typeof item.text === "string" ? [{ caption: item.text }] : [];
-        }),
-    }),
   };
 }
 

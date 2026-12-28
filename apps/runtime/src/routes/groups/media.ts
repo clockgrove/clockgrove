@@ -7,7 +7,6 @@ import {
   answerMedia,
   decodeMediaRequest,
   MEDIA_ROUTES,
-  type MediaDeskPort,
   type MediaPath,
   mediaFile,
   mediaOpening,
@@ -32,9 +31,6 @@ import {
 } from "../requests.js";
 
 declare module "../group.js" {
-  interface RouteBindings {
-    readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
-  }
   interface RouteGroups {
     media: true;
   }
