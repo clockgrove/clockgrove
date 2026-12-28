@@ -105,8 +105,14 @@ it("scores only the listener or actor and wins with a subset of earned points", 
   expect(awards()).toEqual([["heard", "felt"], []]);
   await act("visitor.mobility", { action: { kind: "pickup", objectId: lamp } });
   await sense("light", lamp);
+  const repeated = await world.act("ada", "visitor.sense", {
+    action: { kind: "light", target: lamp },
+  });
+  expect(repeated.code).toBe("light-unchanged");
+  expect(players().map((p) => p.score)).toEqual([4, 1]);
+  await sense("extinguish", lamp);
   await sense("light", lamp);
-  expect(players().map((p) => p.score)).toEqual([5, 1]);
+  expect(players().map((p) => p.score)).toEqual([6, 2]);
   await sense("extinguish", lamp);
   expect(awards()).toEqual([
     ["heard", "felt", "lit", "quiet", "back"],
