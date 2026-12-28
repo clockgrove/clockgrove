@@ -240,7 +240,8 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
              r.perception #>> '{perceived,handling,tool}',
              r.perception #>> '{perceived,handling,container}',
              r.perception #>> '{perceived,handling,recipient}',
-             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted' END)) AS words
+             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted'
+                  WHEN r.perception #>> '{perceived,handling,act}' IN ('showed','passed') THEN 'hidden piece' END)) AS words
       FROM (SELECT array_agg(source_id) AS ids FROM handled HAVING count(*) > 0) batch
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN handled h USING (source_id)
