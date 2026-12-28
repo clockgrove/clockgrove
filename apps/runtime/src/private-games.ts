@@ -1689,6 +1689,8 @@ export function openPrivateGames(options: {
       const { request: sent, answer } = (value ?? {}) as Record<string, unknown>;
       if (typeof sent !== "string" || (answer !== undefined && typeof answer !== "string"))
         return json({ error: "invalid-body" }, 400);
+      const sensitive = await screenSensitiveText([key], authoredValues);
+      if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
       const key = `${gameId}/${owner}/${actionId}`;
       for (let turn = acting.get(key); turn; turn = acting.get(key)) await turn;

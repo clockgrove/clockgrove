@@ -279,6 +279,12 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
       body: JSON.stringify({ version: 1, ...world.scope, ...fields }),
     });
   const memberSends = [
+    [await member("/v1/runtime/visitors/media-search", { words: card }), "payment-card"],
+    [await member("/v1/runtime/private-worlds/start", { key: aws }), "api-key"],
+    [
+      await member("/v1/runtime/say", { actorId: "beacon.desk", messageId: aws, text: "Hi" }),
+      "api-key",
+    ],
     [
       await member("/v1/runtime/conversations/create", {
         actorId: "beacon.desk",

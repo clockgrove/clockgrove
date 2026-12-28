@@ -60,6 +60,10 @@ async function privateWorld(
       right.access,
     );
     note.authorization = "authorized";
+    if (action === "start" && typeof body.fields.key === "string") {
+      const refused = await server.sensitiveText([body.fields.key], body.scope, context, note);
+      if (refused) return refused;
+    }
     if (action === "carryover") {
       const { text } = body.fields;
       if (!validWriting(text)) throw new ContractDecodeError("text", "expected a visitor writing");

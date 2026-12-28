@@ -225,6 +225,13 @@ export function prepareVisitorReferee(
   const pair = !hints.onlyNamed && toolId && targetId ? { toolId, targetId } : undefined;
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
+  const selection = eligible ? undefined : selectionMenu(context, hints);
+  if (!(eligible || selection)?.offers.length && !menu?.acts.length)
+    return {
+      ok: false,
+      code: "no-effect",
+      reason: "That action has no supported effect here.",
+    } as const;
   const description = (id: ObjectId) => {
     const item = visitorItemById(policy, id)!;
     return `${item.name}: ${item.description}`;
@@ -250,7 +257,7 @@ export function prepareVisitorReferee(
               offers: eligible.offers,
             }),
           }
-        : selectionMenu(context, hints)),
+        : selection!),
       ...(menu && { menu }),
     },
     ...(pair && { pair }),
@@ -608,6 +615,7 @@ export class RefereePrepared extends Error {
   constructor(
     readonly prepared: PreparedReferee,
     readonly anchor: SpaceId,
+    readonly players: WorldState["visitors"],
     /** Whether the words are kept apart, so that no record may hold them. */
     private readonly held = false,
   ) {
@@ -684,7 +692,12 @@ function prepare(
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
-  throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
+  throw new RefereePrepared(
+    prepared,
+    act.spaceId,
+    context.current.state.visitors,
+    alone && words?.held !== undefined,
+  );
 }
 
 const REFEREE_FIELDS = [

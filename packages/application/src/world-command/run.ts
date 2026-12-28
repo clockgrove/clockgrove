@@ -721,6 +721,7 @@ export async function runWorldCommand(
     const answer = await ports.referee.dispatch(
       { ...error.prepared, partitionId: request.route.partitionId },
       error.anchor,
+      error.players,
     );
     await ports.journal.recordRefereeAnswer(journalRequest, answer);
     return execute();

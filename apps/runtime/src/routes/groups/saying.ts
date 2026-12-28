@@ -50,7 +50,12 @@ async function say(
     note.authorization = "authorized";
     const unsafe = server.freeTextSafety(context, note);
     if (unsafe !== undefined) return unsafe;
-    const sensitive = await server.sensitiveText([say.text], say.scope, context, note);
+    const sensitive = await server.sensitiveText(
+      [say.text, say.messageId],
+      say.scope,
+      context,
+      note,
+    );
     if (sensitive !== undefined) return sensitive;
     const held = await server.personalDetails([say.text], say.scope, context, note, request);
     if (held !== undefined) return held;

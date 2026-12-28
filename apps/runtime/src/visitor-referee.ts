@@ -33,6 +33,7 @@ import {
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelPlayer, modelPlayers } from "./model-players.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 interface ScriptedRefusal {
@@ -324,12 +325,32 @@ function listQuestion(request: WordsRequest) {
 async function answerWords(
   model: WordsModel,
   request: WordsRequest,
+  { mask }: ReturnType<typeof modelPlayers>,
   admit: (ceilingMicrousd: number) => Promise<Refusal | undefined>,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
   const { action, callId, menu } = request;
   async function ask(asked: Asked | undefined): Promise<Labels | Refusal> {
-    const call = asked && model.plan(asked);
+    const call =
+      asked &&
+      model.plan({
+        ...asked,
+        state: mask(asked.state),
+        questions: Object.fromEntries(
+          Object.entries(asked.questions).map(([name, q]) => [
+            name,
+            {
+              ...q,
+              options: Object.fromEntries(
+                Object.entries(q.options).map(([key, value]) => [
+                  key,
+                  value === null ? null : mask(value),
+                ]),
+              ),
+            },
+          ]),
+        ),
+      });
     if (!asked || !call) return UNAVAILABLE;
     if ("code" in call) return { ok: false, ...call };
     const refusal = await admit(call.ceilingMicrousd);
@@ -363,12 +384,19 @@ async function answerWords(
   const index = Number(picked.offer);
   const offer = menu.acts[index]!;
   if (!offer.asks) return completed({ kind: "act", offer: index });
+  // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
+  const spans: { from: number; to: number; label: string }[] = [];
+  mask(action, (from, to, label) => spans.push({ from, to, label }));
   const found = await ask({
     action,
     callId: `${callId}:operands`,
     attribution: attributionOf(request),
     state: JSON.stringify({ action, act: offer.says }),
-    questions: operandQuestions(offer, action),
+    questions: operandQuestions(
+      offer,
+      action,
+      (word, from, to) => spans.find((span) => span.from < to && span.to > from)?.label ?? word,
+    ),
   });
   if ("ok" in found) return found;
   if (found.status === "failed")
@@ -399,6 +427,7 @@ export async function dispatchVisitorReferee(
   authorization: RuntimeAuthorizationContext,
   visitor: RefereeVisitor & { readonly anchor?: string },
   prepared: {
+    readonly players?: readonly ModelPlayer[] | undefined;
     readonly request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu };
     readonly timelineId: string;
     readonly partitionId: string;
@@ -429,12 +458,13 @@ export async function dispatchVisitorReferee(
       return { ok: false, code, reason: "The referee has no budget left for this action." };
     return UNAVAILABLE;
   }
+  const players = modelPlayers([request, ...(prepared.players ?? [])]);
   const { menu } = request;
   if (menu)
     return model?.words
-      ? answerWords(model.words, { ...request, menu }, admit, signal)
+      ? answerWords(model.words, { ...request, menu }, players, admit, signal)
       : UNAVAILABLE;
-  const call = strikeCall(model, request);
+  const call = strikeCall(model, { ...request, action: players.mask(request.action) });
   if (!call) return UNAVAILABLE;
   if ("code" in call) return { ok: false, ...call };
   return (await admit(call.ceilingMicrousd)) ?? { ok: true, reply: await call.send(signal) };

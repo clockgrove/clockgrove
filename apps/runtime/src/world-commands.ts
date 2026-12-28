@@ -2551,7 +2551,7 @@ export class PostgreSqlCommandOwner {
               referee: {
                 alias: this.model.alias.alias,
                 ...(words && { words }),
-                dispatch: (prepared, anchor) =>
+                dispatch: (prepared, anchor, players) =>
                   dispatchVisitorReferee(
                     this.client,
                     authorization,
@@ -2562,7 +2562,7 @@ export class PostgreSqlCommandOwner {
                       worldMembershipId: context.worldMembershipId!,
                       personaId: context.personaId!,
                     },
-                    prepared,
+                    { ...prepared, players },
                     this.model,
                   ),
               },

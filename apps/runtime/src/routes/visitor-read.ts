@@ -16,6 +16,7 @@ interface VisitorRead<Name extends keyof VisitorReads, Query> {
   /** The request carries its scope in a field of its own; without it, the body is the scope. */
   readonly scopeApart?: true;
   /** Takes a query out of a body that is otherwise the scope. */
+  readonly texts?: (query: Query) => readonly string[];
   readonly split?: (body: unknown) => { readonly scope: unknown; readonly query: Query };
   /** Asks for the read; an answer that isn't `ok` is the world's refusal. */
   readonly ask: (
@@ -32,7 +33,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
   request: Request,
   note: RequestNote,
   right: GrantRight,
-  { name, scopeApart, split, ask }: VisitorRead<Name, Query>,
+  { name, scopeApart, split, texts, ask }: VisitorRead<Name, Query>,
 ): Promise<Response> {
   try {
     let input!: { readonly scope: unknown };
@@ -56,6 +57,10 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
         return observer;
       });
     note.authorization = "authorized";
+    if (texts) {
+      const refused = await server.sensitiveText(texts(query), scope, context, note);
+      if (refused) return refused;
+    }
     const read = server.bindings.worldCommands?.[name];
     if (!read) throw new WorldOwnerUnavailableError();
     const { answer, ok } = await ask(read, scope, context, query);
