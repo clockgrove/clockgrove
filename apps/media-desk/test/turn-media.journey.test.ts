@@ -1,27 +1,27 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: Private MCP turns carry only the player's chosen desk media, falling back to words.
+// test-claim: Private MCP turns carry only the player's chosen factory media, falling back to words.
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
-import { createSounds, readLook } from "@clockgrove/media-factory/picture/index.js";
+
+import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
 import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";
 import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { localMedia } from "../../runtime/local/media.js";
 import { localWorldSource, privateGameDefinition } from "../../runtime/local/world-pack.js";
 import { handleGuestMcpRequest } from "../../runtime/src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../../runtime/src/private-game-store.js";
 import { openPrivateGames } from "../../runtime/src/private-games.js";
 import { objectStorage } from "../../runtime/test/object-storage.js";
-import { deskAndWorld } from "./allowed-world.js";
-import { tone } from "./radio-desk.js";
+import { recordedFactory } from "../../runtime/test/recorded-factory.js";
 
 it("delivers private turn pictures and clips through MCP and preserves words across refusals", async () => {
   const directory = await mkdtemp(join(tmpdir(), "turn-media-"));
@@ -49,18 +49,10 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   const look = await readLook(
     fileURLToPath(new URL("fixtures/pictures/ink/picture", import.meta.url)),
   );
-  const sounds = new Map(
-    ["light.daylight", "light.lantern", "light.dark"].map((key) => [
-      key,
-      { key, path: key + ".wav", bytes: tone(10, 220) },
-    ]),
-  );
-  const world = await deskAndWorld(
-    1_000_000,
-    await createSounds({ ...look!, sounds }, assetgroveMixer()),
-  );
-  onTestFinished(world.close);
-  function serve(url?: string, policy = definition.policy, signer = world.signer) {
+  const { factory, inputs } = recordedFactory({ clips: true });
+  const command = localMedia(undefined, factory.mediaCommand);
+  const run: typeof fetch = (input, init) => command(new Request(input, init));
+  function serve(dispatch?: typeof fetch, policy = definition.policy) {
     return openPrivateGames({
       scope: { tenantId, worldId, timelineId },
       spaces: policy.spaceDefinitions.map((s) => s.id),
@@ -72,12 +64,20 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
       issuers: [],
       keys: {},
       environment: "local",
-      ...(url && {
-        mediaDesk: { url, signer, fetch: globalThis.fetch, cap: undefined },
-      }),
+      worldMedia: () =>
+        dispatch
+          ? {
+              settings: { look: factory.mediaFactory.look, files: factory.mediaFactory.files },
+              service: { fetch: dispatch },
+              retain() {},
+              store() {
+                throw Error("free command");
+              },
+            }
+          : undefined,
     }).bind(async () => undefined);
   }
-  let game = serve(world.url);
+  let game = serve(run);
   async function call(name: string, args: object) {
     const response = await handleGuestMcpRequest(
       new Request(origin + "/mcp", {
@@ -122,8 +122,8 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(played.content[1]?.text).toContain("Picture description: You are in");
   expect(played.content[1]?.text).toContain("You carry: Hammer");
   expect(played.content[2]?.mimeType).toBe("image/png");
-  const drawing = world.draw.mock.results.at(-1)?.value;
-  if (!drawing || typeof drawing === "string") throw Error("expected a desk drawing");
+  const drawing = createPictures(look).picture(played.structuredContent);
+  if (!drawing || typeof drawing === "string") throw Error("expected a drawing");
   expect(played.content[1]?.text).toBe(`Picture description: ${drawing.alt}`);
   const image = sharp(Buffer.from(played.content[2]!.data!, "base64"));
   const original = sharp(Buffer.from(drawing.svg));
@@ -135,7 +135,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(played.content[3]?.text).toContain("Clip transcript: You are in");
   expect(played.content[4]?.mimeType).toBe("audio/mpeg");
   expect(Buffer.from(played.content[4]!.data!, "base64").length).toBeGreaterThan(1000);
-  expect(JSON.stringify(played)).not.toContain(world.url);
+  expect(JSON.stringify(played)).not.toContain("https://factory");
   expect(JSON.stringify(played)).not.toContain("mediaPass");
   const text = await call("act", {
     ...ada,
@@ -176,7 +176,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect((await call("look", { ...both, token: other.token })).isError).toBe(true);
   const words = await call("look", both);
   expect(words.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
-  expect(world.draw.mock.calls.at(-1)?.[0]).toMatchObject({ guestId: answer.guestId, gameId });
+  expect(inputs.at(-1)?.answer).toMatchObject({ guestId: answer.guestId, gameId });
   async function unavailable() {
     const result = await call("look", both);
     expect(result.content[0]).toEqual(words.content[0]);
@@ -189,15 +189,13 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
       .slice(1)
       .join(" ");
   }
-  game = serve(world.url, { ...definition.policy, allowedMedia: ["picture"], guestMedia: [] });
+  game = serve(run, { ...definition.policy, allowedMedia: ["picture"], guestMedia: [] });
   const refused = await unavailable();
   expect(refused).toContain("hasn't given");
   expect(refused).toContain("doesn't offer");
   game = serve();
-  expect(await unavailable()).toContain("desk is off");
-  const spent = await deskAndWorld(0);
-  onTestFinished(spent.close);
-  game = serve(spent.url, definition.policy, spent.signer);
+  expect(await unavailable()).toContain("Media is off");
+  game = serve(async () => new Response(null, { status: 402 }));
   expect(await unavailable()).toContain("budget");
   const stalled = createServer();
   await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
@@ -205,14 +203,16 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
     stalled.closeAllConnections();
     stalled.close();
   });
-  game = serve("http://127.0.0.1:" + (stalled.address() as AddressInfo).port);
+  game = serve((_, init) =>
+    fetch("http://127.0.0.1:" + (stalled.address() as AddressInfo).port, init),
+  );
   const start = Date.now();
   await unavailable();
   expect(Date.now() - start).toBeLessThan(3000);
   stalled.closeAllConnections();
   await new Promise<void>((resolve) => stalled.close(() => resolve()));
   await unavailable();
-  game = serve(world.url);
+  game = serve(run);
   await call("turn_media", { ...ada, pictures: false });
   expect((await call("look", both)).content.map((c) => c.type)).toEqual(["text", "text", "audio"]);
   await call("turn_media", { ...ada, sound: false });

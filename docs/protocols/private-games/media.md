@@ -3,8 +3,7 @@
 `PrivateGameClient.readSettings(gameId, token, { presents, forms })` calls
 `POST /v1/private-games/{gameId}/media/settings` with `version: 1` and those optional
 [settings](../settings.md). Current players get `media`, any `forms` and, when allowed with a desk,
-`mediaPass`. Guests use `guestMedia` regardless of `sharedGuests`. The desk checks every turn's
-`gameId` and `guestId` against the signed subject `game:<game id>:<player id>`.
+`mediaPass`. Guests use `guestMedia` regardless of `sharedGuests`. The world checks game membership and media grants again before delivery.
 
 [word-budget]: # (58)
 
@@ -14,11 +13,12 @@ Ask the app to turn pictures or sound on or off. It calls `turn_media` with the 
 `gameId` and `token` and either or both booleans `pictures` and `sound`. Each player starts
 with both off. The game remembers them until the player leaves or the game expires.
 
-On `look` and `act`, pass `presents` each time. The adapter asks the desk for the enabled
-picture and ambient clip from that player's answer. It returns their description and
-transcript as text, adding inline image or audio only when the app presents it.
-The default is text. If the desk cannot supply them within two seconds, the words
-still arrive with a notice for each missing item.
+On `look` and `act`, pass `presents` each time (default text). Override the switches
+once with `turnMedia` set to `pictures`, `sound`, `both`, `painting`, `strip` or `radio`.
+Ask for `available` to list choices. Collect pending radio with `clip` on `look`.
+POST the same choices to `/v1/private-games/{gameId}/media/turn` with the player's
+bearer token for the current look. The world supplies the answer and returns words
+with inline files or a notice for missing media.
 
 [word-budget]: # (125)
 

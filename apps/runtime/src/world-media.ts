@@ -52,6 +52,7 @@ type Turn = {
   clip?: string;
   pending?(id: string): void;
   story(): Promise<readonly object[] | undefined>;
+  privateGame?: boolean;
   automatic: boolean;
 };
 
@@ -78,6 +79,35 @@ function unpack(frame: Uint8Array, audio: boolean) {
     unknown
   >;
   const bytes = frame.subarray(end + 1);
+  const spentMicrousd =
+    typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
+  const panels = header.panels;
+  let content: ReturnType<typeof blocksFor>;
+  if (!audio && Array.isArray(panels)) {
+    if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
+    // A refused panel has a valid bill but no verified strip to keep.
+    const refused = panels.find((panel) => panel.why);
+    if (refused) return { spentMicrousd, why: refused.why, content: undefined };
+    let offset = 0;
+    content = panels.flatMap((panel) => {
+      const length = panel.length;
+      if (!Number.isSafeInteger(length) || length <= 0 || offset + length > bytes.length)
+        throw new Error("Invalid strip panel");
+      const blocks = blocksFor(panel, bytes.subarray(offset, offset + length), false);
+      if (!blocks) throw new Error("Missing strip panel");
+      offset += length;
+      return blocks;
+    });
+    if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
+  } else content = blocksFor(header, bytes, audio);
+  return {
+    spentMicrousd,
+    why: header.why ?? header.error,
+    content,
+  };
+}
+
+function blocksFor(header: Record<string, unknown>, bytes: Uint8Array, audio: boolean) {
   const mimeType = header.type;
   const words =
     audio && Array.isArray(header.transcript)
@@ -94,24 +124,22 @@ function unpack(frame: Uint8Array, audio: boolean) {
     words.trim() &&
     bytes.length > 0 &&
     bytes.length <= MAX_SHOWN_BYTES;
-  const spent = header.spentMicrousd;
-  return {
-    spentMicrousd: typeof spent === "number" ? spent : ("unknown" as const),
-    why: header.why ?? header.error,
-    content: valid
-      ? [
-          text((audio ? "Clip transcript: " : "Picture description: ") + words),
-          {
-            type: audio ? ("audio" as const) : ("image" as const),
-            mimeType,
-            data: Buffer.from(bytes).toString("base64"),
-          },
-        ]
-      : undefined,
-  };
+  return valid
+    ? [
+        text((audio ? "Clip transcript: " : "Picture description: ") + words),
+        {
+          type: audio ? ("audio" as const) : ("image" as const),
+          mimeType,
+          data: Buffer.from(bytes).toString("base64"),
+        },
+      ]
+    : undefined;
 }
 
-async function render(factory: WorldMedia, turn: Turn, form: Form, signal: AbortSignal) {
+const foregroundMs = 2000;
+
+async function render(factory: WorldMedia, turn: Turn, form: Form, controller: AbortController) {
+  const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
     text(labels[form] + " unavailable. " + why),
   ];
@@ -139,7 +167,9 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
       files,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(moments
-        ? { chain: { world: scope.worldId, visitor: holder, moments } }
+        ? turn.privateGame
+          ? { panels: moments }
+          : { chain: { world: scope.worldId, visitor: holder, moments } }
         : form === "radio" && turn.radio
           ? turn.radio
           : { answer }),
@@ -148,11 +178,20 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
   let failure: string | undefined;
   async function run() {
     if (signal.aborted) return { spentMicrousd: 0 };
-    const response = await factory.service.fetch("https://factory/" + verb, {
-      method: "POST",
-      body: input,
-      ...(free && { signal }),
-    });
+    // The direct private binding acknowledges a free job before cold startup.
+    const acknowledge = free && turn.privateGame;
+    const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
+    let response: Response;
+    try {
+      response = await factory.service.fetch("https://factory/" + verb, {
+        method: "POST",
+        body: input,
+        ...(free && { signal }),
+        ...(acknowledge && { headers: { Prefer: "respond-async" } }),
+      });
+    } finally {
+      clearTimeout(admission);
+    }
     if (free && response.status === 504) {
       failure = discarded;
       return { spentMicrousd: 0 };
@@ -165,6 +204,10 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
     if (!response.ok) throw new Error("Media command failed");
     // Same maximum frame as the local runner and container.
     const frame = await readCapped(response, 32 * 1024 * 1024);
+    if (acknowledge && frame?.length === 0) {
+      failure = discarded;
+      return { spentMicrousd: 0 };
+    }
     if (!frame) throw new Error("Incomplete command");
     const { content, spentMicrousd, why } = unpack(frame, audio);
     if (why === "budget") failure = MEDIA_REFUSAL_SENTENCES.budget_spent;
@@ -242,7 +285,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       }
       // Free results have no shelf. Allow cold starts up to the media desk answer bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-      timer = setTimeout(() => controller.abort(), free ? 10_000 : 2000);
+      timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
       const running = render(
         factory,
         {
@@ -252,7 +295,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           },
         },
         form,
-        controller.signal,
+        controller,
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
       if (!free) factory.retain(running);
@@ -266,7 +309,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       if (clip && (controller.signal.aborted || turn.clip)) {
         content.push(
           text(
-            `Radio play pending. Call play_look with this player's token and clip "${clip}", or collect it on the turn route.`,
+            `Radio play pending. Call ${turn.privateGame ? "look" : "play_look"} with this player's token and clip "${clip}", or collect it on the turn route.`,
           ),
         );
         return { content, clip };
