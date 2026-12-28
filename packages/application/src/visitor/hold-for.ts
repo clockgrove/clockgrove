@@ -58,6 +58,7 @@ export function releaseHolds(act: VisitorAct) {
     current = result;
   }
   if (roots.length) return record(act, { action: "release-holds", by: act.personaId, roots });
+  return undefined;
 }
 
 export function holdOffers(scene: VisitorScene) {

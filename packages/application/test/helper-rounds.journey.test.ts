@@ -81,8 +81,9 @@ it.each(["lift", "steady", "hold-for"])(
     const target =
       kind === "steady" ? { exit: "rope" } : { objectId: kind === "lift" ? chest : hammer };
     expect((await act({ kind, personId: keeper, ...target })).refusal).toBeUndefined();
-    expect((await advance(3000n)).types).not.toContain("resident.stepped");
-    expect(world.now()).toBe(3000n);
+    const due = world.now() + 3000n;
+    expect((await advance(due)).types).not.toContain("resident.stepped");
+    expect(world.now()).toBe(due);
     expect(world.thing(keeper)?.spaceId).toBe(hall);
     if (kind === "lift") expect(world.lifts()).toMatchObject([{ up: true, objectId: chest }]);
     if (kind === "steady")
@@ -92,7 +93,7 @@ it.each(["lift", "steady", "hold-for"])(
     expect((await act({ kind: "let-go" })).refusal).toBeUndefined();
     if (kind === "hold-for")
       expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
-    expect((await advance(3001n)).types).toContain("resident.stepped");
+    expect((await advance(due + 1n)).types).toContain("resident.stepped");
     expect(world.thing(keeper)?.spaceId).toBe("beacon.gallery");
   },
 );
