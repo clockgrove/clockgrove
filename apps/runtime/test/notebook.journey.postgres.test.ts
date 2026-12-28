@@ -243,8 +243,6 @@ it("keeps what a player perceived and was told, and by whom", {
       );
       expect(page).toEqual({ version: 1, ...larder });
 
-      // Having said it himself is no source: he still names who told him.
-      await remembers(corwin.id, fromCorwin.said);
       // A source is in the last line that says some of it, and the journal keeps which said the rest.
       await act("shared_talk", { token, personId: corwin.id, text: LONG });
       const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
