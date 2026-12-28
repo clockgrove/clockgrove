@@ -526,26 +526,20 @@ function personalDetailsPort<
     // Models are off for this check without a configured judge or the gateway's key. A branch
     // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
     judges: () => policy !== undefined && !!worldModelGateway(env).key,
-    decider: (scope, context) =>
-      policy === undefined
-        ? undefined
-        : privateDecision(
-            personalDetailsDecider(
-              env,
-              policy,
-              scope,
-              {
-                principalId: context.principalId,
-                ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
-              },
-              connect,
-            ),
-            account,
-            scope,
-            context.personaId
-              ? { personaId: context.personaId, principalId: context.principalId }
-              : undefined,
-          ),
+    decider: (scope, context) => {
+      if (policy === undefined) return undefined;
+      const { principalId, personaId } = context;
+      const decider = personalDetailsDecider(
+        env,
+        policy,
+        scope,
+        { principalId, ...(personaId && { personaId }) },
+        connect,
+      );
+      return personaId
+        ? privateDecision(decider, account, scope, { principalId, personaId })
+        : decider;
+    },
     world,
     admit: async (scope, context, call, granted) =>
       admitSpaceSpend(
@@ -1431,7 +1425,7 @@ export async function perceiveScene(
   focus?: PerceptionFocus,
   refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  const { scene, state, visit, policy } = await withHyperdrivePostgreSqlClient(
+  const { scene, state, visit, policy, redactions } = await withHyperdrivePostgreSqlClient(
     env.HYPERDRIVE?.connectionString ?? "",
     async (client) => {
       const reader = new PostgreSqlWorldOwnerReader(client);
@@ -1477,11 +1471,21 @@ export async function perceiveScene(
               throw error;
             })
           : null;
-      return { scene, state: stored.document.state, visit, policy };
+      const redactions =
+        focus?.actorId && stored.document.state.place
+          ? await withClientTransaction(client, { authorization }, () =>
+              playerMentions(client, scope),
+            )
+          : undefined;
+      return { scene, state: stored.document.state, visit, policy, redactions };
     },
   );
   // After the connection is released: the reference decision never holds one across a model call.
-  const seen = { ...focus, ...(policy !== undefined && { policy }) };
+  const seen = {
+    ...focus,
+    ...(redactions && { redactions }),
+    ...(policy !== undefined && { policy }),
+  };
   return describeReferredScene(scene, state, seen, visit, refer);
 }
 

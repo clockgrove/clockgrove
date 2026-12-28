@@ -28,12 +28,14 @@ import {
 } from "@clockgrove/model-gateway";
 import {
   type PostgreSqlClient,
+  playerMentions,
   type RefereeVisitor,
   reserveRefereeModelCallResult,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
-import { type ModelPlayer, modelPlayers } from "./model-players.js";
+import { modelPlayers } from "./model-players.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
 interface ScriptedRefusal {
@@ -427,7 +429,6 @@ export async function dispatchVisitorReferee(
   authorization: RuntimeAuthorizationContext,
   visitor: RefereeVisitor & { readonly anchor?: string },
   prepared: {
-    readonly players?: readonly ModelPlayer[] | undefined;
     readonly request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu };
     readonly timelineId: string;
     readonly partitionId: string;
@@ -458,13 +459,31 @@ export async function dispatchVisitorReferee(
       return { ok: false, code, reason: "The referee has no budget left for this action." };
     return UNAVAILABLE;
   }
-  const players = modelPlayers([request, ...(prepared.players ?? [])]);
+  if (!model) return UNAVAILABLE;
+  const identities = await withClientTransaction(client, { authorization }, () =>
+    playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+  );
+  const players = modelPlayers([
+    { ...request, worldMembershipId: visitor.worldMembershipId },
+    ...identities,
+  ]);
   const { menu } = request;
   if (menu)
     return model?.words
       ? answerWords(model.words, { ...request, menu }, players, admit, signal)
       : UNAVAILABLE;
-  const call = strikeCall(model, { ...request, action: players.mask(request.action) });
+  const call = strikeCall(model, {
+    ...request,
+    action: players.mask(request.action),
+    ...(request.tool && { tool: players.mask(request.tool) }),
+    ...(request.target && { target: players.mask(request.target) }),
+    ...(request.objects && {
+      objects: request.objects.map((item) => ({
+        ...item,
+        description: players.mask(item.description),
+      })),
+    }),
+  });
   if (!call) return UNAVAILABLE;
   if ("code" in call) return { ok: false, ...call };
   return (await admit(call.ceilingMicrousd)) ?? { ok: true, reply: await call.send(signal) };

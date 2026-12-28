@@ -608,7 +608,6 @@ export class RefereePrepared extends Error {
   constructor(
     readonly prepared: PreparedReferee,
     readonly anchor: SpaceId,
-    readonly players: WorldState["visitors"],
     /** Whether the words are kept apart, so that no record may hold them. */
     private readonly held = false,
   ) {
@@ -685,15 +684,13 @@ function prepare(
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
-  const {offers,menu} = prepared.request;
+  const { offers, menu } = prepared.request;
   if (offers?.length === 0 && !menu?.acts.length)
-    return {...refused({code:"no-effect",reason:"That action has no supported effect here."}), visitorDenial:"policy-denied"};
-  throw new RefereePrepared(
-    prepared,
-    act.spaceId,
-    context.current.state.visitors,
-    alone && words?.held !== undefined,
-  );
+    return {
+      ...refused({ code: "no-effect", reason: "That action has no supported effect here." }),
+      visitorDenial: "policy-denied",
+    };
+  throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
 }
 
 const REFEREE_FIELDS = [

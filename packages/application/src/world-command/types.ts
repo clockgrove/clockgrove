@@ -525,11 +525,7 @@ export interface WorldCommandPorts {
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */
       readonly held?: string;
     };
-    dispatch(
-      prepared: PreparedReferee,
-      anchor: SpaceId,
-      players?: readonly VisitorBody[],
-    ): Promise<RefereeAnswer>;
+    dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];

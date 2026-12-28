@@ -149,6 +149,8 @@ export interface ActorScene {
 
 /** Whose perception the digest describes, and what the turn's message names (issue 354). */
 export interface PerceptionFocus {
+  /** Cross-place substitutions, kept out of the perceived scene. */
+  readonly redactions?: readonly ModelPlayer[];
   readonly actorId?: string;
   readonly message?: string;
   /** The conversation the message is a turn of: its `scene.reference` decision's key (issue 1754). */
@@ -368,7 +370,7 @@ export async function describeReferredScene(
   }));
   let reference: SceneReference;
   try {
-    const { mask } = modelPlayers(state.visitors ?? []);
+    const { mask } = modelPlayers(focus.redactions ?? state.visitors ?? []);
     reference = await refer(
       menu.map((item) => ({ ...item, label: mask(item.label) })),
       mask(message),
@@ -502,6 +504,7 @@ function listScene(
       .slice(0, -1)}`;
   };
   const perceived = perceivedEntities(scene, state, focus);
+  const redactions = focus.redactions ?? state.visitors;
   let playerName: string | undefined;
   let quote: ActorScene["quote"];
   let digest = `Scene revision ${scene.revision}, rain intensity ${scene.weather.rainIntensity}:`;
@@ -567,7 +570,7 @@ function listScene(
   return {
     scene: {
       revision: scene.revision,
-      ...(state.visitors && { forRedaction: () => state.visitors! }),
+      ...(redactions && { forRedaction: () => redactions }),
       digest,
       things: perceived.slice(0, listed).map(({ objectId, presentation: { label } }) => ({
         objectId,

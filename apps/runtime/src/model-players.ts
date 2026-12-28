@@ -15,6 +15,7 @@ export function modelPlayers(players: readonly ModelPlayer[]) {
   const names = new Map<string, string>();
   const people = new Map<string, ModelPlayer>();
   const mentions = new Map<string, ModelPlayer>();
+  const display = new Map<string, string>();
   for (const player of players) {
     const { personaId, principalId, worldMembershipId, playerName } = player;
     for (const id of [personaId, principalId, worldMembershipId]) if (id) mentions.set(id, player);
@@ -24,6 +25,7 @@ export function modelPlayers(players: readonly ModelPlayer[]) {
       let spelling = name;
       for (const _ of ["plain", "quoted", "embedded"]) {
         mentions.set(spelling, player);
+        display.set(spelling, name);
         const escaped = JSON.stringify(spelling).slice(1, -1);
         if (escaped === spelling) break;
         spelling = escaped;
@@ -54,7 +56,7 @@ export function modelPlayers(players: readonly ModelPlayer[]) {
       }
       // Seeing an id in a belief does not mean the actor has heard a name.
       if (value !== personaId && value !== principalId && value !== worldMembershipId)
-        names.set(label, player.playerName ?? guestLabel(personaId) ?? "a visitor");
+        names.set(label, display.get(value)!);
       located?.(at, at + value.length, label);
       return label;
     });
@@ -85,9 +87,7 @@ export function modelPlayers(players: readonly ModelPlayer[]) {
     );
   }
   function json(text: string) {
-    return JSON.stringify(
-      JSON.parse(text, (_key, value: unknown) => (typeof value === "string" ? mask(value) : value)),
-    );
+    return encode(JSON.parse(text));
   }
   function framed(text: string) {
     return text

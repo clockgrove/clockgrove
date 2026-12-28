@@ -229,8 +229,8 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   const memberContext = await contextOf(world.player.credential, world.scope);
   // The local player is refused admission to the member /mcp (403); the owner is the member there.
   const ownerContext = await contextOf(world.owner.credential, world.scope);
-  const keyed = await tool("shared_say", {token:a.token,text:"Hello.",key:aws});
-  expect(keyed.value).toMatchObject({error:"sensitive-text",category:"api-key"});
+  const keyed = await tool("shared_say", { token: a.token, text: "Hello.", key: aws });
+  expect(keyed.value).toMatchObject({ error: "sensitive-text", category: "api-key" });
   const shared = [
     [await tool("shared_say", { token: a.token, text: `Card ${card}` }), "payment-card"],
     [await tool("shared_emote", { token: a.token, text: iban.join("") }), "bank-account"],
