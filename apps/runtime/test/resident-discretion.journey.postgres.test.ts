@@ -170,7 +170,7 @@ it.each(["height", "named"])(
       await ask(
         "one",
         1n,
-        mode === "height" ? "Was it you who took something of mine?" : "Did you take my tools?",
+        mode === "height" ? "Was it you who took something?" : "Did you take my tools?",
       );
       expect(
         (await submit("again", { kind: "pickup", objectId: "beacon.chair" }, 1n)).value,
@@ -178,9 +178,7 @@ it.each(["height", "named"])(
       await ask(
         "two",
         2n,
-        mode === "height"
-          ? "Was it you who took something of mine?"
-          : "No, I cannot trust you at sea.",
+        mode === "height" ? "Was it you who took something?" : "No, I cannot trust you at sea.",
       );
       if (mode === "height") {
         // Same persona, different appearance. Only the height was visible.

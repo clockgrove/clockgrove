@@ -333,6 +333,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
+    if (decided.ok && named.asked.kind === "go") {
+      const staying = stayingToHelp(act, characterId, asked.characterId);
+      if (staying) return staying;
+    }
     const encounters = act.locked.encounters;
     const deeds = act.perception?.policy.deeds;
     if ((decided.ok || decided.code === "declined") && deeds && encounters?.beliefs.length) {
@@ -350,10 +354,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
       if (reason) return answeredNo(act, asked.characterId, { code: "declined", reason });
     }
     if (!decided.ok) return answeredNo(act, asked.characterId, decided);
-    if (named.asked.kind === "go") {
-      const staying = stayingToHelp(act, characterId, asked.characterId);
-      if (staying) return staying;
-    }
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;

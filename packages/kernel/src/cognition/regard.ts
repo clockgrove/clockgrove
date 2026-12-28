@@ -42,11 +42,11 @@ export interface RegardInput {
 }
 
 const QUESTIONS: Record<DeedKind, string> = {
-  took: "Was it you who took something of mine?",
-  broke: "Was it you who broke something of mine?",
-  forced: "Did you force something of mine open?",
-  shoved: "Were you the one who shoved me?",
-  gave: "Were you the one who gave me something?",
+  took: "Was it you who took something?",
+  broke: "Was it you who broke something?",
+  forced: "Did you force something open?",
+  shoved: "Were you the one who pushed someone?",
+  gave: "Were you the one who gave something away?",
   returned: "Were you the one who brought something back?",
 };
 
