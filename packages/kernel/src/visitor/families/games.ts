@@ -85,7 +85,7 @@ export interface GameWorld {
     (
       | { is: "sensed"; thing: string }
       | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
-      | { is: "acted"; act: string; thing?: string; space?: string }
+      | { is: "acted"; act: string; thing?: string; container?: string; space?: string }
     ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
@@ -754,20 +754,21 @@ export function settleGames(
       const eligible = holding(when);
       let earner = actor;
       // Combined commands retain each act's performer in order, even when the sender differs.
-      if (group && (bank || when.is === "acted")) {
-        if (
-          bank &&
-          (when.is !== "thing-inside" ||
-            world.thing(when.thing)?.containment?.containerId !== when.container)
-        )
-          continue;
-        const act = when.is === "acted" ? when.act : "placeInContainer";
-        const thing = when.is === "acted" || when.is === "thing-inside" ? when.thing : undefined;
+      if (bank && when.is === "thing-inside") {
+        if (world.thing(when.thing)?.containment?.containerId !== when.container) continue;
         earner = world.evidence?.find(
           (fact) =>
             fact.is === "acted" &&
-            fact.act === act &&
-            (thing === undefined || fact.thing === thing) &&
+            fact.act === "placeInContainer" &&
+            fact.thing === when.thing &&
+            fact.container === when.container,
+        );
+      } else if (group && when.is === "acted") {
+        earner = world.evidence?.find(
+          (fact) =>
+            fact.is === "acted" &&
+            fact.act === when.act &&
+            (when.thing === undefined || fact.thing === when.thing) &&
             eligible.some((player) => samePerson(player, fact)),
         );
       }

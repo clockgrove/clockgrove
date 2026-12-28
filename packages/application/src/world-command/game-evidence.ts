@@ -27,6 +27,7 @@ export function withActEvidence(
   const evidence: Evidence[] = [...(result.gameEvidence ?? [])];
   let act = visitorActKind(type, payload);
   let thing: string | undefined;
+  let container: string | undefined;
   // Read the resolved operand. A handle can differ between two players.
   const recordedType = usingFamily.commands.includes(type) ? VISITOR_USE : type;
   if (recordedType === VISITOR_USE || recordedType === VISITOR_MOBILITY) {
@@ -48,6 +49,8 @@ export function withActEvidence(
       ) {
         act = recorded.action.kind;
         thing = recorded.action.objectId;
+        if (act === "placeInContainer" && typeof recorded.action.containerId === "string")
+          container = recorded.action.containerId;
       }
     }
   }
@@ -78,7 +81,14 @@ export function withActEvidence(
       if (target.ok) thing = target.objectId;
     }
   }
-  evidence.push({ ...by, is: "acted", act, ...(thing && { thing }), space: actor.spaceId });
+  evidence.push({
+    ...by,
+    is: "acted",
+    act,
+    ...(thing && { thing }),
+    ...(container && { container }),
+    space: actor.spaceId,
+  });
   return { ...result, gameEvidence: evidence };
 }
 
