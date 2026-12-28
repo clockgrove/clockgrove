@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 8
+// test-seconds: 11
 // test-claim: Living search and fresh walkthroughs settle purchases, wages, sales and accepted exchanges.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -149,7 +149,7 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
     .get("pack winnability")!
     .run({ ...options, ...(trade && { "--max-positions": "150" }) });
   if (!trade) expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
-  else expect(found.result).toMatchObject({ reached: ["paid"] });
+  else expect(found.result).toMatchObject({ reached: ["paid"], complete: false });
   const route = (found.result as { walkthrough: object[] }).walkthrough;
   const purchase = {
     player: 1,
@@ -160,18 +160,18 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
   const replay = (steps: object[]) =>
     commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(steps) });
   expect(await replay(route)).toMatchObject({ status: "ok", result: { ending: "paid" } });
-  const pickup = route.slice(0, -1);
+  const beforePayment = route.slice(0, -1);
   if (trade) {
     expect(route.slice(-2)).toMatchObject([
       { act: { kind: "trade-offer", ...(!whole && { giveQuantity: 1, wantQuantity: 1 }) } },
       { act: { kind: "trade-accept" } },
     ]);
-    expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });
+    expect(await replay(beforePayment)).toMatchObject({ refusal: { code: "NOT_WON" } });
     return;
   }
   expect(route.at(-1)).toEqual(purchase);
-  if (earn)
-    expect(pickup).toContainEqual({
+  if (earn) {
+    expect(beforePayment).toContainEqual({
       player: 1,
       kind: "offer",
       act: {
@@ -182,7 +182,14 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
         unitPrice: price,
       },
     });
+    const unpaid = route.filter(
+      (step) => !("act" in step && (step.act as { kind: string }).kind === mode),
+    );
+    expect(await replay(unpaid)).toMatchObject({ refusal: { code: "STEP_FAILED" } });
+  }
   const changed = { ...purchase, act: { ...purchase.act, unitPrice: 2 } };
-  expect(await replay([...pickup, changed])).toMatchObject({ refusal: { code: "STEP_FAILED" } });
-  expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });
+  expect(await replay([...beforePayment, changed])).toMatchObject({
+    refusal: { code: "STEP_FAILED" },
+  });
+  expect(await replay(beforePayment)).toMatchObject({ refusal: { code: "NOT_WON" } });
 }

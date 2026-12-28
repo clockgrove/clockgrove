@@ -378,13 +378,12 @@ async function check(
       scope,
       limit,
       (player) => world.menu(position, player, roles),
+      (reason) => {
+        // Keep exploring bounded choices so a second seat can accept the offer.
+        partial ??= reason;
+      },
     )) {
       if (typeof group === "string") {
-        // Finish exploring the bounded exchange choices, including acceptance.
-        if (group === "amount limit: trade-offer") {
-          partial = group;
-          continue;
-        }
         stopped = group;
         break search;
       }

@@ -156,7 +156,7 @@ function tradeTerms(offer: VisitorOffer, act: VisitorOffer["act"]) {
     amounts[field] = n;
     delete base[field];
   }
-  if (isDeepStrictEqual(base, offer.act)) return amounts;
+  return isDeepStrictEqual(base, offer.act) ? amounts : undefined;
 }
 
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
@@ -451,6 +451,7 @@ export async function* choices(
   scope: ReturnType<typeof actionScope>,
   limit: number,
   menu: (player: number) => Promise<readonly VisitorOffer[] | undefined>,
+  incomplete: (reason: string) => void,
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
@@ -504,7 +505,7 @@ export async function* choices(
               },
             };
           }
-          if (want || most > limit) yield "amount limit: trade-offer";
+          if (want || most > limit) incomplete("amount limit: trade-offer");
         } else if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
           const amount = amountField(offer);
@@ -532,7 +533,6 @@ export async function* choices(
     for (const action of actions()) {
       if (typeof action === "string") {
         yield action;
-        if (action === "amount limit: trade-offer") continue;
         return;
       }
       yield [{ player, ...action }];
