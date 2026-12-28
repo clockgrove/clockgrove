@@ -19,6 +19,13 @@ it("leaves a departing player's hammer alone until someone moves it", async () =
   source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
     source.resources[path],
   );
+  // Keep the keeper on rounds instead of switching to a food search.
+  const archetype = "archetypes/keeper.json";
+  const actor = decodeResource(source.resources[archetype]!, archetype) as object;
+  source.resources[archetype] = encodeResource({ ...actor, traits: [] });
+  source.manifest.archetypes.find((a: Json) => a.path === archetype).sha256 = await sha256Hex(
+    source.resources[archetype],
+  );
   const world = await living(
     await editVisitorPolicy(source, (policy) => ({
       ...policy,

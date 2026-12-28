@@ -506,27 +506,25 @@ export function withoutLiftsOf(
       state,
       state.lifts.filter(({ objectId }) => objectId !== gone.objectId),
     );
+  const released = new Set<ObjectId>();
   const left = state.lifts.flatMap((lift): Lift[] => {
     const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
     if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
-    if (includes(lift.bearers, gone.person)) return [];
+    if (includes(lift.bearers, gone.person)) {
+      if (gone.leaving && lift.up) released.add(lift.objectId);
+      return [];
+    }
     if (!includes(lift.asked, gone.person)) return [lift];
     const next = withoutInvitation(lift, gone.person);
     return next.asked.length || next.bearers.length > 1 ? [next] : [];
   });
-  if (gone.leaving) {
-    for (const lift of state.lifts) {
-      if (!lift.up || left.includes(lift)) continue;
-      const thing = findEntity(state.entities, lift.objectId);
-      if (thing)
-        state = {
-          ...state,
-          entities: withEntities(state.entities, [
-            [thing.objectId, { ...thing, leftOnDeparture: true }],
-          ]),
-        };
-    }
-  }
+  if (released.size)
+    state = {
+      ...state,
+      entities: state.entities.map((thing) =>
+        released.has(thing.objectId) ? { ...thing, leftOnDeparture: true } : thing,
+      ),
+    };
   return withLifts(state, left);
 }
 
