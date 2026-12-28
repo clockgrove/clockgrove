@@ -2,7 +2,12 @@
 // test-seconds: 1
 // test-claim: Breakage, use and return transfer live material and placement exactly once across exposures.
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
+import {
+  changeAmounts,
+  createWorldState,
+  reduceWorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { recordHolder } from "../src/visitor/bodies.js";
 import { decideDamage, replayDamage } from "../src/visitor/damage.js";
@@ -142,6 +147,20 @@ it("spills on impact and last use without waiting or refilling", async () => {
   if (!used.ok) throw new Error(used.reason);
   expect(used.state.elements!.spilled).toEqual(spill);
   expect(used.state.elements!.things.jug?.holds).toBeUndefined();
+  const made = createWorldState({
+    ...state,
+    entities: state.entities.map((t) =>
+      t.objectId === jug
+        ? { ...t, made: true as const, resource: { kind: "vessel", quantity: 1 } }
+        : t,
+    ),
+  });
+  const spent = changeAmounts(made, {
+    type: "amount.settled",
+    payload: { objectId: jug, kind: "vessel", quantity: 1, short: 0, change: "use" },
+  });
+  expect(createWorldState(spent).elements).toMatchObject({ spilled: spill, fuels: [], things: {} });
+  expect(spent.entities.map((t) => t.objectId)).toEqual([hammer]);
 });
 it("attributes exposed pieces and returned fuel to their latest placement", async () => {
   const wet = await start("cold", true);

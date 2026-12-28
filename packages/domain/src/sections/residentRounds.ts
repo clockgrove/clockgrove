@@ -124,15 +124,10 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     )
       throw new DomainValidationError("event.payload.objectId", "invalid resident transfer");
     const { heldBy: _, ...loose } = thing;
-    const moved =
-      event.type === "resident.dropped"
-        ? loose
-        : {
-            ...loose,
-            heldBy: characterHolder(
-              event.type === "resident.gave" ? event.payload.recipientId : actorId,
-            ),
-          };
+    const carrier = characterHolder(
+      event.type === "resident.gave" ? event.payload.recipientId : actorId,
+    );
+    const moved = event.type === "resident.dropped" ? loose : { ...loose, heldBy: carrier };
     const fitted = fitPart(
       bracesAfter(state, {
         ...advanced,
@@ -142,13 +137,7 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       event.type === "resident.dropped",
     );
     const after = fitted.elements
-      ? placedMaterials(
-          fitted,
-          withContents(fitted.entities, [objectId]),
-          holderKey(
-            characterHolder(event.type === "resident.gave" ? event.payload.recipientId : actorId),
-          ),
-        )
+      ? placedMaterials(fitted, withContents(fitted.entities, [objectId]), holderKey(carrier))
       : fitted;
     return event.type === "resident.gave"
       ? event.payload.passes.reduce(applyOwnershipPass, after)

@@ -8,6 +8,7 @@ import {
   FACT_HEATS,
   FACT_POURABLES,
   FACT_WETNESS,
+  needsMaterials,
   type WorldElements,
   withWaterBodies,
 } from "../elements.js";
@@ -164,16 +165,7 @@ export const elementsSection: WorldSection<"elements"> = {
     elements: {
       check(state) {
         validateOwnedPart(state.elements!, validate);
-        // One place of a world may hold no fuel or water now, and still take in what comes to it.
-        const { fuels, water, waters } = state.elements!;
-        if (
-          state.place === undefined &&
-          !waters &&
-          !fuels.length &&
-          !state.breaks?.length &&
-          !state.elements!.spilled.length &&
-          !water.some(([, depth]) => depth === "deep" || depth === "shallow")
-        )
+        if (!needsMaterials(state, state.elements!))
           throw new DomainValidationError("state.elements", "invalid material state");
         if (state.elements!.integratedAt > state.simulationTime)
           throw new DomainValidationError("state.elements.integratedAt", "in the future");

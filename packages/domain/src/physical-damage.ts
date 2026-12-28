@@ -2,7 +2,12 @@
 import type { EventId, ObjectId } from "@clockgrove/contracts";
 import type { WorldClaim } from "./claims.js";
 import { dividedClaims, withClaims } from "./claims.js";
-import { spillContents, type ThingElements, type WorldElements } from "./elements.js";
+import {
+  spillContents,
+  type ThingElements,
+  type WorldElements,
+  withoutMaterials,
+} from "./elements.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { bracesAfter } from "./fastenings.js";
 import { type HarmChange, replayHarm } from "./harm.js";
@@ -141,14 +146,11 @@ export function finishDamage(
     const { holds: _, amount: __, ...empty } = reading;
     return { ...loss, material: { fuel: { ...fuel, id: loss.thing.objectId }, reading: empty } };
   });
-  for (const id of removed) {
-    fuels.delete(id);
-    delete things[id];
-  }
-  return trackBreaks(
+  const tracked = trackBreaks(
     { ...state, elements: { ...elements, fuels: [...fuels.values()], things } },
     captured,
   );
+  return withoutMaterials(tracked, new Set(removed));
 }
 
 export function replayPhysicalDamage(

@@ -466,6 +466,11 @@ export function recordHolder(
       ),
     };
   }
+  if (!holder && !move?.put && state.elements) {
+    const previous = findEntity(state.entities, objectId)?.heldBy;
+    if (previous)
+      state = placedMaterials(state, withContents(state.entities, [objectId]), holderKey(previous));
+  }
   if (holder || move?.put) {
     // A loose thing can go straight into a container. Its new parent is already in state.
     const carried = withContents(state.entities, [objectId]);

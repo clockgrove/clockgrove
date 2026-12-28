@@ -109,7 +109,7 @@ export function withWaterBodies(
   return { ...elements, waters, water: [...water] };
 }
 
-/** Compiled at genesis. Only the changing readings travel in interval events. */
+/** Compiled at genesis and updated on material births, placements and removals. */
 export interface WorldElements extends Elements {
   readonly waters?: readonly WaterBody[];
   readonly ties?: readonly {
@@ -158,6 +158,29 @@ export function spillContents(state: WorldState, id: string, spaceId: string): W
     ...state,
     elements: { ...elements, spilled, things: { ...elements.things, [id]: empty } },
   };
+}
+
+/** A place can take incoming material. A spill or an outstanding break outlives its last fuel. */
+export function needsMaterials(state: WorldState, elements: WorldElements) {
+  return (
+    state.place !== undefined ||
+    !!elements.waters ||
+    !!elements.fuels.length ||
+    !!state.breaks?.some((b) => b.material) ||
+    !!elements.spilled.length ||
+    elements.water.some(([, depth]) => depth === "deep" || depth === "shallow")
+  );
+}
+
+/** Retire the last reading too. A spill or an outstanding loss still needs its world header. */
+export function withoutMaterials(state: WorldState, gone: ReadonlySet<string>): WorldState {
+  const { elements, ...rest } = state;
+  if (!elements || !elements.fuels.some((f) => gone.has(f.id))) return state;
+  const fuels = elements.fuels.filter((f) => !gone.has(f.id));
+  if (!needsMaterials(state, { ...elements, fuels })) return rest;
+  const things = { ...elements.things };
+  for (const id of gone) delete things[id];
+  return { ...state, elements: { ...elements, fuels, things } };
 }
 
 /** Remember placement without making loose things touch as if still carried. */

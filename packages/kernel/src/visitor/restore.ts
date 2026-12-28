@@ -22,6 +22,7 @@ import {
   withEntities,
   withoutChoicesOf,
   withoutLiftsOf,
+  withoutMaterials,
   withoutThing,
 } from "@clockgrove/domain";
 import { holdersOf, nextFall, settlingOrder } from "../structures.js";
@@ -150,30 +151,22 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
     };
   if (state.elements) {
     const elements = state.elements;
-    const gone = new Set<string>(removed);
-    const fuels = elements.fuels.filter((f) => !gone.has(f.id));
+    let fuels = elements.fuels;
     const things = { ...elements.things };
-    for (const id of gone) delete things[id];
     if (effect.material) {
       const { fuel, reading } = effect.material;
-      fuels.push(fuel);
+      fuels = [...fuels, fuel];
       things[objectId] =
         reading.heat === "burning"
           ? { wetness: reading.wetness, heat: reading.was ?? "cold" }
           : reading;
     }
-    state = { ...state, elements: { ...elements, things, fuels } };
+    if (from === "ash") things[objectId] = { heat: "cold", wetness: "dry" };
+    state = withoutMaterials(
+      { ...state, elements: { ...elements, things, fuels } },
+      new Set(removed),
+    );
     state = placedMaterials(state, new Set([objectId]), "persona:" + effect.personaId);
-  }
-  if (from === "ash" && state.elements) {
-    const { elements } = state;
-    state = {
-      ...state,
-      elements: {
-        ...elements,
-        things: { ...elements.things, [objectId]: { heat: "cold", wetness: "dry" } },
-      },
-    };
   }
   const updates = new Map<string, WorldEntity>([[objectId, thing]]);
   const moved = new Set<string>();
@@ -254,6 +247,10 @@ export function decideRestore(
   let effect: RestoreEffect;
   if (!live) {
     if (!loss || loss.thing.objectId !== objectId || hasCharacter(loss.thing)) return unavailable;
+    // The initiating record can precede exposure settlement. Its matching loss has the readings at impact.
+    const material =
+      state.breaks?.find((b) => b.thing.objectId === objectId && b.cause === loss.cause)
+        ?.material ?? loss.material;
     const roots = new Set<string>(loss.pieces);
     const fragment = (t: WorldEntity) => {
       const part = t.damage?.piece;
@@ -306,7 +303,7 @@ export function decideRestore(
       personaId,
       from: "broken",
       lostAt: loss.cause,
-      ...(loss.material && { material: loss.material }),
+      ...(material && { material }),
       thing,
       removed,
       ...(bindings?.length && { bindings }),
