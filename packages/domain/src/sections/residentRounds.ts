@@ -43,6 +43,7 @@ type RoundEvent =
       readonly payload: ResidentRoundCursor & {
         readonly damage?: PhysicalDamage;
         readonly refusal?: string;
+        readonly gesture?: "inspect" | "habit" | "swap" | "reserved" | "cannot-lift" | "no-offer";
       };
     }
   | { readonly type: "resident.took"; readonly payload: Transfer }
@@ -57,14 +58,31 @@ type RoundEvent =
 
 declare module "../section.js" {
   interface WorldSections {
-    residentRounds: { state: "residentRounds"; command: "residentRounds"; events: RoundEvent };
+    residentRounds: {
+      state: "residentRounds";
+      thing: "dropSite";
+      command: "residentRounds";
+      events: RoundEvent;
+    };
   }
 }
 declare module "../world.js" {
+  interface WorldEntity {
+    /** One sighting until a second establishes the habit. */
+    readonly dropSite?: { readonly spaceId: SpaceId; readonly learnedAt?: string };
+  }
   interface WorldState {
     readonly residentRounds?: readonly ResidentRoundCursor[];
   }
 }
+const site = z.strictObject({
+  spaceId: z.string().min(1),
+  learnedAt: z
+    .string()
+    .regex(/^\d+$/)
+    .refine((time) => BigInt(time) <= SPATIAL_MAX_TIME)
+    .optional(),
+});
 const cursors = z
   .array(
     z.strictObject({
@@ -91,6 +109,12 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       },
     },
   },
+  thing: {
+    dropSite: {
+      check: (thing) => validateOwnedPart(thing.dropSite, site.parse),
+      kept: () => true,
+    },
+  },
   events: {
     "resident.stepped": declare(1, ["payload", "actorId"], null, null),
     "resident.took": handling,
@@ -99,7 +123,7 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
   },
   reduce(state, event, advanced) {
     if (event.type === "resident.stepped") {
-      const { damage, refusal: _, ...cursor } = event.payload;
+      const { damage, refusal: _, gesture: _gesture, ...cursor } = event.payload;
       const others = (state.residentRounds ?? []).filter(
         (row) => row.actorId !== event.payload.actorId,
       );

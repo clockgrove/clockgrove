@@ -4242,7 +4242,15 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       } catch (error) {
         if (!(error instanceof WorldOwnerUnavailableError)) throw error;
       }
-    const clock = await withCommandOwner(connection, (owner) => owner.reader.clockOwner(scope));
+    const clock = await withCommandOwner(connection, (owner) =>
+      owner.reader.clockOwner(scope, undefined, undefined, undefined, true),
+    );
+    if (
+      clock?.policy.running &&
+      clock.sealedDeadline !== undefined &&
+      clock.sealedDeadline <= BigInt(now())
+    )
+      throw new WorldCatchingUpError();
     if (clock !== undefined && clockDue(clock)) await privateWorlds.arrive(scope, context);
   };
   const worker = new RuntimeWorker(
@@ -4892,6 +4900,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: async (asked, caller, again) => {
           const { scope, context } = await atHome(env, asked, caller);
+          await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readGuestPerceptions(
               client,

@@ -6,6 +6,7 @@ import { materialQuantitySchema, resourceKindSchema } from "../components/catalo
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { ContainmentEventData } from "../events/containment-events.js";
 import { declare } from "../events/declaration.js";
+import { isOwnershipPass, type OwnershipPass } from "../ownership.js";
 import type { WorldSection } from "../section.js";
 
 // Same id and catalog bounds as amounts, keeping a scan of posted stock small.
@@ -68,7 +69,9 @@ const payment = {
   money: resourceKindSchema,
   unitPrice: positive,
 };
+const receipt = z.custom<OwnershipPass>(isOwnershipPass).optional();
 const exchange = {
+  receipt,
   ...payment,
   goodsId: id,
   residentGoodsId: id,
@@ -96,6 +99,7 @@ const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
   z.strictObject({
     action: z.literal("stall-buy"),
+    receipt,
     stall,
     buyerId: id,
     purseId: id,

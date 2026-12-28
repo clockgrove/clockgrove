@@ -35,7 +35,8 @@ export async function visitorTurn(
 ): Promise<TurnResult> {
   if (
     turnMedia === undefined ||
-    (turnMedia === "preferred" && (!result.look || result.unobserved !== undefined))
+    (turnMedia === "preferred" && (!result.look || result.unobserved !== undefined)) ||
+    (turnMedia !== "available" && message(result.outcome)?.status === "refused")
   )
     return { content: [] };
   const missing = { content: [UNAVAILABLE] };

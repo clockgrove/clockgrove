@@ -989,13 +989,16 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion: source.injury
-        ? "visitor.injury@1"
-        : source.failedTry
-          ? "visitor.failed-try@1"
-          : type === VISITOR_SPEECH_EVENT_TYPE
-            ? VISITOR_SPEECH_RESOLVER_VERSION
-            : `${type}@1`,
+      resolverVersion:
+        type === "visitor.care"
+          ? "visitor-fall@1"
+          : source.injury
+            ? "visitor.injury@1"
+            : source.failedTry
+              ? "visitor.failed-try@1"
+              : type === VISITOR_SPEECH_EVENT_TYPE
+                ? VISITOR_SPEECH_RESOLVER_VERSION
+                : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {

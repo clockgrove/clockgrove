@@ -27,7 +27,7 @@ import type { ActRun, WorldActs } from "./acts.js";
 import { executing } from "./executing.js";
 import type { WorldKernelInput } from "./input.js";
 
-/** Whether two different players have ever been in the world: until then, no one's consent is asked. */
+/** Whether two different players have ever been here. Residents need a player's leave even before then. */
 export function sharedWorld({ visitors = [] }: Pick<WorldState, "visitors">): boolean {
   return (
     executing.sharedWorld ||
@@ -39,16 +39,21 @@ export function sharedWorld({ visitors = [] }: Pick<WorldState, "visitors">): bo
 const theCharacter = (objectId: string) =>
   ({ kind: "character", objectId: objectId as ObjectId }) as const;
 
-/** Whose a thing is when the character may not harm it; undefined when it may, as in a world of one player. */
+/** In solo play only a resident acting on a player's property needs permission. */
+function requiresConsent(shared: boolean, who: Holder | null, theirs: ThingOwner): boolean {
+  return shared || (who?.kind === "character" && theirs.owner?.kind === "persona");
+}
+
+/** Whose thing the character must leave alone, if anyone's. */
 export function withheldFromCharacter(
   state: WorldState,
   policy: Pick<WorldBehaviorPolicy, "ownership">,
   thingId: string,
   characterId: string,
 ): ThingOwner | undefined {
-  return sharedWorld(state)
-    ? withheldFrom(state, policy.ownership, thingId, theCharacter(characterId))
-    : undefined;
+  const who = theCharacter(characterId);
+  const theirs = withheldFrom(state, policy.ownership, thingId, who);
+  return theirs && requiresConsent(sharedWorld(state), who, theirs) ? theirs : undefined;
 }
 
 /** Whether taking the thing would take what is another's, itself or inside it, without their yes. */
@@ -72,15 +77,15 @@ export const keptFromErrand = (
   thingId: string,
   characterId: string,
   personaId: string,
-): boolean =>
-  sharedWorld(state) &&
-  withInside(state, thingId).some(
-    (id) =>
-      withheldFromDoers(state, ownership, id, [
-        theCharacter(characterId),
-        { kind: "persona", personaId: personaId as WorldPersonaId },
-      ]) !== undefined,
-  );
+): boolean => {
+  const who = theCharacter(characterId);
+  const doers = [who, { kind: "persona", personaId: personaId as WorldPersonaId } as const];
+  const shared = sharedWorld(state);
+  return withInside(state, thingId).some((id) => {
+    const theirs = withheldFromDoers(state, ownership, id, doers);
+    return theirs !== undefined && requiresConsent(shared, who, theirs);
+  });
+};
 
 /** The payload fields in which a command names what it takes, uses up or does away with. */
 const HARMS: Readonly<Record<string, readonly string[]>> = {
@@ -227,10 +232,16 @@ function harmPath(
   sender: Sender,
 ): string | undefined {
   const harms = HARMS[type] !== undefined || type === "trade.accept";
-  if (!harms || !sharedWorld(state)) return undefined;
+  if (!harms) return undefined;
+  const shared = sharedWorld(state);
   return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into, to }) => {
     const theirs = withheldFrom(state, policy.ownership, id, who, sender.attribution);
-    if (theirs === undefined || goesBack(state, policy, theirs, into)) return false;
+    if (
+      theirs === undefined ||
+      !requiresConsent(shared, who, theirs) ||
+      goesBack(state, policy, theirs, into)
+    )
+      return false;
     return !(to && theirs.owner && owns(state, policy.ownership, theirs.owner, to));
   })?.path;
 }

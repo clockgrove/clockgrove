@@ -6,6 +6,7 @@ import {
   type Holder,
   hasCharacter,
   holderKey,
+  isBorne,
   isCharacter,
   MAX_ALLOWED,
   type OwnershipPolicy,
@@ -80,6 +81,7 @@ export function decideVisitorOwning(
       thing.spaceId !== spaceId ||
       (thing.lifecycle && thing.lifecycle.status !== "active") ||
       (holder && !held) ||
+      isBorne(state, objectId) ||
       (!held && !item.discoverBy && visitorDark(policy, spaceId, state, senses)) ||
       (thing.containment?.containerId &&
         !visitorInView(policy, { state, possessions }, visitor, spaceId)?.has(objectId))

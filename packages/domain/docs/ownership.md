@@ -1,7 +1,7 @@
 # Whose things are
 
-A thing can be a player's, a character's, a household's or nobody's. In a world players share, harm to
-what is another's needs their yes. Land is held as [claims](claims.md) on places instead.
+A thing can be a player's, a character's, a household's or nobody's. Residents need a player's leave
+even in solo play. Land is held as [claims](claims.md) on places instead.
 
 [word-budget]: # (37)
 
@@ -35,9 +35,10 @@ optional:
 
 ## Consent
 
-The rule holds once two different players have ever been in the world (`sharedWorld`), in whichever
-of its [places](../../../docs/protocols/places.md). Before that
-nobody is asked, and every act does what it always did.
+Residents need a player's leave to take or harm that player's things. The player
+can use `own-allow`, give the thing or ask the resident to take it. The lone player needs no leave
+for residents' or households' things. Once two different players have been in any of the world's
+[places](../../../docs/protocols/places.md) (`sharedWorld`), the rule applies to everyone.
 
 Taking, giving away, putting in something, leading, feeding from, breaking, tearing, forcing and using
 up or trading away what is another's are refused `not-yours`, naming the thing and its owner only as
@@ -68,16 +69,17 @@ or rule acts for the character; the world's own processes, which act for no one,
 
 | Cause (`by`) | When |
 | --- | --- |
-| `claim` | a visitor claims nobody's thing within reach, held or loose |
+| `claim` | a visitor claims nobody's thing within reach, held alone or loose |
 | `made` | a visitor makes it by a recipe |
-| `gift` | an owner gives it to someone, or a character puts its own on another |
-| `trade` | a trade settles |
+| `gift` | someone gives it away, even if unclaimed |
+| `trade` | a trade settles or a player receives goods or pay into an unowned pile |
 | `release` | its owner gives it up |
 | `lapse` | nobody tended the claim in time; the thing is nobody's |
 
 What is inside goes with it where it was the giver's too; what is a third person's stays theirs. A
 passing ends every yes the last owner gave.
 
+Even a lone player can claim, release and grant permission in words.
 Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
 `own-allow`, `own-disallow` with `to` as well. A character says yes by
 `object.allow {actorId, objectId, to, allowed}` (`ownership.owner@1`).
@@ -88,7 +90,7 @@ Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `
 
 `ownership.passed {objectId, from, owner, by, term?}`, `ownership.allowed {objectId, owner, to, allowed}`
 and `object.restored {objectId}` are world events. Visitors' acts are `visitor.commons` facts
-`own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Replay
+`own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Shop and stall facts record a new title in `receipt`. Replay
 needs no policy. A lapse is `claim.lapsed` with `place: "thing"`. A part divided from a claimed amount
 is under the same claim and deadline until it is tended itself.
 
