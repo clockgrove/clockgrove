@@ -8,6 +8,17 @@ import art from "../../media-desk/test/fixtures/painting/answers.json" with { ty
 import { facts, hall, hammer, journey } from "./living-play.js";
 import { recordedFactory } from "./recorded-factory.js";
 
+const standingSounds = [
+  {
+    id: "mice",
+    spaceId: hall,
+    radius: 0,
+    description: "Mice scratch.",
+    stopped: "The scratching stops.",
+    returned: "The scratching resumes.",
+  },
+];
+
 it("remembers a touch find in darkness only for its finder and offers it again", async (ctx) => {
   const axe = "beacon.axe-01";
   const { ada, run, see, act } = await journey(ctx, {
@@ -25,16 +36,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
           reason: "Feel around in the dark.",
         },
       ],
-      standingSounds: [
-        {
-          id: "mice",
-          spaceId: hall,
-          radius: 0,
-          description: "Mice scratch.",
-          stopped: "The scratching stops.",
-          returned: "The scratching resumes.",
-        },
-      ],
+      standingSounds,
     }),
   });
   expect(ada.look.things).toEqual([]);
@@ -48,6 +50,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
       description: expect.stringContaining("It is made of ash and iron."),
     },
   ]);
+  expect(sceneText(again)).toContain("It is made of ash and iron.");
   expect(JSON.stringify(again.look)).not.toContain("red head");
   const thingId = again.look.things[0].id;
   const pickup = { kind: "carry", act: "pickup", thingId };
@@ -55,8 +58,9 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   const other = await run("play_join", { name: "Bo" });
   expect(other.look.things).toEqual([]);
   expect(JSON.stringify(other.may)).not.toContain(thingId);
-  const heard = await act({ kind: "listen" }, undefined, other.token);
-  expect(heard.things).toEqual([]);
+  const heard = await run("play_act", { token: other.token, action: { kind: "listen" } });
+  expect(heard.outcome.found).toEqual([{ id: thingId, name: "Axe" }]);
+  expect(heard.look.things).toEqual([]);
   await act(pickup);
   expect((await see()).look.things).toEqual([]);
 });
@@ -83,8 +87,10 @@ it("points to an offered examination and paints the carried light's actual readi
   };
   const { ada, run, act } = await journey(ctx, {
     ...factory,
+    facts: facts("visitor", { senses: ["sight", "touch"] }),
     stacks: { hammer: ["oil", 3, 8] },
     policy: ({ entities, spaces }) => ({
+      standingSounds,
       allowedMedia: ["picture"],
       guestMedia: ["picture"],
       livingOnly: true,
@@ -94,6 +100,7 @@ it("points to an offered examination and paints the carried light's actual readi
       ),
     }),
   });
+  expect(sceneText(ada)).not.toContain("Mice scratch.");
   const first = ada.look.things[0];
   expect(ada.howTo).toContain(`Try examining ${first.name} first.`);
   const action = { kind: "examine", target: first.id };
@@ -102,14 +109,15 @@ it("points to an offered examination and paints the carried light's actual readi
     first.name,
   );
   await act({ kind: "carry", act: "pickup", thingId: hammer });
-  await act({ kind: "go", exit: "north" });
+  const gauge = { id: hammer, name: "Lantern", left: 3, capacity: 8 };
+  const dark = await act({ kind: "go", exit: "north" });
+  expect(dark.lightLeft).toEqual(gauge);
   await act({ kind: "light", target: hammer });
   const look = await run("play_look", {
     token: ada.token,
     turnMedia: "painting",
     presents: "pictures",
   });
-  const gauge = { id: hammer, name: "Lantern", left: 3, capacity: 8 };
   expect(look.look.lightLeft).toEqual(gauge);
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
   expect(inputs.at(-1)?.answer.lightLeft).toEqual(gauge);

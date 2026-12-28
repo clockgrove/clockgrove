@@ -22,9 +22,10 @@ export function perceptionText({ items, perceived, speech }: Perceptions) {
 type View = Perceptions & {
   look: {
     place: { name: string; description: string };
+    light?: string;
     heard?: readonly { text: string }[];
     lightLeft?: { name: string; left: number; capacity: number };
-    things: readonly { id: string; name: string }[];
+    things: readonly { id: string; name: string; description?: string }[];
   };
   may: { act: readonly Action[] };
 };
@@ -52,6 +53,9 @@ export function sceneText(view: View, outcome?: Parameters<typeof outcomeText>[0
     perceptionText(view),
     name,
     description,
+    ...(view.look.light === "dark"
+      ? view.look.things.map((thing) => [thing.name, thing.description].filter(Boolean).join(" — "))
+      : []),
     ...(heard ?? []).map(({ text }) => text),
     lightLeft && `${lightLeft.name}: ${lightLeft.left} of ${lightLeft.capacity} left.`,
   ]

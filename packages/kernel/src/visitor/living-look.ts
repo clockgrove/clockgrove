@@ -3,7 +3,7 @@ import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeUseCondition } from "./effects.js";
 import { examineThing } from "./families/examining.js";
-import { type VisitorObserver } from "./knowledge.js";
+import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
@@ -74,6 +74,8 @@ export function livingLook(read: Read): LivingScene {
           ),
         )
       : undefined;
+  const tactilePolicy =
+    touched?.size && read.sight.facts ? { ...policy, facts: read.sight.facts } : policy;
   let lightLeft: LivingScene["lighting"]["lightLeft"];
   let carriedLight = false;
   // Reach yields parents before children. A discoverable but still unknown parent
@@ -99,7 +101,7 @@ export function livingLook(read: Read): LivingScene {
       : { id: view.id, name: view.name, description: UNSEEN };
     if (felt) {
       const reading = examineThing(
-        read.sight.facts ? { ...policy, facts: read.sight.facts } : policy,
+        tactilePolicy,
         { state, possessions },
         { ...observer, spaceId: base.spaceId },
         view.id,
