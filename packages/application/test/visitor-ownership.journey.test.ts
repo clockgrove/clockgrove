@@ -587,7 +587,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
               }
             : row,
         ),
-        thing(receiveId, { resource: { kind: "log", quantity: 7 } }),
+        thing(receiveId, { physics:{...thing(receiveId).physics,breakable:false}, resource: { kind: "log", quantity: 7 } }),
       ],
     } as never),
     { ...policy, entities: [...policy.entities, item(receiveId)] },
@@ -651,6 +651,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
   expect(world.state.stalls).toBeUndefined();
   expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
   expect(balances()).toEqual([0, 9, 13, 1]);
+  expect(world.owner(receiveId)).toEqual(["bob","trade"]);
   expect(await world.hand(bob,"drop",receiveId)).toBe("");
   expect(world.owner(receiveId)).toEqual(["bob","trade"]);
   await world.replays();

@@ -79,6 +79,13 @@ export function standingStall(
 }
 
 type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+type Purchase = Exclude<PaymentFact, {action:"shop-rent"}> | Extract<StallFact,{action:"stall-buy"}>;
+
+function receivingPile(fact: Purchase) {
+  return fact.action === "stall-buy" ? fact.receiveId
+    : fact.action === "shop-buy" ? fact.goodsId : fact.purseId;
+}
+
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
     fromObjectId: from as ObjectId,
@@ -110,6 +117,11 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
     return { ...state, stalls: [...other, fact.stall] };
   }
   if ("receipt" in fact && fact.receipt) {
+    const {owner, objectId, by, from} = fact.receipt;
+    const buyer = fact.action === "stall-buy" ? fact.buyerId : fact.personaId;
+    if (owner?.kind !== "persona" || owner.personaId !== buyer ||
+      by !== "trade" || from !== null || objectId !== receivingPile(fact))
+      throw new DomainValidationError("receipt","only the player's receiving pile may pass");
     state = applyOwnershipPass(state, fact.receipt);
   }
   if ("actorId" in fact) {
@@ -269,11 +281,11 @@ export function decideStall(
       )
         return refuse("The goods or payment cannot be transferred.");
     }
-    const pileId = fact.action === "stall-buy" ? fact.receiveId
-      : fact.action === "shop-buy" ? fact.goodsId
-      : fact.action === "shop-rent" ? undefined : fact.purseId;
-    const receipt = pileId && receiptTitle(state, policy, pileId, {kind:"persona", personaId});
-    const decision = accept(receipt ? {...fact, receipt} : fact);
+    if (fact.action !== "shop-rent") {
+      const receipt = receiptTitle(state, policy, receivingPile(fact), {kind:"persona", personaId});
+      if (receipt) fact = {...fact, receipt};
+    }
+    const decision = accept(fact);
     return canCarry(map, { ...current, state: decision.state }, personaId)
       ? decision
       : refuse("You cannot carry that much.");

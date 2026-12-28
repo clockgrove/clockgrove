@@ -13,12 +13,12 @@ it("manages ownership by words before anyone else joins", async ({onTestFinished
     "Let the keeper use my desk.": act("own-allow", {objectId, to:"beacon.master"}),
     "I give up my claim on the desk.": act("own-release", {objectId}),
   };
-  const {call} = await (await guestWorlds(onTestFinished))("solo-ownership", true, undefined, {
+  const {call,world} = await (await guestWorlds(onTestFinished))("solo-ownership", true, undefined, {
     time:"either", refereeScript:script,
   });
   const town = (await call("play_join")).value;
   const own = (await call("play_start",{token:town.token,key:"own"})).value;
-  expect(own.world.worldId).not.toBe(town.world.worldId);
+  expect(own.world.worldId).not.toBe(world.scope.worldId);
   for(const {token} of [town,own]){
     for(const [words, choice] of Object.entries(script)){
       const {value} = await call("play_act",{token,words});
