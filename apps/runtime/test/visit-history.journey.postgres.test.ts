@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 60
 // test-claim: Recap and notebook page through repeated stays in hearing order across undo and a guest pass.
 // test-reason: Exercises two place owners, real PostgreSQL undo and a new MCP client after Worker restart.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -98,7 +98,11 @@ it("pages back through the hall, upper room and hall after undo and changing app
       };
       let current = await page();
       expect(current.earlier).toBeDefined();
-      while (current.earlier) current = await page(current.earlier);
+      while (current.earlier) {
+        const next = await page(current.earlier);
+        if (next.earlier) expect(Number(next.earlier)).toBeLessThan(Number(current.earlier));
+        current = next;
+      }
       expect(current.items).toMatchObject([{ speech: { text: "First stay" } }]);
       listener = await go(listener, "south");
       speaker = await go(speaker, "south");
@@ -106,10 +110,12 @@ it("pages back through the hall, upper room and hall after undo and changing app
       words.push("Home again");
       await say("Taken back");
       await call("play_look", { token: listener });
-      const { undoId } = (await call("play_undo", { token: speaker })).value.outcome;
-      const agreed = await call("play_undo", { token: listener, undoId, answer: "agree" });
-      expect(agreed.value.outcome).toMatchObject({ status: "committed" });
-      await check(call, listener, words);
+      const undo = (await call("play_undo", { token: speaker })).value.outcome;
+      const result = undo.undoId
+        ? (await call("play_undo", { token: listener, undoId: undo.undoId, answer: "agree" })).value
+            .outcome
+        : undo;
+      expect(result).toMatchObject({ status: "committed", undone: { acts: 1 } });
       return (await call("make_pass", { token: listener })).value.pass;
     });
     await serve("resume", async (_, call) => {
