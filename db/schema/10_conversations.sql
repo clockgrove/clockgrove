@@ -169,7 +169,7 @@ BEGIN
                WHERE other.tenant_id=cp.tenant_id AND other.session_id=cp.session_id
                  AND other.principal_id<>cp.principal_id)
             AND e.command_id LIKE 'guest-talk:%:said'
-            AND e.event_type IN ('VisitorSpeech','visitor.sound') AND e.payload->'witnesses' ? NEW.actor_id
+            AND e.event_type = 'VisitorSpeech' AND e.payload->'witnesses' ? NEW.actor_id
             AND 'world-guest'=ANY(m.roles) AND clockgrove.membership_in_force(m)
        ) THEN
       placed_space := NEW.space_id;

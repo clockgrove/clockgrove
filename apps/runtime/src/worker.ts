@@ -1482,7 +1482,10 @@ export class RuntimeWorker {
         );
         return said.stored?.value.status === "committed";
       };
-      const voice = await this.addressed(scope, actorId, context, note, begun, true).catch(
+      // A sound can carry beyond the speaker's room. Only speech uses the guest's
+      // standing and witnessed words to open a conversation outside the membership room.
+      const speaking = sound === undefined;
+      const voice = await this.addressed(scope, actorId, context, note, begun, speaking).catch(
         (error) => {
           if (sound === undefined || !(error instanceof EntitySelectionUnavailableError))
             throw error;
@@ -1547,7 +1550,7 @@ export class RuntimeWorker {
             scope,
             actorId,
             threadId: guestThread(actorId),
-            heardEventId: said && ownEvent(said.events)?.eventId,
+            heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
             voiceMode: voice,
           }),
         );
