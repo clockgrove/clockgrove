@@ -251,12 +251,17 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const [ours, busy] = await Promise.all([arrived(), arrived()]);
       const water = (of: Mine) => act(of, "plot-water", { plotId: STILE, quantity: 1 });
 
+      const claimAndWater = async (of: Mine) => {
+        expect(await act(of, "plot-claim", { plotId: STILE })).toMatchObject({
+          status: "committed",
+        });
+        expect(await water(of)).toMatchObject({ status: "committed" });
+      };
       const lastAct = async () => {
         await Promise.all(
           [mine, fresh].map(async (of) => {
-            await say(of, "Morning, Bettany.");
-            await act(of, "plot-claim", { plotId: STILE });
-            await water(of);
+            expect(await say(of, "Morning, Bettany.")).toMatchObject({ status: "committed" });
+            await claimAndWater(of);
           }),
         );
         const before = await held(mine);
@@ -409,8 +414,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         const talk = async (text: string) =>
           (await call("shared_talk", { token, personId: "wick.bettany", text })).value.outcome.reply
             ?.text;
-        await act(busy, "plot-claim", { plotId: STILE });
-        await water(busy);
+        await claimAndWater(busy);
         expect(await act(busy, "game-start", { game: "visits" })).toMatchObject({
           status: "committed",
         });
@@ -422,7 +426,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
         const notebook = async () => (await call("shared_notebook", { token })).value.entries;
         const entries = await notebook();
-        const { id: gameId } = (await call("shared_games", { token })).value.playing[0];
+        const { playing } = (await call("shared_games", { token })).value;
+        expect(playing).toHaveLength(1);
+        const { id: gameId } = playing[0];
         const { pieces } = (await look(busy)).holding;
         const [before, was] = [await world(), await state()];
 
