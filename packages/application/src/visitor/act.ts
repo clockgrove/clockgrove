@@ -140,10 +140,11 @@ export function answeredNo(
 
 /** A refusal that names the part of the command it is about. */
 export function refusedAt(path: string, code: string, reason?: string): WorldCommandAppend {
+  const denial = code === "light-unchanged" ? "state-condition" : code;
   return {
     outcome: "rejected",
     // Keep the specific explanation in the receipt and the journal's policy denial in the decision.
-    ...(!ANSWERS.has(code) && { visitorDenial: code === "no-harm" ? "policy-denied" : code }),
+    ...(!ANSWERS.has(code) && { visitorDenial: denial === "no-harm" ? "policy-denied" : denial }),
     events: [],
     projectionDelta: null,
     stableResult: {
