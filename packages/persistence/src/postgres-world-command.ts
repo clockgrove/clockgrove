@@ -1978,12 +1978,11 @@ export async function readFatalQuestion(
       [authorization.tenantId, scene],
     ),
   );
-  const row = rows[0];
-  return (
-    row && {
-      question: text(row, "question"),
-      yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
-      no: "Leave the step unconfirmed.",
-    }
-  );
+  if (!rows.length) return;
+  const row = record(rows[0], "fatal question");
+  return {
+    question: text(row, "question"),
+    yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
+    no: "Leave the step unconfirmed.",
+  };
 }

@@ -43,9 +43,6 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   const { start, act, undo } = undoing(world, call, sql);
   const mine = await start();
   const { token, scope } = mine;
-  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
-  for (const who of [mine, friend])
-    expect(await act(who, "undo-save")).toMatchObject({ saved: true });
   const saves = () =>
     sql(
       `SELECT count(*) FROM clockgrove.undo_points WHERE timeline_id='${scope.timelineId}' AND saved`,
@@ -57,6 +54,9 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
   while (reply.outcome.status === "pending")
     reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
+  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  for (const who of [mine, friend])
+    expect(await act(who, "undo-save")).toMatchObject({ saved: true });
   const step = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const warning = await step({ kind: "fatal" });
   const question =
