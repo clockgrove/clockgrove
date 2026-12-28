@@ -68,17 +68,17 @@ or rule acts for the character; the world's own processes, which act for no one,
 
 | Cause (`by`) | When |
 | --- | --- |
-| `claim` | a visitor claims nobody's thing within reach, held or loose |
+| `claim` | a visitor claims nobody's thing within reach, held alone or loose |
 | `made` | a visitor makes it by a recipe |
-| `gift` | an owner gives it to someone, or a character puts its own on another |
-| `trade` | a trade settles |
+| `gift` | someone gives it away, even if unclaimed |
+| `trade` | a trade settles or a player receives goods or pay into an unowned pile |
 | `release` | its owner gives it up |
 | `lapse` | nobody tended the claim in time; the thing is nobody's |
 
 What is inside goes with it where it was the giver's too; what is a third person's stays theirs. A
 passing ends every yes the last owner gave.
 
-Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
+Even a lone player can claim, release and grant permission in words. Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
 `own-allow`, `own-disallow` with `to` as well. A character says yes by
 `object.allow {actorId, objectId, to, allowed}` (`ownership.owner@1`).
 

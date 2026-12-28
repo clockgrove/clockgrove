@@ -11,6 +11,9 @@ import {
   isTradeAmount,
   offererStore,
   passedAlong,
+  ownerOf,
+  passTo,
+  type OwnershipPass,
   sameHolder,
   type TradeLapsedPayload,
   type TradeMoves,
@@ -217,6 +220,13 @@ function carries(map: InstalledMap | undefined, state: WorldState, who: Holder):
   );
 }
 
+/** A purchase or payment poured into an untitled pile in the player's hands. */
+export function receiptTitle(state: WorldState, policy: WorldBehaviorPolicy, id: string, to: Holder) {
+  const found = ownerOf(state, policy.ownership, id);
+  if (found?.owner || found?.by === "pack") return;
+  return passTo(state, policy.ownership, id as ObjectId, to, "trade");
+}
+
 /**
  * All that settling `open` moves when a hand gives or takes, each side judged by what it held before,
  * or why it cannot settle. `open` is judged as `tradeParties(open).to` accepts it.
@@ -227,6 +237,7 @@ export function settleByHand(
   const { policy, state, open, receiveObjectId, spaceId, map } = asked;
   const { from: offerer, to: self } = tradeParties(open);
   const changes: AmountChange[] = [];
+  const receipts: OwnershipPass[] = [];
   const given: { readonly objectId: ObjectId; readonly from: Holder; readonly to: Holder }[] = [];
   const sides = [
     { name: "give", side: open.give, from: offerer, to: self, into: receiveObjectId },
@@ -298,6 +309,10 @@ export function settleByHand(
       )
         return refuse("full", `The ${kind} cannot go there now.`);
       const change = { type: "resource.transferred", payload } as const;
+      if (store.heldBy && to.kind === "persona") {
+        const title = receiptTitle(state, policy, store.objectId, to);
+        if (title) receipts.push(title);
+      }
       changes.push(change);
       at = applyTradeMoves(at, { changes: [change], hands: [] });
       continue;
@@ -342,6 +357,7 @@ export function settleByHand(
   const passes = given.flatMap(({ objectId, from, to }) =>
     passedAlong(at, policy.ownership, objectId, from, to, "trade"),
   );
+  passes.push(...receipts);
   const moves: TradeMoves = {
     changes,
     hands: given.map(({ objectId, to }) => ({ objectId, to })),

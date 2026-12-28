@@ -461,6 +461,26 @@ it("lets anyone act where the pack opens the place, and on no body its author di
   await world.replays();
 });
 
+it("keeps unclaimed gifts with the player or resident who received them after drop", async () => {
+  for (const resident of [false,true]) {
+    const world = await town();
+    const objectId = "stone";
+    expect(await world.hand(ada,"pickup",objectId)).toBe("");
+    const recipient = resident ? {kind:"character",objectId:"porter"} : persona(bob);
+    expect(await world.hand(ada,"give",objectId,{recipient})).toBe("");
+    if (resident) {
+      expect(await world.ask(ada,{kind:"drop",objectId})).toBe("");
+    } else {
+      expect(world.owner(objectId)).toBeUndefined();
+      expect(await world.act(bob,"visitor.mobility",{action:{kind:"accept-gift",giftId:world.state.gifts![0]!.id}})).toBe("");
+      expect(await world.hand(bob,"drop",objectId)).toBe("");
+    }
+    expect(world.owner(objectId)).toEqual([resident ? "porter" : "bob","gift"]);
+    expect(await world.say(ada,"own-claim",{objectId})).toContain("not-yours");
+    await world.replays();
+  }
+});
+
 it("passes a thing by claim, gift, trade and lapse, each with its cause", async () => {
   const world = await town();
   // The first rule: what a player claimed is harmed only with their yes.
@@ -631,5 +651,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
   expect(world.state.stalls).toBeUndefined();
   expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
   expect(balances()).toEqual([0, 9, 13, 1]);
+  expect(await world.hand(bob,"drop",receiveId)).toBe("");
+  expect(world.owner(receiveId)).toEqual(["bob","trade"]);
   await world.replays();
 });

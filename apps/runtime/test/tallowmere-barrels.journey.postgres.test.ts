@@ -155,6 +155,12 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       expect(soldOut.saleStories).toEqual([
         { id: "tallowmere.cooper", words: "I sold one barrel for 9 coins." },
       ]);
+      const other = (await call("shared_join")).value;
+      await call("shared_go",{token:other.token,exit:"yard"});
+      for (const thingId of [purseId,hamper]){
+        expect((await call("shared_carry",{token,act:"drop",thingId})).value.outcome).toMatchObject({status:"committed"});
+        expect((await call("shared_commons",{token:other.token,kind:"own-claim",objectId:thingId})).value.outcome).toMatchObject({status:"refused",code:"not-yours"});
+      }
       const journal = journalOf({ world, fixture: undefined });
       const sql = async (query: string) =>
         JSON.parse(await database.psqlQuery(fixture.tools, fixture.environment, query));
@@ -176,7 +182,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
         "tallowmere.barrels": { resource: { quantity: 0 } },
       });
       expect(payments).toMatchObject([
-        { action: "shop-work", unitPrice: 6, goodsId },
+        { action: "shop-work", unitPrice: 6, goodsId, receipt:{objectId:purseId,by:"trade"} },
         { action: "shop-sell", unitPrice: 5, goodsId },
         { action: "shop-rent", unitPrice: 3 },
         ...Array(2).fill({

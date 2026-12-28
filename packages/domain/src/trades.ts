@@ -8,6 +8,7 @@ import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import {
   applyOwnershipPass,
+  sameOwner,
   isOwnershipPass,
   type OwnershipPass,
   withInside,
@@ -278,7 +279,11 @@ export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldStat
   const { passes = [] } = moves;
   const along = new Set(moves.hands.flatMap(({ objectId }) => withInside(changed, objectId)));
   if (
-    passes.some(({ objectId }) => !along.has(objectId)) ||
+    passes.some(({objectId,owner,from,by}) => !along.has(objectId) && !(
+      by === "trade" && from === null && owner?.kind === "persona" &&
+      moves.changes.some(change => change.type === "resource.transferred" && change.payload.toObjectId === objectId) &&
+      sameOwner(findEntity(changed.entities, objectId)?.heldBy ?? null, owner)
+    )) ||
     new Set(passes.map(({ objectId }) => objectId)).size < passes.length
   )
     throw new EnvironmentValidationError("event.moves.passes", "only what is handed over passes");
