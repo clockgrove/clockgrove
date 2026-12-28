@@ -396,6 +396,7 @@ export function actionScope(
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
+    if (kind === "shop-buy") return true;
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
     if (assistance && ["steady", "leg-up", "hold-open"].includes(String(help ?? kind))) return true;
     return kind === "lift" || kind === "let-go" || help === "lift";

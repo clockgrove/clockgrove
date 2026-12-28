@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   advanceDueWork,
   allowDecision,
@@ -149,6 +150,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   const installed = {
     policy,
     contentHash: behavior.contentHash,
+    ...(behavior.policy.shops && { shopQuoteSalt: randomUUID() }),
     spaceDefinitions: pack.spaces,
     ...(pack.facts && { facts: pack.facts }),
   };
@@ -472,6 +474,12 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   // choice across merged routes, but submit the current menu's exact payload.
   function routeOffer(offer: VisitorOffer): VisitorOffer {
     const { kind, help, objectId } = offer.act;
+    // The route matches the same visible terms in a fresh world. Only the
+    // current menu's command payload carries that world's stock tag.
+    if (kind === "shop-buy") {
+      const { stockTag, ...act } = offer.act;
+      return { ...offer, act };
+    }
     if (
       (kind === "accept" || kind === "decline") &&
       help === "lift" &&
