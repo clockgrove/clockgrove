@@ -77,9 +77,8 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       }
       const available = ["pictures", "painting", "strip", "sound", "radio"];
       expect((await turn("available")).available).toEqual(available);
-      expect((await tool("look", { turnMedia: "available" })).structuredContent.available).toEqual(
-        available,
-      );
+      const look = (await tool("look", { turnMedia: "available" })).structuredContent;
+      expect(look.available).toEqual(available);
       const other = await call(origin, "", undefined, {});
       await turn("pictures", {}, 403, other.token);
       for (const extra of [{ answer }, { scene: {} }, { lines: ["mine"] }])
@@ -88,6 +87,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");
       expect(picture.answer.narrator).toEqual(narrator);
+      expect(look.answer).toEqual(picture.answer);
       expect(inputs[0]!.answer).toEqual(picture.answer);
       const collect = async (form: string, mcp = false) => {
         const read = async (clip?: string) => {

@@ -2925,7 +2925,7 @@ export function openPrivateGames(options: {
           }
           case "look":
             return result({
-              answer: inspect ? game.read() : playerAnswer(game.read()),
+              answer: inspect ? game.read() : playerAnswer(game.read(), narrator),
               ...game.scene(),
             });
           case "way-back": {
