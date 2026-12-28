@@ -137,8 +137,8 @@ const SCENE_DIGEST_ENTITIES = 24;
 
 /** What the actor perceived: a digest for the model and the revision its command will expect. */
 export interface ActorScene {
-  /** For local redaction only. Never part of the digest. */
-  readonly players?: readonly ModelPlayer[];
+  /** Never serialize the world roster as part of a perception. */
+  readonly forRedaction?: () => readonly ModelPlayer[];
   readonly revision: string;
   readonly digest: string;
   /** What the digest lists, which a reply can say it sees. */
@@ -567,7 +567,7 @@ function listScene(
   return {
     scene: {
       revision: scene.revision,
-      ...(state.visitors && { players: state.visitors }),
+      ...(state.visitors && { forRedaction: () => state.visitors! }),
       digest,
       things: perceived.slice(0, listed).map(({ objectId, presentation: { label } }) => ({
         objectId,
@@ -905,19 +905,17 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const grants = participant === undefined ? undefined : await deps.grants(participant, session);
     if (participant === undefined || grants === undefined)
       throw new Error("capability context unavailable");
-    const scene = await deps
-      .perceive(session.scope, participant, {
-        actorId: session.actorId,
-        message: input,
-        sessionId: String(session.sessionId),
-      })
-      .catch(() => undefined);
+    const scene = await deps.perceive(session.scope, participant, {
+      actorId: session.actorId,
+      message: input,
+      sessionId: String(session.sessionId),
+    });
     const players = modelPlayers([
       ...session.participants.map((person) => ({
         ...person,
         ...(person === participant && scene?.playerName && { playerName: scene.playerName }),
       })),
-      ...(scene?.players ?? []),
+      ...(scene?.forRedaction?.() ?? []),
     ]);
     const { mask, encode } = players;
     const pilot = configuration === RUBRIC_PILOT_MODEL;
