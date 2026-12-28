@@ -97,6 +97,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   );
   expect(await rows()).toEqual(before);
   await confirm(stale);
+  expect(await look(mine)).toMatchObject({ moves: 1, place: { id: gallery } });
   const recovered = await rows();
   expect(recovered).toMatchObject({
     body: { spaceId: gallery, needs: { health: 8300 } },
@@ -107,6 +108,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(recovered.body).not.toHaveProperty("needs.exposureMs");
   expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
   expect(await rows()).toEqual(before);
+  expect(await look(mine)).toMatchObject({ moves: 0, place: { id: hall } });
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
   expect(friend.items).toContainEqual(
     expect.objectContaining({ category: "danger", private: true, text: "Smoke drifts in." }),

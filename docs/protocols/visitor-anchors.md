@@ -667,6 +667,9 @@ sound of a place. Only for the listener's own act does `cause` identify the comm
 cites the hearing alone. The feed and reasons give only the sound change, without a
 `Why?` suffix. A witness can still see the act separately.
 In sealed rounds each hearing uses the actor of its order. Reading the list leaves it intact. This grants no inspector access.
+Every successful visitor look includes `moves`, the number of changes of room on this history since joining.
+It starts at zero. Repeating a crossing or being moved counts even in darkness. Refusals and staying put do not.
+
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
 and entities. Inventory uses the same public handles and lit groups as movement.
 

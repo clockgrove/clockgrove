@@ -160,6 +160,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       inventory: [],
       spaceId: "beacon.gallery",
       light: "daylight",
+      moves: 1,
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
       exits: [{ name: "south", to: "beacon.hall", destination: "Lighthouse hall" }, { name: "up" }],

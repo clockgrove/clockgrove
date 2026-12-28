@@ -6,6 +6,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface GuestLook {
+    readonly moves?: number;
     readonly exits: readonly {
       readonly id: unknown;
       readonly name?: unknown;
@@ -32,6 +33,7 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
   id: "moving",
   look: {
     fields: {
+      moves: { order: 19, value: (seen) => seen.moves },
       exits: {
         order: 20,
         value(seen) {

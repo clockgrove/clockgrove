@@ -59,6 +59,7 @@ export function recoverPlayer(
       ...rest,
       spaceId,
       turn,
+      ...(body.spaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
       needs: { ...clearExposure(body.needs), health: 10000 - rule.healthCost, healthRemainder: 0n },
     },
   );

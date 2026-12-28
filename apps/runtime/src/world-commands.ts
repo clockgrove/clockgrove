@@ -950,6 +950,7 @@ function sightOf(
     beside,
     brought,
     act: view.body?.standing,
+    moves: view.body?.moves ?? 0,
   };
 }
 
@@ -1405,6 +1406,7 @@ export class PostgreSqlCommandOwner {
     });
     return {
       ...view,
+      moves: sight.moves,
       ...fields,
       ...(!watching &&
         "opening" in sight.policy &&
