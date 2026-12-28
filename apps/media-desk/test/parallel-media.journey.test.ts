@@ -4,10 +4,10 @@
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
+import { createPictures, createSounds, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { expect, it, onTestFinished } from "vitest";
-import { assetgroveMixer } from "../src/adapters/assetgrove.js";
 import { createDesk } from "../src/desk.js";
-import { createPictures, createSounds, readLook } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { tone } from "./radio-desk.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";

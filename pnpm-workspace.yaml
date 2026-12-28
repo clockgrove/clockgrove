@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - apps/media-desk
+  - apps/media-factory
   - apps/runtime
   - templates/game-target
 

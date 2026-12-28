@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+import "../../packages/client/conformance/typescript-hooks.mjs";
+await import("./src/command.ts");

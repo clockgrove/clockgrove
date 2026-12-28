@@ -8,7 +8,7 @@ import {
   type WhyPanel,
   whyPanels,
 } from "@clockgrove/client";
-import type { Desk, PassHolder } from "../desk.js";
+import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
 import { base64, label, svg } from "./draw.js";
@@ -48,6 +48,7 @@ export interface WhyStripsDeps {
   readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
   readonly look: Look | undefined;
   readonly shelf: PaintingShelf;
+  readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
 }
 
@@ -225,6 +226,14 @@ function stripSource(value: unknown) {
   return { identity: ["living", world, visitor, "moments"], panels };
 }
 
+/** The same layout supplied to the painter, for a caller that needs a drawn fallback. */
+export function drawStrip(value: unknown, look: Look | undefined) {
+  const { panels } = stripSource(value);
+  if (!panels.length) return;
+  const facts = factsOf(panels);
+  return { svg: layout(facts, look), alt: facts.map((p) => p.caption).join(" ") };
+}
+
 /** Turns the reader's JSON into a form; anything outside the form throws, and is read again. */
 function decodeForm(value: unknown): Form {
   let cantTell = false;
@@ -286,6 +295,7 @@ export function createWhyStrips(deps: WhyStripsDeps): WhyStrips {
   const { look } = deps;
   const lookDigest = digestOf(look);
   const check = createCheck<Form>({
+    ...(deps.qualification && { qualification: deps.qualification }),
     desk: deps.desk,
     shelf: deps.shelf,
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),

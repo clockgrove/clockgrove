@@ -1,4 +1,4 @@
-import type { Ledger, LedgerState } from "./ports.js";
+import type { Ledger, LedgerState } from "@clockgrove/media-factory/ports.js";
 
 export function emptyLedgerState(): LedgerState {
   return {

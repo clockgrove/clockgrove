@@ -4,13 +4,18 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebStream } from "node:stream/web";
+import { notebookBoard } from "@clockgrove/media-factory/picture/board.js";
+import type {
+  Paintings,
+  Pictures,
+  Sounds,
+  WhyStrips,
+} from "@clockgrove/media-factory/picture/index.js";
+import { png } from "@clockgrove/media-factory/picture/paint.js";
+import { pendingRadio } from "@clockgrove/media-factory/radio/pending.js";
+import type { Radio } from "@clockgrove/media-factory/radio/play.js";
+import { REFUSAL_STATUS, type Refusal } from "@clockgrove/media-factory/refusals.js";
 import { type Desk, MAX_BYTES, type PassHolder } from "./desk.js";
-import { notebookBoard } from "./picture/board.js";
-import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
-import { png } from "./picture/paint.js";
-import { pendingRadio } from "./radio/pending.js";
-import type { Radio } from "./radio/play.js";
-import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 
 const JSON_LIMIT = 16 * 1024;
 /** Decision: a picture request holds two answers of a busy place, each far under 100 KiB. */

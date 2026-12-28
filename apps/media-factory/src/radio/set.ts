@@ -8,7 +8,7 @@ import wavefile from "wavefile";
 // wavefile is CommonJS: Node gives its exports as the default.
 const { WaveFile } = wavefile;
 
-import type { Desk } from "../desk.js";
+import type { MakingJobs as Desk } from "../making.js";
 import type { PaintingShelf } from "../ports.js";
 
 /** A sound to play: its bytes, and whether a model made it because the set lacked it. */
@@ -146,10 +146,18 @@ export function readySet(): SoundSet {
  * file inside the directory, in any format Assetgrove's mixer reads.
  */
 export async function readSet(directory: string): Promise<SoundSet> {
+  return parseSet(JSON.parse(await readFile(join(directory, SET_FILE), "utf8")), (path) =>
+    readFile(join(directory, path)),
+  );
+}
+export async function parseSet(
+  source: unknown,
+  read: (path: string) => Promise<Uint8Array>,
+): Promise<SoundSet> {
   const fail = (problem: string): never => {
     throw new Error(`${SET_FILE} ${problem}`);
   };
-  const source: unknown = JSON.parse(await readFile(join(directory, SET_FILE), "utf8"));
+
   if (typeof source !== "object" || source === null || Array.isArray(source))
     fail("must be an object");
   const set = new Map<string, SetSound>();
@@ -158,7 +166,7 @@ export async function readSet(directory: string): Promise<SoundSet> {
     const clean = normalize(file as string);
     if (isAbsolute(clean) || clean.split(sep).includes(".."))
       fail(`${key}: the file must be inside the set's directory`);
-    const bytes = new Uint8Array(await readFile(join(directory, clean)));
+    const bytes = await read(clean);
     if (bytes.length === 0 || bytes.length > MAX_SET_SOUND_BYTES)
       fail(`${key}: must be 1 byte to ${MAX_SET_SOUND_BYTES} bytes`);
     set.set(key, { bytes });

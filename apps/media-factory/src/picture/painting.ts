@@ -3,7 +3,7 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
 import { AnswerHistory, type PrivateGameAnswer } from "@clockgrove/client";
-import type { Desk, PassHolder } from "../desk.js";
+import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
@@ -89,6 +89,7 @@ export interface PaintingsDeps {
   readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
   readonly look: Look | undefined;
   readonly shelf: PaintingShelf;
+  readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
 }
 
@@ -105,6 +106,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   // A painting for another style is another painting: the style and every piece name the look.
   const lookDigest = digestOf(look);
   const check = createCheck<Form>({
+    ...(deps.qualification && { qualification: deps.qualification }),
     desk,
     shelf,
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
@@ -203,35 +205,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     },
 
     async strip(holder, body, signal) {
-      const moments: { answer: PrivateGameAnswer; view: View }[] = [];
-      try {
-        if (
-          !Array.isArray(body.panels) ||
-          body.panels.length < 1 ||
-          body.panels.length > MAX_PANELS
-        )
-          return "invalid";
-        let last = body.before === undefined ? undefined : decodeAnswer(body.before);
-        // Each panel is judged against every answer before it, back to the visitor's first turn.
-        const history = new AnswerHistory();
-        for (const panel of body.panels) {
-          const answer = decodeAnswer(panel);
-          // Only this visitor's own answers, in the order the game gave them: a true account.
-          if (
-            last !== undefined &&
-            (last.gameId !== answer.gameId ||
-              last.guestId !== answer.guestId ||
-              last.turn >= answer.turn)
-          )
-            return "invalid";
-          const view = buildView(answer, last, history.add(answer, last));
-          if (view === undefined) return "nothing";
-          moments.push({ answer, view });
-          last = answer;
-        }
-      } catch {
-        return "invalid";
-      }
+      const moments = stripMoments(body);
+      if (typeof moments === "string") return moments;
       return alone(JSON.stringify([holder.world, holder.holder, "strip"]), signal, async (mine) => {
         const panels: Shown[] = [];
         for (const { answer, view } of moments)
@@ -240,4 +215,33 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       });
     },
   };
+}
+
+export function stripMoments(body: { panels: unknown; before?: unknown }) {
+  const moments: { answer: PrivateGameAnswer; view: View }[] = [];
+  try {
+    if (!Array.isArray(body.panels) || body.panels.length < 1 || body.panels.length > MAX_PANELS)
+      return "invalid";
+    let last = body.before === undefined ? undefined : decodeAnswer(body.before);
+    // Each panel is judged against every answer before it, back to the visitor's first turn.
+    const history = new AnswerHistory();
+    for (const panel of body.panels) {
+      const answer = decodeAnswer(panel);
+      // Only this visitor's own answers, in the order the game gave them: a true account.
+      if (
+        last !== undefined &&
+        (last.gameId !== answer.gameId ||
+          last.guestId !== answer.guestId ||
+          last.turn >= answer.turn)
+      )
+        return "invalid";
+      const view = buildView(answer, last, history.add(answer, last));
+      if (view === undefined) return "nothing";
+      moments.push({ answer, view });
+      last = answer;
+    }
+  } catch {
+    return "invalid";
+  }
+  return moments;
 }
