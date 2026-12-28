@@ -3,6 +3,8 @@
 import {
   type BeliefRevisedPayload,
   type BelievedDeed,
+  type DeedHeight,
+  type DeedKind,
   type DeedPolicy,
   type DeedRegard,
   isDeedKind,
@@ -37,6 +39,56 @@ export interface RegardInput {
   readonly relationships: Iterable<RelationshipRevisedPayload>;
   readonly deeds: DeedPolicy;
   readonly policy: RelationshipPolicy;
+}
+
+const QUESTIONS: Record<DeedKind, string> = {
+  took: "Was it you who took something of mine?",
+  broke: "Was it you who broke something of mine?",
+  forced: "Did you force something of mine open?",
+  shoved: "Were you the one who shoved me?",
+  gave: "Were you the one who gave me something?",
+  returned: "Were you the one who brought something back?",
+};
+
+/** A matching build can prompt a question, never a change in regard or a claim of identity. */
+export function deedReply(
+  input: RegardInput,
+  appearance: { readonly recognized: boolean; readonly height: DeedHeight | undefined },
+): string | undefined {
+  const { holderId, deeds, policy, at } = input;
+  if (!relationshipsOn(policy, holderId)) return;
+  const beliefs = Array.from(input.beliefs).filter((b) => holdsDeed(b, holderId));
+  if (appearance.recognized) {
+    const regard = regardFor({ ...input, beliefs });
+    if (regard.distrust >= deeds.responses.refuseAtDistrust)
+      return deeds.lines?.refuse ?? "No. I don't trust you enough to do that.";
+    if (regard.response === "avoid") return "No. I'm afraid of you.";
+    const wrong = regard.wrongs[0]?.proposition.relation;
+    if (regard.response === "question" && wrong && isDeedKind(wrong))
+      return deeds.lines?.question ?? QUESTIONS[wrong];
+  }
+  if (!appearance.height) return;
+  for (const {
+    deed,
+    proposition: { relation },
+    confidence,
+  } of beliefs) {
+    const doer = deed?.doer;
+    if (
+      deed?.allowed ||
+      !doer ||
+      doer.personId !== undefined ||
+      doer.height !== appearance.height ||
+      !isDeedKind(relation)
+    )
+      continue;
+    const rule = deeds.regard[relation];
+    const harm = Math.max(-rule.trust, rule.fear);
+    if (
+      weightOf(harm, Math.min(confidence, doer.confidence), at - doer.since, rule.fadesOverMs) > 0
+    )
+      return deeds.lines?.question ?? QUESTIONS[relation];
+  }
 }
 
 interface Weighed {

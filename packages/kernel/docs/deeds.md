@@ -190,6 +190,21 @@ property, so it cannot prevent the original theft.
 
 [word-budget]: # (85)
 
+## Requests for help
+
+With a deed policy, a resident answering `visitor.ask` can decline before acting.
+On recognizing the asker, they say they distrust them at `refuseAtDistrust`,
+even if also afraid. Otherwise they avoid out of fear or ask about their strongest
+wrong at `questionAtDistrust`. A visible public height matching a faceless harm
+can prompt the same question, never distrust. Hearing alone identifies nobody.
+A question leaves the request undone. The receipt keeps the words private.
+
+Authors may supply either or both lines on the deed policy, for example
+`"lines": {"refuse": "No, I cannot trust you.", "question": "Was that you earlier?"}`.
+Omitted questions refer to the kind of deed without naming anyone.
+
+[word-budget]: # (115)
+
 ## Asking for discretion
 
 A visitor can ask a visible resident here to keep quiet about the visitor's own

@@ -10,6 +10,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { answeredNo, heldBy, refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
+import { askerAppearance } from "../deeds.js";
 import type { VisitorFactEvent, VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
 import { offer } from "../offers.js";
@@ -18,13 +19,21 @@ import { atRecordedTime } from "../recorded.js";
 import { witnessIds } from "../transitions.js";
 
 function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
+  const evidence = act.locked.discretion;
+  const appearanceOfAsker = askerAppearance(act, holderId);
+  const anonymous = appearanceOfAsker.height
+    ? act.locked.encounters?.beliefs.filter((b) => b.deed?.doer?.personId === undefined)
+    : undefined;
   const decision = decideDiscretion(
     act.policy,
     act.state,
     act,
     holderId,
     act.perception,
-    act.locked.discretion,
+    evidence && anonymous?.length
+      ? { ...evidence, beliefs: [...evidence.beliefs, ...anonymous] }
+      : evidence,
+    appearanceOfAsker,
   );
   if (!decision.ok)
     return decision.code === "declined" ? answeredNo(act, named, decision) : refused(decision);

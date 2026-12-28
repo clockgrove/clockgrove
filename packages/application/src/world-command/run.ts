@@ -263,7 +263,9 @@ export async function runWorldCommand(
       : undefined;
   const encounters =
     beliefs &&
-    perception?.deeds?.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch")
+    perception?.deeds &&
+    (family?.id === "asking" ||
+      perception.deeds.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch"))
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
   const fetchHelp =

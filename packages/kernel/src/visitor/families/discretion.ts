@@ -6,7 +6,7 @@ import type {
 import type { WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, learningOn } from "../../cognition/beliefs.js";
 import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
-import { holdsDeed, regardFor } from "../../cognition/regard.js";
+import { deedReply } from "../../cognition/regard.js";
 import {
   DEFAULT_RELATIONSHIP_POLICY,
   type RelationshipPolicy,
@@ -57,6 +57,7 @@ export function decideDiscretion(
         readonly relationships: readonly RelationshipRevisedPayload[];
       }
     | undefined,
+  appearance: Parameters<typeof deedReply>[1] = { recognized: true, height: undefined },
 ) {
   const here = characterHere(map, state, visitor, holderId);
   if (!here.ok) return here;
@@ -69,20 +70,23 @@ export function decideDiscretion(
     return { ok: false, code: "policy-denied", reason: "You cannot ask that here." } as const;
   const personId = visitor.personaId;
   if (!here.character.quietFor?.includes(personId)) {
-    const regard = regardFor({
-      holderId,
-      personId,
-      deeds,
-      at: Number(state.simulationTime),
-      policy: perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
-      beliefs: evidence.beliefs.filter((b) => holdsDeed(b, holderId)),
-      relationships: evidence.relationships,
-    });
-    if (regard.response !== "welcome")
+    const reason = deedReply(
+      {
+        holderId,
+        personId,
+        deeds,
+        at: Number(state.simulationTime),
+        policy: perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+        beliefs: evidence.beliefs,
+        relationships: evidence.relationships,
+      },
+      appearance,
+    );
+    if (reason)
       return {
         ok: false,
         code: "declined",
-        reason: "They will not agree to keep quiet about you.",
+        reason,
       } as const;
   }
   return { ok: true, reason: "They agree to keep quiet about you." } as const;
