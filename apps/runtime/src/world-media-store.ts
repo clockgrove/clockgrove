@@ -15,6 +15,7 @@ interface MediaRequest {
   readonly moment: string;
   readonly limitMicrousd: number;
   readonly automatic: boolean;
+  readonly collect?: boolean;
   /** Recheck the same holder's access to this moment, including after a long job. */
   allowed(): Promise<boolean>;
 }
@@ -67,19 +68,20 @@ export function worldMediaStore(
       !(await request.allowed())
     )
       return { status: "refused" };
-    const dispatch = crypto.randomUUID();
+    const dispatch = request.collect ? null : crypto.randomUUID();
     const admission = (await transaction(
       "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
       [holder, medium, moment, dispatch, allowanceMicrousd, limitMicrousd, automatic],
     )) as
       | { status: "kept"; result: Uint8Array }
-      | { status: "spent" | "attempted" | "pending" | "reserved" };
+      | { status: "spent" | "attempted" | "pending" | "refused" | "reserved" };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
         : { status: "refused" };
     if (admission.status !== "reserved") return { status: admission.status };
 
+    if (!dispatch) return { status: "refused" };
     let bill: MediaBill;
     try {
       bill = await run(limitMicrousd);

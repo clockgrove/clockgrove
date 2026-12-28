@@ -16,6 +16,12 @@ const PLACE_INDEXES = Object.freeze({
   },
   /** Everything in someone's hands, under the one value `"held"`. */
   held: { table: "thing", field: (item) => (item.heldBy === undefined ? undefined : "held") },
+  /** Temporary custody is needed on the asker's departure and while time passes. */
+  heldFor: {
+    table: "thing",
+    field: (item) =>
+      typeof item.heldFor === "string" ? ["timed", "for:" + item.heldFor] : undefined,
+  },
   /** What burns, under the one value `"burning"`. */
   burning: { table: "thing", field: (item) => (item.burning === true ? "burning" : undefined) },
   /** Visitors by the persona they use. */
@@ -177,6 +183,7 @@ export class PlaceIndexes {
   );
   /** The keys of everything sought in ascending order, kept so as each one joins or leaves. */
   readonly #sought: string[] = [];
+  #hasTemporaryHolds = false;
   #lookups = 0;
   #updates = 0;
 
@@ -204,8 +211,13 @@ export class PlaceIndexes {
         if (keys === undefined) entries.set(value, (keys = new Set()));
         keys.add(key);
       }
+      if (name === "heldFor") this.#hasTemporaryHolds = entries.size > 0;
     }
   };
+
+  get hasTemporaryHolds(): boolean {
+    return this.#hasTemporaryHolds;
+  }
 
   /** The keys of the rows whose indexed field is `value`, in no particular order. */
   keys(name: PlaceIndexName, value: string): string[] {

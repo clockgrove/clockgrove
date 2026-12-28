@@ -64,6 +64,7 @@ const variants = {
   knowing: ["teach", "read"],
   lifting: [
     "lift",
+    "hold-for",
     "accept",
     "decline",
     "let-go",

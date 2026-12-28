@@ -2,21 +2,38 @@
 
 import type { ObjectId } from "@clockgrove/contracts";
 import {
+  applyWayFact,
+  characterHolder,
   findEntity,
   fitPart,
   type Holder,
   handsOnWays,
   personaHolder,
+  type ResidentHoldFact,
   sameHolder,
+  type WorldState,
   withContents,
 } from "@clockgrove/domain";
 import { helperDenial } from "../together.js";
+import { recordHolder } from "./bodies.js";
 import { busyWith, characterHere, mannerOf, promisedDenial } from "./characters.js";
 import { bodyKind, bodyOf, peopleToLift, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { sharedBy } from "./possession-acts.js";
 import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
 import { resolve } from "./possessions.js";
+
+/** Replay the decided handoff without rerunning policy or treating it as a gift. */
+export function applyHoldFact(state: WorldState, fact: ResidentHoldFact) {
+  if (fact.action === "hold-for")
+    return recordHolder(state, fact.objectId, characterHolder(fact.helper), { heldFor: fact.by });
+  state = applyWayFact(state, { action: "way-release", by: fact.by, spaceId: fact.spaceId });
+  for (const { objectId, returned } of fact.roots) {
+    if (!returned) state = fitPart(state, objectId, true);
+    state = recordHolder(state, objectId, returned ? personaHolder(fact.by) : null);
+  }
+  return state;
+}
 
 function needsOthers(policy: InstalledMap, { state }: MobilityState, id: ObjectId) {
   return !state.elements?.things[id]?.ash && (visitorFact(policy, id, "people") ?? 1) !== 1;

@@ -1,37 +1,21 @@
 // test-tier: 1
 // test-seconds: 20
-// test-claim: A guest crosses between two live places, sees a desk picture there and both journals replay.
-// test-reason: Requires the MCP server, PostgreSQL place owners, delivery queue and production HTTP media desk.
-import { randomUUID } from "node:crypto";
-import { exportJWK, generateKeyPair } from "jose";
+// test-claim: A guest crosses between two live places, sees a factory picture there and both journals replay.
+// test-reason: Requires the MCP server, PostgreSQL place owners, delivery queue and local media command.
 import { expect, it } from "vitest";
-import { startDesk } from "../../media-desk/src/main.js";
+
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
-it("walks to the lantern room and sees it through the running desk", async ({ onTestFinished }) => {
-  const desk = await generateKeyPair("EdDSA", { extractable: true });
-  const world = await generateKeyPair("EdDSA", { extractable: true });
-  const service = await startDesk({
-    port: 0,
-    parts: new Set(["pictures"]),
-    worldId: "clockgrove.visitor-world",
-    worldKey: await exportJWK(world.publicKey),
-    deskKey: await exportJWK(desk.privateKey),
-    ownerToken: randomUUID(),
-  });
-  onTestFinished(() => service.stop());
-  const address = service.server.address();
-  if (!address || typeof address === "string") throw new Error("Missing desk port");
+it("walks to the lantern room and sees it through the running factory", async ({
+  onTestFinished,
+}) => {
   const tower = "beacon.tower";
   const start = await guestWorlds(onTestFinished);
   const running = await start("passage", true, undefined, {
     time: "play",
     steadyWeather: true,
     modelsOff: true,
-    mediaDesk: {
-      desk: { url: `http://127.0.0.1:${address.port}`, publicKey: await exportJWK(desk.publicKey) },
-      signingKey: await exportJWK(world.privateKey),
-    },
+    mediaFactory: true,
     policy: { allowedMedia: ["picture"], guestMedia: ["picture"] },
     behavior: {
       places: [
