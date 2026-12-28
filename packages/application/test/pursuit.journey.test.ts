@@ -353,7 +353,10 @@ it("shared light stops at a covered hatch before reaching a pursuer", () => {
   const map = {
     ...policy,
     spaces: [
-      label("hall", { lights: ["road"], exits: [{ name: "out", to: "road", way: { covers: ["crate"] } }] }),
+      label("hall", {
+        lights: ["road"],
+        exits: [{ name: "out", to: "road", way: { covers: ["crate"] } }],
+      }),
       ...policy.spaces.slice(1),
     ],
   };
@@ -362,14 +365,21 @@ it("shared light stops at a covered hatch before reaching a pursuer", () => {
   const track = (covered: boolean) => {
     const state = createWorldState({
       ...nearby,
-      entities: nearby.entities.map((item) => item.objectId === "lamp"
-        ? { ...item, burning: true, heldBy: { kind: "persona", personaId: "ada" } }
-        : item),
-      fastenings: { latches: {}, braces: covered ? [{ objectId: "crate", spaceId: "hall", exit: "out" }] : [] },
+      entities: nearby.entities.map((item) =>
+        item.objectId === "lamp"
+          ? { ...item, burning: true, heldBy: { kind: "persona", personaId: "ada" } }
+          : item,
+      ),
+      fastenings: {
+        latches: {},
+        braces: covered ? [{ objectId: "crate", spaceId: "hall", exit: "out" }] : [],
+      },
     } as never);
     return pursuitSignals(state, map as never, signal as never);
   };
-  expect(track(false)).toMatchObject([{ type: "pursuit.tracked", payload: { sense: "light", sourceId: "lamp" } }]);
+  expect(track(false)).toMatchObject([
+    { type: "pursuit.tracked", payload: { sense: "light", sourceId: "lamp" } },
+  ]);
   expect(track(true)).toEqual([]);
 });
 

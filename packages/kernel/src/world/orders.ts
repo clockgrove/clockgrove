@@ -21,6 +21,7 @@ import {
 } from "@clockgrove/domain";
 import { destinationHeld } from "../visitor/fastenings.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
+import { flameRooms } from "../visitor/light.js";
 import { movable } from "./belief-acts.js";
 import { needRoom } from "./executing.js";
 import type { OrderFacts, WorldKernelInput } from "./input.js";
@@ -114,7 +115,7 @@ export function orderStep(
   if (order.stage === "back") return { type: "order.arrived", payload: here };
 
   needRoom(room);
-  const result = tried(state, order, carrier, facts, policy);
+  const result = tried(state, order, carrier, facts, policy, passages);
   const targetId = order.task.objectId;
   const runner =
     order.word === "return"
@@ -160,26 +161,6 @@ export function orderWords(
   };
 }
 
-/** Whether nobody can see in the place, by the flames there are when someone looks. */
-function isDark(
-  { entities, elements }: WorldState,
-  place: string,
-  facts: OrderFacts | undefined,
-): boolean {
-  const litFrom = facts?.dark.find(({ spaceId }) => spaceId === place)?.litFrom;
-  return (
-    litFrom !== undefined &&
-    !entities.some(
-      (entity) =>
-        (facts!.burning.includes(entity.objectId) ||
-          elements?.things[entity.objectId]?.heat === "burning") &&
-        active(entity) &&
-        entity.containment?.containerId === undefined &&
-        litFrom.includes(entity.spaceId),
-    )
-  );
-}
-
 /** Whether the giver of an order is where its word now waits, and so hears it. */
 export const hearsWord = (order: WorldOrder, facts: OrderFacts | undefined): boolean =>
   order.stage === "home" &&
@@ -194,10 +175,18 @@ function tried(
   character: WorldEntity,
   facts: OrderFacts | undefined,
   policy: Pick<WorldBehaviorPolicy, "ownership">,
+  passages: WorldKernelInput["passages"],
 ): OrderResult {
   const place = out.at(-1)!.spaceId;
   const target = task.objectId === undefined ? undefined : entityOf(state, task.objectId);
-  if (task.kind !== "tell" && isDark(state, place, facts)) return "too-dark";
+  if (task.kind !== "tell" && facts) {
+    const sources = facts.dark.find(({ spaceId }) => spaceId === place)?.litFrom;
+    if (
+      sources &&
+      !flameRooms(state, facts.burning, passages).some((room) => sources.includes(room))
+    )
+      return "too-dark";
+  }
   // In someone's hands or inside something, it is not lying there to be found.
   if (
     target === undefined ||

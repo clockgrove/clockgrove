@@ -488,7 +488,10 @@ export function forceFastening(
 }
 
 /** The map as this world's lids and ties leave it for sight, reach and handling. */
-export function withFastenings<Map extends VisitorMap>(policy: Map, state: WorldState): Map {
+export function withFastenings<Map extends Pick<VisitorMap, "fastenings" | "mobility">>(
+  policy: Map,
+  state: WorldState,
+): Map {
   const bars = state.fastenings?.bars;
   if ((!policy.fastenings && !bars?.length) || !policy.mobility) return policy;
   const lids = new Map<string, boolean>();

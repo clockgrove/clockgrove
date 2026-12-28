@@ -357,7 +357,10 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
       entities: [
         ...world.entities.filter((item) => item.objectId !== "lamp"),
         thing("box", "cellar", { archetypeId: "anvil-kind@1" }),
-        thing("lamp", "cellar", { burning: true, containment: { kind: "object", capacity: 1, containerId: "box" } }),
+        thing("lamp", "cellar", {
+          burning: true,
+          containment: { kind: "object", capacity: 1, containerId: "box" },
+        }),
       ],
     } as never);
     play.burning = ["lamp"];
