@@ -39,7 +39,11 @@ const sound = {
 };
 async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
   const env = { PATH: process.env.PATH };
-  if (recording) {
+  if (recording === "isolated")
+    env.NODE_OPTIONS =
+      "--permission --allow-fs-read=* --allow-addons --allow-worker --allow-child-process --import=" +
+      new URL("no-listen.mjs", import.meta.url).href;
+  else if (recording) {
     env.NODE_OPTIONS = "--import=" + new URL("preload.mjs", import.meta.url).href;
     env.RECORDING = recording;
     env.AI_GATEWAY_API_KEY = "recorded";
@@ -84,14 +88,19 @@ await test("framing, timing and repeatable drawing", async () => {
     "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
   );
   assert.equal((await sharp(draw.bytes).metadata()).format, "png");
-  assert.deepEqual((await invoke("draw", { answer })).stdout, draw.stdout);
+  assert.deepEqual((await invoke("draw", { answer }, undefined, "isolated")).stdout, draw.stdout);
   await assert.rejects(invoke("draw", { answer }, Buffer.from("extra")), fails("file"));
 });
 const cases = [
   [
     "style, strip and notebook",
     async () => {
-      const styled = await invoke("draw", { answer, look: ink, files, format: "jpeg" });
+      const styled = await invoke("draw", {
+        answer: JSON.parse(file("pictures/answers.json")).ada[0],
+        look: ink,
+        files,
+        format: "jpeg",
+      });
       const info = await sharp(styled.bytes).metadata();
       assert.deepEqual([info.width, info.height, info.format], [640, 420, "jpeg"]);
       const strip = await invoke("draw", {
@@ -135,6 +144,17 @@ const cases = [
       );
       assert.equal(skip.meta.spentMicrousd, 42000);
       assert.equal(skip.meta.painted, true);
+      const strip = await invoke(
+        "paint",
+        { ...paid, limitMicrousd: 150000, panels: [answer, { ...answer, turn: answer.turn + 1 }] },
+        undefined,
+        "clear",
+      );
+      assert.deepEqual(
+        strip.meta.panels.map((p) => p.painted),
+        [true, true],
+      );
+      assert.equal(strip.meta.spentMicrousd, 86000);
       const wrong = await invoke("paint", { answer, ...paid }, undefined, "wrong");
       assert.equal(wrong.meta.painted, false);
       assert.ok(wrong.meta.why);
@@ -166,7 +186,12 @@ const cases = [
     "place, ambience, play and checked line",
     async () => {
       const wav = new wavefile.WaveFile();
-      wav.fromScratch(1, 24000, "16", new Int16Array(240000));
+      wav.fromScratch(
+        1,
+        24000,
+        "16",
+        Int16Array.from({ length: 240000 }, (_, i) => Math.round(8000 * Math.sin(i / 10))),
+      );
       const sounds = Object.fromEntries(
         ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
       );

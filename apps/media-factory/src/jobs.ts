@@ -97,8 +97,25 @@ async function picture(body: Header, look: Look | undefined, desk?: MakingJobs):
   }
   const reader = desk.makers()?.reader;
   const qualification = { model: reader && body.qualifiedReader === reader ? reader : undefined };
-  const paintings = createPaintings({ desk, look, shelf, qualification });
+
   const signal = new AbortController().signal;
+  if (body.chain !== undefined) {
+    const { createWhyStrips, drawStrip } = await import("./picture/why-strip.js");
+    const result = await createWhyStrips({ desk, look, shelf, qualification }).strip(
+      holder,
+      body.chain,
+      signal,
+    );
+    if (typeof result === "string") return { error: result };
+    const meta = { reader, qualifiedReader: qualification.model ?? null };
+    if (result.painted) {
+      const { image, ...header } = result;
+      return { ...header, ...meta, bytes: Buffer.from(image, "base64") };
+    }
+    const fallback = drawStrip(body.chain, look);
+    return { ...result, ...meta, ...(fallback ? await render([fallback], body.format) : {}) };
+  }
+  const paintings = createPaintings({ desk, look, shelf, qualification });
   const result =
     body.panels === undefined
       ? await paintings.paint(
@@ -179,6 +196,12 @@ async function sound(
 }
 
 export async function run(job: string, body: Header, file: Uint8Array): Promise<Answer> {
+  if (
+    (job === "draw" || job === "paint") &&
+    body.format !== undefined &&
+    !["png", "webp", "jpeg"].includes(String(body.format))
+  )
+    throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
   const account = budget(free ? 0 : body.limitMicrousd);
   const read = async (name: string) => {

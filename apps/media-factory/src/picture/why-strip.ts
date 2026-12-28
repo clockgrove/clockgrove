@@ -226,6 +226,14 @@ function stripSource(value: unknown) {
   return { identity: ["living", world, visitor, "moments"], panels };
 }
 
+/** The same layout supplied to the painter, for a caller that needs a drawn fallback. */
+export function drawStrip(value: unknown, look: Look | undefined) {
+  const { panels } = stripSource(value);
+  if (!panels.length) return;
+  const facts = factsOf(panels);
+  return { svg: layout(facts, look), alt: facts.map((p) => p.caption).join(" ") };
+}
+
 /** Turns the reader's JSON into a form; anything outside the form throws, and is read again. */
 function decodeForm(value: unknown): Form {
   let cantTell = false;
