@@ -46,11 +46,12 @@ it("finds and replays a win that requires buying a barrel", async () => {
       livingOnly: true,
       entrySpaceId: "tallowmere.yard",
       spaces: policy.spaces.map((space) => ({ ...space, exits: [] })),
+      entities: policy.entities.filter((item) => item.id !== "tallowmere.oak"),
       mobility: {
         ...policy.mobility,
-        archetypes: policy.mobility!.archetypes.map((a) =>
-          a.id === "tallowmere.oak-kind" ? { ...a, mobility: "anchored" } : a,
-        ),
+        bindings: policy.mobility!.bindings!.map((binding) => ({
+          ...binding, rules: {...binding.rules, drop: "deny"},
+        })),
       },
       games: [
         {
