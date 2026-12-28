@@ -28,7 +28,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
-                     [--grant-player-move-object] [--referee-script <file>]
+                     [--grant-player-move-object] [--referee-script <file>] [--media-file <file>]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
@@ -38,6 +38,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the server and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
+  --media-file
+              read local media settings (look, base64 files, optional paid) from JSON instead of WORLD_MEDIA
   --referee-script
               private-game rulings keyed by exact attempt text in a JSON file; no key needed;
               a list of rulings answers repeats of that text in order, its last repeating
@@ -78,6 +80,7 @@ async function launch() {
         port: { type: "string" },
         hours: { type: "string" },
         "spend-cap": { type: "string" },
+        "media-file": { type: "string" },
         "referee-script": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
@@ -110,7 +113,11 @@ async function launch() {
         .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
         .parse(JSON.parse(json));
     }
-    mediaFactory = localFactory(process.env.WORLD_MEDIA, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    const mediaFile = values["media-file"];
+    const media =
+      mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
+    if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
+    mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
     delete process.env.WORLD_MEDIA;
     if (process.env.MEDIA_DESK) {
       try {
