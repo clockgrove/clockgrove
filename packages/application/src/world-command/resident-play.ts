@@ -16,6 +16,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes, characterSeat, holdingView, sha256Hex } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
+import { TRIED, VISITOR_TRY } from "../visitor/families/trying.js";
 import { visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
@@ -114,7 +115,7 @@ function choicesFor(
   const candidates: { move: Move; kind: string; says: string }[] = [];
   const add = (move: Move, says?: string) => {
     const kind =
-      move.type === "visitor.try" && typeof move.payload.type === "string"
+      move.type === VISITOR_TRY && typeof move.payload.type === "string"
         ? orderKind(turns.acts, move.payload.type, move.payload.action)
         : orderKind(turns.acts, move.type, move.payload);
     if (kind === "game-agree" && player.agrees) return;
@@ -137,7 +138,7 @@ function choicesFor(
   for (const { type, payload } of seat.moves ?? []) {
     const action = payload.action;
     const move = { type, payload: { schemaVersion: 1, ...payload } as Record<string, unknown> };
-    if (type === "visitor.try") move.payload.gameId = gameId;
+    if (type === VISITOR_TRY) move.payload.gameId = gameId;
     if (type === "visitor.commons" && isRecord(action)) {
       const { kind } = action;
       if (kind === "game-orders" || kind === "game-choose") {
@@ -178,7 +179,7 @@ function choicesFor(
   if (!sealed && game.tests?.length && !game.score?.ranks?.length) {
     for (const { move, kind, says } of [...candidates]) {
       const { type, payload } = move;
-      if (!["visitor.move", "visitor.mobility", "visitor.use", "visitor.sense"].includes(type))
+      if (!TRIED.has(type))
         continue;
       const { schemaVersion: _, ...action } = payload;
       for (const result of TRY_RESULTS)
@@ -186,7 +187,7 @@ function choicesFor(
           kind,
           says: `Try ${says} (${result})`,
           move: {
-            type: "visitor.try",
+            type: VISITOR_TRY,
             payload: { schemaVersion: 1, gameId, result, type, action },
           },
         });

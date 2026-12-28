@@ -75,7 +75,7 @@ async function table(
   const play = async () => {
     const result = await world.act("ada", "visitor.commons", pass);
     expect(result.refusal).toBeUndefined();
-    return result.events.map((e) => (e.payload as { fact?: object })?.fact).filter(Boolean);
+    return result.events;
   };
   return { world, menus, play };
 }
@@ -130,18 +130,12 @@ it("plays a missed pickup, succeeds, then can only pass", async () => {
     true,
   );
   for (const result of ["poor", "good"]) {
-    const facts = await play();
-    expect(facts).toContainEqual(
-      expect.objectContaining({
-        action: "game-try",
-        gameId,
-        personaId: actorId,
-        test: "lift",
-        result,
-        happens: result === "good",
-        source: "client",
-      }),
-    );
+    const events = await play();
+    const claim=events.find(e=>(e.payload as {fact?:{action?:string}}).fact?.action==="game-try");
+    expect(claim).toMatchObject({
+      attribution:{principalId:"game-character",personaId:actorId,worldMembershipId:"game-character:beacon.master"},
+      payload:{fact:{action:"game-try", gameId, personaId:actorId, test:"lift", result, happens:result==="good",source:"client"}}
+    });
     if (result === "poor") expect(world.thing(hammer)?.heldBy).toBeUndefined();
   }
   expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: actorId });

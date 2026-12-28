@@ -55,6 +55,7 @@ import {
   type GamesBefore,
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
+import { attributedTo } from "./acting.js";
 import { GameTableForgottenError } from "./errors.js";
 import { listenerEvidence } from "./game-evidence.js";
 import { dealHands } from "./holdings.js";
@@ -389,9 +390,9 @@ export function withGames(
   if (!settled.facts.length) return act;
 
   const added: JournalEventDraft[] = [];
-  const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
+  const add = (type: string, payload: object, policyVersions: Record<string, string> = {},source=request) =>
     added.push(
-      followingEvent(request, [...events, ...added], type, payload, {
+      followingEvent(source, [...events, ...added], type, payload, {
         simulationTime: time,
         policyVersions,
       }),
@@ -405,7 +406,7 @@ export function withGames(
       simulationTime: time.toString(),
       fact,
       ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
-    });
+    },{},fact.action==="game-try" && response && trigger ? attributedTo(request, visitorOf(response.actor),trigger.eventId) : request);
     if (
       fact.action !== "game-ended" ||
       !policy.playerNeeds?.harmSteps?.battles?.some((b) => b.gameId === fact.game)
