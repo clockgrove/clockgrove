@@ -22,11 +22,11 @@ import { recordHolder } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
 import { discovered, type VisitorObserver } from "../knowledge.js";
-import { fitDenial } from "../loads.js";
+
 import { visitorMatches, visitorQuestion } from "../names.js";
 import { consentDenial } from "../owning.js";
 import { ceilingOf, type InstalledMap, resolve } from "../possessions.js";
-import { sharedGamesOf } from "../recall.js";
+import { loose, recallPlacement, sharedGamesOf } from "../recall.js";
 import { visitorHandle, visitorItemById, visitorItemsOf } from "../things.js";
 
 declare module "../family.js" {
@@ -165,20 +165,6 @@ export function answerRecall(
   const moving = authorizedRecall(policy, state, caller, roles, thing, shared);
   if (!moving) return;
   return depart ? { depart: true as const } : returnHere(policy, state, thing, moving);
-}
-
-function loose(
-  entities: Map<string, WorldEntity>,
-  thing: WorldEntity,
-  moving?: ReadonlySet<string>,
-) {
-  for (let at: WorldEntity | undefined = thing; at; ) {
-    if (at.heldBy || moving?.has(at.objectId)) return false;
-    const parent: ObjectId | undefined = at.containment?.containerId;
-    if (!parent) return true;
-    at = entities.get(parent);
-  }
-  return false;
 }
 
 /** Only a name the caller can use may identify a hidden thing, even across rooms. */
@@ -361,26 +347,4 @@ function returnHere(
     if (error instanceof DomainValidationError) return unavailable;
     throw error;
   }
-}
-
-export function recallPlacement(
-  policy: InstalledMap,
-  state: WorldState,
-  thing: WorldEntity,
-  moving: ReadonlySet<string>,
-) {
-  const { objectId } = thing;
-  const home = thing.carriage!;
-  const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
-  const box = home.containerId && entities.get(home.containerId);
-  const fits =
-    box?.containment &&
-    box.spaceId === home.spaceId &&
-    loose(entities, box, moving) &&
-    state.entities.filter(
-      (t) => t.containment?.containerId === box.objectId && t.objectId !== objectId,
-    ).length < box.containment.capacity &&
-    !(policy.carrying && fitDenial(policy, state, objectId, box.objectId));
-  const fact: Recall = { kind: "recalled", objectId, ...(fits && { containerId: box.objectId }) };
-  return fact;
 }
