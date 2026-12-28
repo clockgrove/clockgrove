@@ -23,7 +23,7 @@ import {
   WorldTimeWorkPendingError,
   withoutBeliefs,
 } from "../src/index.js";
-import { plainValue } from "../src/partition-state.js";
+import { encodePartitionCognition, plainValue } from "../src/partition-state.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const comfort = await wellbeingWorld({
@@ -148,7 +148,9 @@ function world(enabled: boolean, hot: boolean, maxInputs = 1000, scenario = comf
     expect(append.stableResult).toMatchObject({ status: "committed" });
     if (hot) live.settle(true);
     const before = document.state;
-    document = hot ? live.document : decodePartitionState(append.state!);
+    document = hot
+      ? live.document
+      : decodePartitionState(append.state!, encodePartitionCognition(before));
     if (lazy) {
       const rows = LiveWorld.from(before);
       for (const event of append.events) {
