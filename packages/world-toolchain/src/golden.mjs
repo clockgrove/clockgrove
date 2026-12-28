@@ -591,6 +591,8 @@ export async function play(client, steps, route) {
       step.observer === step.player &&
       step.observer &&
       snapshot &&
+      // An ended game's score doesn't tell its ending, so that is read below.
+      !snapshot.result &&
       snapshot.game === step.game
     ) {
       player = snapshot;
