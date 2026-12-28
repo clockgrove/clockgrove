@@ -145,8 +145,34 @@ interface Counted {
   readonly chooses: ReadonlyMap<string, SealedRules["choose"]>;
   /** The tests of skill a condition may name here: a game's points may, and its endings never. */
   tests: ReadonlySet<string> | undefined;
-  /** The most score an ending may wait for, in a game with tests of skill. */
-  unclaimed?: number;
+}
+
+/** Only required branches can make the condition impossible at every available score. */
+function unreachableScores(
+  when: GameCondition,
+  path: string,
+  limit: number,
+  holds = true,
+): string[] {
+  switch (when.is) {
+    case "score":
+      return holds && when.atLeast > limit ? [path + ".atLeast"] : [];
+    case "not":
+      return unreachableScores(when.of, path + ".of", limit, !holds);
+    case "all":
+    case "any": {
+      const alternatives = (when.is === "any") === holds;
+      const failures: string[] = [];
+      for (const [i, part] of when.of.entries()) {
+        const paths = unreachableScores(part, path + ".of[" + i + "]", limit, holds);
+        if (alternatives && !paths.length) return [];
+        failures.push(...paths);
+      }
+      return failures;
+    }
+    default:
+      return [];
+  }
 }
 
 /** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
@@ -256,13 +282,7 @@ export const option: GameOption = {
     ) => {
       const report = policy.report ?? fail;
       const earned = new Set<string>();
-      const thresholds: { path: string; value: number }[] = [];
-      function condition(
-        input: unknown,
-        at: string,
-        counted: Counted,
-        negated = false,
-      ): GameCondition {
+      function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
         if (counted.conditions > MAX_GAME_CONDITIONS)
           fail(CODE, at, `expected at most ${MAX_GAME_CONDITIONS} conditions in a game`);
@@ -376,11 +396,6 @@ export const option: GameOption = {
             const path = `${at}.atLeast`;
             if (!counted.scored) report(CODE, path, "expected a game that keeps a score");
             const atLeast = whole(fields(["atLeast"]).atLeast, path, 0);
-            if (!negated) {
-              if (counted.unclaimed !== undefined && atLeast > counted.unclaimed)
-                report(CODE, path, "expected a score reachable without skill claims");
-              thresholds.push({ path, value: atLeast });
-            }
             return { is, atLeast };
           }
           case "elapsed":
@@ -418,11 +433,11 @@ export const option: GameOption = {
             return {
               is,
               of: each(fields(["of"]).of, `${at}.of`, MAX_GAME_CONDITIONS, (item, inner) =>
-                condition(item, inner, counted, negated),
+                condition(item, inner, counted),
               ),
             };
           case "not":
-            return { is, of: condition(fields(["of"]).of, `${at}.of`, counted, !negated) };
+            return { is, of: condition(fields(["of"]).of, `${at}.of`, counted) };
           default:
             return fail(CODE, `${at}.is`, "expected a condition on the world or a player");
         }
@@ -554,7 +569,7 @@ export const option: GameOption = {
 
       // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
       counted.tests = undefined;
-      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? [], earned);
+      const unclaimed = tests ? unclaimedScore(score?.points ?? [], earned) : Infinity;
       const optional = [
         "who",
         "others",
@@ -615,9 +630,22 @@ export const option: GameOption = {
         // An ending cannot use its own bonus to meet its threshold.
         const ceiling = attainable + Math.max(0, ...endings.map((ending) => ending.points ?? 0));
         const maximum = Math.min(score.maximum ?? Infinity, ceiling);
-        for (const { path, value } of thresholds)
-          if (value > Math.min(maximum, attainable))
+        const limit = Math.min(maximum, attainable);
+        score.points.forEach(({ when }, i) => {
+          for (const path of unreachableScores(when, `${at}.score.points[${i}].when`, limit))
             report(CODE, path, "expected a score reachable before ending");
+        });
+        endings.forEach(({ when }, i) => {
+          const path = `${at}.endings[${i}].when`;
+          for (const field of unreachableScores(when, path, Math.min(limit, unclaimed)))
+            report(
+              CODE,
+              field,
+              unclaimed < limit
+                ? "expected a score reachable without skill claims"
+                : "expected a score reachable before ending",
+            );
+        });
         score.ranks?.forEach((rank, i) => {
           if (rank.score > maximum)
             report(CODE, `${at}.score.ranks[${i}].score`, "rank exceeds the possible score");

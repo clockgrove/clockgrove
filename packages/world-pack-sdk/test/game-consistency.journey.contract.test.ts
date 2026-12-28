@@ -119,7 +119,9 @@ it("keeps negation through nested score conditions and checks double negatives",
   const either = { is: "any", of: [threshold, { is: "elapsed", ms: 1000 }] };
   const double = { is: "not", of: below };
   for (const alternative of [either, double])
-    expect(read({ endings: [{ ...ending, when: alternative }] }).endings[0]?.when).toEqual(alternative);
+    expect(read({ endings: [{ ...ending, when: alternative }] }).endings[0]?.when).toEqual(
+      alternative,
+    );
   const impossible = { is: "any", of: [threshold, { ...threshold, atLeast: 3 }] };
   expect(() => read({ endings: [{ ...ending, when: impossible }] })).toThrow(
     /when\.of\[0\]\.atLeast:.*\n.*when\.of\[1\]\.atLeast:/,

@@ -31,7 +31,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   Declare it for mutually exclusive objectives or positive repeat awards, which otherwise have no finite maximum.
   Set `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Ranks require points, cannot exceed either the possible score or a declared maximum, and cannot accompany client tests of skill. Only the highest reached title is shown.
-  A positive score threshold must be reachable before the ending bonus. A condition such as `not(score >= 2)` can hold even if only one point is available.
+  A required score threshold must be reachable before the ending bonus. An `any` ending can still hold through another branch, such as elapsed time. A condition such as `not(score >= 2)` can hold even if only one point is available.
   When several game or resident declarations conflict, the refusal message lists each affected field.
 - Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
   Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.
