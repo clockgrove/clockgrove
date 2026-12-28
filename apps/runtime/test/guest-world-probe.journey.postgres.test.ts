@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 13
 // test-claim: The deploy probe plays and releases a private world and distinguishes guest and start rule refusals.
 // test-reason: Guest MCP, world admission and keeper release require a Worker and PostgreSQL.
 import { fileURLToPath } from "node:url";

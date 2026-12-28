@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 7.1
+// test-seconds: 13
 // test-claim: Fans one committed change out to every scene socket and measures it per turn
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 7.1
 // test-claim: A private world nobody visits rests until its player's storyteller is registered for what those who live there do; from then on its time runs with nobody there, and the cron signals what one of them did.
 // test-reason: The place's own Durable Object decides whether its alarm rests, and the signal comes from the scheduled Worker.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

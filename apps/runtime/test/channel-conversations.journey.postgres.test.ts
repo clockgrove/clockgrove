@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 3
+// test-seconds: 5.5
 // test-claim: Verified channel threads normalize into private Talk, keep their actions and collapse
 //   exact retries
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

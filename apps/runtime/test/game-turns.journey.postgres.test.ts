@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 8.5
 // test-claim: A stepped-out player's absolute deadline wakes an idle play world and earns exactly one round.
 // test-reason: Only the real owner alarm and journal prove progress with no further commands.
 import { expect, it } from "vitest";

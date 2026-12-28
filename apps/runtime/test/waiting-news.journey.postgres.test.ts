@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 9.9
 // test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours.
 // test-reason: Guest perceptions, the committed clock and game seats, and webhook decisions meet at the PostgreSQL sweep.
 import { expect, it } from "vitest";

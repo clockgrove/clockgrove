@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9.1
+// test-seconds: 27
 // test-claim: Carries a source to available through attributed transitions and scoped,
 //   duplicate-safe lexical indexing, proves source and captured-observation provenance and replay,
 //   and removes failed and ended chunks

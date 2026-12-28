@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 16
 // test-claim: Two apps play a private living world to a shared win using the client and carry a player across.
 // test-reason: Guest play, perceptions and keeper decisions need the local Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

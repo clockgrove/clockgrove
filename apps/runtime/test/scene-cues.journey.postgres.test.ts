@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 4
+// test-seconds: 6.3
 // test-claim: Committed movement, declared effects and weather produce positioned transient cues
 //   once on a native scene socket
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

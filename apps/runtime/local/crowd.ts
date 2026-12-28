@@ -101,6 +101,7 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
     assert.equal(result.value.status, "committed", key);
     audit.record(key, actor, result);
     const event = result.events[0];
+    const { giftId } = result.value as { giftId?: string };
     if (typeof input === "string") {
       const spaceId = input === "north" ? "beacon.gallery" : "beacon.hall";
       assert.equal(result.value.visitorSpaceId, spaceId);
@@ -111,18 +112,28 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
       );
     } else if ("text" in input) {
       assert.partialDeepStrictEqual(event, { type: "VisitorSpeech", payload: input }, key);
+    } else if ("kind" in input && input.kind === "give") {
+      // An offer only: the giver holds the thing until the other visitor accepts.
+      assert.partialDeepStrictEqual(event, {
+        type: "visitor.commons",
+        payload: { fact: { action: "offer", gift: { id: giftId, objectId } } },
+      });
+      assert.deepEqual(result.value.inventory, [objectId]);
+      assert.equal(BigInt(result.value.revision), expected! + 1n);
     } else if ("kind" in input) {
       assert.partialDeepStrictEqual(
         event,
         {
           type: "visitor.mobility",
-          payload: { kind: input.kind, action: input },
+          payload:
+            input.kind === "accept-gift" ? { kind: "give" } : { kind: input.kind, action: input },
         },
         key,
       );
-      assert.deepEqual(result.value.inventory, input.kind === "pickup" ? [objectId] : []);
+      assert.deepEqual(result.value.inventory, input.kind === "drop" ? [] : [objectId]);
       assert.equal(BigInt(result.value.revision), expected! + 1n);
     }
+    return giftId;
   }
 
   // Decision: offer one action per visitor over two seconds at every point
@@ -194,7 +205,7 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
       for (const [i, actor] of hall.entries()) {
         const recipient = hall[(i + 1) % hall.length]!;
         await send(actor, pickup, revision++);
-        await send(
+        const giftId = await send(
           actor,
           {
             kind: "give",
@@ -203,6 +214,7 @@ export async function qualifyCrowd(fixture: DatabaseFixture, mode: "smoke" | "qu
           },
           revision++,
         );
+        await send(recipient, { kind: "accept-gift", giftId }, revision++);
         await send(recipient, drop, revision++);
         if (!last) {
           const due = cycleStart + ((durationMs / 5) * ++turn) / actors.length;

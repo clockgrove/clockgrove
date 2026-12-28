@@ -2407,7 +2407,13 @@ export async function readScenePerceptions(
         "objectId" in kernelEvent.payload &&
         kernelEvent.type.startsWith("lift.") &&
         (!map ||
-          !identifiableItem(map, visitor, kernelEvent.payload.objectId, !dark && (await sees())));
+          !identifiableItem(
+            map,
+            visitor,
+            kernelEvent.payload.objectId,
+            // A load that is itself the light is seen as it leaves the dark behind it.
+            (!dark || !!light) && (await sees()),
+          ));
       const line = describeTogether(kernelEvent, {
         visible: seenPerson,
         invitedBy,

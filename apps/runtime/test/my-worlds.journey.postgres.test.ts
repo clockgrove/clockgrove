@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 9.2
 // test-claim: A guest finds only their current worlds, chooses one by name and carries it between apps.
 // test-reason: Real admission, visitor bodies, names, pass exchange and trusted program identity cross both stores.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";

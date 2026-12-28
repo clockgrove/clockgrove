@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6.2
+// test-seconds: 9.6
 // test-claim: The operator inspector diagnoses a failed publication or poison message, then repairs
 //   and replays it
 // test-reason: Measured 9.0 s locally, over or within reach of tier 0's 15 s on CI's slower

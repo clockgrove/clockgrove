@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 9.4
 // test-claim: A hosted resident guesses from what it saw and what it was told, answers and acts on
 //   the guess, and passes it on; a branch guesses from what it inherited, and each mind rebuilt from
 //   the journal is the stored one, also when a ground had faded before the guess

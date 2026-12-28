@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 50
+// test-seconds: 12
 // test-claim: Stepping out retains a player's vote, and their next act restores them with the peer notice and intervening clock changes.
 // test-reason: The authorized roster, body and repeatable receipt cross the Worker and PostgreSQL.
 import { expect, it } from "vitest";

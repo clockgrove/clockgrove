@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 7.1
 // test-claim: A visible owner can authorize a mark from another room.
 // test-reason: Visitor admission, refusal text and replay cross the running world's PostgreSQL journal.
 import { expect, it } from "vitest";

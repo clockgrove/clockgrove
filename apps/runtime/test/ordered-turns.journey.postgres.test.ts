@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 21
 // test-claim: Ordered seats survive idle expiry and restart, rotate on an alarm and notify only the next player.
 // test-reason: Real guest identities, Worker restarts, alarms and the PostgreSQL expiry sweep share the same journal.
 import { mkdtemp, rm } from "node:fs/promises";

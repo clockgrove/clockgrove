@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 21
 // test-claim: Friends tend separate plots across visits to a private Wickerfold and reach morning only after both sleep.
 // test-reason: Guest commands and the pending sleep must survive a Worker restart against real PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
