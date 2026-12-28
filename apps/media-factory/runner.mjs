@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
-import { Transform } from "node:stream";
+import { isReadable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
@@ -51,6 +51,7 @@ export class FrameTooLarge extends Error {}
  */
 export async function runCheck(input, credentials, signal) {
   signal.throwIfAborted();
+  if (!isReadable(input)) throw new Error("Media input unavailable");
   const env = {};
   for (const key of [
     "AI_GATEWAY_API_KEY",
@@ -105,23 +106,9 @@ function execute(job, frame, env, signal, ready) {
         else done(null, chunk);
       },
     });
-    // Keep the HTTP socket out of pipeline so an input error can still get a response.
-    const failed = () => bound.destroy(new Error("Media input failed"));
-    frame.once("error", failed);
-    frame.once("close", closed);
-    function closed() {
-      if (!frame.readableEnded) failed();
-    }
-    pipeline(bound, child.stdin, { signal })
-      .catch((error) => {
-        reject(error instanceof FrameTooLarge ? error : new Error("Media command failed"));
-        child.kill("SIGKILL");
-      })
-      .finally(() => {
-        frame.unpipe(bound);
-        frame.off("error", failed);
-        frame.off("close", closed);
-      });
-    frame.pipe(bound);
+    pipeline(frame, bound, child.stdin, { signal }).catch((error) => {
+      reject(error instanceof FrameTooLarge ? error : new Error("Media command failed"));
+      child.kill("SIGKILL");
+    });
   });
 }

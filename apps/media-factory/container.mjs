@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { PassThrough } from "node:stream";
 import { FrameTooLarge, frameLimit, isJob, jobTimeout, runCheck, runMedia } from "./runner.mjs";
 
 // Private to the owning Worker via container.getTcpPort. Never mount on a world route.
@@ -18,7 +19,18 @@ export function mediaContainer(gatewayKey) {
 export function checkContainer(credentials) {
   return host(
     (job) => job === "check",
-    (_, request, signal) => runCheck(request, credentials, signal),
+    async (_, request, signal) => {
+      // Keep the socket out of the child pipeline so a rejected upload can still get a response.
+      const input = new PassThrough();
+      request.once("error", () => input.destroy());
+      request.pipe(input);
+      try {
+        return await runCheck(input, credentials, signal);
+      } finally {
+        request.unpipe(input);
+        input.destroy();
+      }
+    },
   );
 }
 

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { request } from "node:http";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { test } from "vitest";
 import { checkContainer } from "../container.mjs";
 import { FrameTooLarge, frameLimit, runCheck } from "../runner.mjs";
@@ -13,13 +13,13 @@ test("the upload host streams only checks and releases its slot after failure", 
   const server = checkContainer({});
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const origin = "http://127.0.0.1:" + server.address().port;
+  const origin = `http://127.0.0.1:${server.address().port}`;
   const post = (path, body) => fetch(origin + path, { method: "POST", body });
-  const pending = request(origin + "/check", { method: "POST" });
+  const pending = request(`${origin}/check`, { method: "POST" });
   try {
-    assert.equal((await fetch(origin + "/ready")).status, 204);
+    assert.equal((await fetch(`${origin}/ready`)).status, 204);
     for (const job of ["draw", "paint", "sound"]) {
-      assert.equal((await post("/" + job, "ignored")).status, 404);
+      assert.equal((await post(`/${job}`, "ignored")).status, 404);
     }
     const started = once(server, "request");
     const result = once(pending, "response");
@@ -40,7 +40,7 @@ test("the upload host streams only checks and releases its slot after failure", 
       filters: { violence: true, hate: true, words: null },
       limitMicrousd: 0,
     };
-    const next = await post("/check", JSON.stringify(header) + "\nprivate invalid recording");
+    const next = await post("/check", `${JSON.stringify(header)}\nprivate invalid recording`);
     assert.equal(next.status, 200);
     assert.deepEqual(await next.json(), {
       error: "media-refused",
@@ -58,4 +58,14 @@ test("the upload host streams only checks and releases its slot after failure", 
 test("the local check stream bounds the complete frame across chunks", async () => {
   const input = Readable.from([Buffer.from("{}\n"), Buffer.alloc(frameLimit)]);
   await assert.rejects(runCheck(input, {}, new AbortController().signal), FrameTooLarge);
+});
+
+test("cancelling a local check stops reading an unfinished upload", async () => {
+  const input = new PassThrough();
+  const controller = new AbortController();
+  const running = runCheck(input, {}, controller.signal);
+  input.write("{}\n");
+  controller.abort();
+  await assert.rejects(running, /Media command failed/);
+  assert.equal(input.destroyed, true);
 });
