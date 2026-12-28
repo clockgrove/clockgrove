@@ -279,7 +279,7 @@ import {
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
-import {privateDecision} from "./model-players.js";
+import { privateDecision } from "./model-players.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -3826,14 +3826,19 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return privateDecision(moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
-    ),runtimeConnection(this.environment),fiber.scope,fiber);
+    );
   }
   /**
    * The `scene.reference` decider for a talk turn's `message` (issue 1754), asking `admit` before
@@ -3922,28 +3927,38 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return privateDecision(moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
-    ),runtimeConnection(this.environment),fiber.scope,fiber);
+    );
   }
   protected actorReplyDecider(
     policy: ModerationShadowPolicy,
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return privateDecision(moderationShadowDecider(
-      this.modelBindings(),
-      policy,
+    return privateDecision(
+      moderationShadowDecider(
+        this.modelBindings(),
+        policy,
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
-    ),runtimeConnection(this.environment),fiber.scope,fiber);
+    );
   }
   /**
    * Contentless telemetry: one structured log line per judged reply, never its text, and its
@@ -5780,13 +5795,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     fiber: TurnFiber,
     recordDecision: DecisionRecorder,
   ): ShadowDecider | undefined {
-    return policyShadowDecider(
-      this.modelBindings(),
+    return privateDecision(
+      policyShadowDecider(
+        this.modelBindings(),
+        fiber,
+        this.shadowAccounting(),
+        undefined,
+        recordDecision,
+      ),
+      runtimeConnection(this.environment),
+      fiber.scope,
       fiber,
-      this.shadowAccounting(),
-      undefined,
-      recordDecision,
-    ),runtimeConnection(this.environment),fiber.scope,fiber);
+    );
   }
 
   private async resumeOwner(
