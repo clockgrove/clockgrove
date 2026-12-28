@@ -8,6 +8,7 @@ import {
   borneBy,
   type CommandWorld,
   personaHolder,
+  placeOfSpace,
   relocated,
   sameHolder,
   type VisitorIdentity,
@@ -28,7 +29,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
-import { leadsOut, outOfPlace } from "../visitor/crossing.js";
+import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
@@ -593,7 +594,11 @@ export function visitorMoveJudge(
   const possessions = snapshot.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
   return (from: SpaceId, exit: string, projected?: WorldState, knownTo?: SpaceId) => {
-    const state = projected ?? snapshot.document.state;
+    const base = projected ?? snapshot.document.state;
+    const state =
+      base.place && knownTo && !outOfPlace(behavior.policy, base, knownTo)
+        ? withRoomFrame(base, frameOf(installed, knownTo))
+        : base;
     const command = {
       ...request.command,
       expected: { partitionRevision: state.revision },
@@ -655,7 +660,18 @@ export function visitorMoveJudge(
       .map(({ objectId }) => objectId);
     if (lift) cargo.push(lift.objectId);
     for (const one of party) if (one.kind === "character") cargo.push(one.objectId);
-    const entities = relocated(state, cargo, { spaceId, frameId: frameOf(installed, spaceId) });
+    const frameId = frameOf(installed, spaceId);
+    const destination = state.place && placeOfSpace(behavior.policy, spaceId);
+    const arrival = destination
+      ? {
+          ...withRoomFrame(state, frameId),
+          place: {
+            placeId: destination.placeId,
+            ...(destination === behavior.policy.places?.[0] && { first: true as const }),
+          },
+        }
+      : state;
+    const entities = relocated(arrival, cargo, { spaceId, frameId });
     if (!entities) return { spaceId, reason };
     const visitors = state.visitors?.map((body) =>
       body.spaceId === from &&
@@ -665,6 +681,6 @@ export function visitorMoveJudge(
         ? { ...body, spaceId }
         : body,
     );
-    return { spaceId, reason, state: { ...state, entities, ...(visitors && { visitors }) } };
+    return { spaceId, reason, state: { ...arrival, entities, ...(visitors && { visitors }) } };
   };
 }

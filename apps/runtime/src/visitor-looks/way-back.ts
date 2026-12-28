@@ -59,9 +59,9 @@ export async function wayBack(read: SightedRead, backTo: string) {
   const judge = decide;
   function search(start: SpaceId, allowBlocked: boolean) {
     const reached = new Map<string, Step>();
-    let frontier = new Map<SpaceId, WorldState | undefined>([[start, state]]);
+    let frontier = new Map<SpaceId, WorldState>([[start, state]]);
     for (let distance = 1; frontier.size; distance++) {
-      const next = new Map<SpaceId, WorldState | undefined>();
+      const next = new Map<SpaceId, WorldState>();
       for (const [from, projected] of frontier) {
         const room = visited.get(from);
         if (!room) continue;
@@ -79,7 +79,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
           if (previous && previous.obstacles <= obstacles) continue;
           reached.set(to, { from, exit: name, reason: step.reason, obstacles, distance });
           next.delete(step.spaceId);
-          next.set(step.spaceId, step.state);
+          if (step.state) next.set(step.spaceId, step.state);
         }
       }
       if (reached.has(backTo)) {
