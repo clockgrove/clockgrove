@@ -30,6 +30,7 @@ import {
   type PlaceIndexName,
   sortsAsItsKey,
 } from "./indexes.js";
+import { residentIndexes } from "./residents.js";
 import {
   type RowAccessReport,
   type RowChange,
@@ -1107,6 +1108,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   private constructor(state: WorldState, indexes: PlaceIndexes, rows: RowStore) {
     this.#version = StateVersion.of(state);
     this.#indexes = indexes;
+    residentIndexes.set(this, indexes.residents);
     this.#rows = rows;
   }
 
@@ -1653,7 +1655,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     // The scripted cognition record is checked whole with each act, so each thing an entry names
     // is read too: its actor (read above), its target and whoever it is attributed to.
     const scripted = (header.state as { readonly scriptedCognition?: unknown }).scriptedCognition;
-    if (isRecord(scripted) && Array.isArray(scripted.entries))
+    if (!seeds[beforeDeadline] && isRecord(scripted) && Array.isArray(scripted.entries))
       for (const entry of scripted.entries as readonly unknown[])
         if (isRecord(entry)) {
           want(entry.targetObjectId);

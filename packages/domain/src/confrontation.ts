@@ -159,6 +159,15 @@ function colocated(a: WorldEntity, b: WorldEntity) {
 export function confrontationDisagreement(
   policy: WorldBehaviorPolicy,
   state: WorldState,
+  index?: {
+    hasNeeds(id: ObjectId): boolean;
+    site(id: ObjectId):
+      | {
+          spaceId: WorldEntity["spaceId"];
+          pose: Pick<WorldEntity["pose"], "frameId" | "frameVersion">;
+        }
+      | undefined;
+  },
 ): string | undefined {
   if (!policy.confrontations)
     return state.confrontations === undefined && state.confrontationMemories === undefined
@@ -176,6 +185,13 @@ export function confrontationDisagreement(
     )
   )
     return "state.confrontationMemories";
+  const hasNeeds = (id: ObjectId) =>
+    index ? index.hasNeeds(id) : findEntity(state.entities, id)?.needs !== undefined;
+  const site = (id: ObjectId) => {
+    if (index) return index.site(id);
+    const entity = findEntity(state.entities, id);
+    return entity?.needs === undefined ? entity : undefined;
+  };
   for (const declaration of policy.confrontations) {
     const progress = state.confrontations.find((p) => p.id === declaration.id);
     if (
@@ -184,25 +200,22 @@ export function confrontationDisagreement(
       progress.residentId !== declaration.residentId
     )
       return "state.confrontations";
-    const resident = findEntity(state.entities, declaration.residentId);
-    const player = findEntity(state.entities, declaration.playerId);
-    const origin = findEntity(state.entities, declaration.at);
-    if (!resident?.needs || !player?.needs || !origin) return "policy.confrontations";
-    for (const id of [
-      declaration.at,
-      ...Object.values(declaration.outcomes).flatMap((o) => [o.playerTo, o.residentTo]),
-    ])
+    const origin = site(declaration.at);
+    if (!hasNeeds(declaration.residentId) || !hasNeeds(declaration.playerId) || !origin)
+      return "policy.confrontations";
+    for (const id of Object.values(declaration.outcomes).flatMap((o) => [
+      o.playerTo,
+      o.residentTo,
+    ])) {
+      const destination = site(id);
       if (
-        !state.entities.some(
-          (e) =>
-            e.objectId === id &&
-            e.needs === undefined &&
-            e.spaceId === origin.spaceId &&
-            e.pose.frameId === origin.pose.frameId &&
-            e.pose.frameVersion === origin.pose.frameVersion,
-        )
+        !destination ||
+        destination.spaceId !== origin.spaceId ||
+        destination.pose.frameId !== origin.pose.frameId ||
+        destination.pose.frameVersion !== origin.pose.frameVersion
       )
         return "policy.confrontations";
+    }
     const memory = state.confrontationMemories.find((m) => m.id === declaration.id);
     if (progress.phase === "win" || progress.phase === "lose") {
       if (
