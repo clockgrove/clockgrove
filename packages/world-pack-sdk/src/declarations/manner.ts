@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { checkGroup, fail, forEachEntry } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -138,18 +138,19 @@ function readDecline(value: unknown, path: string) {
   };
 }
 
-function checkManners({ policy, path, entityIds, spaceIds }: PolicyReading): void {
+function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReading): void {
   const homes = new Set<string>();
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
-  policy.entities.forEach(({ id, manner }, i) => {
-    if (manner?.home !== undefined) {
+  forEachEntry(policy.entities, ({ id, manner }, i) => {
+    const home = manner?.home;
+    if (home !== undefined) {
       const at = path + ".entities[" + i + "].manner.home";
-      if (!spaceIds.has(manner.home)) fail("INVALID_POLICY", at, "expected a visitor space");
-      unique(manner.home, at, homes);
+      if (!spaceIds.has(home)) report("INVALID_POLICY", at, "expected a visitor space");
+      else checkGroup(report, () => unique(home, at, homes));
     }
     manner?.trusts?.forEach(({ resident }, j) => {
       if (resident === id || !entityIds.has(resident))
-        fail(
+        report(
           "INVALID_POLICY",
           path + ".entities[" + i + "].manner.trusts[" + j + "].resident",
           "expected another resident",
@@ -166,21 +167,25 @@ function checkManners({ policy, path, entityIds, spaceIds }: PolicyReading): voi
           latch.keyId !== undefined ||
           latch.word !== undefined
         )
-          fail("INVALID_POLICY", at + ".unfasten", "expected an exit fastening that opens by hand");
+          report(
+            "INVALID_POLICY",
+            at + ".unfasten",
+            "expected an exit fastening that opens by hand",
+          );
       }
       if (!policy.mobility?.acceptsGifts.includes(id))
-        fail("INVALID_POLICY", at, "expected a resident who accepts gifts");
+        report("INVALID_POLICY", at, "expected a resident who accepts gifts");
       if (
         want === id ||
         (!entityIds.has(want) && !kinds.has(want)) ||
         (manner.wants && !manner.wants.includes(want))
       )
-        fail("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
+        report("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
     }
     for (const key of ["wants", "keeps"] as const)
       manner?.[key]?.forEach((id, j) => {
         if (!entityIds.has(id) && !kinds.has(id))
-          fail(
+          report(
             "INVALID_POLICY",
             `${path}.entities[${i}].manner.${key}[${j}]`,
             "expected a visitor entity or a mobility archetype",

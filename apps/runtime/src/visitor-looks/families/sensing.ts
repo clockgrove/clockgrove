@@ -36,6 +36,7 @@ declare module "../family.js" {
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
+    readonly you: PublicVisitor;
     readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
@@ -189,7 +190,10 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       playerOnly: true,
       show(look) {
         const acts = playerActs(look);
-        return acts.length ? { playerActs: acts } : {};
+        return {
+          you: look.person(look.visitor.personaId),
+          ...(acts.length && { playerActs: acts }),
+        };
       },
     },
     {
