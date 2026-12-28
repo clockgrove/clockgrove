@@ -20,12 +20,14 @@ export function burningSpaces(
   state: WorldState | ThingLookup,
   senses: VisitorSenses,
   policy?: VisitorMap,
+  sourceId?: string,
 ) {
   if (typeof state === "function") {
     const sources = new Set<string>(senses.burning);
     for (const { id } of state.elements?.fuels ?? [])
       if (state.elements?.things[id]?.heat === "burning") sources.add(id);
     return [...sources].flatMap((id) => {
+      if (sourceId && id !== sourceId) return [];
       const entity = state(id);
       // Physical settlement shares the pre-act flame ids across both versions.
       // A process can spend the last fuel without moving the light.
@@ -53,7 +55,9 @@ export function burningSpaces(
       }),
     );
   const spaces: SpaceId[] = [];
-  for (const entity of state.entities) {
+  const candidates = sourceId ? [findEntity(state.entities, sourceId)] : state.entities;
+  for (const entity of candidates) {
+    if (!entity) continue;
     visit();
     if (
       !state.elements?.things[entity.objectId]?.ash &&

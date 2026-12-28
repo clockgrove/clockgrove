@@ -17,7 +17,7 @@ import type {
 } from "@clockgrove/contracts";
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
-import { withoutSpent, withResourceQuantity } from "./amounts.js";
+import { afterPour, withoutSpent, withResourceQuantity } from "./amounts.js";
 import {
   applyBeliefAct,
   type BeliefActEventData,
@@ -1424,12 +1424,12 @@ function reduceCoreEvent(
           const entity = requireEntity(state, id);
           if (entity.resource === undefined || entity.resource.kind !== payload.kind)
             throw new DomainValidationError("event.kind", "incompatible resource");
+          const resource = withResourceQuantity(entity.resource, entity.resource.quantity + amount);
           return [
             id,
-            {
-              ...entity,
-              resource: withResourceQuantity(entity.resource, entity.resource.quantity + amount),
-            },
+            event.type === "resource.transferred" && amount < 0
+              ? afterPour(entity, resource)
+              : { ...entity, resource },
           ];
         }),
       );

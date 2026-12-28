@@ -48,8 +48,10 @@ import {
 } from "@clockgrove/contracts";
 import {
   clashOf,
+  findEntity,
   gameFactOf,
   parseHoldFact,
+  parseVisitorAmountFact,
   parseWayFact,
   reduceWorldEvent,
   type WorldEvent,
@@ -230,18 +232,38 @@ export async function* sceneHistory(
         state = reduceWorldEvent(state, kernelEvent);
       } else if (changesWorld(event.type) && through > covered)
         state = replayVisitorEvent(state, event);
-      if (through > after) replayed?.(event, before, state);
+      if (through <= after) continue;
+      replayed?.(event, before, state);
+      const fuelSources = spentFuel(event, kernelEvent).filter(
+        (id) => findEntity(before.entities, id)?.burning,
+      );
       if (
-        through > after &&
-        (kernelEvent !== undefined ||
-          isShown(event) ||
-          before.holdsFor !== state.holdsFor ||
-          (request.bodyChanges && before.visitors !== state.visitors))
+        fuelSources.length ||
+        kernelEvent !== undefined ||
+        isShown(event) ||
+        before.holdsFor !== state.holdsFor ||
+        (request.bodyChanges && before.visitors !== state.visitors)
       )
-        yield { before, state, event, kernelEvent };
+        yield { before, state, event, kernelEvent, fuelSources };
     }
   }
   onComplete?.(state);
+}
+
+/** The sources of a burn or pour, including those nested in a visitor act. */
+function spentFuel(event: StoredEvent, physical?: WorldEvent): readonly string[] {
+  if (physical?.type === "amount.settled" && physical.payload.change === "use")
+    return [physical.payload.objectId];
+  if (physical?.type === "amount.joined" || physical?.type === "resource.transferred")
+    return [physical.payload.fromObjectId];
+  if (event.type !== VISITOR_COMMONS) return [];
+  const { fact } = event.payload as { fact?: { action?: string } };
+  if (fact?.action !== "amounts") return [];
+  return (
+    parseVisitorAmountFact(fact)?.changes.flatMap(({ type, payload }) =>
+      type === "amount.joined" || type === "resource.transferred" ? [payload.fromObjectId] : [],
+    ) ?? []
+  );
 }
 
 export function turnOpening(payload: unknown) {
