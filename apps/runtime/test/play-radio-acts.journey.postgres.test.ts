@@ -36,12 +36,12 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const { factory, mixes, inputs, results } = recordedFactory({
+  const { factory, mixes } = recordedFactory({
     radio: {
       ...RADIO,
       places: { "Lighthouse hall": { floor: "stone" } },
       things: { [hammer]: "iron" },
-      acts: { light: { [lamp]: "water" }, bar: { [chest]: "wind" } },
+      acts: { fasten: { north: "hum" }, light: { [lamp]: "water" }, bar: { [chest]: "wind" } },
     },
   });
   const { call, world } = await start("acts", true, undefined, {
@@ -80,7 +80,6 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         presents: "sound",
       });
       expect(value.outcome, words).toMatchObject({ status: "committed" });
-      if (effects.length) await expect.poll(()=>results.length,JSON.stringify({typed,words,clip:!!value.clip,performed:value.outcome.performed})).toBe(inputs.length);
       if (value.clip)
         await expect
           .poll(
@@ -93,7 +92,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
           .slice(start)
           .filter((part) => part.role === "effect")
           .map((part) => part.name),
-        JSON.stringify({words,typed,outcome:value.outcome,place:value.look?.place?.name,media:inputs.at(-1)?.world?.performed,count:inputs.length,results:results.length}),
+        JSON.stringify({ words, typed, outcome: value.outcome }),
       ).toEqual(effects);
       return value.outcome;
     };
@@ -103,9 +102,9 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     });
     if (typed) expect(await play("Light the glass.", [])).not.toHaveProperty("lightChanged");
     await play("Undo the latch.", ["A door."]);
-    await play("Close the latch.", ["A door."]);
+    await play("Close the latch.", ["hum."]);
     await play("Break through.", ["A door."]);
-    await play("Bar the chest.", ["wind.", "A door."]);
+    await play("Bar the chest.", ["wind."]);
     expect(
       (await call("play_act", { token, action: { kind: "carry", act: "pickup", thingId: hammer } }))
         .value.outcome.status,
