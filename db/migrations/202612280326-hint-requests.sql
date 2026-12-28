@@ -81,9 +81,16 @@ BEGIN
     RAISE EXCEPTION 'hint refused' USING ERRCODE='42501';
   END IF;
   IF ticket IS NOT NULL THEN
-    UPDATE clockgrove.hint_rulings SET ruling=decision
-      WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
-        (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;
+    -- A failed call belongs in history but leaves no verdict to reuse.
+    IF decision='failed' THEN
+      DELETE FROM clockgrove.hint_rulings
+        WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
+          (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;
+    ELSE
+      UPDATE clockgrove.hint_rulings SET ruling=decision
+        WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
+          (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;
+    END IF;
     IF NOT FOUND THEN RAISE EXCEPTION 'missing hint claim'; END IF;
   END IF;
   INSERT INTO clockgrove.hint_requests

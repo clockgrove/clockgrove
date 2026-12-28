@@ -78,6 +78,7 @@ replies record only the free fallback or refusal, never the hidden words.
 
 For the same player in a town and its private worlds, the same words and
 knowledge reuse the name or referee ruling, even across undo, replay and
-restart. A disabled referee still withholds. An unfinished decision withholds
-without sending again. A restart creates a new world's history. Only the
+restart. A disabled referee still withholds. A pending decision withholds
+without sending again. A failed call records the free fallback and releases
+the claim so a later request can ask again. A restart creates a new world's history. Only the
 ruling and an opaque key survive in the town.
