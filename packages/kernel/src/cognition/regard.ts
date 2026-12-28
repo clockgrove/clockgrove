@@ -170,8 +170,7 @@ export function regardFor(input: RegardInput): Regard {
       if (type === "trust") distrust -= moved;
       weight += Math.abs(moved);
     }
-    if (weight > 0)
-      (wrong ? wrongs : kindnesses).push({ belief, weight });
+    if (weight > 0) (wrong ? wrongs : kindnesses).push({ belief, weight });
   }
   for (const type of RELATIONSHIP_TYPES)
     regard[type] = Math.min(policy.types[type].cap, Math.max(0, regard[type]));

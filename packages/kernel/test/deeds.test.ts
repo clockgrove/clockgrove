@@ -366,14 +366,21 @@ describe("perceiving", () => {
     const lift = { objectId: "jar", people: 2, bearers, asked: [], up: true };
     const release = (away: string[], access: object[] = []) =>
       watching([["lift.set-down", { objectId: "jar", bearers, by: guest }]], {
-        more: { lifts: [lift] }, away, access,
+        more: { lifts: [lift] },
+        away,
+        access,
       });
     expect(await release([])).toMatchObject({ believed: ["returned jar"], doers: ["guest"] });
     expect((await release(["keeper"])).believed).toEqual([]);
-    expect((await release([], [{ observerId: "smith", effect: "reduce" }])).doers).toEqual([undefined]);
+    expect((await release([], [{ observerId: "smith", effect: "reduce" }])).doers).toEqual([
+      undefined,
+    ]);
 
     const payload = { actorId: "ada", objectId: "jar", spaceId: "hall" };
-    const drop = await watching([["resident.took", payload], ["resident.dropped", payload]]);
+    const drop = await watching([
+      ["resident.took", payload],
+      ["resident.dropped", payload],
+    ]);
     expect(drop.believed).toEqual(["took jar", "returned jar"]);
     expect(drop.doers).toEqual(["ada", "ada"]);
   });
@@ -702,7 +709,9 @@ describe("regard", () => {
       expect(smith.learn(sight, 200)).toBe(true);
       expect(smith.belief.deed?.doer?.confidence).toBe(9000);
       expect(regard([smith.belief], 200, rules)).toMatchObject({
-        trust: 5600, affection: 300, kindnesses: [smith.belief],
+        trust: 5600,
+        affection: 300,
+        kindnesses: [smith.belief],
       });
     }
   });
