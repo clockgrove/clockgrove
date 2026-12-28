@@ -14,7 +14,6 @@ import { actingAs, busyWith, promisedDenial, residentSenses } from "../visitor/c
 import { type DamageEffects, decideDamage, moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
-import { emptyVisitorSenses } from "../visitor/knowledge.js";
 import { bearingDenial } from "../visitor/lifts.js";
 import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";

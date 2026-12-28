@@ -122,7 +122,7 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
       for (const { objectId, holder } of current.possessions) {
         if (holder.kind !== "character" || holder.objectId !== character) continue;
         const item = visitorItemById(policy, objectId);
-        const view = item && visitorItem(policy, act, item, lit);
+        const view = item && visitorItem(policy, act, item, lit, undefined, true);
         if (view && (view.id === id || view.name === id)) return objectId;
       }
     const found = resolveVisitorTarget(policy, current, act, id);

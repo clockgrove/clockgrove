@@ -1,11 +1,4 @@
-import type {
-  EventId,
-  ObjectId,
-  SimTimeMs,
-  SpaceId,
-  SpatialFrameId,
-  WorldPersonaId,
-} from "@clockgrove/contracts";
+import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   characterHolder,
   movementCompletionTime,
