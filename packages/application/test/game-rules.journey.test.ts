@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { living } from "./living-lighthouse.js";
 
 const hammer = "beacon.hammer";
-const axe = "beacon.axe-01";
+const glass = "beacon.glass";
 const desk = "beacon.desk";
 const chest = "beacon.chest";
 
@@ -39,17 +39,21 @@ it("requires the acting player's tool in hand and accepts either key to the same
     entities: policy.entities.map((item) =>
       item.id === desk
         ? { ...item, targetUses: ["strike"], visitorUses: ["strike"], heldToolUses: ["strike"] }
-        : item.id === hammer || item.id === axe
+        : item.id === hammer || item.id === glass
           ? { ...item, toolUses: ["strike"] }
           : item,
     ),
+    mobility: {
+      ...policy.mobility!,
+      archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
+    },
     fastenings: [
       {
         id: "lid",
         kind: "lock",
         on: { entityId: chest },
         withstands: 1,
-        keyId: axe,
+        keyId: glass,
         alternateKeys: [hammer],
         sealed: true,
       },
@@ -75,10 +79,10 @@ it("requires the acting player's tool in hand and accepts either key to the same
   );
   expect((await world.act("ada", "visitor.fasten", { target: chest })).code).toBeUndefined();
   await hand("drop", hammer);
-  expect((await hand("pickup", axe)).code).toBeUndefined();
-  expect((await strike(axe)).types).toContain("visitor.use");
+  expect((await hand("pickup", glass)).code).toBeUndefined();
+  expect((await strike(glass)).types).toContain("visitor.use");
   expect((await open()).events).toContainEqual(
-    expect.objectContaining({ payload: expect.objectContaining({ toolId: axe }) }),
+    expect.objectContaining({ payload: expect.objectContaining({ toolId: glass }) }),
   );
 });
 
