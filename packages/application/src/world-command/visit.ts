@@ -19,12 +19,10 @@ import {
 import {
   emptyVisitorSenses,
   hidesVisitorItems,
-  moveDenial,
   type PlaceSeeds,
   returnBody,
   sensesOf,
   type VisitorSenses,
-  visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -615,15 +613,6 @@ export function visitorMoveJudge(
     if (!move.ok && (move.code === "no-exit" || move.code === "too-dark")) return;
     const spaceId = move.ok ? move.spaceId : knownTo;
     if (!spaceId) return;
-    if (!projected) {
-      if (!move.ok || move.transition?.kind !== "moved") return;
-      const denial = moveDenial(
-        { state, policy: installed.policy, personaId, senses },
-        move.transition,
-        visitorInventory(possessions, personaId),
-      );
-      return { spaceId, reason: denial?.reason };
-    }
     const branch = {
       ...snapshot,
       visitorAnchor: from,

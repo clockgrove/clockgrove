@@ -4,13 +4,18 @@
 // test-reason: Exercises real guest requests against the running Worker and PostgreSQL journal.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
+import { gallery, hall } from "./living-play.js";
 
 it("Walks through two rooms elsewhere to another room back home", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const hall = "beacon.hall",
-    store = "beacon.store",
-    tower = "beacon.tower",
-    gallery = "beacon.gallery";
+  const store = "beacon.store",
+    tower = "beacon.tower";
+  const ways = new Map([
+    [hall, { name: "north", to: store }],
+    [store, { name: "up", to: tower }],
+    [tower, { name: "slide", to: gallery }],
+    [gallery, { name: "west", to: hall }],
+  ]);
   const { call } = await start("travel", true, undefined, {
     time: "play",
     modelsOff: true,
@@ -23,17 +28,10 @@ it("Walks through two rooms elsewhere to another room back home", async ({ onTes
     },
     policy: ({ spaces }) => ({
       livingOnly: true,
-      spaces: spaces.map(({ denyEntry, dark, ...room }) => {
-        const [name, to] =
-          room.id === hall
-            ? ["north", store]
-            : room.id === store
-              ? ["up", tower]
-              : room.id === tower
-                ? ["slide", gallery]
-                : ["west", hall];
-        return { ...room, exits: [{ name, to }] };
-      }),
+      spaces: spaces.map(({ denyEntry, dark, ...room }) => ({
+        ...room,
+        exits: [ways.get(room.id)!],
+      })),
     }),
   });
   let { token } = (await call("play_start", { entry: "one" })).value;

@@ -4,19 +4,29 @@
 // test-reason: Exercises real guest requests against the running Worker and PostgreSQL journal.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
+import { desk, facts, gallery, hall, hammer } from "./living-play.js";
 
 it("Names a held exit in exactly the refused walk’s words", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const hammer = "beacon.hammer";
+  const board = "beacon.axe-01",
+    build = { site: hall, interior: gallery };
   const { call } = await start("door", true, undefined, {
     time: "play",
     modelsOff: true,
     facts: [
-      { subject: hammer, fact: "mass", value: 1000 },
-      { subject: hammer, fact: "material", value: "iron" },
+      ...facts(hammer, { mass: 3000, material: "iron" }),
+      ...facts(desk, { mass: 5000, material: "wood" }),
+      ...facts(board, { mass: 1000, material: "oak" }),
     ],
     policy: {
       livingOnly: true,
+      carrying: true,
+      game: {
+        structure: [
+          { id: desk, part: "post", bears: 20000 },
+          { id: board, part: "panel", restsOn: [desk], bears: 0, build },
+        ],
+      },
       fastenings: [
         {
           id: "door",
@@ -32,6 +42,8 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   const { token } = (await call("play_start")).value;
   const act = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   for (const action of [
+    { kind: "carry", act: "pickup", thingId: board },
+    { kind: "carry", act: "drop", thingId: board },
     { kind: "go", exit: "north" },
     { kind: "go", exit: "south" },
     { kind: "carry", act: "pickup", thingId: hammer },
@@ -39,7 +51,7 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   ]) {
     expect(await act(action)).toMatchObject({ status: "committed" });
   }
-  const backTo = "beacon.gallery";
+  const backTo = gallery;
   const blocked = async (words: string) => {
     const denied = await act({ kind: "go", exit: "north" });
     expect(denied).toMatchObject({ status: "refused", code: "fastened" });
@@ -53,15 +65,18 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
     status: "committed",
   });
   await blocked("take it away first");
+  expect((await call("play_undo", { token })).value.outcome.status).toBe("committed");
+  const hit = { kind: "hit", toolId: hammer, targetId: desk };
+  expect((await act(hit)).status).toBe("committed");
+  expect((await act(hit)).status).toBe("committed");
+  await blocked("held shut");
 });
 
 it("Reports a missing span, a bar and high water on the known way back", async ({
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const hall = "beacon.hall",
-    gallery = "beacon.gallery",
-    tower = "beacon.tower",
+  const tower = "beacon.tower",
     store = "beacon.store";
   const { call } = await start("obstacles", true, undefined, {
     time: "play",
@@ -123,7 +138,7 @@ it("Reports a missing span, a bar and high water on the known way back", async (
 
 it("Reports the actual closing hours refusal", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const backTo = "beacon.gallery";
+  const backTo = gallery;
   const { call } = await start("hours", true, undefined, {
     time: "play",
     modelsOff: true,
