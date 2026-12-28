@@ -115,5 +115,11 @@ BEGIN
     ORDER BY r.position DESC LIMIT 51; -- 50 replies plus one to detect an earlier page
 END $$;
 
-REVOKE ALL ON FUNCTION clockgrove.claim_hint, clockgrove.record_hint, clockgrove.hint_history FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.claim_hint, clockgrove.record_hint, clockgrove.hint_history TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION
+  clockgrove.claim_hint(text,text,text,text,text,text,text,text,uuid,bigint),
+  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid),
+  clockgrove.hint_history(text,text,text,text,text,text,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION
+  clockgrove.claim_hint(text,text,text,text,text,text,text,text,uuid,bigint),
+  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid),
+  clockgrove.hint_history(text,text,text,text,text,text,bigint) TO clockgrove_runtime;
