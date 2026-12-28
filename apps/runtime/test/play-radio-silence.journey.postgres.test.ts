@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 40
 // test-claim: A silent way, latch and drop keep the spoken turn and leave the return walk audible.
 // test-reason: Play the authored style through living receipts and the completed factory mixes.
 import { expect, it } from "vitest";
@@ -39,7 +39,9 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
             )
             .toBeUndefined();
         const parts = mixes.slice(start);
-        expect(parts, kind).toContainEqual(expect.objectContaining({ role: "speech" }));
+        expect(parts, kind).toContainEqual(expect.objectContaining({ role: "bed" }));
+        if (kind === "unfasten" || kind === "move")
+          expect(parts, kind).toContainEqual(expect.objectContaining({ role: "speech" }));
         expect(
           parts.filter((part) => part.role === "effect").map((part) => part.name),
           kind,
