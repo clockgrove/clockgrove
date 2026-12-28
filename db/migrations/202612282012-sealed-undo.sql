@@ -1,5 +1,117 @@
 -- A sealed edit changes neither the public count nor who must agree.
 
+ALTER TABLE clockgrove.undo_points ADD COLUMN pending_round jsonb;
+
+CREATE OR REPLACE FUNCTION clockgrove.trim_undo(t text, tl text, keep integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  oldest clockgrove.undo_points;
+  first_save bigint;
+BEGIN
+  SELECT min(p.point_id) INTO first_save FROM clockgrove.undo_points p
+    WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.saved;
+  DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND (keep = 0 OR p.point_id < (
+    SELECT n.point_id FROM clockgrove.undo_points n WHERE (n.tenant_id, n.timeline_id) = (t, tl) AND NOT n.entry AND NOT n.saved AND n.pending_round IS NULL
+       -- Keep the undo window a player had at the earliest save, including the images since.
+       AND (first_save IS NULL OR n.point_id < first_save)
+     ORDER BY n.point_id DESC OFFSET greatest(keep, 1) - 1 LIMIT 1));
+  SELECT * INTO oldest FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) ORDER BY p.point_id LIMIT 1;
+  DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
+    AND (oldest.point_id IS NULL OR i.xid <> oldest.xid AND pg_visible_in_snapshot(i.xid, oldest.seen));
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.mark_undo_point() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  line clockgrove.undo_lines;
+  said text;
+  who text;
+  persona text;
+  acted text;
+  begun text;
+  acts integer;
+  pending jsonb;
+BEGIN
+  SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (NEW.tenant_id, NEW.timeline_id);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF TG_TABLE_NAME = 'authority_decisions' THEN
+    -- The bytes are canonical JSON, where a quotation mark of anyone's own words is escaped.
+    SELECT convert_from(r.command_bytes, 'UTF8') INTO said FROM clockgrove.command_receipts r
+     WHERE (r.tenant_id, r.command_id) = (NEW.tenant_id, NEW.command_id) AND r.status <> 'rejected';
+    who := NEW.inputs ->> 'principalId';
+    persona := NEW.attribution ->> 'personaId';
+    acted := NEW.command_id;
+    -- Only the runtime sends a `visitor.answer`: the character's words back to those the Talk began with.
+    IF said ~ '\["type",\["string","visitor\.answer"\]\]' THEN
+      -- `guest-talk:` and a SHA-256 name the Talk.
+      begun := CASE WHEN acted ~ '^guest-talk:[0-9a-f]{64}:answer-[0-9]+$' THEN left(acted, 75) || ':said' END;
+    END IF;
+    IF NEW.outcome <> 'allow' OR said IS NULL OR NEW.command_id LIKE 'trusted:%'
+      OR said LIKE '%["action",["record",[["kind",["string","undo%' THEN
+      RETURN NULL;
+    END IF;
+  ELSE
+    who := NEW.principal_id;
+    persona := NEW.persona_id;
+    acted := NEW.session_id || '/' || NEW.message_id;
+    begun := clockgrove.act_of_turn(NEW);
+  END IF;
+  IF who IS NULL OR who LIKE 'system:%' THEN RETURN NULL; END IF;
+  -- Taken before anything is read, so that an undo either finds this act or was done before it.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line.tenant_id || '/' || line.timeline_id, 2172));
+  -- A guest's Talk is one act: their words, the turn and the answer said aloud. Anyone may send a
+  -- command under an id like a Talk's, so what follows is a part of it only when it is the same player's.
+  IF begun <> acted AND EXISTS (SELECT FROM clockgrove.undo_points p
+      WHERE (p.tenant_id, p.timeline_id, p.principal_id, p.command_id) = (line.tenant_id, line.timeline_id, who, begun)
+        AND p.persona_id IS NOT DISTINCT FROM persona) THEN
+    RETURN NULL;
+  END IF;
+  -- Edits to one seat replace its undo target. Preserve the snapshot of an
+  -- outstanding question until answered, but never offer it as a new target.
+  IF said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]' THEN
+    SELECT jsonb_build_array(e.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
+      INTO pending FROM clockgrove.journal_events e
+     WHERE (e.tenant_id, e.command_id) = (line.tenant_id, acted)
+       AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders';
+    IF pending IS NOT NULL THEN
+      UPDATE clockgrove.undo_points p SET entry = true
+        FROM clockgrove.undo_requests r
+       WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) = (line.tenant_id,line.timeline_id,who,pending)
+         AND (r.tenant_id,r.timeline_id,r.point_id) = (p.tenant_id,p.timeline_id,p.point_id);
+      DELETE FROM clockgrove.undo_points p
+       WHERE (p.tenant_id,p.timeline_id,p.principal_id,p.pending_round) = (line.tenant_id,line.timeline_id,who,pending)
+         AND NOT p.entry;
+    END IF;
+  END IF;
+  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen, pending_round)
+    VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
+      coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
+      coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false), pg_current_xact_id(), pg_current_snapshot(), pending);
+  -- A secret submission must never push someone else's act out of the window.
+  IF pending IS NOT NULL THEN RETURN NULL; END IF;
+  -- While pinned, another act cannot advance the trim boundary. Avoid scanning the pinned history.
+  IF EXISTS (SELECT FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND p.saved)
+    THEN RETURN NULL; END IF;
+  SELECT count(*) INTO acts FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND NOT p.entry AND NOT p.saved AND p.pending_round IS NULL;
+  -- A hundred acts back, twice what issue 2172 asks for; trimmed a few at a time.
+  IF acts = 1 OR acts > 110 THEN PERFORM clockgrove.trim_undo(line.tenant_id, line.timeline_id, 100); END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.close_undo_round() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  UPDATE clockgrove.undo_points p SET pending_round = NULL
+    WHERE (p.tenant_id,p.timeline_id) = (NEW.tenant_id,NEW.timeline_id)
+      AND pending_round = jsonb_build_array(NEW.partition_id, NEW.payload #> '{fact,gameId}', NEW.payload #> '{fact,round}');
+  RETURN NULL;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.close_undo_round() FROM PUBLIC;
+CREATE TRIGGER events_close_undo_round AFTER INSERT ON clockgrove.journal_events
+  FOR EACH ROW WHEN (NEW.event_type = 'visitor.commons' AND NEW.payload #>> '{fact,action}' = 'game-closed')
+  EXECUTE FUNCTION clockgrove.close_undo_round();
+
 CREATE OR REPLACE FUNCTION clockgrove.undo_seats(t text, tl text) RETURNS TABLE(player text)
 LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT DISTINCT m.principal_id FROM clockgrove.partition_states s
@@ -174,6 +286,19 @@ BEGIN
       WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
         AND e.event_type IN ('visitor.commons', 'ClockPolicyChanged')
         AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'game-orders', 'undone')));
+    -- Reopen any surviving targets whose closing event goes back with this undo.
+    UPDATE clockgrove.undo_points p
+       SET pending_round = jsonb_build_array(held.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
+      FROM clockgrove.journal_events e
+     WHERE (p.tenant_id,p.timeline_id) = (t,tl) AND p.secret AND NOT p.entry AND p.point_id < point.point_id
+       AND (e.tenant_id,e.command_id,e.partition_id) = (t,p.command_id,held.partition_id)
+       AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders'
+       AND EXISTS (SELECT FROM clockgrove.events closing
+         WHERE (closing.tenant_id,closing.timeline_id,closing.partition_id) = (t,tl,held.partition_id)
+           AND closing.partition_sequence > held.after AND closing.event_type = 'visitor.commons'
+           AND closing.payload #>> '{fact,action}' = 'game-closed'
+           AND closing.payload #> '{fact,gameId}' = e.payload #> '{fact,gameId}'
+           AND closing.payload #> '{fact,round}' = e.payload #> '{fact,round}');
     WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
       AND b.through_sequence >= held.after RETURNING b.after_sequence)
     INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,

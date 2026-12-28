@@ -170,6 +170,10 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     await committed("visitor.commons", { action: { kind: "undo-save" } }, PERSON);
     await committed("visitor.commons", { action: { ...action, round: 3, orders: [] } }, PERSON);
     expect((await games()).turn.yours.orders).toEqual([]);
+    expect(
+      await town.sql(`SELECT count(*) FROM clockgrove.undo_points
+      WHERE world_id = '${worldId}' AND pending_round IS NOT NULL AND NOT entry`),
+    ).toBe("1");
     const replacement = await asked();
     const restored = await undo({ kind: "undo-agree", undoId: replacement.undoId });
     expect(restored).not.toContain("discarded");

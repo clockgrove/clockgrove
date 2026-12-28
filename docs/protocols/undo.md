@@ -31,7 +31,7 @@ erased with the world or ended by an irreversible change. Saving takes no turn.
 The point is the moment before the caller's last act. Everything the world did since goes back with
 it: what others did, what characters learned and said, and the time that passed. What a guest
 says to a character is one act with the answer to those very words. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
-kept to go back through (decision: twice the fifty a player is promised). Coming, leaving and a round's settling don't count among them.
+kept to go back through (decision: twice the fifty a player is promised). Joining, leaving and settling do not count. A seat’s latest edit counts only after settlement.
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`, `engine`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
