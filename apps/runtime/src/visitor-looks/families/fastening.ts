@@ -6,6 +6,8 @@ import {
   fasteningAttempts,
   fasteningSense,
   livingDoor,
+  mendingMaterials,
+  pryAttempts,
   substance,
   thingFasteningHold,
   visitorFact,
@@ -37,12 +39,28 @@ async function available(look: Look) {
   const map = { ...policy, ...(facts && { facts }) };
   const sensing = fasteningSense(map, lighting.light !== "dark");
   const actions: OpenAct[] = [];
+  const heldTools: { objectId: string; id: string }[] = [];
+  for (const [objectId, thing] of shown) {
+    if (inView.get(objectId)?.held && !state.elements?.things[objectId]?.ash)
+      heldTools.push({ objectId, id: thing.id });
+  }
   function offer(
     target: string,
     hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
   ) {
     for (const kind of fasteningAttempts(map, lighting.light !== "dark", hold))
       actions.push({ kind, target });
+    if (sensing === "sight" && hold?.own.length)
+      for (const { action } of pryAttempts(
+        map,
+        { state, possessions: look.sight.possessions },
+        { ...observer, spaceId },
+        target,
+        hold,
+        sensing,
+        heldTools,
+      ))
+        actions.push(action);
   }
   if (sensing) for (const { name } of exits) offer(name, livingDoor(policy, state, spaceId, name));
   let brace = false;
@@ -50,7 +68,7 @@ async function available(look: Look) {
   const targets = new Set<string>();
   const tools = new Set<string>();
   const solid = new Set<string>();
-  const damaged = new Set<string>();
+  const matterThings = [];
   for (const [id, thing] of shown) {
     const item = visitorItemById(policy, id);
     if (state.elements?.things[id]?.ash || !item || thing.id !== visitorHandle(policy, item))
@@ -99,12 +117,7 @@ async function available(look: Look) {
     if (!matter) continue;
     solid.add(id);
     if (held) tools.add(id);
-    if (
-      matter.step === "marked" ||
-      matter.step === "cracked" ||
-      (entity.damage?.piece?.whole && !entity.damage.piece.heap)
-    )
-      damaged.add(id);
+    matterThings.push({ entity, held });
   }
   const pair = (a: Set<string>, b: Set<string>) =>
     a.size && b.size && (a.size > 1 || b.size > 1 || !b.has([...a][0]!));
@@ -113,7 +126,16 @@ async function available(look: Look) {
   if (tools.size && policy.playerNeeds?.harmSteps?.blow && (await peopleHere(look, true)).length)
     actions.push({ kind: "strike" });
   if (pair(tools, solid)) actions.push({ kind: "hit" });
-  if (pair(tools, damaged)) actions.push({ kind: "mend" });
+  if (
+    matterThings.some(
+      (tool) =>
+        tool.held &&
+        matterThings.some(
+          (target) => !mendingMaterials(map, tool.entity, target.entity, matterThings).next().done,
+        ),
+    )
+  )
+    actions.push({ kind: "mend" });
   return actions;
 }
 

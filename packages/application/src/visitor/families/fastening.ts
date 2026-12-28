@@ -13,6 +13,7 @@ import {
   fasteningSense,
   heardVisitorSound,
   livingDoor,
+  pryAttempts,
   thingFasteningHold,
   VISITOR_SOUNDS,
   visitorDark,
@@ -140,13 +141,27 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       name: string,
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
+      const tired = tooTired(act, personaHolder(act.personaId));
       for (const kind of fasteningAttempts(map, lit, hold)) {
+        if (
+          kind === "force" &&
+          (tired ||
+            (sensing === "sight" && !decideFastening(map, act.current, act, { kind, target }).ok))
+        )
+          continue;
         add({ kind, target }, kind + " " + name);
-        if (kind !== "force") continue;
-        for (const tool of held)
-          if (tool.item.toolUses?.includes("pry"))
-            add({ kind: "force", target, toolId: tool.id }, `pry ${name} with ${tool.name}`);
       }
+      if (!tired)
+        for (const { action, tool } of pryAttempts(
+          map,
+          act.current,
+          act,
+          target,
+          hold,
+          sensing,
+          held,
+        ))
+          add(action, `pry ${name} with ${tool.name}`);
     };
     for (const { name } of exits) {
       list(name, "the way " + name, livingDoor(policy, state, spaceId, name));

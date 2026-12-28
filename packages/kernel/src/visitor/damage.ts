@@ -57,7 +57,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { type CarryingMap, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -103,6 +103,61 @@ export interface DamageChange<P extends WorldPersonaId | undefined = WorldPerson
   readonly spilled?: readonly ObjectId[];
   /** The one of a group that was cracked or mended and lies apart, or what mended pieces are again. */
   readonly made?: ObjectId;
+}
+
+function rejoinable(thing: WorldEntity | undefined) {
+  const piece = thing?.damage?.piece;
+  return piece && !piece.heap ? piece.whole : undefined;
+}
+
+type Matter = NonNullable<ReturnType<typeof substance>>;
+
+function mendFit(
+  policy: CarryingMap,
+  target: WorldEntity,
+  struck: Matter,
+  stuff: WorldEntity,
+  material: Matter,
+  weight: Matter,
+  body = VISITOR_BODY_KIND,
+) {
+  const knows = visitorFact(policy, body, "mends");
+  const whole = rejoinable(target);
+  const sibling = !!whole && stuff.damage?.piece?.whole?.objectId === whole.objectId;
+  const denied = mendRefusal(
+    sibling ? { ...struck, step: "cracked" } : struck,
+    material,
+    weight,
+    Array.isArray(knows) ? knows : [],
+  );
+  return { sibling, denied };
+}
+
+/** Matching materials for a held tool, before settling the effects of the repair. */
+export function* mendingMaterials<T extends { entity: WorldEntity }>(
+  policy: CarryingMap,
+  tool: WorldEntity,
+  target: WorldEntity,
+  things: readonly T[],
+  body?: string,
+) {
+  const struck = substance(policy, target);
+  if (
+    !struck ||
+    (struck.step === "whole" && !rejoinable(target)) ||
+    sealed(policy, target.objectId, "condition") ||
+    sealed(policy, target.objectId, "mass")
+  )
+    return;
+  const weight = substance(policy, tool);
+  if (!weight || tool === target) return;
+  for (const thing of things) {
+    const stuff = thing.entity;
+    if (stuff === tool || (stuff === target && !rejoinable(target))) continue;
+    const material = substance(policy, stuff);
+    if (material && !mendFit(policy, target, struck, stuff, material, weight, body).denied)
+      yield thing;
+  }
 }
 
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
@@ -486,12 +541,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       action.kind === "hit" &&
       policy.playerNeeds?.harmSteps?.blow &&
       isCharacter(get(action.targetId));
-    const piece = action.kind === "strike" ? undefined : get(action.targetId)?.damage?.piece;
     const itself =
       action.kind === "mend" &&
       action.materialId === action.targetId &&
-      !!piece?.whole &&
-      !piece.heap;
+      !!rejoinable(get(action.targetId));
     const ids = [
       ...(action.kind === "strike" ? [] : [action.targetId]),
       toolId,
@@ -567,15 +620,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       );
       if (tie)
         return refuse("fastened", holdView(policy, current, visitor).tie(tie, stuff.objectId));
-      const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
-      const own = target.damage?.piece;
-      const sibling =
-        !!own?.whole && !own.heap && stuff.damage?.piece?.whole?.objectId === own.whole.objectId;
-      const denied = mendRefusal(
-        sibling ? { ...struck, step: "cracked" } : struck,
+      const { sibling, denied } = mendFit(
+        policy,
+        target,
+        struck,
+        stuff,
         material,
         weight,
-        Array.isArray(knows) ? knows : [],
+        visitor.asked?.body,
       );
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;

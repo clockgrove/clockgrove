@@ -47,7 +47,7 @@ export function fasteningAttempts(
   const kinds: ("fasten" | "unfasten" | "force")[] = [];
   if (hold.condition === "open") kinds.push("fasten");
   if (hold.condition === "fastened") kinds.push("unfasten");
-  if (hold.condition === "fastened" || hold.far.length) kinds.push("force");
+  if (!hold.own.length && holdsFast(hold)) kinds.push("force");
   return kinds;
 }
 

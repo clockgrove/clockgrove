@@ -16,6 +16,7 @@ import {
   carriedKey,
   changeFastening,
   type FasteningCondition,
+  type FasteningHold,
   forceFastening,
   holdsFast,
   livingDoor,
@@ -115,6 +116,34 @@ export function barRoles(
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
         (!thing.useCondition?.opened && visitorItemById(policy, id)?.targetUses?.includes("open"))),
   };
+}
+
+function pryTool(policy: CarryingMap, id: string) {
+  return visitorItemById(policy, id)?.toolUses?.includes("pry") === true;
+}
+
+/** A near brace needs a successful lift. Ordinary holds also permit resisted attempts. */
+export function* pryAttempts<T extends { id: string; objectId: string }>(
+  policy: CarryingMap,
+  current: MobilityState,
+  visitor: Here,
+  target: string,
+  hold: FasteningHold | undefined,
+  sensing: ReturnType<typeof fasteningSense>,
+  tools: readonly T[],
+) {
+  if (!sensing) return;
+  const blind = sensing === "touch";
+  if (blind ? !policy.fastenings?.length : !hold || !holdsFast(hold)) return;
+  for (const tool of tools) {
+    if (!pryTool(policy, tool.objectId)) continue;
+    const action = { kind: "force", target, toolId: tool.id } as const;
+    if (!blind) {
+      const decision = decideFastening(policy, current, visitor, action);
+      if (!decision.ok || (hold?.own.length && decision.outcome !== "forced")) continue;
+    }
+    yield { action, tool };
+  }
 }
 
 export function decideFastening(
@@ -307,7 +336,7 @@ export function decideFastening(
       if (!tool.ok) return tool;
       if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
       toolId = tool.objectId;
-      pry = visitorItemById(policy, tool.objectId)?.toolUses?.includes("pry") === true;
+      pry = pryTool(policy, tool.objectId);
     }
     const denied = consentDenial(policy, state, visitor, [
       ...(id ? [id] : []),
