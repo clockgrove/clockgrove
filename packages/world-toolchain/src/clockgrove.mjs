@@ -9,8 +9,8 @@ const started = performance.now();
 if (args[0] === "world" && args[1] === "playtest") {
   const { playtest } = await import("./playtest.mjs");
   process.exitCode = await playtest(args.slice(2));
-} else if (args[0] === "world" && args[1] === "dev") {
-  process.argv.splice(2, 2);
+} else if (args[0] === "dev" || (args[0] === "world" && args[1] === "dev")) {
+  process.argv.splice(2, args[0] === "dev" ? 1 : 2);
   await import(new URL("./local/dev-world.mjs", import.meta.url).href);
 } else
   try {
