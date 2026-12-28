@@ -2,6 +2,7 @@
 // test-seconds: 0.1
 // test-claim: Validates compiled-policy utility proposals and reuses seek and stop movement plans
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { characterHolder, createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/index.js";
@@ -44,12 +45,16 @@ it("validates a policy proposal before reusing the utility movement plan", async
         id: "hold-basket",
         objectId: basket.objectId,
         spaceId: basket.spaceId,
-        asker: { principalId: "pat", worldMembershipId: "member", personaId: "player" },
+        asker: {
+          principalId: decodeOpaqueId("pat", "PrincipalId"),
+          worldMembershipId: decodeOpaqueId("member", "WorldMembershipId"),
+          personaId: decodeOpaqueId("player", "WorldPersonaId"),
+        },
         helper,
         agreed: true,
       },
     ],
-  } as typeof world.state);
+  });
   expect(
     executeWorldKernel({
       ...attempt,
