@@ -40,7 +40,12 @@ export {
 export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
 export type { Traced, TraceOptions } from "./trace.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
-export type { TurnMediaForm, TurnMediaRequest, TurnMediaResult } from "./turn-media.js";
+export {
+  memoryWords,
+  type TurnMediaForm,
+  type TurnMediaRequest,
+  type TurnMediaResult,
+} from "./turn-media.js";
 export {
   ConversationTurns,
   memoryTurnStore,

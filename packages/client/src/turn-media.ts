@@ -3,6 +3,7 @@ import {
   ContractDecodeError,
   literalVersion,
   record,
+  type SoundCue,
   string,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, fieldsAt, list } from "./decode.js";
@@ -71,4 +72,8 @@ export function turnDecoder(
   if (request.turnMedia === "radio" && request.clip !== undefined)
     return fields({ version, content }, pending);
   return fields({ version, answer, content }, pending);
+}
+
+export function memoryWords(witness: string, cue: SoundCue) {
+  return `${witness}’s memory of ${cue.effect}${cue.distance > 0 ? ", faintly" : ""}${cue.bearing ? `, from ${cue.bearing}` : ""}.`;
 }

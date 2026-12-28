@@ -1,5 +1,5 @@
 import type { PrivateGameAnswer } from "@clockgrove/client";
-import { type WorldTurn, worldTurnRecord } from "@clockgrove/client";
+import { memoryWords, type WorldTurn, worldTurnRecord } from "@clockgrove/client";
 import {
   MEDIA_REFUSAL_SENTENCES,
   type SoundCue,
@@ -44,10 +44,6 @@ export interface MediaDeskAmbience {
 export interface HearingReview {
   readonly actor: string;
   readonly sounds?: readonly (SoundCue & { readonly at: number })[];
-}
-
-export function memoryWords(witness: string, cue: SoundCue) {
-  return `${witness}’s memory of ${cue.effect}${cue.distance > 0 ? ", faintly" : ""}${cue.bearing ? `, from ${cue.bearing}` : ""}.`;
 }
 
 export interface MediaDeskRadioOptions {
