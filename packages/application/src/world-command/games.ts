@@ -415,8 +415,9 @@ export function withGames(
         ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
       },
       {},
-      fact.action === "game-try" && response && trigger
-        ? attributedTo(request, visitorOf(response.actor), trigger.eventId)
+      // A miss has no deed event. It follows the event that handed over the turn.
+      fact.action === "game-try" && response
+        ? attributedTo(request, visitorOf(response.actor), (trigger ?? events[offset - 1]!).eventId)
         : request,
     );
     if (
