@@ -650,6 +650,10 @@ DECLARE
 BEGIN
   SELECT l.timeline_id INTO gone FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.world_id) = (NEW.tenant_id, NEW.world_id);
   IF FOUND THEN
+    -- Media erasure applies across the world. A death belongs only to its event timeline.
+    IF TG_ARGV[0] = 'timeline' THEN
+      IF gone IS DISTINCT FROM NEW.timeline_id THEN RETURN NULL; END IF;
+    END IF;
     -- An undo under way ends first, and is not read past.
     PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || NEW.tenant_id || '/' || gone, 2172));
     PERFORM clockgrove.trim_undo(NEW.tenant_id, gone, 0);
@@ -664,6 +668,10 @@ CREATE CONSTRAINT TRIGGER media_desk_items_end_undo AFTER UPDATE ON clockgrove.m
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'erased') EXECUTE FUNCTION clockgrove.end_undo();
 CREATE CONSTRAINT TRIGGER media_forgettings_end_undo AFTER INSERT OR UPDATE ON clockgrove.media_forgettings
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.end_undo();
+CREATE CONSTRAINT TRIGGER final_death_ends_undo AFTER INSERT ON clockgrove.journal_events
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  WHEN (NEW.event_type = 'visitor.care' AND NEW.payload @> '{"action":{"kind":"fatal"},"finalDeath":true}'::jsonb)
+  EXECUTE FUNCTION clockgrove.end_undo('timeline');
 CREATE CONSTRAINT TRIGGER media_withdrawn_ends_undo AFTER INSERT ON clockgrove.journal_events
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_type = 'visitor.withdrawn') EXECUTE FUNCTION clockgrove.end_undo();
 
