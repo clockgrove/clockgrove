@@ -74,6 +74,7 @@ import {
   elementImpressions,
   emptyVisitorSenses,
   FACT_SENSES,
+  hasFullDetail,
   holdingPiece,
   identifiableItem,
   isBroughtArchetype,
@@ -82,7 +83,6 @@ import {
   mediaModality,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
-  PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
   type PerceptionSourceEvent,
   type Possession,
@@ -93,9 +93,8 @@ import {
   RESOLVER_VERSION,
   recallFactOf,
   resolveAnchoredPerception,
-  resolveAudience,
   resolveVisitorSoundAudience,
-  roomAcoustics,
+  senseSubject,
   sensesOf,
   sha256Hex,
   usesVisitorSenses,
@@ -252,47 +251,6 @@ const elementDescriptions = {
 };
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
-
-// Resolve public cues, roster entries and visitor speech at the observer’s anchor.
-function senseSubject(
-  state: WorldState,
-  policy: WorldPerceptionPolicy,
-  anchor: PerceptionAnchor,
-  subject: WorldState["entities"][number] | undefined,
-  eventId: string,
-  modality: "sound" | "sight",
-) {
-  const target = subject ?? visitorAtOrigin(state, anchor);
-  const source = subject ? state : { ...state, entities: [...state.entities, target] };
-  return resolveAudience(
-    {
-      version: PERCEPTION_EVENT_VERSION,
-      type: "object.created",
-      eventId,
-      modality,
-      sourceRevision: state.revision,
-      spaceId: target.spaceId,
-      actorId: null,
-      targetId: target.objectId,
-      regionIds: [],
-    },
-    source,
-    policy.policy,
-    {
-      anchor,
-      ...roomAcoustics(policy, target.spaceId, state),
-    },
-  );
-}
-
-function hasFullDetail(result: ReturnType<typeof senseSubject>, observerId: string) {
-  return (
-    result.ok &&
-    result.value.perceptions.some(
-      (item) => item.observerId === observerId && item.detailLevel === "full",
-    )
-  );
-}
 
 export function visitorSpeechAt(
   speech: ReturnType<typeof decodeVisitorSpeech>,
@@ -641,21 +599,6 @@ export function recognisesVisitorsAt(
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
   return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, modality);
-}
-
-// Visitors share the reader's room origin. Give the resolver a read-only target
-// there, so even a room without physical entities uses the installed sensory rules.
-function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
-  const reference = state.entities.find((entity) => entity.spaceId === anchor.spaceId)?.pose;
-  return {
-    objectId: `visitor:${anchor.observerId}`,
-    spaceId: anchor.spaceId,
-    pose: {
-      frameId: reference?.frameId ?? anchor.spaceId,
-      frameVersion: reference?.frameVersion ?? 1,
-      coordinates: reference?.coordinates.map(() => 0n) ?? [0n, 0n],
-    },
-  };
 }
 
 /** The visitor and place a join or movement perception is about. */

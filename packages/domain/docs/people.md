@@ -17,7 +17,8 @@ their facts:
 | `tiredUntil` | the [world time](../../../docs/world-and-play.md#time) by which they are wholly rested |
 
 `WorldState.lifts` lists each lift asked for or up, by its thing:
-`{objectId, people, bearers, asked, up}`. It is absent while there is none.
+`{objectId, people, bearers, asked, invitations?, up}`. It is absent while there is none.
+Each pending invitation records its helper, the bearer who asked and the revision of the ask. A successful lift or way request replaces the pending invitation from that asker to that helper.
 
 | Event | Says |
 | --- | --- |
