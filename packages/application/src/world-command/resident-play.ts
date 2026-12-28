@@ -10,6 +10,7 @@ import {
   type OpenGame,
   samePerson,
   turnRefusal,
+  TRY_RESULTS,
   type VisitorIdentity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -20,6 +21,7 @@ import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
 import { type CharacterChoice, type CharacterModel, characterChoices } from "./game-character.js";
 import type { GameResponse } from "./games.js";
+import {bound,numbers,peopleHere,tableOffers} from "./resident-offers.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -111,7 +113,7 @@ function choicesFor(
   const turns = game.turns!;
   const candidates: { move: Move; kind: string; says: string }[] = [];
   const add = (move: Move, says?: string) => {
-    const kind = orderKind(turns.acts, move.type, move.payload);
+    const kind = move.type==="visitor.try" && typeof move.payload.type==="string" ? orderKind(turns.acts,move.payload.type,move.payload.action) : orderKind(turns.acts, move.type, move.payload);
     if (kind === "game-agree" && player.agrees) return;
     // An authored move can name a particular card, but cannot probe a hidden hand by ordering it.
     if (isRecord(move.payload.action)) {
@@ -126,10 +128,11 @@ function choicesFor(
   for (const { type, payload } of seat.moves ?? []) {
     const action = payload.action;
     const move = { type, payload: { schemaVersion: 1, ...payload } as Record<string, unknown> };
+    if(type==="visitor.try")move.payload.gameId=gameId;
     if (type === "visitor.commons" && isRecord(action)) {
       const { kind } = action;
       if (kind === "game-orders" || kind === "game-choose") {
-        if (sealed)
+        if (sealed && !(kind==="game-orders" && Array.isArray(action.orders) && !action.orders.length))
           submissions.push({
             move: commons(kind, { ...action, gameId, round }),
             kind,
@@ -145,24 +148,30 @@ function choicesFor(
     }
     add(move);
   }
-  const people = open.players
-    .filter(
-      (p) =>
-        !samePerson(p, who) &&
-        p.status === "playing" &&
-        acting.locked.visitorListeners?.some((v) => samePerson(v, p) && v.spaceId === body.spaceId),
-    )
-    .map((p) => ({ id: p.personaId, name: p.personaId }));
+  let people:ReturnType<typeof peopleHere>=[];
   let seen: unknown;
   const passed = attempt(pass, (act) => {
+    people=peopleHere(act);
     const scene = visitorScene(act, "", { people, residents: [], passed: [] });
     if (!scene) return;
     seen = scene.things.map(({ name, description }) => ({ name, description }));
-    for (const offer of act.offers(scene))
-      if (!offer.asks && !offer.whole && !offer.act.kind.startsWith("game-"))
+    for (const listed of tableOffers(scene)){
+      if (!orderKind(turns.acts,listed.type,listed.payload))continue;
+      if(listed.act.kind.startsWith("game-") && listed.act.gameId!==gameId)continue;
+      for(const offer of bound(listed,game.name))
         add({ type: offer.type, payload: offer.payload }, offer.says);
+    }
   });
   if (!player.agrees) add(commons("game-agree", { gameId }), "Agree to end this game");
+  if(!sealed && game.tests?.length && !game.score?.ranks?.length){
+    for(const {move,kind,says} of [...candidates]){
+      const {type,payload}=move;
+      if(!["visitor.move","visitor.mobility","visitor.use","visitor.sense"].includes(type))continue;
+      const {schemaVersion:_,...action}=payload;
+      for(const result of TRY_RESULTS)
+        candidates.push({kind,says:`Try ${says} (${result})`,move:{type:"visitor.try",payload:{schemaVersion:1,gameId,result,type,action}}});
+    }
+  }
   for (const { id: pieceId, name } of hand?.pieces ?? []) {
     add(commons("play", { pieceId }), "Play " + name);
     for (const { id: personId } of people)
@@ -198,7 +207,7 @@ function choicesFor(
     if (phase.choose) {
       const options =
         phase.choose.by === "bid"
-          ? [0, phase.choose.most].map((n) => ({ id: String(n), name: String(n) }))
+          ? numbers(phase.choose.most,0).map((n) => ({ id: String(n), name: String(n) }))
           : phase.choose.options;
       for (const { id: option, name } of options)
         candidates.push({
@@ -238,7 +247,7 @@ function choicesFor(
     )
       legal.set(label, { move, kind, says });
   }
-  if (passed.outcome === "committed" && passed.after)
+  if (!legal.size && passed.outcome === "committed" && passed.after)
     legal.set("game-pass", { move: pass, kind: "game-pass", says: "Pass this turn" });
   const entries = [...legal];
   const preferences = typeof seat.fallback === "string" ? [seat.fallback] : seat.fallback;
@@ -332,7 +341,7 @@ function* residentTurns(
           const { move, kind } = menu.legal.get(label)!;
           const done = menu.attempt(move);
           current = settle(
-            withActs(acting, current, [done], {
+            withActs(acting, done.tried ? {...current,tried:done.tried} : current, [done], {
               after: done.after!,
               state: done.state!,
               events: [

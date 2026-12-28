@@ -63,7 +63,12 @@ export function admittedOrder(
 ): AdmittedVisitorAct | undefined {
   for (const family of familiesOf(type)) {
     const decide = family.decode({ type, payload, installed, personaId });
-    if (decide) return { family, decide };
+    if (!decide) continue;
+    const inner = family.carries?.({payload});
+    if (!inner) return {family, decide};
+    const carried = admittedOrder(inner, installed, personaId);
+    if (carried) return {family, decide, carried: {...carried, command: inner}};
+    return undefined;
   }
   return undefined;
 }
@@ -145,7 +150,9 @@ export function actFor(
       ? listeners.filter((one) => one.personaId === to.personaId && one.spaceId === body.spaceId)
       : [];
   const recipient = local.length === 1 ? local[0] : undefined;
-  return runVisit(
+  // Only a character can confirm here. A player's standing instruction never
+  // inherits either the initiating player's receipt or the character's consent.
+  const visit = (admitted: AdmittedVisitorAct, payload: Readonly<Record<string,unknown>>, warningActHash?: string) => runVisit(
     { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
     {
       ...attributed,
@@ -158,12 +165,13 @@ export function actFor(
     },
     {
       ...locked,
+      ...(actor && {warningActHash}),
       document: after,
       visitorAnchor: body.spaceId,
       visitorListeners: listeners,
       holdings: {
         possessions: hands,
-        presentPersonas: [],
+        presentPersonas: actor ? listeners.filter(one => one.spaceId === body.spaceId && one.personaId !== body.personaId).map(one=>one.personaId) : [],
         ...(recipient && {
           presentRecipient: {
             recipientPersonaId: recipient.personaId,
@@ -184,6 +192,13 @@ export function actFor(
     locked.sharedWorld === true || visitors.shared(),
     { visitor: body, offset, roles, ...(inspect && { inspect }), ...(settling && { settling }) },
   );
+  const result = visit(admitted, payload);
+  if (!actor || result.outcome !== "rejected" || "confirmCommandId" in payload) return result;
+  const warning = (result.stableResult as {refusal?: {code?: string; actHash?: string}} | null)?.refusal;
+  if (warning?.code !== "confirmation-required" || !warning.actHash) return result;
+  const confirmed = {...payload, confirmCommandId: attributed.command.commandId};
+  const retry = admittedOrder({type,payload:confirmed},rules, body.personaId);
+  return retry ? visit(retry, confirmed, warning.actHash) : result;
 }
 
 /** `step` with the players' acts it brought about, whose `events` and state follow its own. */

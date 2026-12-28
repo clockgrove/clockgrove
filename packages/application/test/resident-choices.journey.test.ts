@@ -1,0 +1,75 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: A resident chooses among legal targets, tries a feat and confirms destructive work before passing.
+import {expect,it} from "vitest";
+import {chairSource} from "../../simulator/test/damage-inputs.js";
+import {editVisitorPolicy} from "../../simulator/test/fixtures/winnability.js";
+import {living} from "./living-lighthouse.js";
+
+const actorId="beacon.master";
+const hammer="beacon.hammer";
+const gameId="game-1";
+const pass={action:{kind:"game-pass",gameId}};
+async function table(acts:string[],pieces:string[],picks:RegExp[],extra:object={},privateWorld=false){
+const menus:string[][]=[];
+const source=await editVisitorPolicy(await chairSource({visitors:{maximum:2}}),policy=>({...policy,games:[{
+id:"table", name:"Table",about:"Play.",players:{min:2,max:2},start:{on:"players"},
+turns:{acts,pieces,leaveOnExit:false,characters:[{actorId,model:{alias:"choose",maxCostMicrousd:1}}],phases:[{id:"turn",rule:"ordered",end:{count:1}}]},
+endings:[{id:"late",name:"Late",how:"Wait.",says:"Over.",when:{is:"elapsed",ms:900000},result:"neither"}],
+...extra
+}]}));
+const world=await living(source,[],{},undefined,undefined,false,privateWorld,()=>({
+async pick({options}){
+const pick=picks[menus.length];
+menus.push(Object.values(options).map(String));
+const label=Object.keys(options).find(key=>pick?.test(String(options[key])))??"absent";
+return {status:"completed",label,model:"choose",confidence:null,costMicrousd:0,latencyMs:0};
+}
+}));
+await world.join("ada");
+expect((await world.act("ada","visitor.commons",{action:{kind:"game-start",game:"table"}})).refusal).toBeUndefined();
+const play=async()=>{
+const result=await world.act("ada","visitor.commons",pass);
+expect(result.refusal).toBeUndefined();
+return result.events.map(e=>(e.payload as {fact?:object})?.fact).filter(Boolean);
+};
+return {world,menus,play};
+}
+
+it("offers the hammer then a local person, and passes only with no move",async()=>{
+const {world,menus,play}=await table(["take","give"],[hammer],[/pick up .*hammer/i,/give .*hammer to visitor-person-1/i]);
+await play();
+expect(menus[0]).toEqual([expect.stringMatching(/pick up .*hammer/i)]);
+expect(world.thing(hammer)?.heldBy).toEqual({kind:"character",objectId:actorId});
+await play();
+expect(menus[1]).toContainEqual(expect.stringMatching(/give .*hammer to visitor-person-1/i));
+expect(menus.flat()).not.toContain("Pass this turn");
+expect(world.state().gifts).toMatchObject([{from:{personaId:actorId},to:{personaId:"visitor-person-1"},objectId:hammer}]);
+});
+
+it("plays a missed pickup, succeeds, then can only pass",async()=>{
+const {world,menus,play}=await table(["take"],[hammer],[/Try .*hammer.*poor/i,/Try .*hammer.*good/i],{tests:[{
+id:"lift",does:"Lift the hammer.",act:{kind:"pickup",objectId:hammer},
+good:{happens:true,words:"Up."},fair:{happens:true,words:"Lifted."},poor:{happens:false,words:"Miss."}
+}]},true);
+for(const result of ["poor","good"]){
+const facts=await play();
+expect(facts).toContainEqual(expect.objectContaining({action:"game-try",gameId,personaId:actorId,test:"lift",result,happens:result==="good",source:"client"}));
+if(result==="poor")expect(world.thing(hammer)?.heldBy).toBeUndefined();
+}
+expect(world.thing(hammer)?.heldBy).toEqual({kind:"character",objectId:actorId});
+await play();
+expect(menus[2]).toEqual(["Pass this turn"]);
+});
+
+it("confirms breaking a chair and chooses its material to mend the desk",async()=>{
+const {world,menus,play}=await table(["take","use"],[hammer,"beacon.chair","beacon.desk"],[/pick up .*hammer/i,/hit .*settle/i,/hit .*settle/i,/mend .*desk.*using .*settle/i]);
+await play();
+await play();
+expect(world.thing("beacon.chair")?.damage?.step).toBe("cracked");
+await play();
+expect(world.thing("beacon.chair")).toBeUndefined();
+await play();
+expect(menus[3]).toContainEqual(expect.stringMatching(/mend .*desk.*using .*settle/i));
+expect(world.thing("beacon.chair.piece-1")).toBeUndefined();
+});
