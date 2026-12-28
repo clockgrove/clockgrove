@@ -66,6 +66,10 @@ heat and contents in hand. A listener can hear a splash without seeing what
 spilled. Scene replay resolves each witness separately, including the last
 lit view before extinction. Interval changes such as burnout reach everyone
 who perceives them, including the actor, through the scene feed.
+A witness with sight gets a room light change once even when the contact is hidden.
+Resolve broken pieces by their current individual handles. Record sun and cold
+effects before fire spreads. A holder can feel drying, warming and cooling.
+Freezing and the loss of visible soaking also show to local witnesses.
 
 ## Reading a place and its things
 

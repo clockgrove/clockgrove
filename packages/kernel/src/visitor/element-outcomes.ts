@@ -1,6 +1,7 @@
 import {
   type ElementChange,
   findEntity,
+  type MaterialExposure,
   type VisitorElementFact,
   type WorldState,
 } from "@clockgrove/domain";
@@ -21,6 +22,7 @@ export function elementOutcomes(
   after: WorldState,
   contact?: VisitorElementFact["act"],
   boundary?: readonly ElementChange[],
+  exposures?: readonly MaterialExposure[],
 ): Result[] {
   const prior = before.elements;
   const now = after.elements;
@@ -51,6 +53,26 @@ export function elementOutcomes(
     results.push({ subject, words, touch: words });
   };
   if (boundary) {
+    for (const { objectId: subject, dried, temperature } of exposures ?? []) {
+      if (dried) {
+        const words = (name: string) => `The sun dried ${name} a little.`;
+        results.push({
+          subject,
+          words,
+          touch: words,
+          touchOnly: prior.things[subject]?.wetness !== "soaked",
+        });
+      }
+      if (temperature) {
+        const words = (name: string) =>
+          temperature === "warmed"
+            ? `The sun warmed ${name}.`
+            : temperature === "froze"
+              ? `${name} froze in the cold.`
+              : `${name} cooled in the cold air.`;
+        results.push({ subject, words, touch: words, touchOnly: temperature !== "froze" });
+      }
+    }
     for (const change of boundary) {
       if (change.kind === "burned")
         results.push({ subject: change.objectId, words: (name) => `${name} burned to ash.` });

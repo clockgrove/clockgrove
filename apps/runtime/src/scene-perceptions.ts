@@ -1136,9 +1136,12 @@ export async function readScenePerceptions(
     at: WorldState,
     visitor: VisitorObserver | undefined,
     objectId: string,
+    individual = false,
   ) {
+    const show = (map: VisitorMap, item: NonNullable<ReturnType<typeof visitorItemById>>) =>
+      individual ? knownVisitorItem(map, visitor, item) : visitorItem(map, visitor, item, true);
     const known = visitors && visitorItemById(visitors, objectId);
-    if (known) return visitorItem(visitors!, visitor, known, true);
+    if (known) return show(visitors!, known);
     // The thing is named only as this listener's own senses show it.
     let map: VisitorMap | undefined = visitors;
     const thing = findEntity(at.entities, objectId);
@@ -1151,7 +1154,7 @@ export async function readScenePerceptions(
       map = withBrought(map, broughtHere ?? []);
     }
     const item = map && visitorItemById(map, objectId);
-    return map && item && visitorItem(map, visitor, item, true);
+    return map && item && show(map, item);
   }
   for await (const entry of sceneHistory(
     client,
@@ -1204,8 +1207,8 @@ export async function readScenePerceptions(
 
     // Resolve against the two journal states, before movement and handling take their own
     // paths below. A player reading a backlog need not have been in today's room then.
-    const boundary =
-      kernelEvent?.type === "elements.changed" ? kernelEvent.payload.changes : undefined;
+    const exposure = kernelEvent?.type === "elements.changed" ? kernelEvent.payload : undefined;
+    const boundary = exposure?.changes;
     const before = entry.before;
     const changed =
       at.elements?.fire &&
@@ -1815,11 +1818,11 @@ export async function readScenePerceptions(
       actingPersona === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     if (visitors && !media && (boundary || (element && !ownContact))) {
-      const outcomes = elementOutcomes(before, at, element, boundary);
-      const light = outcomes.length ? illumination() : undefined;
+      const outcomes = elementOutcomes(before, at, element, boundary, exposure?.exposures);
+      const light = element && (await sees()) ? illumination() : undefined;
+      let remainingLight = light;
       let canSee: boolean | undefined;
       for (const result of outcomes) {
-        if (result.touchOnly) continue;
         const id = result.subject;
         const world = dark ? before : at;
         const thing = findEntity(world.entities, id);
@@ -1831,7 +1834,12 @@ export async function readScenePerceptions(
         )
           continue;
         secretElements ??= secretElementsOf(await factsOf());
-        if (secretElements.has(id) || (element && secretElements.has(element.objectId))) continue;
+        if (
+          secretElements.has(id) ||
+          (element && secretElements.has(element.objectId)) ||
+          thing.damage?.piece?.secret.includes("material")
+        )
+          continue;
         const reaches = (mode: "sight" | "sound") =>
           !policy ||
           hasFullDetail(
@@ -1839,18 +1847,32 @@ export async function readScenePerceptions(
             observerId,
           );
         canSee ??= await seesChange(light);
-        const visible = canSee && reaches("sight");
-        const item = visible && identifiableItem(visitors, visitor, id, true);
+        const visible = !result.touchOnly && canSee && reaches("sight");
+        const touching =
+          !visible &&
+          boundary &&
+          !watching &&
+          result.touch &&
+          thing.heldBy?.kind === "persona" &&
+          thing.heldBy.personaId === personaId &&
+          (await bodySensesOf()).includes("touch");
+        const item = (visible || touching) && (await shownThing(world, visitor, id, true));
         const who = element && actingPersona && item ? publicVisitor(at, actingPersona) : undefined;
         const description = item
-          ? who && result.flame !== undefined
-            ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
-            : result.words(item.name)
+          ? touching && result.touch
+            ? result.touch(item.name)
+            : who && result.flame !== undefined
+              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
+              : result.words(item.name)
           : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
             ? "You hear a splash."
             : undefined;
         if (!description) continue;
-        if (item) request.guestEvidence?.changed?.(description, [item.id]);
+        const words = item && remainingLight ? description + " " + remainingLight : description;
+        if (item) {
+          remainingLight = undefined;
+          request.guestEvidence?.changed?.(words, [item.id]);
+        }
         await emit(
           event.partitionSequence,
           event,
@@ -1861,16 +1883,29 @@ export async function readScenePerceptions(
             cursor: position(event.partitionSequence),
             resolverVersion: RESOLVER_VERSION,
             reasonCode: "space-contents",
-            modality: item ? "sight" : "sound",
+            modality: item ? (touching ? "touch" : "sight") : "sound",
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: clipped(description),
+            description: clipped(words),
             ...(item && { targetId: item.id }),
           },
           who && actingPersona ? { personId: actingPersona, placeId: spaceId } : undefined,
         );
       }
+      if (remainingLight)
+        await emit(event.partitionSequence, event, "handling", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: RESOLVER_VERSION,
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: remainingLight,
+        });
     }
     if (
       event.type === VISITOR_MOBILITY ||
