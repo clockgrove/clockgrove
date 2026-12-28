@@ -33,8 +33,7 @@ async function environment(): Promise<Record<string, string>> {
       inputMicrousdPerToken: 1,
       outputMicrousdPerToken: 5,
     }),
-    OPENAI_API_KEY: fake("OPENAI_API_KEY"),
-    MEDIA_DESK_TRANSCRIBE_MODEL: "whisper-1",
+    MEDIA_DESK_TRANSCRIBE_MODEL: "deepgram/nova-3",
     MEDIA_DESK_TRANSCRIBE_BILLING: JSON.stringify({ kind: "duration", microusdPerMinute: 6000 }),
     AI_GATEWAY_API_KEY: fake("AI_GATEWAY_API_KEY"),
     MEDIA_DESK_JUDGE_MODEL: "anthropic/claude-haiku-5.5",
@@ -120,7 +119,7 @@ describe("the desk's configuration is checked before it starts", () => {
     const env = await environment();
     const error = (() => {
       try {
-        readConfig({ ...env, OPENAI_API_KEY: " ".repeat(2), AWS_SECRET_ACCESS_KEY: undefined });
+        readConfig({ ...env, ANTHROPIC_API_KEY: " ".repeat(2), AWS_SECRET_ACCESS_KEY: undefined });
       } catch (thrown) {
         return thrown as Error;
       }
@@ -128,7 +127,7 @@ describe("the desk's configuration is checked before it starts", () => {
     })();
     expect(error).toBeInstanceOf(ConfigError);
     expect(error?.message).toBe(
-      "Missing or empty: AWS_SECRET_ACCESS_KEY (uploads), OPENAI_API_KEY (uploads)",
+      "Missing or empty: ANTHROPIC_API_KEY (uploads), AWS_SECRET_ACCESS_KEY (uploads)",
     );
   });
 

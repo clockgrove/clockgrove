@@ -1,5 +1,5 @@
 {
-  "note": "Hand-recorded from each API's documented response shape (the SDK response types of @aws-sdk/client-rekognition 3.1195.0, @anthropic-ai/sdk and openai 7.80.0, and the @clockgrove/model-gateway DecisionOutcome), because no live key is used.",
+  "note": "Hand-recorded from each API's documented response shape (the SDK response types of @aws-sdk/client-rekognition 3.1195.0, @anthropic-ai/sdk and @ai-sdk/gateway 4.0.176, and the @clockgrove/model-gateway DecisionOutcome), because no live key is used.",
   "rekognition": {
     "RekognitionService.DetectModerationLabels": {
       "ModerationLabels": [
@@ -110,9 +110,13 @@
       "cache_read_input_tokens": 0
     }
   },
-  "openai": {
-    "text": "Meet me by the old mill at noon.",
-    "usage": { "type": "duration", "seconds": 12 }
+  "deepgram": {
+    "text": "Meet me",
+    "durationInSeconds": 12.1,
+    "segments": [
+      { "text": "Meet", "startSecond": 0.125, "endSecond": 4 },
+      { "text": "me", "startSecond": 7.5, "endSecond": 11.75 }
+    ]
   },
   "gateway": {
     "status": "completed",

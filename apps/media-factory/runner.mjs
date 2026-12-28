@@ -60,7 +60,6 @@ export async function runCheck(input, credentials, signal) {
     "AWS_REGION",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
-    "OPENAI_API_KEY",
   ]) {
     if (credentials[key]) env[key] = credentials[key];
   }

@@ -1,6 +1,6 @@
 import { anthropicDescriber } from "./adapters/anthropic.js";
-import { openaiTranscriber } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
+import { gatewayTranscriber } from "./adapters/transcription.js";
 import { uploadJudge } from "./checks.js";
 import { CleanError, EditedError } from "./clean.js";
 import { filterReport } from "./filter-examples.js";
@@ -74,8 +74,8 @@ function providers(body: Header) {
     : { describe: unused };
   const transcriber =
     body.kind === "sound"
-      ? openaiTranscriber({
-          apiKey: required("OPENAI_API_KEY"),
+      ? gatewayTranscriber({
+          apiKey: required("AI_GATEWAY_API_KEY"),
           model: model(body.transcribe, "transcribe"),
           billing: billing(JSON.stringify(body.billing), "billing"),
         })

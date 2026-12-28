@@ -46,7 +46,7 @@ const uploads = {
   rekognitionRegion: "us-west-2",
   describeModel: "claude-haiku-5-5",
   describePrice: { inputMicrousdPerToken: 1, outputMicrousdPerToken: 5 },
-  transcribeModel: "whisper-1",
+  transcribeModel: "deepgram/nova-3",
   transcribeBilling: { kind: "duration", microusdPerMinute: 6000 },
   judgeModel: "anthropic/claude-haiku-5.5",
   judgePriceUsdPerMtok: { input: 1, output: 5 },
@@ -78,7 +78,6 @@ const allSecrets = [
   "MEDIA_DESK_AWS_ACCESS_KEY_ID",
   "MEDIA_DESK_AWS_SECRET_ACCESS_KEY",
   "MEDIA_DESK_ANTHROPIC_API_KEY",
-  "MEDIA_DESK_OPENAI_API_KEY",
 ];
 const env = Object.fromEntries(allSecrets.map((name) => [name, secretValue(name)]));
 const declared = secretSchema.parse({
@@ -140,7 +139,7 @@ describe("each part asks only for the settings and secrets it uses", () => {
       AI_GATEWAY_API_KEY: env.MEDIA_DESK_AI_GATEWAY_API_KEY,
       MEDIA_DESK_KEEP_URI: `s3://${bucket}/kept?endpoint=https://${madeOnly.safeIds.cloudflareAccountId}.r2.cloudflarestorage.com&region=auto`,
     });
-    for (const name of ["AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "MEDIA_DESK_HOLD_URI"])
+    for (const name of ["AWS_ACCESS_KEY_ID", "ANTHROPIC_API_KEY", "MEDIA_DESK_HOLD_URI"])
       expect(desk).not.toHaveProperty(name);
     const all = schema.parse(
       await withDesk({ parts: ["uploads", "making"], budgetMicrousd: 1, making, uploads }),
@@ -268,7 +267,7 @@ describe("the deploy's check names each missing or wrong setting and its part, n
       {
         ...declared,
         secrets: declared.secrets
-          .filter(({ name }) => name !== "MEDIA_DESK_OPENAI_API_KEY")
+          .filter(({ name }) => name !== "MEDIA_DESK_AWS_SECRET_ACCESS_KEY")
           .map((secret) =>
             secret.name === "MEDIA_DESK_AI_GATEWAY_API_KEY"
               ? { ...secret, consumer: "runtime/model-gateway" as const }
@@ -280,8 +279,8 @@ describe("the deploy's check names each missing or wrong setting and its part, n
     expect(problems).toEqual([
       "MEDIA_DESK_OWNER_TOKEN: shorter than 16 characters (uploads)",
       "MEDIA_DESK_AI_GATEWAY_API_KEY: declared for runtime/model-gateway in development.secrets.json, not for media-desk (uploads)",
+      "MEDIA_DESK_AWS_SECRET_ACCESS_KEY: not declared in development.secrets.json (uploads)",
       "MEDIA_DESK_ANTHROPIC_API_KEY: missing from the deploy's environment (uploads)",
-      "MEDIA_DESK_OPENAI_API_KEY: not declared in development.secrets.json (uploads)",
     ]);
     for (const value of [...Object.values(env), "tiny-token"])
       expect(problems.join()).not.toContain(value);
@@ -593,4 +592,86 @@ it("expires the desk's held files after a day, in its bucket only", () => {
     /each\.key == "mediaDesk" \? \[\{[^\]]*prefix = "hold\/"[^\]]*max_age = 86400[^\]]*\}\] : \[\]/u,
   );
   expect(retention).toContain('prefix = "ephemeral/"');
+});
+
+it("names the offered transcription model even without media search", async () => {
+  const settings = { parts: ["uploads"], budgetMicrousd: 1, uploads };
+  expect(schema.parse(await withDesk(settings)).mediaDesk?.uploads?.transcribeModel).toBe(
+    "deepgram/nova-3",
+  );
+  expect(
+    await refusal(withDesk({ ...settings, uploads: { ...uploads, transcribeModel: "unlisted" } })),
+  ).toContain("deepgram/nova-3");
+});
+
+it("sends timed speech to the index from a recorded gateway response", async () => {
+  const { gatewayTranscriber } = await import(
+    "../../apps/media-factory/src/adapters/transcription.ts"
+  );
+  const { mediaSearchIndex } = await import("../../apps/runtime/src/media-search-index.ts");
+  const { deepgram } = JSON.parse(
+    await readFile(path.join(root, "apps/media-desk/test/fixtures/recorded-http.json"), "utf8"),
+  );
+  const speech = gatewayTranscriber({
+    apiKey: "recorded",
+    model: uploads.transcribeModel,
+    billing: { kind: "duration", microusdPerMinute: 6000 },
+    fetch: async () => Response.json(deepgram),
+  });
+  const { text, times } = await speech.transcribe(new Uint8Array(8), {
+    signal: new AbortController().signal,
+  });
+  const index = mediaSearchIndex({
+    MEDIA_SEARCH: JSON.stringify({
+      url: "https://index.invalid",
+      tenantId: "tenant",
+      worldId: "world",
+    }),
+    MEDIA_SEARCH_KEY: "recorded",
+  });
+  // Replay the due row and record the real GroveIndex HTTP request.
+  const puts: unknown[] = [];
+  const http = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url) === "https://index.invalid/v1/collections/default/put")
+      puts.push(JSON.parse(String(init?.body)));
+    return Response.json(
+      { ids: [], queued: [], writtenIds: ["memo"] },
+      { headers: { "groveindex-version": "1.0.0" } },
+    );
+  });
+  try {
+    await index?.reconcile((operation) =>
+      operation({
+        async query(sql) {
+          return {
+            rows: sql.includes("media_search_due")
+              ? [{ thing: "memo", kind: "sound", rooms: [], words: text, times }]
+              : [],
+          };
+        },
+      }),
+    );
+  } finally {
+    http.mockRestore();
+  }
+  expect(puts).toMatchObject([
+    {
+      documents: [
+        {
+          id: "memo",
+          document: {
+            markdown: "Meet me",
+            anchors: [
+              { id: "cue0", startS: 0.125, endS: 4 },
+              { id: "cue1", startS: 7.5, endS: 11.75 },
+            ],
+            segments: [
+              { start: 0, end: 4, anchors: ["cue0"] },
+              { start: 4, end: 7, anchors: ["cue1"] },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
 });

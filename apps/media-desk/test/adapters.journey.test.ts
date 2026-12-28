@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { anthropicDescriber } from "@clockgrove/media-factory/adapters/anthropic.js";
 import { gatewayJudge } from "@clockgrove/media-factory/adapters/judge.js";
 import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
-import { openaiTranscriber } from "@clockgrove/media-factory/adapters/openai.js";
 import { rekognitionClassifier } from "@clockgrove/media-factory/adapters/rekognition.js";
+import { gatewayTranscriber } from "@clockgrove/media-factory/adapters/transcription.js";
+import { budget } from "@clockgrove/media-factory/budget.js";
 import type { ImageClassifier, ImageFindings } from "@clockgrove/media-factory/ports.js";
 import type { DecisionRequest } from "@clockgrove/model-gateway";
 import { describe, expect, it, vi } from "vitest";
@@ -56,8 +57,6 @@ function recordedFetch(
   hang = false,
 ) {
   return async (url: string | URL | Request, init?: RequestInit) => {
-    // The OpenAI SDK reads a local `data:` URL to build its multipart body; nothing leaves the host.
-    if (String(url).startsWith("data:")) return fetch(url, init);
     seen.push({ url: String(url), ...(init ? { init } : {}) });
     if (hang) return hangUntilAbort(init?.signal);
     return new Response(JSON.stringify(answer), {
@@ -108,20 +107,20 @@ describe("production adapters, offline against recorded answers", () => {
       outputMicrousdPerToken: 15,
     });
     expect(anthropic.maxCostMicrousd?.({ bytes: 1 })).toBe((5000 + 2048 + 64) * 3 + 100 * 15);
-    const openai = openaiTranscriber({
+    const speech = gatewayTranscriber({
       apiKey: "k",
-      model: "m",
+      model: "deepgram/nova-3",
       billing: { kind: "duration", microusdPerMinute: 6000 },
     });
-    expect(openai.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(300);
-    expect(openai.maxCostMicrousd?.({ bytes: 1 })).toBeUndefined();
-    // A token-billed model sends no output limit, so nothing bounds its cost.
-    const tokens = openaiTranscriber({
-      apiKey: "k",
-      model: "m",
-      billing: { kind: "tokens", inputMicrousdPerToken: 1, outputMicrousdPerToken: 1 },
-    });
-    expect(tokens.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBeUndefined();
+    expect(speech.maxCostMicrousd?.({ bytes: 1, durationS: 1.2 })).toBe(300);
+    expect(speech.maxCostMicrousd?.({ bytes: 1 })).toBeUndefined();
+    expect(() =>
+      gatewayTranscriber({
+        apiKey: "k",
+        model: "deepgram/nova-3",
+        billing: { kind: "tokens" } as never,
+      }),
+    ).toThrow("Duration billing");
   });
 
   it("each paid SDK adapter builds its own client: a lost first request leads to exactly one request", async () => {
@@ -137,15 +136,15 @@ describe("production adapters, offline against recorded answers", () => {
           headers: { "content-type": "application/json", "request-id": "req_recorded" },
         });
       };
-    const openaiSeen: unknown[] = [];
-    const transcriber = openaiTranscriber({
+    const speechSeen: unknown[] = [];
+    const transcriber = gatewayTranscriber({
       apiKey: "k",
-      model: "whisper-1",
+      model: "deepgram/nova-3",
       billing: { kind: "duration", microusdPerMinute: 6000 },
-      fetch: lostThenAnswered(recorded.openai, openaiSeen) as typeof fetch,
+      fetch: lostThenAnswered(recorded.deepgram, speechSeen) as typeof fetch,
     });
     await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow();
-    expect(openaiSeen).toHaveLength(1);
+    expect(speechSeen).toHaveLength(1);
     const anthropicSeen: unknown[] = [];
     const describer = anthropicDescriber({
       apiKey: "k",
@@ -189,13 +188,12 @@ describe("production adapters, offline against recorded answers", () => {
 
   it("refuses a transcription whose usage doesn't fit the declared billing, and every call after it", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    const transcriber = openaiTranscriber({
+    const transcriber = gatewayTranscriber({
       apiKey: "k",
-      model: "gpt-4o-transcribe",
-      billing: { kind: "tokens", inputMicrousdPerToken: 1, outputMicrousdPerToken: 1 },
-      fetch: recordedFetch(recorded.openai, seen) as typeof fetch,
+      model: "deepgram/nova-3",
+      billing: { kind: "duration", microusdPerMinute: 6000 },
+      fetch: recordedFetch({ ...recorded.deepgram, durationInSeconds: -1 }, seen) as typeof fetch,
     });
-    // The recorded answer reports seconds, which a token-billed configuration can't price.
     await expect(transcriber.transcribe(new Uint8Array(8), live())).rejects.toThrow(
       "doesn't fit the declared billing",
     );
@@ -204,16 +202,16 @@ describe("production adapters, offline against recorded answers", () => {
     );
     expect(seen).toHaveLength(1);
     expect(() =>
-      openaiTranscriber({ apiKey: "k", model: "m", billing: undefined as never }),
+      gatewayTranscriber({ apiKey: "k", model: "deepgram/nova-3", billing: undefined as never }),
     ).toThrow("must be stated");
   });
 
   it("states no maximum once an answer's usage doesn't fit, so a budgeted desk reserves nothing more", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    const { usage: _omitted, ...noUsage } = recorded.openai as { usage?: unknown };
-    const transcriber = openaiTranscriber({
+    const { durationInSeconds: _omitted, ...noUsage } = recorded.deepgram;
+    const transcriber = gatewayTranscriber({
       apiKey: "k",
-      model: "gpt-4o-transcribe",
+      model: "deepgram/nova-3",
       billing: { kind: "duration", microusdPerMinute: 10_000 },
       fetch: recordedFetch(noUsage, seen) as typeof fetch,
     });
@@ -266,9 +264,9 @@ describe("production adapters, offline against recorded answers", () => {
         outputMicrousdPerToken: 1,
         fetch: recordedFetch({}, [], true) as typeof fetch,
       }).describe(jpeg, { signal, instructions: "Describe." }),
-      openaiTranscriber({
+      gatewayTranscriber({
         apiKey: "k",
-        model: "m",
+        model: "deepgram/nova-3",
         billing: { kind: "duration", microusdPerMinute: 1 },
         fetch: recordedFetch({}, [], true) as typeof fetch,
       }).transcribe(jpeg, { signal }),
@@ -278,7 +276,7 @@ describe("production adapters, offline against recorded answers", () => {
         () => "rejected",
       ),
     );
-    // Four Rekognition calls, one Anthropic and one OpenAI request are in flight.
+    // Four Rekognition calls, one Anthropic and one gateway request are in flight.
     await vi.waitUntil(() => hanging === 6);
     controller.abort();
     expect(await Promise.all(pending)).toEqual(["rejected", "rejected", "rejected"]);
@@ -340,46 +338,42 @@ describe("production adapters, offline against recorded answers", () => {
     ).rejects.toThrow("no finished description (refusal)");
   });
 
-  it("OpenAI transcribes the M4A sent under a neutral name and prices the reported seconds", async () => {
+  it("charges billed seconds against the job limit and sends only the M4A bytes", async () => {
     const seen: { url?: string; init?: RequestInit }[] = [];
-    const transcriber = openaiTranscriber({
+    const transcriber = gatewayTranscriber({
       apiKey: "k",
-      model: "whisper-1",
-      billing: { kind: "duration", microusdPerMinute: 6000 },
-      fetch: recordedFetch(
-        {
-          ...recorded.openai,
-          segments: [
-            { start: 0.125, end: 4, text: " Meet me by the old mill" },
-            { start: 7.5, end: 11.75, text: " at noon." },
-          ],
-        },
-        seen,
-      ) as typeof fetch,
+      model: "deepgram/nova-3",
+      billing: { kind: "duration", microusdPerMinute: 260000 / 60 },
+      fetch: recordedFetch(recorded.deepgram, seen) as typeof fetch,
     });
     const m4a = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
-    expect(await transcriber.transcribe(m4a, live())).toEqual({
-      text: "Meet me by the old mill at noon.",
+    // Reserve 14 seconds. The reported 12.1 seconds bill as 13.
+    const job = budget(1012);
+    const run = () =>
+      job.paid(
+        live(),
+        transcriber,
+        { bytes: m4a.length, durationS: 12.1 },
+        () => transcriber.transcribe(m4a, live()),
+        (answer) => answer.costMicrousd,
+      );
+    expect(await run()).toEqual({
+      text: "Meet me",
       times: [
-        [23, 125, 4000],
-        [32, 7500, 11750],
+        [4, 125, 4000],
+        [7, 7500, 11750],
       ],
-      costMicrousd: 1200,
+      costMicrousd: 939,
     });
-    expect(seen[0]?.url).toBe("https://api.openai.com/v1/audio/transcriptions");
-    const form = await new Request("http://recorded/", {
-      method: "POST",
-      body: seen[0]?.init?.body ?? null,
-      headers: seen[0]?.init?.headers ?? {},
-      duplex: "half",
-    } as RequestInit).formData();
-    const file = form.get("file") as File;
-    expect(file.name).toBe("sound.m4a");
-    expect(file.type).toBe("audio/mp4");
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(m4a);
-    expect(form.get("model")).toBe("whisper-1");
-    expect(form.get("response_format")).toBe("verbose_json");
-    expect(form.get("timestamp_granularities[]")).toBe("segment");
+    expect(job.spent()).toBe(939);
+    await expect(run()).rejects.toThrow("budget");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");
+    expect(new Headers(seen[0]?.init?.headers).get("ai-model-id")).toBe("deepgram/nova-3");
+    expect(JSON.parse(String(seen[0]?.init?.body))).toMatchObject({
+      mediaType: "audio/mp4",
+      audio: Buffer.from(m4a).toString("base64"),
+    });
   });
 
   it("the judge maps a recorded completed decision to the engine's shadow outcome", async () => {

@@ -1,4 +1,3 @@
-import type { TranscriptionBilling } from "./adapters/openai.js";
 import { DEFAULT_READER } from "./ports.js";
 
 interface MakingRoute {
@@ -49,28 +48,28 @@ export function exactKeys(
   return value as Record<string, unknown>;
 }
 
+export function transcriptionModel(value: unknown): "deepgram/nova-3" {
+  if (value !== "deepgram/nova-3")
+    throw new ConfigError("The offered transcription model is deepgram/nova-3");
+  return value;
+}
+
+export interface TranscriptionBilling {
+  readonly kind: "duration";
+  readonly microusdPerMinute: number;
+}
+
 export function billing(
   text: string,
   name = "MEDIA_DESK_TRANSCRIBE_BILLING",
 ): TranscriptionBilling {
-  const value = json(text, name) as { kind?: unknown };
-  if (value?.kind === "duration") {
-    const { microusdPerMinute } = exactKeys(value, ["kind", "microusdPerMinute"], name);
-    return { kind: "duration", microusdPerMinute: price(microusdPerMinute, name) };
-  }
-  if (value?.kind === "tokens") {
-    const fields = exactKeys(
-      value,
-      ["kind", "inputMicrousdPerToken", "outputMicrousdPerToken"],
-      name,
-    );
-    return {
-      kind: "tokens",
-      inputMicrousdPerToken: price(fields.inputMicrousdPerToken, name),
-      outputMicrousdPerToken: price(fields.outputMicrousdPerToken, name),
-    };
-  }
-  throw new ConfigError(`${name} states its kind: "duration" or "tokens"`);
+  const { kind, microusdPerMinute } = exactKeys(
+    json(text, name),
+    ["kind", "microusdPerMinute"],
+    name,
+  );
+  if (kind !== "duration") throw new ConfigError(`${name} requires duration billing`);
+  return { kind, microusdPerMinute: price(microusdPerMinute, name) };
 }
 
 function makingRoute(

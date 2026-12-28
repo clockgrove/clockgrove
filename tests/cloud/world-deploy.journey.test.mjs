@@ -63,7 +63,7 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
       rekognitionRegion: "us-west-2",
       describeModel: "claude-haiku-5-5",
       describePrice: { inputMicrousdPerToken: 1, outputMicrousdPerToken: 5 },
-      transcribeModel: "whisper-1",
+      transcribeModel: "deepgram/nova-3",
       transcribeBilling: { kind: "duration", microusdPerMinute: 6000 },
       judgeModel: "anthropic/claude-haiku-5.5",
       judgePriceUsdPerMtok: { input: 1, output: 5 },
@@ -91,7 +91,6 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
     "MEDIA_DESK_AWS_ACCESS_KEY_ID",
     "MEDIA_DESK_AWS_SECRET_ACCESS_KEY",
     "MEDIA_DESK_ANTHROPIC_API_KEY",
-    "MEDIA_DESK_OPENAI_API_KEY",
   ];
   const gateway = "VERCEL_AI_GATEWAY_API_KEY";
   const secrets = JSON.parse(await readFile(file(".secrets"), "utf8"));
