@@ -268,6 +268,27 @@ export function localMixer(): Mixer {
       return out.toBuffer();
     },
     async seconds(bytes, { signal }) {
+      signal.throwIfAborted();
+      // At the mix rate PCM needs no resampling, mastering or encoding to count frames.
+      try {
+        const wav = new WaveFile(bytes);
+        const { audioFormat, numChannels, sampleRate } = wav.fmt as {
+          audioFormat: number;
+          numChannels: number;
+          sampleRate: number;
+        };
+        if (
+          (audioFormat === 1 || audioFormat === 3) &&
+          sampleRate === MEASURE_PROFILE.sampleRate &&
+          numChannels > 0
+        ) {
+          const samples = wav.getSamples(true);
+          if (samples.length && samples.length % numChannels === 0)
+            return samples.length / numChannels / sampleRate;
+        }
+      } catch {
+        // Assetgrove also accepts encoded audio.
+      }
       const alone = await mixScene(
         { parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }] },
         new Map([["alone", bytes]]),
