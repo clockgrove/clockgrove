@@ -11,6 +11,16 @@ SELECT set_config(
 DO $$
 BEGIN
   BEGIN
+    PERFORM clockgrove.begin_player_media('tenant-a','world-a','player','photo','open',1000,1);
+    RAISE EXCEPTION 'player admitted a check directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM clockgrove.player_media_report('tenant-a','world-a');
+    RAISE EXCEPTION 'player read owner media evidence';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.begin_world_media('tenant-a','world-a','player','picture','turn',
       '00000000-0000-0000-0000-000000000001',1000,1,false);
     RAISE EXCEPTION 'player admitted media directly';
@@ -271,6 +281,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'hint_rulings', 'none'),
   ('clockgrove', 'referee_budgets', 'none'),
   ('clockgrove', 'rerun_budgets', 'none'),
+  ('clockgrove', 'player_media_checks', 'none'),
+  ('clockgrove', 'player_media_counts', 'none'),
+  ('clockgrove', 'player_media_removals', 'none'),
   ('clockgrove', 'world_media', 'none'),
   ('clockgrove', 'visitor_moderation_settings', 'none'),
   ('clockgrove', 'game_writings', 'none'),

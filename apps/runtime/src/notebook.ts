@@ -40,6 +40,7 @@ import {
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  playerStays,
   recordGuestVisit,
   visitorAnswers,
   visitorBrought,
@@ -84,8 +85,10 @@ export interface NotebookQuery {
   readonly before?: NotebookPlace;
 }
 
-/** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within what stands at one event. */
+/** A place between a notebook's entries, with an optional stay prefix and an offset within one event. */
 export interface NotebookPlace {
+  /** Zero-based stay in journal order. */
+  readonly stay?: number;
   /** Entries of the events before this one are before it. */
   readonly sequence: bigint;
   /**
@@ -97,9 +100,14 @@ export interface NotebookPlace {
 
 /** The place `earlier` gave, or undefined when it can't have given it. */
 export function notebookPlace(earlier: string): NotebookPlace | undefined {
-  const [, sequence, answers] = /^(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
-  if (sequence === undefined) return undefined;
-  return { sequence: BigInt(sequence), ...(answers && { answers: Number(answers) }) };
+  const [, stay, sequence, answers] =
+    /^(?:(\d+):)?(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
+  if (sequence === undefined || (stay && !Number.isSafeInteger(Number(stay)))) return undefined;
+  return {
+    ...(stay && { stay: Number(stay) }),
+    sequence: BigInt(sequence),
+    ...(answers && { answers: Number(answers) }),
+  };
 }
 
 interface Written {
@@ -338,37 +346,56 @@ export async function readNotebook(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
   artifacts: ArtifactStore | undefined,
-  scope: RuntimeScope,
-  context: TrustedExecutionContext,
+  original: RuntimeScope,
+  requester: TrustedExecutionContext,
   { about, before, thing, damage }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
-  const { personaId, worldMembershipId, principalId } = context;
-  if (!personaId || !worldMembershipId)
+  const { principalId } = requester;
+  if (!requester.personaId || !requester.worldMembershipId)
     throw new AuthorizationRefusedError("only a visitor has a notebook");
-  const authorization = worldAuthorization(context);
-  const installed = await reader.installedResources(authorization, scope, "policies");
+  const authorization = worldAuthorization(requester);
+  const installed = await reader.installedResources(authorization, original, "policies");
   const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
   const policy = visitorPolicyOf(policies);
   if (
     !policy ||
     (!damage &&
       thing === undefined &&
-      !(await keepsNotebook(client, authorization, scope, policy.notebook)))
+      !(await keepsNotebook(client, authorization, original, policy.notebook)))
   )
     return NO_NOTEBOOK;
-  const stored = await reader.hydrate(authorization, scope);
-  const head = stored.coveredHeadSequence;
+  const behavior = behaviorPolicyOf(policies);
+  const current = await reader.hydrate(authorization, original);
+  const stays =
+    behavior?.places && thing === undefined && !damage
+      ? await playerStays(client, authorization, {
+          ...original,
+          partitionId: current.partitionId,
+          personaId: requester.personaId,
+          worldMembershipId: requester.worldMembershipId,
+        })
+      : [];
+  const index = before?.stay ?? Math.max(0, stays.length - 1);
+  const stay = stays[index];
+  if (before?.stay !== undefined && !stay) return { version: 1, entries: [] };
+  const personaId = stay?.personaId ?? requester.personaId;
+  const worldMembershipId = stay?.worldMembershipId ?? requester.worldMembershipId;
+  const spaceId = stay?.spaceId ?? original.spaceId;
+  const scope = { ...original, spaceId };
+  const context = { ...requester, spaceId, worldMembershipId, personaId };
+  const stored =
+    spaceId === original.spaceId ? current : await reader.hydrate(authorization, scope);
+  const head = stay?.through ?? stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const caller = {
     ...authorization,
     callerKind: context.callerKind,
     authentication: context.authentication,
   };
-  const since = await visitorSince(client, caller, place);
+  const since = stay?.from ?? (await visitorSince(client, caller, place));
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
-  const behavior = behaviorPolicyOf(policies);
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter = await withClientTransaction(client, { authorization }, () =>
@@ -541,6 +568,14 @@ export async function readNotebook(
   };
 
   const start = since - 1n;
+  // A page stops at arrival, but the player can remember earlier stays in this partition.
+  const firstStay = stays.find(
+    (visit) =>
+      visit.spaceId === spaceId &&
+      visit.worldMembershipId === worldMembershipId &&
+      visit.personaId === personaId,
+  );
+  const evidenceStart = (firstStay?.from ?? since) - 1n;
   /** What an earlier stretch showed them, looked up once a page; nothing once `glances` is spent. */
   const glances: ReplayBudget = { left: REPLAYED };
   /** Whether something of this page was not found because an earlier stretch could not be replayed. */
@@ -560,7 +595,13 @@ export async function readNotebook(
       .filter((id) => !heard.has(id));
     const all = new Set(heard);
     if (elsewhere.length > 0)
-      for (const [id, sequence] of await eventPlaces(client, caller, place, elsewhere, start))
+      for (const [id, sequence] of await eventPlaces(
+        client,
+        caller,
+        place,
+        elsewhere,
+        evidenceStart,
+      ))
         if (sequence <= after) {
           const { heard, gap } = await glance(sequence);
           if (heard.has(id)) all.add(id);
@@ -590,7 +631,7 @@ export async function readNotebook(
         caller,
         place,
         id,
-        start,
+        evidenceStart,
         after,
       )) {
         // Mostly they saw it on coming in; otherwise it may have been lit while they stood there.
@@ -685,14 +726,21 @@ export async function readNotebook(
     }
     through = cut;
   }
-  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, scope);
-  const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
+  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, original);
+  const previous = stays[index - 1];
+  const prefix = stays.length ? `${index}:` : "";
+  const earlier =
+    through > start || cut !== undefined
+      ? `${prefix}${through + 1n}${split === undefined ? "" : `.${split}`}`
+      : previous?.through !== undefined
+        ? `${index - 1}:${previous.through + 1n}`
+        : undefined;
   return {
     version: 1,
     ...account,
     entries: written.map(({ entry }) => entry),
     // Declines may stand where the notebook starts, with no event after it.
-    ...((through > start || cut !== undefined) && { earlier }),
+    ...(earlier && { earlier }),
     ...((partial || missed) && { partial: true }),
   };
 }

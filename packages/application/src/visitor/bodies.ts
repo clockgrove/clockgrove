@@ -96,7 +96,7 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
     if (fact.kind === "departure-view") return state;
     if (fact.kind === "hid") return recordCover(state, visitorOf(event.attribution), fact.objectId);
     return fact.kind === "discovered"
-      ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
+      ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId, fact.touch)
       : recordFlame(state, fact.objectId, fact.burning);
   });
 

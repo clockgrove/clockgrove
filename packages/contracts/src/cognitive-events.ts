@@ -226,6 +226,7 @@ export interface PerceivedEvent {
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
+  readonly dangerWarning?: string;
   readonly elementCues?: readonly ElementCue[];
   readonly simulationTime: number;
   readonly spaceId: string;
@@ -291,6 +292,13 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(`${path}.sourceRevision`, "expected the source revision");
   const perceived =
     detailLevel === "none" ? undefined : decodePerceived(input.perceived, detailLevel, path);
+  if (
+    perceived?.dangerWarning !== undefined &&
+    (input.modality !== "system" ||
+      input.sourceEventType !== "wellbeing.integrated" ||
+      input.reasonCode !== "direct-target")
+  )
+    throw new ContractDecodeError(path, "expected a direct place danger warning");
   if (
     perceived?.standingSound !== undefined &&
     (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
@@ -461,6 +469,7 @@ function decodePerceived(
           "passage",
           "lightAction",
           "lightActor",
+          "dangerWarning",
           "elementCues",
           "waterLevels",
           "sound",
@@ -539,6 +548,9 @@ function decodePerceived(
     ...(actorIds === undefined ? {} : { actorIds }),
     ...(targetId === undefined ? {} : { targetId }),
     ...(waterLevels && { waterLevels }),
+    ...(input.dangerWarning !== undefined && {
+      dangerWarning: string(input.dangerWarning, path + ".dangerWarning"),
+    }),
     ...(elementCues && { elementCues }),
     ...(recognizedId === undefined ? {} : { recognizedId }),
   });

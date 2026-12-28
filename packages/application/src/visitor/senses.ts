@@ -226,7 +226,11 @@ function settle(input: Settlement | PhysicalSettlement) {
     const result = decideLivingSense(policy, current, { personaId, spaceId, senses }, action);
     if (!result.ok) return result;
     found.push(...result.found);
-    for (const fact of result.facts) {
+    for (const sensed of result.facts) {
+      const fact =
+        sensed.kind === "discovered" && action.kind === "touch"
+          ? { ...sensed, touch: true as const }
+          : sensed;
       if (
         fact.kind === "light-changed" &&
         fact.burning &&
@@ -466,6 +470,8 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense | Departure {
     return { kind, personaId, from: decodeOpaqueId(payload.from, "SpaceId"), handles, exits };
   }
   const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
+  if (kind === "discovered" && payload.touch === true && count === 4)
+    return { kind, personaId, objectId, touch: true };
   if ((kind === "discovered" || kind === "hid") && count === 3)
     return { kind, personaId, objectId };
   if (kind === "light-changed" && typeof burning === "boolean") {

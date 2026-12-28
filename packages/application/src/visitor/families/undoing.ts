@@ -4,6 +4,8 @@ import {
   applyKeptPoints,
   closuresHere,
   createWorldState,
+  discardedOrders,
+  forgetDiscardedOrders,
   type GamePerson,
   gameFactOf,
   keptThroughUndo,
@@ -72,8 +74,11 @@ export function undoActionOf(type: string, payload: unknown): UndoAction | undef
   );
 }
 
-function applyKept(state: WorldState, { kept, closures }: UndoneFact): WorldState {
-  return applyKeptClosures(applyKeptPoints(state, kept), closuresHere(state, closures));
+function applyKept(state: WorldState, { kept, closures, discarded }: UndoneFact): WorldState {
+  return applyKeptClosures(
+    applyKeptPoints(forgetDiscardedOrders(state, discarded), kept),
+    closuresHere(state, closures),
+  );
 }
 
 function subjectName(act: VisitorAct, id: string) {
@@ -178,6 +183,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     );
     const fact: UndoneFact = {
       action: "undone",
+      ...discardedOrders(state.games, back.facts),
       acts,
       players,
       kept,

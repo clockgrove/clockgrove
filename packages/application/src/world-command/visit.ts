@@ -8,6 +8,7 @@ import {
   borneBy,
   type CommandWorld,
   personaHolder,
+  placeOfSpace,
   relocated,
   sameHolder,
   type VisitorIdentity,
@@ -20,18 +21,17 @@ import {
   emptyVisitorSenses,
   handlingAudience,
   hidesVisitorItems,
-  moveDenial,
   type PlaceSeeds,
   returnBody,
   roomAcoustics,
   sensesOf,
   type VisitorSenses,
-  visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
+import { decodePartitionState } from "../partition-state.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
-import { leadsOut, outOfPlace } from "../visitor/crossing.js";
+import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
@@ -70,6 +70,7 @@ import type {
   LockedPartitionState,
   WorldCommandAppend,
   WorldCommandPorts,
+  WorldCommandStep,
 } from "./types.js";
 import type { VisitSeeds } from "./visit-rule.js";
 
@@ -648,7 +649,8 @@ export function visitorMoveJudge(
   installed: InstalledVisitorPolicy,
   behavior: WorldBehaviorPack,
 ) {
-  const { live: _live, ...snapshot } = locked;
+  // A hypothetical walk neither queues behind the last act nor starts another clock interval.
+  const { live: _live, clockPolicy: _clock, ...snapshot } = locked;
   const attribution = decodeAttributionEnvelope({
     ...request.command.attribution,
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
@@ -656,8 +658,18 @@ export function visitorMoveJudge(
   const senses = snapshot.visitorSenses ?? emptyVisitorSenses;
   const possessions = snapshot.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
-  return (from: SpaceId, exit: string, projected?: WorldState) => {
-    const state = projected ?? snapshot.document.state;
+  return (
+    from: SpaceId,
+    exit: string,
+    projected?: WorldState,
+    route?: { knownTo: SpaceId; step: WorldCommandStep },
+  ) => {
+    const knownTo = route?.knownTo;
+    const base = projected ?? snapshot.document.state;
+    const state =
+      base.place && knownTo && !outOfPlace(behavior.policy, base, knownTo)
+        ? withRoomFrame(base, frameOf(installed, knownTo))
+        : base;
     const command = {
       ...request.command,
       expected: { partitionRevision: state.revision },
@@ -671,36 +683,38 @@ export function visitorMoveJudge(
       possessions,
       amounts: behavior.policy.amounts,
     });
-    if (!move.ok || move.transition?.kind !== "moved") return;
-    const { spaceId } = move;
-    if (!projected) {
-      const denial = moveDenial(
-        { state, policy: installed.policy, personaId, senses },
-        move.transition,
-        visitorInventory(possessions, personaId),
-      );
-      return { spaceId, reason: denial?.reason };
-    }
-    const result = runVisit(
-      { admitted, installed, referee: undefined },
-      asked,
-      {
-        ...snapshot,
-        visitorAnchor: from,
-        revision: state.revision,
-        document: { ...snapshot.document, state },
-      },
-      attribution,
-      behavior,
-      state,
-      senses,
-      undefined,
-      snapshot.sharedWorld === true || visitorsOf(state).shared(),
-    );
-    if (result.outcome === "committed") return { spaceId, state: result.after?.state };
+    if (!move.ok && move.code === "no-exit") return;
+    const spaceId = move.ok ? move.spaceId : knownTo;
+    if (!spaceId) return;
+    const branch = {
+      ...snapshot,
+      visitorAnchor: from,
+      revision: state.revision,
+      document: { ...snapshot.document, state },
+    };
+    const result = route
+      ? route.step(branch)
+      : runVisit(
+          { admitted, installed, referee: undefined },
+          asked,
+          branch,
+          attribution,
+          behavior,
+          state,
+          senses,
+          undefined,
+          snapshot.sharedWorld === true || visitorsOf(state).shared(),
+        );
+    // A crossing commits a departure. Continue from the corresponding arrival instead,
+    // keeping the party on this private copy of the walker's map.
+    if (result.outcome === "committed" && !outOfPlace(behavior.policy, state, spaceId))
+      return {
+        spaceId,
+        state: result.after?.state ?? (result.state && decodePartitionState(result.state).state),
+      };
     const answer = result.stableResult as { refusal?: { reason?: string } };
     const reason = answer.refusal?.reason;
-    if (!reason) return undefined;
+    if (result.outcome !== "committed" && !reason) return;
     // Ask about the next exit with the same load. Never assume the player dropped a particular
     // thing, acquired a key or received help to get past this one.
     const person = personaHolder(personaId);
@@ -711,7 +725,18 @@ export function visitorMoveJudge(
       .map(({ objectId }) => objectId);
     if (lift) cargo.push(lift.objectId);
     for (const one of party) if (one.kind === "character") cargo.push(one.objectId);
-    const entities = relocated(state, cargo, { spaceId, frameId: frameOf(installed, spaceId) });
+    const frameId = frameOf(installed, spaceId);
+    const destination = state.place && placeOfSpace(behavior.policy, spaceId);
+    const arrival = destination
+      ? {
+          ...withRoomFrame(state, frameId),
+          place: {
+            placeId: destination.placeId,
+            ...(destination === behavior.policy.places?.[0] && { first: true as const }),
+          },
+        }
+      : state;
+    const entities = relocated(arrival, cargo, { spaceId, frameId });
     if (!entities) return { spaceId, reason };
     const visitors = state.visitors?.map((body) =>
       body.spaceId === from &&
@@ -721,6 +746,6 @@ export function visitorMoveJudge(
         ? { ...body, spaceId }
         : body,
     );
-    return { spaceId, reason, state: { ...state, entities, ...(visitors && { visitors }) } };
+    return { spaceId, reason, state: { ...arrival, entities, ...(visitors && { visitors }) } };
   };
 }

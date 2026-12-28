@@ -281,6 +281,7 @@ export function worldPerceptionInput(
 ) {
   const event = source.kernelEvent;
   if (!PERCEIVABLE.has(event.type)) return {};
+  if (event.type === "shop.paid" && event.payload.purpose !== "sale") return {};
   if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
@@ -311,7 +312,7 @@ export function worldPerceptionInput(
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
   // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
-    event.type === "way.released"
+    event.type === "way.released" || event.type === "shop.paid"
       ? "sight"
       : (policy.modalities[event.type] ??
         (event.type === "character.called" || event.type === "order.told"
@@ -649,6 +650,30 @@ function ordinaryObservations(
       policy,
     );
   }
+  if (
+    lapsed?.type === "wellbeing.integrated" &&
+    lapsed.payload.dangerWarning &&
+    lapsed.payload.danger
+  ) {
+    const { objectId: observerId, danger, dangerWarning } = lapsed.payload;
+    if (!declared.has(observerId)) return { perceptions: [], episodes: [] };
+    const draft = perceptionDraft({
+      source: { eventId: source.eventId, type: lapsed.type, simulationTime: lapsed.simulationTime },
+      reason: { observerId, code: "direct-target", detailLevel: "full" },
+      modality: "system",
+      resolverVersion: "place-danger@1",
+      revision: state.revision,
+      policyVersion: policy.policyVersion,
+      perceived: {
+        spaceId: danger.spaceId,
+        regionIds: [],
+        actorId: null,
+        targetId: null,
+        dangerWarning,
+      },
+    });
+    return { perceptions: [{ commandId: source.commandId, draft }], episodes: [] };
+  }
   if (lapsed?.type === "trade.lapsed") {
     // Nothing is seen of it: each resident who was party to the offer is told, wherever they are.
     const { from, to } = lapsed.payload;
@@ -722,7 +747,17 @@ function ordinaryObservations(
     policy.knownSounds !== undefined &&
     Object.hasOwn(policy.knownSounds, observerId) &&
     policy.knownSounds[observerId]!.includes(sounded);
+  const saleAudience =
+    lapsed?.type === "shop.paid" && lapsed.payload.purpose === "sale"
+      ? new Set<string>([
+          lapsed.payload.actorId,
+          lapsed.payload.payeeId,
+          ...(lapsed.payload.witnesses ?? []),
+        ])
+      : undefined;
   for (const reason of reasons) {
+    if (saleAudience && (reason.detailLevel !== "full" || !saleAudience.has(reason.observerId)))
+      continue;
     if (lapsed?.type === "way.released") {
       const observer = findEntity(state.entities, reason.observerId);
       if (
@@ -1184,6 +1219,7 @@ function perceptionDraft(input: {
     readonly lightAction?: PerceivedEvent["lightAction"];
     readonly injury?: PerceivedEvent["injury"];
     readonly releasedWays?: PerceivedEvent["releasedWays"];
+    readonly dangerWarning?: string;
     readonly wayHelp?: PerceivedEvent["wayHelp"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
@@ -1200,6 +1236,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(perceived.dangerWarning && { dangerWarning: perceived.dangerWarning }),
           ...(reason.detailLevel === "full" && perceived.injury && { injury: perceived.injury }),
           ...(reason.detailLevel === "full" &&
             perceived.lightAction && {

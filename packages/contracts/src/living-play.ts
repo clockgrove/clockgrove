@@ -249,6 +249,18 @@ const refused = fields({
   undoId: maybe(string),
 });
 const accepted = fields({
+  endings: maybe(
+    list(
+      fields({
+        gameId: string,
+        game: string,
+        ending: string,
+        says: string,
+        result: gameResult,
+        score: integer,
+      }),
+    ),
+  ),
   status: choice("committed", "waiting", "pending", "waited"),
   text: maybe(string),
   code: maybe(string),

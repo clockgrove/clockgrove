@@ -335,7 +335,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     shown: ["secret-id", "hidden-key"],
     discoveries: [
       { kind: "discovered", personaId: ada, objectId: "secret-id" },
-      { kind: "discovered", personaId: ada, objectId: "hidden-key" },
+      { kind: "discovered", personaId: ada, objectId: "hidden-key", touch: true },
     ],
     crossings: [{ kind: "moved", fromSpaceId: gate, spaceId: cave, exit: "down", personaId: ada }],
   });
