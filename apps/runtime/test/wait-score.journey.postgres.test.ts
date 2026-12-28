@@ -70,5 +70,20 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
     },
   ]);
   expect((await sleep("next")).scoreChanges).toMatchObject([{ worth: 8 }]);
-  expect((await sleep("first")).scoreChanges).toEqual(first.scoreChanges);
+  await sleep("third");
+  const last = await sleep("last");
+  expect(last.endings).toEqual([
+    {
+      gameId: "game-1",
+      game: "watch",
+      ending: "done",
+      says: "Dawn.",
+      result: "neither",
+      score: 10,
+    },
+  ]);
+  expect((await sleep("last")).endings).toEqual(last.endings);
+  const replay = await sleep("first");
+  expect(replay.scoreChanges).toEqual(first.scoreChanges);
+  expect(replay).not.toHaveProperty("endings");
 });

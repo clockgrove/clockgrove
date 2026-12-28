@@ -17,21 +17,17 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
         const act = message(message(receipt.ruling)?.act);
         if (!act) return;
         switch (act.kind) {
+          case "move":
+            return { type: "visitor.move", payload: act };
           case "fasten":
           case "unfasten":
           case "force":
+          case "brace":
+          case "bar":
             return { type: `visitor.${act.kind}`, payload: act };
-          case "move":
-            return { type: "visitor.move", payload: act };
           case "light":
           case "extinguish":
             return { type: "visitor.sense", payload: { action: act } };
-          case "brace":
-            if (receipt.fastening === "tipped") return;
-            return {
-              type: "visitor.mobility",
-              payload: { action: { kind: "drop", objectId: act.objectId } },
-            };
           case "pickup":
           case "drop":
           case "put":

@@ -51,6 +51,7 @@ export function comesIn(transition: VisitorTransition): boolean {
 // package-export
 export type Discovery = {
   readonly kind: "discovered";
+  readonly touch?: true;
   readonly personaId: WorldPersonaId;
   readonly objectId: ObjectId;
 };

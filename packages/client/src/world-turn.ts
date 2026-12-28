@@ -3,10 +3,10 @@
 import {
   ContractDecodeError,
   integer,
-  performedFastening,
   record,
   type ScenePerception,
   string,
+  turnAct,
   turnNarrator,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
@@ -68,6 +68,7 @@ const look = lenient(
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
+    lightLeft: fields({ id: string, name: string, left: integer, capacity: integer }),
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
@@ -270,6 +271,7 @@ export const decodeWorldTurnRecord = fields(
         "fasten",
         "unfasten",
         "force",
+        "bar",
       ),
       target: string,
     }),
@@ -294,13 +296,17 @@ function performedAct(
       return { kind: act.kind === "placeInContainer" ? "put" : act.kind, target: act.objectId };
     }
     case "sense":
-      return result.lightChanged && "target" in action.action
-        ? { kind: action.action.kind, target: action.action.target }
+      return "target" in action.action
+        ? turnAct(action.action.kind, action.action, result)
         : undefined;
+    case "referee":
+      return result.chosenEffect;
     case "fasten":
     case "unfasten":
     case "force":
-      return performedFastening(action.kind, action.target, result.fastening);
+    case "brace":
+    case "bar":
+      return turnAct(action.kind, action, result);
   }
   return undefined;
 }

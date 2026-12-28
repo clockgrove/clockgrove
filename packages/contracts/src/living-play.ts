@@ -35,20 +35,6 @@ export type LivingAction = {
   [field: string]: unknown;
 };
 
-/** The local sound cue for a fastening that actually changed in a committed turn. */
-export function performedFastening(
-  kind: "fasten" | "unfasten" | "force",
-  target: unknown,
-  fastening: unknown,
-) {
-  if (
-    typeof target === "string" &&
-    (fastening === "fastened" || fastening === "open" || fastening === "forced")
-  )
-    return { kind, target };
-  return undefined;
-}
-
 /** Guest tool arguments before the MCP adapter adds program identity or presentation options. */
 export interface LivingInputs {
   play_start: Entry & {
@@ -263,6 +249,18 @@ const refused = fields({
   undoId: maybe(string),
 });
 const accepted = fields({
+  endings: maybe(
+    list(
+      fields({
+        gameId: string,
+        game: string,
+        ending: string,
+        says: string,
+        result: gameResult,
+        score: integer,
+      }),
+    ),
+  ),
   status: choice("committed", "waiting", "pending", "waited"),
   text: maybe(string),
   code: maybe(string),

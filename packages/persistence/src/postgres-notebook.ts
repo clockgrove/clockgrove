@@ -1,4 +1,10 @@
 import type { RuntimeAuthorizationContext, StoredEvent } from "@clockgrove/application";
+import {
+  decodeOpaqueId,
+  type SpaceId,
+  type WorldMembershipId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visitors.js";
 
@@ -18,6 +24,62 @@ export function keepsNotebook(
       [scope.tenantId, scope.worldId],
     );
     return rows.length !== 0;
+  });
+}
+
+/** Consecutive stays in a player's own record. A crossing commits the departure before
+ * the arrival, even when neither clock advances. Leaving closes a stay too, since
+ * rejoining takes the player back to the entry place. Match the attributed membership
+ * rather than its room: visitor_authorized checks that it reaches the partition. */
+export function playerStays(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { cut } = await authorizeReader(client, authorization, scope);
+    if (cut) return [];
+    const { rows } = await client.query(
+      `SELECT e.space_id, m.membership_id, m.persona_id, e.partition_sequence::text AS sequence,
+              (e.payload->>'kind'='left' OR coalesce(e.payload->>'crossing'='departs',false)) AS leaving
+         FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id()) m
+         JOIN clockgrove.events e ON e.attribution->>'worldMembershipId'=m.membership_id
+          AND e.attribution->>'personaId'=m.persona_id
+        WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3)
+          AND e.principal_id=clockgrove.runtime_principal_id()
+          AND e.event_type='VisitorTransition'
+          AND clockgrove.visitor_authorized($1,$2,$3,e.partition_id,e.space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
+          AND (e.payload->>'kind' IN ('joined','left') OR e.payload->>'crossing' IS NOT NULL)
+        ORDER BY e.journal_position`,
+      [scope.tenantId, scope.worldId, scope.timelineId],
+    );
+    const stays: {
+      spaceId: SpaceId;
+      worldMembershipId: WorldMembershipId;
+      personaId: WorldPersonaId;
+      from: bigint;
+      through?: bigint;
+    }[] = [];
+    for (const row of rows as {
+      space_id: string;
+      membership_id: string;
+      persona_id: string;
+      sequence: string;
+      leaving: boolean;
+    }[]) {
+      const previous = stays.at(-1);
+      if (row.leaving) {
+        if (previous?.spaceId === row.space_id) previous.through = BigInt(row.sequence);
+      } else if (!previous || previous.through !== undefined || previous.spaceId !== row.space_id) {
+        stays.push({
+          spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+          worldMembershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
+          personaId: decodeOpaqueId(row.persona_id, "WorldPersonaId"),
+          from: BigInt(row.sequence),
+        });
+      }
+    }
+    return stays;
   });
 }
 
