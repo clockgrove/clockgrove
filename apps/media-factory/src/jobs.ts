@@ -64,12 +64,21 @@ async function render(frames: readonly Frame[], format: unknown): Promise<Answer
   return { panels: parts.map((p) => p.meta), bytes: Buffer.concat(parts.map((p) => p.bytes)) };
 }
 
-async function picture(body: Header, look: Look | undefined, desk?: MakingJobs): Promise<Answer> {
+async function picture(
+  body: Header,
+  look: Look | undefined,
+  desk?: MakingJobs,
+  ready?: () => void,
+): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   if (!desk) {
-    if (body.notebook !== undefined) {
-      const { notebookBoard } = await import("./picture/board.js");
+    // The local work deadline starts at READY. Load the drawing modules on cold-start time.
+    const boardModule =
+      body.notebook === undefined ? undefined : await import("./picture/board.js");
+    ready?.();
+    if (boardModule) {
+      const { notebookBoard } = boardModule;
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
       return board ? render([board], body.format) : { error: "invalid" };
     }
@@ -213,10 +222,7 @@ export async function run(
     return { ...(await check(body, file, account.paid)), spentMicrousd: account.spent() };
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);
-  if (job === "draw") {
-    ready?.();
-    return picture(body, look);
-  }
+  if (job === "draw") return picture(body, look, undefined, ready);
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
