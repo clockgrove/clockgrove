@@ -8,6 +8,7 @@ import {
   parseVisitorElementFact,
   parseVisitorTradeFact,
   parseWayFact,
+  type StallFact,
   undoneFactOf,
   type VisitedPlace,
   type WorldState,
@@ -32,7 +33,12 @@ export function recordFact(
   act: VisitorAct,
   decision:
     | { readonly ok: false; readonly code: string; readonly reason: string }
-    | { readonly ok: true; readonly state: WorldState; readonly fact: object },
+    | {
+        readonly ok: true;
+        readonly state: WorldState;
+        readonly fact: object;
+        readonly wage?: Extract<StallFact, { action: "shop-service" }>;
+      },
   {
     places,
     perceive = false,
@@ -53,6 +59,7 @@ export function recordFact(
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
+      ...(decision.wage && { wage: decision.wage }),
       ...(places && { places }),
       ...acts,
     },
@@ -113,6 +120,7 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const {
+    wage,
     work: _work,
     handling: _handling,
     exchange: _exchange,
@@ -122,6 +130,7 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     miss,
     ...payload
   } = event.payload as RecordedActs & {
+    wage?: unknown;
     fact?: unknown;
     work?: unknown;
     miss?: unknown;
@@ -180,7 +189,8 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     const shown = { ...payload, fact: { kind: contact.kind, act: { kind: contact.act.kind } } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
-  return miss === undefined &&
+  return wage === undefined &&
+    miss === undefined &&
     _handling === undefined &&
     deeds === undefined &&
     did === undefined &&
