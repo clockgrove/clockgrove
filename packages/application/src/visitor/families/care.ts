@@ -324,6 +324,13 @@ export const careFamily: VisitorFamily<"care"> = {
       setback,
       wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
     };
+    const payload = (warning?: string) => ({
+      action: care,
+      ...(serving && { serving }),
+      ...recovery,
+      ...(warning && { warning, confirmCommandId }),
+      ...(care.kind === "fatal" && policy.playerNeeds?.finalDeath && { finalDeath: true }),
+    });
     const decide = (warning?: string) =>
       decideBodyAction(
         state,
@@ -367,7 +374,7 @@ export const careFamily: VisitorFamily<"care"> = {
             { kind: "moved", fromSpaceId, spaceId, exit: "" },
             {
               state: confirmed.state,
-              payload: { action: care, ...recovery, warning, confirmCommandId },
+              payload: payload(warning),
             },
           );
         }
@@ -390,16 +397,9 @@ export const careFamily: VisitorFamily<"care"> = {
         { receipt: { condition: playerCondition(state, act.behavior.policy, act) } },
       );
     }
-    const payload = {
-      action: care,
-      ...(serving && { serving }),
-      ...recovery,
-      ...(warning && { warning, confirmCommandId }),
-      ...(care.kind === "fatal" && policy.playerNeeds?.finalDeath && { finalDeath: true }),
-    };
     return act.append(
       CARE,
-      payload,
+      payload(warning),
       // Fold the fact from the locked state so stock changes publish a delta and death ends offers.
       meal || care.kind === "fatal" ? { changed: state } : {},
     );
