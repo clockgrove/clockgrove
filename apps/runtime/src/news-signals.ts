@@ -596,7 +596,10 @@ async function newsSince(
             return;
           if (category !== "game") {
             const kind =
-              said || category === "say" || category === "whisper"
+              said ||
+              category === "say" ||
+              category === "whisper" ||
+              (source.type === "character.called" && frame.detailLevel === "full")
                 ? "speech"
                 : category === "join" || category === "movement" || category === "footsteps"
                   ? "visitor"
