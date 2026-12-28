@@ -13,13 +13,6 @@ import {
   type WorldPerceptionPolicy,
 } from "../world-perception.js";
 
-export function holdsAll(state: WorldState, ids: readonly string[]): boolean {
-  // Whoever is in this place of the world is there; the rest are in others and perceive nothing here.
-  if (state.place !== undefined) return true;
-  const held = new Set<string>(state.entities.map(({ objectId }) => objectId));
-  return ids.every((id) => held.has(id));
-}
-
 /**
  * The perceptions of a command's events, folded from the state the kernel stepped from, each episode
  * with the holder or shelter it is evidence about, for the post-commit pass to revise beliefs from, and, under a

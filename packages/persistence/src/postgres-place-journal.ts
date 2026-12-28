@@ -93,11 +93,13 @@ import {
   DECLARES_GAMES_SQL,
   decodeLockedPartitionState,
   dueLearners,
+  GuardRead,
   type HeldLearnedCognition,
   PostgreSqlWorldCommandJournal,
   proposalCitation,
   proposalRecorded,
   proposedEvaluation,
+  readHeldGuards,
   readHeldLearnedCognition,
   readTimelineClockPolicy,
   readWitnessedLead,
@@ -178,7 +180,7 @@ interface ActFences {
   readonly caller?: PlaceCaller;
   /** The visitors it may have reached. */
   readonly reached?: readonly ReachedVisitor[];
-  readonly learned?: ReadonlyMap<string, HeldLearnedCognition>;
+  readonly learned?: ReadonlyMap<string, Pick<HeldLearnedCognition, "version">>;
   readonly bringing?: LockedPartitionState["bringing"];
   readonly proposal?: ReturnType<typeof proposedEvaluation>;
   /** What the act named and its read did not find: its refusal stands while it is still not there. */
@@ -608,6 +610,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const commandHex = hex(request.commandBytes);
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
+    let guards: Awaited<ReturnType<typeof readHeldGuards>>;
     let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
     let askedShared: PlaceMemory | undefined;
     for (let stale = false; ; ) {
@@ -737,7 +740,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const learners =
         learning === undefined
           ? []
-          : dueLearners(memory.locked, learning.actorIds, learning.decides);
+          : dueLearners(memory.locked, learning.actorIds, learning.decides, learning.through);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
         // What an act needs beside the place is read once and kept; the act then looks again, since
@@ -769,10 +772,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           ...visiting?.locked,
           ...(learning?.guardsProperty && {
             guardEvidenceFor: (ids: readonly string[]) => {
-              // Only a potential witness needs a fresh transaction, after preceding writes.
-              if (ids.some((id) => learning.guardsProperty?.(id)))
-                throw new Error("Guard evidence requires the locked journal");
-              return [];
+              const watching = ids.filter((id) => learning.guardsProperty?.(id));
+              if (watching.some((id) => !guards?.versions.has(id))) throw new GuardRead(watching);
+              return guards?.beliefs ?? [];
             },
           }),
           learnedActors: learners,
@@ -798,6 +800,25 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         });
       } catch (error) {
         memory.live.settle(false);
+        if (error instanceof GuardRead) {
+          if (learners.length) return alone();
+          // Never await with a place open. Step again after the read, checking
+          // the audience against any movement since, and fence even a miss.
+          const ids = [...new Set([...(guards?.versions.keys() ?? []), ...error.actors])];
+          const { authorization } = request;
+          guards = await this.#connect(act, (client) =>
+            withClientTransaction(
+              client,
+              { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
+              () =>
+                asWorldOwner(client, authorization, memory.scope, () =>
+                  readHeldGuards(client, memory.scope, ids),
+                ),
+            ),
+          );
+          if (!guards) return alone();
+          continue;
+        }
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
         // Nor is a step that meets what ends a player's wait: the owner steps to that moment instead.
@@ -831,7 +852,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const fences: ActFences = {
         ...(asked.caller === undefined ? {} : { caller: asked.caller }),
         ...(visiting === undefined ? {} : { reached: visiting.reached }),
-        ...(learned.size === 0 ? {} : { learned }),
+        ...(guards ? { learned: guards.versions } : learned.size === 0 ? {} : { learned }),
         ...(bringing === undefined ? {} : { bringing }),
         ...(proposal === undefined ? {} : { proposal }),
         ...(absent === undefined ? {} : { absent }),
@@ -892,6 +913,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           return alone();
         stale = true;
         evidence = undefined;
+        guards = undefined;
       }
     }
   }

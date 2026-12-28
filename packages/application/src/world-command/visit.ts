@@ -140,7 +140,13 @@ export function visitorPlace(
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);
-  const context = { ...input, locked, perceiver, stops: reads.stops === true };
+  const addressed = (payload as VisitorPayload).actorId;
+  const stops =
+    reads.stops === true &&
+    (family.id !== "speech" ||
+      typeof addressed !== "string" ||
+      locked.live?.thing(addressed)?.movement?.status === "active");
+  const context = { ...input, locked, perceiver, stops };
   const place: VisitSeeds = {
     spaces: [...(reads.spaces ?? [])],
     things: [...(reads.things ?? [])],

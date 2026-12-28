@@ -835,7 +835,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               physicalBranch,
             ));
           const learners =
-            learning === undefined ? [] : dueLearners(locked, learning.actorIds, learning.decides);
+            learning === undefined
+              ? []
+              : dueLearners(locked, learning.actorIds, learning.decides, learning.through);
           const learned =
             learners.length === 0
               ? undefined
@@ -1603,18 +1605,7 @@ export async function readHeldLearnedCognition(
 ): Promise<ReadonlyMap<string, HeldLearnedCognition> | "malformed-row"> {
   const learned = await readLearnedCognition(client, key, actorIds);
   if (learned === "malformed-row") return learned;
-  const versions = await client.query(
-    `SELECT actor.actor_id, (
-         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch($1, $2))::text
-           FROM clockgrove.cognitive_events AS learned
-          WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
-            AND learned.actor_id = actor.actor_id
-            AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
-              'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text])
-       ) AS version
-       FROM unnest($4::text[]) AS actor (actor_id)`,
-    [key.tenantId, key.worldId, key.timelineId, actorIds],
-  );
+  const versions = await learnedVersions(client, key, actorIds);
   return new Map(
     versions.rows.map((value) => {
       const row = record(value, "learned version");
@@ -1638,13 +1629,22 @@ export function dueLearners(
   locked: LockedPartitionState,
   actorIds: readonly string[],
   decides?: WorldLearningRead["decides"],
+  through?: bigint,
 ): string[] {
   if (!decides && !actorIds.length) return [];
-  const due = new Set(
-    locked.document.schedules
-      .filter((item) => item.kind === "world.decision")
-      .map((item) => String(item.payload.objectId)),
-  );
+  const due = new Set<string>();
+  const target = locked.continuation?.record.originCommand.payload;
+  const until =
+    target &&
+    typeof target === "object" &&
+    "targetTime" in target &&
+    typeof target.targetTime === "bigint"
+      ? target.targetTime
+      : through;
+  for (const item of locked.document.schedules) {
+    if (until !== undefined && item.dueAt > until) break;
+    if (item.kind === "world.decision") due.add(String(item.payload.objectId));
+  }
   return decides
     ? [...due].filter(decides).sort()
     : [...new Set(actorIds)].filter((id) => due.has(id)).sort();
@@ -1777,7 +1777,47 @@ async function readDeedEvidence(
   }
 }
 
-class GuardRead extends Error {
+async function learnedVersions(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+) {
+  const versions = await client.query(
+    `SELECT actor.actor_id, (
+         SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch($1, $2))::text
+           FROM clockgrove.cognitive_events AS learned
+          WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
+            AND learned.actor_id = actor.actor_id
+            AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
+              'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text])
+       ) AS version
+       FROM unnest($4::text[]) AS actor (actor_id)`,
+    [key.tenantId, key.worldId, key.timelineId, actorIds],
+  );
+  return versions;
+}
+
+/** One repeatable snapshot for the placement decision and its batch's learned fence. */
+export async function readHeldGuards(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  ids: readonly string[],
+) {
+  const beliefs = await readGuardEvidence(client, key, ids, false);
+  if (beliefs === "malformed-row") return undefined;
+  const versions = await learnedVersions(client, key, ids);
+  return {
+    beliefs,
+    versions: new Map(
+      versions.rows.map((value) => {
+        const row = record(value, "guard version");
+        return [text(row, "actor_id"), { version: BigInt(text(row, "version")) }] as const;
+      }),
+    ),
+  };
+}
+
+export class GuardRead extends Error {
   constructor(readonly actors: readonly string[]) {
     super("Guard evidence required");
   }

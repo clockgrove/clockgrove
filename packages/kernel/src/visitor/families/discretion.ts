@@ -5,13 +5,14 @@ import type {
 } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, learningOn } from "../../cognition/beliefs.js";
-import { declaredActors, type WorldPerceptionPolicy } from "../../cognition/perceptions.js";
+import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
 import { deedReply } from "../../cognition/regard.js";
 import {
   DEFAULT_RELATIONSHIP_POLICY,
   type RelationshipPolicy,
   relationshipsOn,
 } from "../../cognition/relationships.js";
+import { declaredActors } from "../../perception/declarations.js";
 import { characterHere } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";

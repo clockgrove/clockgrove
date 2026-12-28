@@ -328,6 +328,9 @@ export async function runWorldCommand(
       ? {
           actorIds: [],
           ...(decides && { decides }),
+          ...(command.type === "world.advance" &&
+            isRecord(fields) &&
+            typeof fields.targetTime === "bigint" && { through: fields.targetTime }),
           ...(meeting && { meeting }),
           ...(discretion && { discretion }),
           ...(guards && { guardsProperty: guards }),

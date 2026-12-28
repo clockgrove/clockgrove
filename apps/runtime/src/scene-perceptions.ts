@@ -80,6 +80,7 @@ import {
   characterSeat,
   comesIn,
   commonsVisitorMap,
+  declaredActors,
   elementImpressions,
   elementOutcomes,
   emptyVisitorSenses,
@@ -1000,7 +1001,7 @@ export async function readScenePerceptions(
         .filter(
           (entry) =>
             entry.conversationMode ||
-            policy?.actors.includes(entry.objectId) ||
+            (policy && declaredActors(policy).has(entry.objectId)) ||
             (entry.needs !== undefined &&
               (state.lifecycle === undefined || entry.lifecycle?.status !== "dead")),
         )

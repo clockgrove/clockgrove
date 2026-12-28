@@ -281,6 +281,7 @@ export interface LockedPartitionState {
  */
 export interface WorldLearningRead {
   /** Test ids supplied by the schedule or the actual handling audience, under the lock. */
+  readonly through?: bigint;
   readonly decides?: (id: string) => boolean;
   readonly guardsProperty?: (id: string) => boolean;
   readonly meeting?: (

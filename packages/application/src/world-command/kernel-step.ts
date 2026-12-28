@@ -62,7 +62,7 @@ import {
 } from "../partition-state.js";
 import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
-import { textsIn } from "../visitor/reading.js";
+
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -89,7 +89,7 @@ import {
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./errors.js";
-import { commandPerceptions, holdsAll } from "./perceive.js";
+import { commandPerceptions } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { bindPhysicalContacts, settlePlayerClock } from "./player-clock.js";
@@ -495,7 +495,7 @@ export function runKernel(
     placed?.burning && perception?.policy.actors.length
       ? readPlace({
           things: [placed.objectId],
-          referenced: [...textsIn(perception.policy.policy)],
+
           localInteraction: true,
           personas: authorityDecision.inputs.personaId ? [authorityDecision.inputs.personaId] : [],
         })
@@ -898,10 +898,7 @@ export function runKernel(
       : {
           perceptions: commandPerceptions(
             perception,
-            // An act on part of a live world is perceived there: it holds every actor.
-            result.place !== undefined && holdsAll(result.place, perception.policy.actors)
-              ? result.place
-              : locked.document.state,
+            result.place ?? locked.document.state,
             after,
             journalEvents,
             command.commandId,

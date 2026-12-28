@@ -6,6 +6,7 @@ import { createWorldState } from "@clockgrove/domain";
 import {
   DEFAULT_BELIEF_POLICY,
   declaredActors,
+  perceptionPolicyOf,
   serializeNamedRandomState,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -85,24 +86,38 @@ it("reads local witnesses for pickup and speech independently of distant househo
         return Reflect.get(target, key);
       },
     });
-    const perception = {
-      actors,
-      policyVersion: "local@1",
-      modality: "sight",
-      modalities: {},
-      deeds: { ...DEFAULT_DEED_POLICY, encounters: ["guard"] },
-      policy: {
-        version: 3,
-        modalities: [
-          { modality: "sight", range: 20000 },
-          { modality: "sound", range: 20000 },
-        ],
-        access: [{ observerId: blocked!.objectId, effect: "deny" }],
-        attention: [],
-        occlusions: [],
-        subscribers: [],
-        viewers: [],
+    const installed = perceptionPolicyOf([
+      {
+        id: "local",
+        version: 1,
+        value: {
+          type: "clockgrove.perception-policy",
+          schemaVersion: 1,
+          actors,
+          modality: "sight",
+          modalities: {},
+
+          policy: {
+            version: 3,
+            modalities: [
+              { modality: "sight", range: 20000 },
+              { modality: "sound", range: 20000 },
+            ],
+            access: residents
+              .slice(1)
+              .map(({ objectId }) => ({ observerId: objectId, effect: "deny" })),
+            attention: [],
+            occlusions: [],
+            subscribers: [],
+            viewers: [],
+          },
+        },
       },
+    ])!;
+    const perception = {
+      ...installed,
+      actors,
+      deeds: { ...DEFAULT_DEED_POLICY, encounters: ["guard"] },
     } as const;
     declaredActors(perception);
     inspected = 0;

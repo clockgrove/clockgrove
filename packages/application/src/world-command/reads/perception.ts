@@ -11,6 +11,5 @@ export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iter
 const perception: VisitRead = ({ perceiver, personaId }, { referenced }) => {
   if (!perceiver) return;
   referenced.add(`scene:${personaId}`);
-  for (const name of textsIn(perceiver.policy)) referenced.add(name);
 };
 export default perception;

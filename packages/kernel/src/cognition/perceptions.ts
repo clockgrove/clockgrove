@@ -28,6 +28,7 @@ import {
   worldEventRole,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
+import { installedRules, declaredActors as membership } from "../perception/declarations.js";
 import { elementImpressions } from "../perception/elements.js";
 import { currentSenses, passageSenses } from "../perception/passages.js";
 import {
@@ -108,15 +109,9 @@ export interface WorldPerceptionPolicy {
   readonly ownership?: OwnershipPolicy;
 }
 
-const memberships = new WeakMap<readonly string[], ReadonlySet<string>>();
-
 // package-export
-export function declaredActors({ actors }: WorldPerceptionPolicy): ReadonlySet<string> {
-  const existing = memberships.get(actors);
-  if (existing) return existing;
-  const ids = new Set(actors);
-  if (Object.isFrozen(actors)) memberships.set(actors, ids);
-  return ids;
+export function declaredActors(policy: WorldPerceptionPolicy) {
+  return membership(policy);
 }
 
 const soundListeners = new WeakMap<object, (id: string) => boolean>();
@@ -180,7 +175,8 @@ export function perceptionPolicyOf(
       (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
   )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   const actors = Object.freeze([...value.actors] as string[]);
-  memberships.set(actors, new Set(actors));
+  membership({ actors });
+  installedRules.add(policy);
   if (visitors?.standingSounds?.length) soundListeners.set(policy, passiveSoundListener(policy));
   return {
     ...(deeds === undefined ? {} : { deeds }),

@@ -388,6 +388,7 @@ export class PostgreSqlPerceptionStore {
     scope: PerceptionCursorScope,
     request: {
       readonly actorIds: readonly string[];
+      readonly decayBefore?: number;
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
       readonly afterRelationshipId?: string;
@@ -396,7 +397,12 @@ export class PostgreSqlPerceptionStore {
   ): Promise<
     readonly { readonly timelineId: string; readonly payload: RelationshipRevisedPayload }[]
   > {
-    if (request.actorIds.length === 0 && request.touched.length === 0) return [];
+    if (
+      request.actorIds.length === 0 &&
+      request.touched.length === 0 &&
+      request.decayBefore === undefined
+    )
+      return [];
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, scope, async () => {
         const result = await this.client.query(
@@ -408,9 +414,9 @@ export class PostgreSqlPerceptionStore {
                FROM clockgrove.actor_relationships AS edge
               WHERE edge.tenant_id = $1 AND edge.world_id = $2
                 AND edge.timeline_id IN ($3, (SELECT parent_timeline_id FROM cognitive_cut))
-                AND edge.actor_id = ANY ($4::text[] || $5::text[])
-                AND (edge.actor_id = ANY ($4::text[])
-                  OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
+                AND ($11::bigint IS NOT NULL OR (edge.actor_id = ANY ($4::text[] || $5::text[])
+                  AND (edge.actor_id = ANY ($4::text[])
+                    OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))))
            ), own AS (
              SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
            ), inherited AS MATERIALIZED (
@@ -437,10 +443,12 @@ export class PostgreSqlPerceptionStore {
                       row_number() OVER (PARTITION BY actor_id, held.asked ORDER BY relationship_id) AS place
                  FROM known
                 CROSS JOIN LATERAL (
-                  SELECT actor_id = ANY ($4::text[]) AND ($10::text IS NULL OR relationship_id > $10)
+                  SELECT ($11::bigint IS NOT NULL OR actor_id = ANY ($4::text[])) AND ($10::text IS NULL OR relationship_id > $10)
                 ) AS held (asked)
              ) AS ranked
-              WHERE (asked AND place <= $8)
+              WHERE (asked AND place <= $8 AND (actor_id = ANY ($4::text[]) OR
+                       ((payload->>'simulationTime')::bigint <= $11
+                        AND (payload->>'magnitude')::integer > 0 AND payload->>'cause' <> 'owner-death')))
                  OR (actor_id, relationship_id) IN (SELECT * FROM touched)
            ), revision AS (
              SELECT relationship_id, timeline_id, payload,
@@ -471,6 +479,7 @@ export class PostgreSqlPerceptionStore {
             ACTOR_RELATIONSHIP_READ_LIMIT,
             inheritedOnly,
             request.afterRelationshipId ?? null,
+            request.decayBefore ?? null,
           ],
         );
         return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(

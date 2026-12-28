@@ -525,16 +525,21 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
     taking ? undefined : act,
     taking,
   );
-  const beliefs = held ?? act.locked.guardEvidenceFor?.([...seen, ...reduced]);
-  if (!beliefs?.length) return;
+  const owners = new Set<string>();
   for (const thingId of [objectId, ...inside]) {
     const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
     if (owner?.kind !== "character" || owner.objectId === taking) continue;
     if (!seen.includes(owner.objectId) && !reduced.includes(owner.objectId)) continue;
     const resident = findEntity(act.state.entities, owner.objectId);
     if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
+    owners.add(owner.objectId);
+  }
+  if (!owners.size) return;
+  const beliefs = held ?? act.locked.guardEvidenceFor?.([...owners]);
+  if (!beliefs?.length) return;
+  for (const holderId of owners) {
     const choice = deedChoices({
-      holderId: owner.objectId,
+      holderId,
       at: Number(act.state.simulationTime),
       deeds,
       beliefs,

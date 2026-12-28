@@ -3,7 +3,8 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { type SoundCue, soundBearing } from "@clockgrove/contracts";
 import type { CommonsState, WorldState } from "@clockgrove/domain";
-import { declaredActors, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors } from "../perception/declarations.js";
 import {
   resolveVisitorSoundAudience,
   resolveVisitorSpeechAudience,

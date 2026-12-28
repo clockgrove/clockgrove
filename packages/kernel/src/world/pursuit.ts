@@ -14,7 +14,8 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { declaredActors, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors } from "../perception/declarations.js";
 import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { goingAlong } from "../visitor/characters.js";
