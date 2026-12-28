@@ -341,6 +341,11 @@ it("brings the free resident who trusts the caller most and keeps them until for
       };
       await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-author'],
         privacy_ceiling='${JSON.stringify(privacyCeiling)}' WHERE principal_id='reader'`);
+      // The keeper starts in the hall, outside the reader's original partition.
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,'beacon.hall',principal_id,'hall-reader',persona_id,roles,grants,privacy_ceiling,now()
+        FROM clockgrove.world_memberships WHERE membership_id='reader-member'`);
       const member = {
         version: 1,
         ...target,
