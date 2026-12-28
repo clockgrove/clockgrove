@@ -91,7 +91,7 @@ export const careLookFamily: LookFamily<"care"> = {
           view,
         } = look;
         if (!policy.playerNeeds) {
-          return policy.tiredness?.warm && look.clockPolicy?.time === "play"
+          return policy.tiredness && look.clockPolicy?.time === "play"
             ? { care: [{ act: { kind: "rest" }, says: "rest" }] }
             : {};
         }

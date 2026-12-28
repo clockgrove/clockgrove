@@ -42,6 +42,11 @@ Detach them before moving the retained roots. Extinguishing affects lights and u
 material fires on both sides of the split. The same body wakes with full health less the
 cost, keeping other needs and conditions. Without a setback the dead body remains where it fell.
 
+Only full sight before recovery identifies the fallen player. Active cover screens them.
+The care fact records the room and resident witnesses for private perception replay. A
+resident who sees the fall remembers the player in a direct episode. A wake in another
+place produces no separate sight or sound of leaving.
+
 [word-budget]: # (159)
 
 ## Personal readings and relief

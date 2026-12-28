@@ -164,6 +164,18 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
             ? action.recipient
             : actorHolding(payload);
       const { learnedBy, recallWitnesses: witnesses, leftOnDeparture } = payload as MobilityPayload;
+      const { dropWatchers, spaceId, simulationTime } = payload as MobilityPayload;
+      if (action.kind === "drop" && dropWatchers?.length) {
+        state = {
+          ...state,
+          entities: state.entities.map((actor) => {
+            if (!dropWatchers.includes(actor.objectId)) return actor;
+            const again = actor.dropSite?.spaceId === spaceId;
+            if (again && actor.dropSite?.learnedAt !== undefined) return actor;
+            return { ...actor, dropSite: { spaceId, ...(again && { learnedAt: simulationTime }) } };
+          }),
+        };
+      }
       const passed = passingFacts(
         holderFacts(state, action.objectId, holder, {
           gift: action.kind === "give" && !!learnedBy,

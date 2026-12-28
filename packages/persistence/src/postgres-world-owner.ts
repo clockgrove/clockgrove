@@ -59,6 +59,7 @@ export interface WorldOwnerRoute {
 /** What alarm planning and an advance read before any lock: the clock row and next deadline. */
 export interface ClockOwnerState extends WorldOwnerRoute {
   readonly gameDeadline?: bigint | null;
+  readonly sealedDeadline?: bigint;
   readonly authorization: RuntimeAuthorizationContext;
   readonly policy: TimelineClockPolicy;
   readonly previewStopped?: true;
@@ -212,6 +213,9 @@ export class PostgreSqlWorldOwnerReader {
       const nextDueAt = row.next_due_at;
       return {
         ...routeOf(row),
+        ...(typeof row.sealed_deadline === "string" && {
+          sealedDeadline: BigInt(row.sealed_deadline),
+        }),
         ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
         authorization,
         ...(typeof row.unsettled_rule_head === "string"
@@ -801,9 +805,12 @@ const OPEN_GAMES_PATH = `$[1][*] ? (@[0] == "header")[1][1][*]
       ? (@[0] == "open")[1]`;
 // Project just the earliest wall deadline or reminder from header.state.games.open[*].turn.
 // Other clock reads stay on the clock row and the indexed simulation schedule.
-const GAME_DEADLINE_SQL = `CASE WHEN timeline.kind <> 'branch' THEN (
+// Only sealed turns carry waits. Reads wake these rounds without changing other games' late wakes.
+const deadlineSql = (filter: string) => `CASE WHEN timeline.kind <> 'branch' THEN (
   SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
-    'strict ${OPEN_GAMES_PATH}[1][*][1][*] ? (@[0] == "turn")[1][1][*]
+    'strict ${OPEN_GAMES_PATH}[1][*][1][*] ? (@[0] == "turn"${filter})[1][1][*]
       ? (@[0] == "deadline" || @[0] == "remindAt")[1][1]'
   ) deadlines(deadline)
-) END AS game_deadline,`;
+) END`;
+const GAME_DEADLINE_SQL = `${deadlineSql("")} AS game_deadline,
+  ${deadlineSql(' && exists (@[1][1][*] ? (@[0] == "waits"))')} AS sealed_deadline,`;

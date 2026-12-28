@@ -163,6 +163,11 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
   // Taking a deleted thing out needs only what erasing its file and words needed, so a narrowed caller
   // never leaves the thing standing.
   grant: (type) => (type === VISITOR_WITHDRAW ? "runtime:world-observe" : "runtime:world-command"),
+  // Check the derived id even if its current holder is in another room.
+  reads: ({ type, payload }) =>
+    type === VISITOR_BRING && typeof payload.item === "string"
+      ? { named: [broughtObjectId(payload.item)] }
+      : undefined,
   decode({ type, payload, installed }) {
     const { item } = payload;
     if (type === VISITOR_BRING)
