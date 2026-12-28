@@ -13,7 +13,7 @@ it("plays punctuated care and holding offers straight from a look", async ({ onT
     policy: ({ entities }) => ({
       carrying: true,
       playerNeeds: { clothing: [objectId] },
-      entities: entities.map((item) => item.id === objectId ? { ...item, name: "Cap!" } : item),
+      entities: entities.map((item) => (item.id === objectId ? { ...item, name: "Cap!" } : item)),
     }),
   });
   const sam = (await call("play_join", { name: "Sam Jr." })).value;
@@ -28,7 +28,9 @@ it("plays punctuated care and holding offers straight from a look", async ({ onT
     expect(offer).toBeDefined();
     return play(token, { words: offer!.says + suffix });
   };
-  const taken = await play(sam.token, { action: { kind: "carry", act: "pickup", thingId: objectId } });
+  const taken = await play(sam.token, {
+    action: { kind: "carry", act: "pickup", thingId: objectId },
+  });
   const worn = await repeat(sam.token, taken.look.care, "wear Cap!");
   expect(worn.look.condition.worn).toEqual([objectId]);
   const seen = await repeat(bo.token, bo.look.care, "look at Sam Jr.");
