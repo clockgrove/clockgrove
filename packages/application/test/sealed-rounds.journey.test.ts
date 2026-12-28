@@ -785,3 +785,46 @@ it("takes every kind of order a pack may name, and tells only its players how a 
     reason: "There is no such game being played.",
   });
 });
+
+it("explains order clashes to both players using only their own operands", async () => {
+  for (const named of [false, true]) {
+    const { world, clock, give, view, holder } = await table(
+      {
+        ...night,
+        conflicts: "first",
+        orders: { ...night.orders, ...(named && { clashOn: "named" }) },
+      },
+      never,
+      ["ada", "bo"],
+    );
+    // Bo cannot drop the unheld axe. Naming it still contests Ada's second pickup when opted in.
+    await give("bo", [take(HAMMER), drop(AXE)]);
+    await give("ada", [take(HAMMER), take(AXE)]);
+    await world.alarm(clock, NOW);
+    const ada = view("ada").lastRound!.outcomes;
+    const bo = view("bo").lastRound!.outcomes;
+    const clash = { rule: "first", things: [HAMMER] };
+    expect(ada[0]).toEqual({
+      kind: "take",
+      result: "done",
+      clash,
+      says: "Your take clashed over beacon.hammer. Earlier joiners take priority. It was carried out.",
+    });
+    expect(bo[0]).toEqual({
+      kind: "take",
+      result: "clashed",
+      clash,
+      says: "Your take clashed over beacon.hammer. Earlier joiners take priority. It was stopped.",
+    });
+    expect(holder(AXE)).toBe(PLAYERS.ada);
+    if (named) {
+      const clash = { rule: "first", things: [AXE] };
+      expect(ada[1]).toMatchObject({ result: "done", clash });
+      expect(bo[1]).toMatchObject({ result: "clashed", clash });
+      expect(JSON.stringify(ada)).not.toContain("drop");
+    } else {
+      expect(ada[1]).not.toHaveProperty("clash");
+      expect(bo[1]?.result).toBe("refused");
+    }
+  }
+});

@@ -35,6 +35,7 @@ import type { JournalEventDraft } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState } from "../partition-state.js";
 import { VISITOR_COMMONS } from "../visitor/events.js";
+import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, withActs } from "./acting.js";
 import { followingEvent, holdingEvent } from "./record.js";
 import { residentBody } from "./resident-play.js";
@@ -85,6 +86,17 @@ const CONTESTED: readonly {
       ),
   },
 ];
+
+// Only operands supplied by the player may appear in their report. State row keys can
+// include private identities and objects the player never saw.
+const operands = new Set(["objectId", "containerId", "toolId", "targetId", "target"]);
+function namedThings(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(namedThings);
+  if (!isRecord(value)) return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    operands.has(key) && typeof item === "string" && item ? [item] : namedThings(item),
+  );
+}
 
 /** What an act of `who` changed that another's order may have been for too. */
 function changedThings(before: WorldState, after: WorldState, who: GamePerson) {
@@ -248,27 +260,43 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         if (!sealed) return [];
         const order = orderAct(sealed);
         const kind = orderKind(kinds, order.type, order.payload) ?? kinds[0]!;
-        return [{ who, order, kind, things: new Set<string>() as ReadonlySet<string> }];
+        const names = new Set(namedThings(order.payload));
+        const things = new Set<string>();
+        if (phase.orders?.clashOn === "named")
+          for (const name of names) things.add(`named:${name}`);
+        return [{ who, order, kind, names, things }];
       });
       // Each is tried alone on what the step began with: two that change one thing clash.
       if (claims.length > 1)
         for (const claim of claims) {
           const tried = attempt(claim.who, claim.order, claim.kind);
-          if (tried.after) claim.things = changedThings(after.state, tried.after.state, claim.who);
+          if (tried.after)
+            for (const thing of changedThings(after.state, tried.after.state, claim.who))
+              claim.things.add(thing);
         }
       const lot = roundLot(open, given, at + 1);
       const lost = clashed(claims, phase.conflicts, ({ who }) => lot.of(who));
       for (const kind of kinds)
         for (const claim of claims) {
           if (claim.kind !== kind) continue;
+          const shared = [...claim.things].filter((thing) =>
+            claims.some((other) => other !== claim && other.things.has(thing)),
+          );
+          const matched = new Set(shared.map((thing) => thing.slice(thing.indexOf(":") + 1)));
+          const named = [...claim.names].filter((name) => matched.has(name));
+          const clash =
+            shared.length && phase.conflicts !== "all"
+              ? { rule: phase.conflicts, things: named.length ? named : [...claim.names] }
+              : undefined;
+          const report = (result: RoundOutcome["result"], why?: string) =>
+            tell(claim.who, { kind, result, ...(clash && { clash }), ...(why && { why }) });
           if (lost.has(claim)) {
-            const why = "another player's order was for the same thing.";
-            tell(claim.who, { kind, result: "clashed", why });
+            report("clashed");
             continue;
           }
           const tried = attempt(claim.who, claim.order, kind);
           if (!tried.done) {
-            tell(claim.who, { kind, result: "refused", why: tried.why });
+            report("refused", tried.why);
             continue;
           }
           // Whoever it takes out of a game's space has left that game before the act counts in it.
@@ -290,7 +318,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
                 ? event
                 : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
             );
-          tell(claim.who, { kind, result: "done" });
+          report("done");
         }
     }
 
