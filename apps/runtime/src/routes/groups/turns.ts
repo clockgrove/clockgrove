@@ -9,6 +9,7 @@ import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/cont
 
 import { story } from "../../turn-art.js";
 import { guestTurns } from "../../turn-radio.js";
+import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { availableMedia, type WorldMedia, worldTurn } from "../../world-media.js";
@@ -49,8 +50,17 @@ export const turnsRoutes: RouteGroup<"turns"> = {
         >(server, request, note, right, {
           name: "visitorTurn",
           scopeApart: true,
-          ask: async (read, scope, context, body) => {
+          ask: async (read, scope, context, body, conversationReader) => {
             const { turnMedia, presents = "text" } = body;
+            if (turnMedia === "board" || turnMedia === "review" || turnMedia === "memory")
+              return recollection(
+                server,
+                scope,
+                context,
+                conversationReader,
+                turnMedia,
+                record(body, "turn"),
+              );
             const asked = literal(
               turnMedia,
               [...CLIENT_PRESENTS, "painting", "strip", "radio", "available"] as const,

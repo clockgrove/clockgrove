@@ -24,6 +24,7 @@ interface VisitorRead<Name extends keyof VisitorReads, Query> {
     scope: RuntimeScope,
     context: TrustedContext,
     query: Query,
+    conversationReader: () => Promise<TrustedContext>,
   ) => Promise<{ readonly answer: unknown; readonly ok: boolean }>;
 }
 
@@ -63,7 +64,14 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
     }
     const read = server.bindings.worldCommands?.[name];
     if (!read) throw new WorldOwnerUnavailableError();
-    const { answer, ok } = await ask(read, scope, context, query);
+    const { answer, ok } = await ask(read, scope, context, query, () =>
+      server.authenticator.authorize(
+        identified,
+        metadata,
+        OBSERVE_GRANT,
+        scope.timelineId.startsWith("branch:") ? "conversation" : undefined,
+      ),
+    );
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);
   } catch (error) {

@@ -7,7 +7,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MediaDeskRadio } from "@clockgrove/client";
 import { openBlobStore } from "@clockgrove/grovestore";
 import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { assetgroveMaker, assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
@@ -22,6 +21,7 @@ import { groveShelf } from "../src/keep.js";
 import { MIN_CHECK_MICROUSD } from "../src/main.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook } from "../src/tickets.js";
+import { MediaDeskRadio } from "./media-radio.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const ink = fileURLToPath(new URL("fixtures/pictures/ink/picture", import.meta.url));

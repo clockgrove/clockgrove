@@ -14,17 +14,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import deskWorker, { MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
+import { fixturePass } from "../../apps/media-desk/test/fixture-pass.js";
+import { MediaDeskPictures } from "../../apps/media-desk/test/media-pictures.js";
+import { MediaDeskRadio } from "../../apps/media-desk/test/media-radio.js";
+import { MediaDeskSounds } from "../../apps/media-desk/test/media-sounds.js";
 import { readySet } from "../../apps/media-factory/src/radio/set.ts";
 import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  worldIssuer,
 } from "../../apps/runtime/src/media-desk.ts";
-import {
-  MediaDeskPictures,
-  MediaDeskRadio,
-  MediaDeskSounds,
-} from "../../packages/client/src/index.ts";
 import { writeAuthoredLighthouse } from "../../packages/simulator/test/fixtures/authored-lighthouse.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
@@ -320,7 +320,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
         "utf8",
       ),
     );
-    // A player's client, given the published address, asks under its path.
+    // Exercise the deployed service path with a test-only credential.
     const allowed = { allowed: true } as const;
     const refused = { allowed: false, reason: "world_disallows" } as const;
     const settings = {
@@ -332,7 +332,10 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
         gazette: refused,
         video: refused,
       },
-      mediaPass: await signer.pass(scope, "player", ["picture", "ambient_sound"]),
+      mediaPass: await fixturePass(
+        worldConfig.worldKey,
+        await worldIssuer(`https://${scratch.harbour.host}`, scope),
+      ),
     };
     const asked: string[] = [];
     const options = {

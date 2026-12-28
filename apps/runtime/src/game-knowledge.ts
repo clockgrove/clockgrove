@@ -124,7 +124,16 @@ export async function recordedGameFacts(
 }
 
 /** Only the caller's seats returned by gamesView can unlock this projection. */
-export async function withGameKnowledge(read: SightedRead, games: Games) {
+export async function withGameKnowledge(
+  read: SightedRead,
+  games: Games,
+): Promise<
+  Omit<Games, "ended"> & {
+    ended: (Games["ended"][number] & {
+      knowledge?: Account & { opening?: ReturnType<typeof openingComparison> };
+    })[];
+  }
+> {
   const { client, visitor, resources, state, head, authorization } = read;
   const wanted = new Set(
     games.ended
