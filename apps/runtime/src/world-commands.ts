@@ -999,7 +999,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
+      ownerReads((scope, context, name, stored) => this.sightedRead(scope, context, name, stored)),
     );
   }
   /**
@@ -1021,13 +1021,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     purpose?: "look" | "hint",
+    stored?: HydratedWorldOwner,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const state = await this.reader.hydrate(authorization, scope);
+    const state = stored ?? (await this.reader.hydrate(authorization, scope));
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
@@ -1220,11 +1221,13 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     name: string,
+    stored?: SightedRead["stored"],
   ): Promise<SightedRead> {
     const read = await this.visitorRead(
       scope,
       context,
-      name === "visitorHint" ? "hint" : undefined,
+      stored ? "look" : name === "visitorHint" ? "hint" : undefined,
+      stored,
     );
     const { authorization, state, installed, resources, visitor } = read;
     return {
