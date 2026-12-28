@@ -307,7 +307,7 @@ export function examineThing(
   const item = visitorItemById(policy, objectId);
   const thing = current.state.entities.find((entity) => entity.objectId === objectId);
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
-  const view = item && visitorItem(policy, visitor, item, lit);
+  const view = item && visitorItem(policy, visitor, item, lit, thing);
   const inHand = current.possessions.some(
     ({ objectId: held, holder }) =>
       held === objectId && holder.kind === "persona" && holder.personaId === visitor.personaId,

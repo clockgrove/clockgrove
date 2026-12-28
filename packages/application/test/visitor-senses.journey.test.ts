@@ -332,6 +332,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   expect(history.senses).toEqual(senses);
   expect(history.senses).toEqual({
     burning: [],
+    shown: ["secret-id", "hidden-key"],
     discoveries: [
       { kind: "discovered", personaId: ada, objectId: "secret-id" },
       { kind: "discovered", personaId: ada, objectId: "hidden-key" },

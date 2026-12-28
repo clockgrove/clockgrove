@@ -81,7 +81,7 @@ export interface VisitorSenses {
   /**
    * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
    * carried, outside it now. In the light each reads as an ordinary thing to everyone; in the dark
-   * it stays hidden from those who have not found it. In living worlds this also distinguishes a received gift in the visitor’s own hands.
+   * it stays hidden from those who have not found it. Living observers include their own discoveries here.
    */
   readonly shown?: readonly ObjectId[];
 }
@@ -132,9 +132,23 @@ export function discovered(visitor: VisitorObserver | undefined, id: string) {
   return visitor && discoveries(visitor).has(id);
 }
 
-/** Whether a thing carried out of its hiding room reads to everyone as ordinary here: in the light. */
+const shownSets = new WeakMap<readonly ObjectId[], ReadonlySet<string>>();
+
+/** Whether this observer can distinguish a shown thing in the light. */
 export function shownLit(visitor: VisitorObserver | undefined, id: string, lit: boolean) {
-  return lit && !!visitor?.senses.shown?.some((shown) => shown === id);
+  const shown = visitor?.senses.shown;
+  if (!lit || !shown) return false;
+  let ids = op(shownSets.get(shown));
+  if (!ids) {
+    const members = new Set<string>();
+    for (const member of shown) {
+      visit();
+      op(members.add(member));
+    }
+    ids = members;
+    op(shownSets.set(shown, ids));
+  }
+  return op(ids.has(id));
 }
 
 /** Whether a hidden thing is known to this visitor here: found, or shown and seen in the light. */
