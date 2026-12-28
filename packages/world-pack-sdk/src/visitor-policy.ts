@@ -7,6 +7,7 @@ import {
 } from "./declaration-list.js";
 import { fail } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
+import { checkLivingRoles } from "./validation/living-roles.js";
 import { list, unique } from "./validation/policy-fields.js";
 import { exact, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
 import { VisitorNames } from "./validation/visitor-names.js";
@@ -306,5 +307,6 @@ export function readVisitorPolicy(
         placed.add(id);
       }
     }
+  checkLivingRoles(policy, path);
   return deepFreeze<VisitorPolicy>(policy);
 }

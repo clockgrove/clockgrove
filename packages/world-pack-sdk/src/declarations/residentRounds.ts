@@ -113,11 +113,11 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       const step = readStep(item, here, actorId, reading);
       if (step.kind === "go") {
         const to = exits.get(room)?.get(step.exit);
-        if (!to || !spaceIds.has(to))
+        if (!to || to === room || !spaceIds.has(to))
           fail(
             "INVALID_POLICY",
             here + ".exit",
-            "expected an exit to a visitor space from " + room,
+            "expected an exit to another visitor space from " + room,
           );
         room = to;
       }

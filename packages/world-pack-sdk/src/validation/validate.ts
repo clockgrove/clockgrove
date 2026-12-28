@@ -19,6 +19,7 @@ import {
   type ArchetypeDefinition,
   amountKind,
   CompositionError,
+  containmentSchema,
   createDefinitionRegistry,
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
@@ -95,6 +96,7 @@ import {
   parseSeedCommands,
   parseSpace,
 } from "./collections.js";
+import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
   compareText,
@@ -1916,6 +1918,7 @@ export async function validateWorldPackSource(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
+  const roleActors = new Map<string, RoleActor>();
   const rounds = new Map(
     visitorPolicy?.residentRounds?.map((round, i) => [round.actorId, { round, i }]),
   );
@@ -1955,6 +1958,15 @@ export async function validateWorldPackSource(
       fail("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
     const actorId = item.located.entry.id;
     const components = resolved.state.components;
+    if (visitorPolicy)
+      roleActors.set(actorId, {
+        kind: item.archetypeRef.id,
+        ...(item.placement && { space: item.placement.space.id }),
+        resource: !!components["clockgrove.resource"],
+        container:
+          containmentSchema.safeParse(components["clockgrove.containment"]?.state).data?.kind ===
+          "object",
+      });
     if (
       shopResidents.has(actorId) &&
       !components["clockgrove.needs"] &&
@@ -1984,6 +1996,8 @@ export async function validateWorldPackSource(
     }
   }
 
+  if (visitorPolicy)
+    checkLivingRoles(visitorPolicy, visitorPolicyLoc, roleActors, behaviorPolicy?.processes);
   const entries = (list: Located<ResourceEntry>[]) =>
     list.map(({ entry }) => ({ ...entry })).sort(byIdentity);
   const traitDocuments = traitDefinitions

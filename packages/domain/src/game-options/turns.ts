@@ -161,8 +161,8 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[], m
           : record(
               raw,
               field,
-              [...shared, "from", "conflicts", "missing"],
-              ["deadlineMs", "remindMs", "orders", "choose"],
+              [...shared, "conflicts"],
+              ["from", "missing", "deadlineMs", "remindMs", "orders", "choose"],
             );
     const base = {
       id: told(row.id, `${field}.id`),

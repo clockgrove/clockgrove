@@ -305,3 +305,148 @@ it("requires resident harm permission to name a resident as a strike target", ()
   expect(() => read(false)).toThrow(/permission/u);
   expect(read(true).residentRounds).toEqual(residentRounds);
 });
+
+function refusal(change: object, field: string) {
+  expect(() => parseVisitorPolicy({ ...policy, ...change })).toThrow(
+    expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy." + field }),
+  );
+}
+const describeEntity = (id: string, fields: object) =>
+  policy.entities.map((entity) => (entity.id === id ? { ...entity, ...fields } : entity));
+
+it("checks resident roles against visitor actions, movement and seeded mobility", async () => {
+  for (const fields of [
+    { light: true },
+    { toolUses: ["strike"] },
+    { targetUses: ["consume"] },
+    { media: { kind: "recording", transcript: "Words." } },
+    { discoverBy: "touch" },
+    { group: "crowd" },
+  ])
+    refusal({ entities: describeEntity("port.courier", fields) }, "residentRounds[0].actorId");
+  refusal(
+    {
+      residentDecisions: [
+        {
+          id: "leave",
+          actorId: "port.courier",
+          spaceId: "port.hall",
+          when: { kind: "enter" },
+          choices: [
+            { id: "stay", label: "Stay", effect: { kind: "quiet" } },
+            { id: "go", label: "Leave", effect: { kind: "go", exit: "outside" } },
+          ],
+          fallback: "stay",
+        },
+      ],
+    },
+    "residentDecisions[0].choices[1].effect.exit",
+  );
+  for (const profile of [
+    { mobility: "world" },
+    { mobility: "anchored", container: { open: true } },
+  ])
+    expect(
+      await pack("port.courier", "port.hall", "play", {
+        mobility: {
+          ...policy.mobility,
+          archetypes: [...policy.mobility.archetypes, { id: "port.person", ...profile }],
+        },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[1].residentRounds[0].actorId" },
+    });
+});
+
+it("checks object roles for required lights, promises, trades and retrieval", async () => {
+  const spaces = [
+    {
+      ...policy.spaces[0],
+      exits: [
+        {
+          name: "outside",
+          to: "port.pier",
+          requires: { state: "burning", entityId: "port.pin", reason: "Bring light." },
+        },
+      ],
+    },
+    policy.spaces[1],
+  ];
+  const light = describeEntity("port.pin", { light: true, toolUses: ["strike"] });
+  refusal({ spaces }, "spaces[0].exits[0].requires.entityId");
+  expect(parseVisitorPolicy({ ...policy, spaces, entities: light }).spaces).toEqual(spaces);
+  const promise = { want: "port.pin", ask: "A pin?", kept: "Thanks." };
+  refusal(
+    { entities: describeEntity("port.keeper", { manner: { promise, keeps: ["port.pin"] } }) },
+    "residentRounds[0].steps[0].objectId",
+  );
+  const check = async (extra: object, field: string) =>
+    expect(await pack("port.courier", "port.hall", "play", extra)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[1]." + field },
+    });
+  await check(
+    {
+      entities: describeEntity("port.keeper", {
+        manner: { promise: { ...promise, want: "port.courier" } },
+      }),
+    },
+    "entities[1].manner.promise.want",
+  );
+  const game = {
+    id: "home",
+    name: "Home",
+    about: "Bring it home.",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Carry it.",
+        result: "win",
+        when: {
+          is: "all",
+          of: [
+            { is: "player-in", space: "port.hall" },
+            { is: "player-holds", thing: "port.keeper" },
+          ],
+        },
+      },
+    ],
+  };
+  await check({ games: [game] }, "games[0].endings[0].when.of[1].thing");
+  refusal(
+    {
+      residentRounds: [
+        { ...round, steps: [{ kind: "swap", objectId: "port.pin", leaveId: "port.keeper" }] },
+      ],
+      entities: describeEntity("port.keeper", { manner: { promise } }),
+    },
+    "residentRounds[0].steps[0].leaveId",
+  );
+});
+
+it("refuses a self-loop at the step taking it, even after changing rooms", () => {
+  refusal(
+    {
+      spaces: [
+        policy.spaces[0],
+        { ...policy.spaces[1], exits: [{ name: "around", to: "port.pier" }] },
+      ],
+      residentRounds: [
+        {
+          ...round,
+          repeat: false,
+          steps: [
+            { kind: "go", exit: "outside" },
+            { kind: "go", exit: "around" },
+          ],
+        },
+      ],
+    },
+    "residentRounds[0].steps[1].exit",
+  );
+});
