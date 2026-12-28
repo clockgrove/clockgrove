@@ -18,9 +18,7 @@ const policy = {
   ],
 };
 
-it("offers the same tries on dark ways and gives nothing away for guessed ones", async ({
-  onTestFinished,
-}) => {
+it("keeps blocked ways and unseen fastenings out of a dark menu", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call } = await start("dark", true, undefined, {
     time: "play",
@@ -42,9 +40,12 @@ it("offers the same tries on dark ways and gives nothing away for guessed ones",
   const { token } = (await call("play_start")).value;
   const { value } = await call("play_look", { token });
   for (const target of ["north", "east"]) {
-    expect(value.may.act).toContainEqual({ kind: "go", exit: target });
+    expect(value.may.act).not.toContainEqual({ kind: "go", exit: target });
+    expect(
+      (await call("play_act", { token, action: { kind: "go", exit: target } })).value.outcome,
+    ).toMatchObject({ status: "refused" });
     for (const kind of ["fasten", "unfasten", "force"])
-      expect(value.may.act).toContainEqual({ kind, target });
+      expect(value.may.act).not.toContainEqual({ kind, target });
   }
   expect(value.may.act).not.toContainEqual(expect.objectContaining({ target: "steps" }));
   for (const target of ["steps", "invented"]) {

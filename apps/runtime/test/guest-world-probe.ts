@@ -77,7 +77,7 @@ export async function guestWorldProbe(
     expect(typeof personaId).toBe("string");
     const before = await call("play_look", { token });
     expect(before.look.standing).toBeUndefined();
-    expect(before.may.act).toContainEqual({ kind: "stand" });
+    expect(before.may.inputs).toContainEqual({ kind: "stand" });
     const instruction = { kind: "wait", perception: "arrival" };
     const acted = await call("play_act", { token, action: { kind: "stand", instruction } });
     expect(acted.outcome.status).toBe("committed");

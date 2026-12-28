@@ -80,7 +80,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     cold: false,
     thresholds: [],
   });
-  expect(first.may.act).toContainEqual({ kind: "rest" });
+  expect(first.may.act).toContainEqual({ kind: "rest", minutes: 1 });
   const take = (thingId: string) => act({ kind: "carry", act: "pickup", thingId });
   expect((await take(axe)).may.act).toContainEqual({ kind: "wear", objectId: axe });
   const worn = await act("put on Axe");

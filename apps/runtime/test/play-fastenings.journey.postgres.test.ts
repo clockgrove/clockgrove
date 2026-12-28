@@ -54,7 +54,13 @@ it("lists and performs plain fastening and damage acts without a model", async (
   const lockDoor = { kind: "fasten", target: "north" };
   const force = { kind: "force", target: "north" };
   expect(held.may.act).toEqual(
-    expect.arrayContaining([unlock, force, { kind: "hit" }, { kind: "bar" }, { kind: "brace" }]),
+    expect.arrayContaining([
+      unlock,
+      force,
+      { kind: "hit", toolId: hammer, targetId: desk },
+      { kind: "bar", objectId: "beacon.chair", targetId: chest },
+      { kind: "brace", objectId: hammer, exit: "north" },
+    ]),
   );
   expect(held.may.act).not.toContainEqual(lockDoor);
   const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
@@ -71,14 +77,28 @@ it("lists and performs plain fastening and damage acts without a model", async (
   expect((await play(force)).outcome.fastening).toBe("held");
   const tools = { toolId: hammer, targetId: desk };
   const hit = await play({ kind: "hit", ...tools });
-  expect(hit.may.act).toContainEqual({ kind: "mend" });
+  expect(hit.may.act).toContainEqual({
+    kind: "mend",
+    toolId: hammer,
+    targetId: desk,
+    materialId: "beacon.axe-01",
+  });
   const repaired = await play({ kind: "mend", ...tools, materialId: "beacon.axe-01" });
-  expect(repaired.may.act).not.toContainEqual({ kind: "mend" });
+  expect(repaired.may.act).not.toContainEqual({
+    kind: "mend",
+    toolId: hammer,
+    targetId: desk,
+    materialId: "beacon.axe-01",
+  });
   const barred = await play({ kind: "bar", objectId: "beacon.chair", targetId: chest });
   expect(barred.outcome.fastening).toBe("barred");
-  expect(barred.may.act).not.toContainEqual({ kind: "bar" });
+  expect(barred.may.act).not.toContainEqual({
+    kind: "bar",
+    objectId: "beacon.chair",
+    targetId: chest,
+  });
   const braced = await play({ kind: "brace", objectId: hammer, exit: "north" });
-  expect(braced.may.act).not.toContainEqual({ kind: "brace" });
+  expect(braced.may.act).not.toContainEqual({ kind: "brace", objectId: hammer, exit: "north" });
 });
 
 it("keeps a lock out of a hearing-only player's menu", async ({ onTestFinished }) => {
@@ -90,7 +110,7 @@ it("keeps a lock out of a hearing-only player's menu", async ({ onTestFinished }
   });
   const { token } = (await call("play_start")).value;
   const { value } = await call("play_look", { token });
-  expect(value.may.act).toContainEqual({ kind: "say" });
+  expect(value.may.inputs).toContainEqual({ kind: "say" });
   for (const kind of ["fasten", "unfasten", "force"])
     expect(value.may.act).not.toContainEqual(expect.objectContaining({ kind }));
   const { value: tried } = await call("play_act", { token, action: { kind: "go", exit: "north" } });

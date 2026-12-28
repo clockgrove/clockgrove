@@ -24,7 +24,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
       for (const refill of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
-        expect(start.value.may.act).toContainEqual({ kind: "light" });
+        expect(start.value.may.act).toContainEqual({ kind: "light", target: lamp });
         const { token, personaId, invitation } = start.value;
         const light = { kind: "light", target: lamp };
         const changes: object[] = [];
@@ -79,7 +79,9 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           const supply = (look: { counted: unknown }, count: number) =>
             expect(look.counted).toContainEqual(expect.objectContaining({ id: "cave.oil", count }));
           supply(await act(take("cave.oil")), 6);
+          expect((await call("play_look", { token })).value.may.act).toContainEqual(fill);
           oil(await act(fill), 6);
+          expect((await call("play_look", { token })).value.may.act).not.toContainEqual(fill);
           supply(await act({ kind: "sleep", minutes: 3 }), 3);
           await act(light);
           oil(await act({ kind: "extinguish", target: lamp }), 5);
