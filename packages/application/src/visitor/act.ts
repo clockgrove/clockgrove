@@ -158,6 +158,7 @@ export function stayingToHelp(
     }).has(id)
   )
     return answeredNo(act, name, { code: "declined", reason: "I need to stay here and help." });
+  return undefined;
 }
 
 /** A refusal that names the part of the command it is about. */
