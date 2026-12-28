@@ -21,6 +21,7 @@ import { causedEvents, followed } from "../causing.js";
 import { VISITOR_SPEECH } from "../events.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
+import { dialogue } from "../handling.js";
 import { type Named, offer, type VisitorOffer } from "../offers.js";
 import { isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -83,15 +84,13 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
     throw new PartitionStateIntegrityError("malformed-document");
   const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
   const witnesses = witnessIds(payload.witnesses);
+  // Appearance evidence stays in the journal. Feeds and command readers get only speech.
+  const fields = Object.keys(payload).length - Number("dialogue" in payload);
   const { kind, text } = payload;
-  if ((kind === "say" || kind === "emote") && Object.keys(payload).length === 4)
+  if ((kind === "say" || kind === "emote") && fields === 4)
     return { kind, text, spaceId, witnesses };
   const sourced = "sources" in payload;
-  if (
-    kind === "say" &&
-    "speakerActorId" in payload &&
-    Object.keys(payload).length === (sourced ? 6 : 5)
-  )
+  if (kind === "say" && "speakerActorId" in payload && fields === (sourced ? 6 : 5))
     return {
       kind,
       text,
@@ -105,7 +104,7 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
     kind === "whisper" &&
     "recipientActorId" in payload &&
     (!unheard || payload.recipientUnheard === true) &&
-    Object.keys(payload).length === (unheard ? 6 : 5)
+    fields === (unheard ? 6 : 5)
   )
     return {
       kind,
@@ -121,7 +120,7 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
     "recipientPersonaId" in payload &&
     "recipientPrincipalId" in payload &&
     "recipientWorldMembershipId" in payload &&
-    Object.keys(payload).length === 7
+    fields === 7
   )
     return {
       kind,
@@ -259,7 +258,20 @@ export const speechFamily: VisitorFamily<"speech"> = {
     }
     const append = act.append(
       VISITOR_SPEECH,
-      { ...witnessed, ...(recipient !== undefined ? presentRecipient : {}) },
+      {
+        ...witnessed,
+        ...(recipient !== undefined ? presentRecipient : {}),
+        ...(act.perception &&
+          !recipient && {
+            dialogue: dialogue(
+              act,
+              character ??
+                (addressedId && characterPresent(state, spaceId, addressedId)
+                  ? addressedId
+                  : undefined),
+            ),
+          }),
+      },
       record,
     );
     if (kept) return act.perceiveEvents(append);

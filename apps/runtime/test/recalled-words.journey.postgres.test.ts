@@ -71,7 +71,7 @@ it("each character recalls only the words it perceived, quoted and never followe
       expect(keeper.quotes).toEqual([0, 1]);
       const pilot = await ask("beacon.pilot");
       expect(pilot.reply).toContain(
-        `. I heard visitor persona-runtime say; their words, ${MARKER} ${JSON.stringify(SAID)}`,
+        `. I heard a visitor say; their words, ${MARKER} ${JSON.stringify(SAID)}`,
       );
       expect(pilot.quotes).toEqual([1, 0]);
       expect(pilot.reply).not.toContain("Day nine");
