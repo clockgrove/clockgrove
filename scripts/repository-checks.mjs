@@ -128,7 +128,7 @@ const tasks = {
     [code, "**/*.{json,jsonc}", "pnpm-workspace.yaml", "docs/protocols/realtime-projection.md"],
     [names],
   ],
-  kinds: [["{apps,packages}/*/src/**/*.ts", browser, schema]],
+  kinds: [["{apps,packages}/*/src/**/*.ts", "scripts/world-kinds/**", browser, schema]],
   links: [["$TURBO_DEFAULT$"], [names]],
   manifests: [[manifests, ...supply]],
   membership: [[schema]],
