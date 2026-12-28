@@ -14,8 +14,8 @@ it("locates fire through an exit and tells each arriving or waiting player only 
     policy: { game: { fire: true }, actLengths: { move: 0, pickup: 0 } },
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
     facts: [
-      { subject: wood, fact: "material", value: "oak" },
       { subject: wood, fact: "heat", value: "burning", status: "sealed" },
+      { subject: wood, fact: "material", value: "oak" },
     ],
   });
   const here = "Flames cast a flickering light. You smell smoke. You hear fire crackling.";
