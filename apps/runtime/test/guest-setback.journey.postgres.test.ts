@@ -82,8 +82,9 @@ it("records ordinary play without danger or setback", async ({ onTestFinished })
   // The fixture starts at 100000 ms. One decision interval adds 100 hunger and 50 thirst.
   const vitals = (await journal.events()).flatMap(({ payload }) => {
     if (!payload.kernelEvent) return [];
-    const event = decodeCanonicalNode(payload.kernelEvent) as { playerVitals?: unknown[] };
-    return event.playerVitals ?? [];
+    const event = decodeCanonicalNode(payload.kernelEvent) as { playerVitals?: object[] };
+    // Canonical records have null prototypes. Compare every own field with a literal.
+    return event.playerVitals?.map((row) => ({ ...row })) ?? [];
   });
   expect(vitals).toStrictEqual([
     {
