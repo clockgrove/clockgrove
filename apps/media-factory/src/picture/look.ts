@@ -381,7 +381,16 @@ function parseRadio(value: unknown): LookRadio {
     "ways",
   ]);
   if (radio.acts !== undefined)
-    exact(object(radio.acts, "radio.acts"), "radio.acts", ["pickup", "light", "extinguish", "put"]);
+    exact(object(radio.acts, "radio.acts"), "radio.acts", [
+      "pickup",
+      "light",
+      "extinguish",
+      "put",
+      "bar",
+      "fasten",
+      "unfasten",
+      "force",
+    ]);
   return {
     narrator: voice(radio.narrator, "radio.narrator"),
     voices: entries(radio.voices, "radio.voices", voice),

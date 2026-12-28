@@ -20,9 +20,9 @@ In a [private world](../../private-worlds.md), `play_undo` takes back the player
 anyone may enter. Offer undo only when `may.undo` is true. Then `play_undo` takes the act back or asks
 the others about it. Between places, `may.undo` is false.
 
-If others have acted since, the outcome is refused as `agreement-needed`, with `undoId` and `waiting`, the
+If others have acted since or hold seats in a sealed round, the outcome is refused as `agreement-needed`, with `undoId` and `waiting`, the
 personas still to agree, though not one who only gave orders in secret. Every look then shows
-`undo: {undoId, askedBy, needsYou}`, without `askedBy` when the act was orders given in secret. Ask each
+`undo: {undoId, askedBy, needsYou}`, without `askedBy` for sealed orders or a seated asker. Ask each
 player who `needsYou`, and pass their word as `play_undo {undoId, answer}`, `agree` or `decline`. The last yes
 takes the act back; one no ends the question.
 A player answers whether or not their own `may.undo` is true.

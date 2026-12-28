@@ -113,12 +113,14 @@ export function sensesOf(
   if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
   // Every personal discovery distinguishes its member, even after it leaves the hand.
   const shown = body?.discoveries;
+  const touched = new Set(body?.touchFinds);
   return {
     ...(shown?.length && { shown }),
     ...(body?.places && { places: body.places }),
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
       kind: "discovered",
+      ...(touched.has(objectId) && { touch: true as const }),
       personaId: body!.personaId,
       objectId,
     })),
@@ -306,6 +308,7 @@ export function placeBody(
       ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
+      ...(body?.touchFinds && { touchFinds: body.touchFinds }),
       ...rememberedPlaces(body, transition.places),
       crossings: gone ? crossings : [...crossings, way],
     },
@@ -424,11 +427,16 @@ export function recordDiscovery(
   state: WorldState,
   visitor: VisitorIdentity,
   objectId: ObjectId,
+  touch?: true,
 ): WorldState {
   const body = bodyIn(state, visitor);
   return body.discoveries.includes(objectId)
     ? state
-    : withBody(state, { ...body, discoveries: [...body.discoveries, objectId] });
+    : withBody(state, {
+        ...body,
+        discoveries: [...body.discoveries, objectId],
+        ...(touch && { touchFinds: [...(body.touchFinds ?? []), objectId] }),
+      });
 }
 
 function withThing(
