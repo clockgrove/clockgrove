@@ -13,13 +13,12 @@ import {
   type PostgreSqlClient,
   PostgreSqlPlaceJournal,
 } from "@clockgrove/persistence";
-import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { putResource, visitorFixture } from "./visitor-fixture.js";
+import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const person = (name: string, persona = name) => ({
@@ -32,16 +31,7 @@ const chest = "beacon.chest";
 const WORDS = "A pier in the rain.";
 
 async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlClient) => object) {
-  const world = await visitorFixture(fixture, "bearing", undefined, false, async (source) => {
-    const path = "policies/visitors.json";
-    const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    await putResource(source, "policies", path, {
-      ...policy,
-      spaces: policy.spaces.map((room) =>
-        room.id === "beacon.tower" ? { ...room, dark: true } : room,
-      ),
-    });
-  });
+  const world = await visitorFixture(fixture, "dark-bearing");
   const { sql, submit, target, authorization } = world;
   for (const { principalId: name, personaId } of [bo, twin])
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${name}');
