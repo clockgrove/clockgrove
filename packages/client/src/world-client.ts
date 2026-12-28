@@ -1162,7 +1162,7 @@ export class WorldClient {
   private async askVisitor(
     access: WorldAccess,
     action: VisitorAction,
-    path: `/v1/runtime/${string}`,
+    path: "/v1/runtime/commands" | "/v1/runtime/visitors/preview",
     trace: CallTrace,
     signal?: AbortSignal,
     ticket?: string,
@@ -1170,7 +1170,11 @@ export class WorldClient {
     const context = await this.postInteraction(
       access,
       "/v1/runtime/visitors/context",
-      { version: 1, ...access.scope },
+      {
+        version: 1,
+        ...access.scope,
+        ...(path === "/v1/runtime/visitors/preview" && { revision: "stored" }),
+      },
       trace,
       signal,
     );

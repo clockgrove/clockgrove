@@ -7,8 +7,8 @@ import {
   visitorRequest,
   WorldClient,
 } from "../../../packages/client/src/index.js";
+import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
-import { truthOf } from "./world-fixture.js";
 
 it("checks ordinary and skill acts and warnings without taking a turn", async ({
   onTestFinished,
@@ -84,7 +84,8 @@ it("checks ordinary and skill acts and warnings without taking a turn", async ({
   const access = { scope, credential: async () => token };
   const client = new WorldClient(world.origin);
   const state = () =>
-    truthOf(fixture!)(
+    adminSql(
+      fixture!.environment,
       `SELECT to_jsonb(row) FROM (SELECT simulation_time, revision, clock_policy,
 (SELECT count(*) FROM clockgrove.events WHERE world_id=s.world_id) AS events,
 (SELECT count(*) FROM clockgrove.command_receipts WHERE world_id=s.world_id) AS receipts
@@ -114,14 +115,34 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
   expect(await client.previewVisitor(access, attempt)).toEqual({ status: "accepted" });
   const gate = { kind: "move", exit: "gate" } as const;
   const no = await client.previewVisitor(access, gate);
-  expect(no).toMatchObject({ status: "refused", refusal: { reason: "Open the chest." } });
+  expect(no).toEqual({
+    status: "refused",
+    refusal: { code: "state-condition", reason: "Open the chest." },
+  });
   expect(await client.previewVisitor(access, { ...attempt, action: { exit: "gate" } })).toEqual(no);
   const post = poster(world.origin);
-  const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-  const { body } = visitorRequest(scope, await context.json(), attempt);
+  const context = await post(
+    "/v1/runtime/visitors/context",
+    { version: 1, ...scope, revision: "stored" },
+    token,
+  );
+  const seen = await context.json();
+  const warning = visitorRequest(scope, seen, desk);
+  const check = await post("/v1/runtime/visitors/preview", warning.body, token);
+  expect(await check.json()).toEqual({
+    status: "confirm",
+    refusal: { code: "confirmation-required", reason: "This will permanently change Desk." },
+  });
+  const { body } = visitorRequest(scope, seen, attempt);
   const raw = await post("/v1/runtime/visitors/preview", body, token);
   expect(await raw.json()).toEqual({ status: "accepted" });
   expect(await state()).toEqual(before);
+  expect((await post("/v1/runtime/commands", warning.body, token)).status).toBe(409);
+  const warned = await state();
+  expect(
+    await client.previewVisitor(access, { ...desk, confirmCommandId: warning.commandId }),
+  ).toEqual({ status: "accepted" });
+  expect(await state()).toEqual(warned);
   expect((await post("/v1/runtime/commands", body, token)).status).toBe(200);
-  expect(await state()).not.toEqual(before);
+  expect(await state()).not.toEqual(warned);
 });
