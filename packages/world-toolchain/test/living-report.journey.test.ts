@@ -53,7 +53,10 @@ it("explains living paths and their consequences", async () => {
     const seats = mode === "shared-note" ? 2 : 1;
     const danger = mode === "danger";
     const source = await privateLighthouseSource();
-    if (note) source.manifest.facts = [{subject:hammer, fact:"writing", status:"confirmed", value:"Say Mariner."}];
+    if (note)
+      source.manifest.facts = [
+        { subject: hammer, fact: "writing", status: "confirmed", value: "Say Mariner." },
+      ];
     for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
     source.manifest.cognitiveSeeds = [];
     for (const path of danger ? [] : ["policies/behavior.json", "archetypes/keeper.json"]) {
@@ -99,10 +102,7 @@ it("explains living paths and their consequences", async () => {
           acceptsGifts: [],
           archetypes: p.mobility!.archetypes.map((a) => ({
             ...a,
-            mobility:
-              lock && !word && a.id === "beacon.hammer-kind"
-                ? "world"
-                : "anchored",
+            mobility: lock && !word && a.id === "beacon.hammer-kind" ? "world" : "anchored",
           })),
         },
         ...(lock && {
@@ -228,19 +228,26 @@ it("explains living paths and their consequences", async () => {
   await pack("hidden");
   expect((await run()).result.routes.win).toMatchObject([ways[1]]);
   await pack("note");
-  const read = {player:1,kind:"offer",act:{kind:"read",objectId:hammer}};
-  const look = {player:1,kind:"offer",act:{kind:"examine",target:hammer,sense:"look"}};
-  const say = {player:1,kind:"offer",act:{kind:"say",text:"Mariner"}};
+  const read = { player: 1, kind: "offer", act: { kind: "read", objectId: hammer } };
+  const look = {
+    player: 1,
+    kind: "offer",
+    act: { kind: "examine", target: hammer, sense: "look" },
+  };
+  const say = { player: 1, kind: "offer", act: { kind: "say", text: "Mariner" } };
   const written = (await run()).result.routes.win[0];
-  expect(written).toMatchObject({turns:3,ways:[{past:"gate",by:"word"}]});
-  expect([read,look]).toContainEqual(written.walkthrough[0]);
-  const replay = (...steps: object[]) => run({"--steps":JSON.stringify(steps)});
-  expect(await replay(read,say,north)).toMatchObject({status:"ok"});
-  expect(await replay(look,say,north)).toMatchObject({status:"ok"});
+  expect(written).toMatchObject({ turns: 3, ways: [{ past: "gate", by: "word" }] });
+  expect([read, look]).toContainEqual(written.walkthrough[0]);
+  const replay = (...steps: object[]) => run({ "--steps": JSON.stringify(steps) });
+  expect(await replay(read, say, north)).toMatchObject({ status: "ok" });
+  expect(await replay(look, say, north)).toMatchObject({ status: "ok" });
   await pack("shared-note");
-  const repeat = {...say,player:2};
-  expect(await replay(read,repeat,north)).toMatchObject({status:"failed",refusal:{code:"STEP_FAILED"}});
-  expect(await replay(read,say,repeat,north)).toMatchObject({status:"ok"});
+  const repeat = { ...say, player: 2 };
+  expect(await replay(read, repeat, north)).toMatchObject({
+    status: "failed",
+    refusal: { code: "STEP_FAILED" },
+  });
+  expect(await replay(read, say, repeat, north)).toMatchObject({ status: "ok" });
   await pack("lucky");
   expect(await run()).toMatchObject({
     status: "failed",

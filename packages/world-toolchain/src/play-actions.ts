@@ -341,7 +341,8 @@ export function actionScope(
     light ||
     conditions.has("amount") ||
     policy.carrying;
-  function relevant({ act: { kind, help }, type, unseen, whole, resident }: VisitorOffer) {
+  const words = policy.fastenings?.some((f) => f.word);
+  function relevant({ act: { kind, help }, type, unseen, whole, resident, asks }: VisitorOffer) {
     if (unseen || whole || resident) return false;
     if (
       [
@@ -358,6 +359,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
+    if (words && ["examine", "read", "teach", "whisper"].includes(kind)) return !asks;
     if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;

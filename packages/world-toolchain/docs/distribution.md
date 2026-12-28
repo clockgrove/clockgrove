@@ -133,7 +133,9 @@ point awards, including those on the final act. `routes.blocked` records refused
 Each goal’s `routes` and the combined `routes.win` show one shortest walkthrough per set of
 methods, written routes first. A subset in as few turns displaces a superset. Each way names
 the obstacle, method, any tool or key and whether it was written. Force comes from the general
-rules. A player can say a fastening word seen in their own menu descriptions. For sealed
+rules. A player can repeat a fastening word from their menu, an examination, writing
+they read or were taught, or speech they heard in full. A whisper reaches only its
+recipient. The walk includes the acts needed to learn the word. For sealed
 fastenings, `routes.sealedRoutes` shows the extra routes found from the same seed without
 the seals and names the seals responsible. The position budget applies separately to route
 labels and unsealed play. `incomplete` identifies which search stopped.
