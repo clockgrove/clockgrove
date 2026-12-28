@@ -55,6 +55,7 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
+    if (cursor?.waitForPlaceId !== undefined) continue;
     const site = round?.learnFromDrops
       ? state.entities.find((entity) => entity.objectId === actorId)?.dropSite
       : undefined;
@@ -448,7 +449,11 @@ export function roundStep(
       actorId,
       index,
       ...(due.completedLap && { completedLap: true as const }),
-      nextAt: when > MAX_TIME ? null : (when as SimTimeMs),
+      nextAt: null,
+      ...(when <= MAX_TIME && {
+        retryAt: when as SimTimeMs,
+        waitForPlaceId: departure.payload.toPlaceId,
+      }),
     };
     const moves = result.moves.map((move) =>
       move === departure

@@ -1069,5 +1069,17 @@ export function reducePlaceCrossing(
   if ((player === undefined) !== (visitor === undefined))
     fail("event.payload.player", "a body comes with who it is here");
   const brought = player === undefined ? settled : broughtBy(settled, player.as);
-  return placeParty(withCargo(state, brought, { spaceId, pose }), brought);
+  // Only local evidence of traffic can reopen a refused round. Keep its original cadence.
+  const { fromPlaceId } = event.payload;
+  const residentRounds = state.residentRounds?.map((cursor) => {
+    if (
+      cursor.waitForPlaceId !== fromPlaceId ||
+      findEntity(state.entities, cursor.actorId)?.spaceId !== spaceId
+    )
+      return cursor;
+    const { waitForPlaceId: _, ...ready } = cursor;
+    return ready;
+  });
+  const here = residentRounds ? { ...state, residentRounds } : state;
+  return placeParty(withCargo(here, brought, { spaceId, pose }), brought);
 }

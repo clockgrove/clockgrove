@@ -104,6 +104,7 @@ function roundThings(input: WorldKernelInput, through: unknown) {
   if (typeof through !== "bigint") return [];
   return (input.search?.map.residentRounds ?? []).flatMap((round) => {
     const cursor = headerOf(input).residentRounds?.find((row) => row.actorId === round.actorId);
+    if (cursor?.waitForPlaceId !== undefined) return [];
     const at = cursor ? (cursor.retryAt ?? cursor.nextAt) : BigInt(round.intervalMs);
     if (at === null || at > through) return [];
 

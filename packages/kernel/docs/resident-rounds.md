@@ -1,7 +1,7 @@
 # Resident rounds
 
 In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orders
-and searches in resident id order. Blocked walks retry the named exit next
+and searches in resident id order. Locally blocked walks retry the named exit next
 interval. A refusal records when to retry, without keeping the place awake.
 Later advances check that cadence without recording repeated refusals.
 Missed handling steps advance the cursor. Completed rounds stop unless repeated.
@@ -16,8 +16,9 @@ advance budget before either commits.
 
 Contacts and transfers produce perceptions on success. Ordinary steps
 record progress and deadline privately. Departure moves progress with the
-walker. Arrival resumes after the crossing. Return retries the exit. Both
-pause the deadline in transit.
+walker. Arrival resumes after the crossing. A walker turned back waits at that step until
+someone or something arrives in their room from the refusing place. They retry
+on the next interval. Transit pauses both deadlines.
 A missing actor or step clears a due deadline through a private step.
 
 Include the walker in the perception policy. Full personal handling forms a direct
