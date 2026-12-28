@@ -20,9 +20,13 @@ import { lifeInput } from "./lifecycle.scenario.js";
 import { town } from "./town.scenario.js";
 
 const hour = 3_600_000n;
-it.each([128, 12_800])(
-  "reads only the clock before a guard's round among %i residents",
-  async (size) => {
+it.each([
+  { size: 128, step: "drop" },
+  { size: 12_800, step: "drop" },
+  { size: 128, step: "blocked go" },
+])(
+  "reads only the clock before a guard's $step round among $size residents",
+  async ({ size, step }) => {
     const start = await town(size, "market");
     const [player, guard] = start.state.entities;
     const playerId = player!.objectId;
@@ -109,7 +113,10 @@ it.each([128, 12_800])(
               startSpaceId: spaceId,
               intervalMs: Number(2n * hour),
               repeat: true,
-              steps: [{ kind: "drop", objectId: gate }],
+              steps:
+                step === "blocked go"
+                  ? [{ kind: "go", exit: "closed" }]
+                  : [{ kind: "drop", objectId: gate }],
             },
           ],
         },
@@ -171,6 +178,24 @@ it.each([128, 12_800])(
     quietUntil(hour + 1n);
     const beforeWake = live.steps();
     const wake = advance(2n * hour);
+    if (step === "blocked go") {
+      const blocked = { actorId: residentId, index: 0, nextAt: null, retryAt: 4n * hour };
+      expect(wake.events.find((event) => event.type === "resident.stepped")?.payload).toMatchObject(
+        blocked,
+      );
+      quietUntil(3n * hour);
+      const retry = advance(4n * hour);
+      expect(retry.access?.reads).toContainEqual(["thing", residentId]);
+      expect(retry.events.filter((event) => event.type === "resident.stepped")).toEqual([]);
+      const other = advance(5n * hour);
+      expect(
+        other.events
+          .filter((event) => event.type === "resident.stepped")
+          .map((event) => event.payload.actorId),
+      ).toEqual(["sheep"]);
+      expect(live.state.residentRounds).toContainEqual(blocked);
+      return;
+    }
     expect(live.steps().reads - beforeWake.reads).toBe(7);
     expect(live.steps().materialized).toBe(beforeWake.materialized);
     expect(

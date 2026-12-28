@@ -372,6 +372,7 @@ export function runKernel(
       ...(asMember && { asMember: true }),
       ...(otherRooms && { otherRooms }),
       ...(crossing && { crossing }),
+      ...(message?.kind === "recall" && { recall: true }),
       ...(placementPolicy &&
         rooms && {
           rooms: characterRooms(
@@ -527,7 +528,10 @@ export function runKernel(
       objectId: decodeOpaqueId(actor, "ObjectId"),
     }) !== undefined;
   const going =
-    (command.type === "character.go" || command.type === "place.depart") && map && !bears
+    (command.type === "character.go" || command.type === "place.depart") &&
+    map &&
+    !bears &&
+    message?.kind !== "recall"
       ? alongWith(
           command,
           thingsOf(basis),
@@ -553,7 +557,9 @@ export function runKernel(
     ...(people && { people }),
   };
   const outside =
-    open === undefined ? outsideRoom(input, thingsOf(basis), places?.spaces) : undefined;
+    open === undefined && message?.kind !== "recall"
+      ? outsideRoom(input, thingsOf(basis), places?.spaces)
+      : undefined;
   if (outside !== undefined)
     return {
       outcome: "rejected",

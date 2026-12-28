@@ -101,7 +101,10 @@
         "play_leave",
         "play_media",
         "play_media_send",
-        "play_media_delete"
+        "play_media_delete",
+        "play_view_state",
+        "play_view_act",
+        "play_view_perceptions"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -502,7 +505,10 @@
         "play_leave",
         "play_media",
         "play_media_send",
-        "play_media_delete"
+        "play_media_delete",
+        "play_view_state",
+        "play_view_act",
+        "play_view_perceptions"
       ]
     }
   }

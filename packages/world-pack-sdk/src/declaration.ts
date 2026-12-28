@@ -24,6 +24,7 @@ export type DeclaredField<Name extends "policy" | "space" | "exit" | "entity"> =
 
 /** What a policy's field is read beside: the policy's fields that were read before it. */
 export interface PolicyReading {
+  readonly report: (code: string, path: string, message: string) => void;
   readonly path: string;
   /** Before the spaces and things are read, for an `order` below zero, it has neither. */
   readonly policy: VisitorPolicy;

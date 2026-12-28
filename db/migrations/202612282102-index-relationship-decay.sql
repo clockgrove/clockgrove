@@ -57,7 +57,7 @@ REVOKE ALL ON FUNCTION clockgrove.track_relationship_decay() FROM PUBLIC;
 CREATE TRIGGER pin_relationship_decay AFTER INSERT ON clockgrove.fork_manifests
   FOR EACH ROW EXECUTE FUNCTION clockgrove.track_relationship_decay();
 CREATE TRIGGER replace_relationship_decay AFTER INSERT ON clockgrove.actor_relationships
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.track_relationship_decay();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.track_relationship_decay();
 
 -- Only the world owner running the perception fold can ask for candidate ids.
 -- Event payloads are still read through the caller's ordinary cognition policies.

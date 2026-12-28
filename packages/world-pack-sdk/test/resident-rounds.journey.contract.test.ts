@@ -2,7 +2,8 @@
 // test-seconds: 0.1
 // test-claim: Living rounds and decision menus bind to real exits and placed characters, with a usable decision fallback.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   decodeResource,
@@ -71,7 +72,13 @@ const ports: WorldPackPorts = {
   },
 };
 
-async function pack(actorId: string, start: string, time = "play", extra: object = {}) {
+async function pack(
+  actorId: string,
+  start: string,
+  time = "play",
+  extra: object = {},
+  unplaced?: string,
+) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, value: unknown) {
     const path = id + ".json";
@@ -140,13 +147,22 @@ async function pack(actorId: string, start: string, time = "play", extra: object
           traits: [],
           overrides: [],
           capabilities: [],
-          placement: {
-            space: {
-              id: id === "port.courier" ? start : id === "port.bell" ? "port.pier" : "port.hall",
-              version: 1,
-            },
-            coordinates: [100n, 100n],
-          },
+          ...(id === unplaced
+            ? {}
+            : {
+                placement: {
+                  space: {
+                    id:
+                      id === "port.courier"
+                        ? start
+                        : id === "port.bell"
+                          ? "port.pier"
+                          : "port.hall",
+                    version: 1,
+                  },
+                  coordinates: [100n, 100n],
+                },
+              }),
         }),
       ),
     ),
@@ -304,4 +320,366 @@ it("requires resident harm permission to name a resident as a strike target", ()
     });
   expect(() => read(false)).toThrow(/permission/u);
   expect(read(true).residentRounds).toEqual(residentRounds);
+});
+
+function refusal(change: object, field: string) {
+  expect(() => parseVisitorPolicy({ ...policy, ...change })).toThrow(
+    expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy." + field }),
+  );
+}
+const describeEntity = (id: string, fields: object) =>
+  policy.entities.map((entity) => (entity.id === id ? { ...entity, ...fields } : entity));
+
+it("checks resident roles against visitor actions, movement and seeded mobility", async () => {
+  for (const fields of [
+    { light: true },
+    { toolUses: ["strike"] },
+    { targetUses: ["consume"] },
+    { media: { kind: "recording", transcript: "Words." } },
+    { discoverBy: "touch" },
+    { group: "crowd" },
+  ])
+    refusal({ entities: describeEntity("port.courier", fields) }, "residentRounds[0].actorId");
+  refusal(
+    {
+      residentDecisions: [
+        {
+          id: "leave",
+          actorId: "port.courier",
+          spaceId: "port.hall",
+          when: { kind: "enter" },
+          choices: [
+            { id: "stay", label: "Stay", effect: { kind: "quiet" } },
+            { id: "go", label: "Leave", effect: { kind: "go", exit: "outside" } },
+          ],
+          fallback: "stay",
+        },
+      ],
+    },
+    "residentDecisions[0].choices[1].effect.exit",
+  );
+  expect(await pack("port.courier", "port.hall", "play", {}, "port.keeper")).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[1].residentRounds[0].steps[6].recipientId",
+    },
+  });
+  refusal(
+    { entities: describeEntity("port.courier", { pursuitMs: 1000 }) },
+    "entities[0].pursuitMs",
+  );
+  const turns = {
+    acts: ["take"],
+    pieces: ["port.box"],
+    leaveOnExit: false,
+    characters: [{ actorId: "port.box" }],
+    phases: [{ id: "free", rule: "free" }],
+  };
+  const game = {
+    id: "walk",
+    name: "Walk",
+    about: "Walk",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    turns,
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Wait.",
+        result: "win",
+        when: { is: "elapsed", ms: 1 },
+      },
+    ],
+  };
+  refusal({ games: [game] }, "games[0].turns.characters[0].actorId");
+  const withPerson = (profile: object) => ({
+    mobility: {
+      ...policy.mobility,
+      archetypes: [...policy.mobility.archetypes, { id: "port.person", ...profile }],
+    },
+  });
+  expect(
+    await pack("port.courier", "port.hall", "play", withPerson({ mobility: "world" })),
+  ).toMatchObject({ ok: true });
+  expect(
+    await pack(
+      "port.courier",
+      "port.hall",
+      "play",
+      withPerson({ mobility: "anchored", container: { open: true } }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[1].residentRounds[0].actorId" },
+  });
+  // The pin has world mobility too, but nothing prevents a visitor from picking it up.
+  expect(
+    await pack("port.courier", "port.hall", "play", {
+      entities: describeEntity("port.pin", { manner: { heeds: ["hold"] } }),
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[1].entities[2].manner",
+      message: [
+        "manifest.policies[1].entities[2].manner: a resident cannot be portable",
+        "manifest.policies[1].residentRounds[0].steps[0].objectId: expected a carryable thing",
+        "manifest.policies[1].residentRounds[0].steps[2].leaveId: expected a carryable thing",
+      ].join("\n"),
+    },
+  });
+});
+
+it("checks object roles for required lights, promises, trades and retrieval", async () => {
+  const spaces = [
+    {
+      ...policy.spaces[0],
+      exits: [
+        {
+          name: "outside",
+          to: "port.pier",
+          requires: { state: "burning", entityId: "port.pin", reason: "Bring light." },
+        },
+      ],
+    },
+    policy.spaces[1],
+  ];
+  const light = describeEntity("port.pin", { light: true, toolUses: ["strike"] });
+  refusal({ spaces }, "spaces[0].exits[0].requires.entityId");
+  expect(parseVisitorPolicy({ ...policy, spaces, entities: light }).spaces).toEqual(spaces);
+  const promise = { want: "port.pin", ask: "A pin?", kept: "Thanks." };
+  refusal(
+    { entities: describeEntity("port.keeper", { manner: { promise, keeps: ["port.pin"] } }) },
+    "residentRounds[0].steps[0].objectId",
+  );
+  const check = async (extra: object, field: string, unplaced?: string) =>
+    expect(await pack("port.courier", "port.hall", "play", extra, unplaced)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[1]." + field },
+    });
+  await check(
+    {
+      entities: describeEntity("port.keeper", {
+        manner: { promise: { ...promise, want: "port.courier" } },
+      }),
+    },
+    "entities[1].manner.promise.want",
+  );
+  const game = {
+    id: "home",
+    name: "Home",
+    about: "Bring it home.",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Carry it.",
+        result: "win",
+        when: {
+          is: "all",
+          of: [
+            { is: "player-in", space: "port.hall" },
+            { is: "player-holds", thing: "port.keeper" },
+          ],
+        },
+      },
+    ],
+  };
+  await check({ games: [game] }, "games[0].endings[0].when.of[1].thing");
+  const retrieval = {
+    ...game,
+    endings: [{ ...game.endings[0], when: { is: "player-holds", thing: "port.box" } }],
+  };
+  await check(
+    {
+      games: [retrieval],
+      entities: describeEntity("port.keeper", {
+        manner: { promise: { ...promise, want: "port.box" }, keeps: ["port.box"] },
+      }),
+    },
+    "games[0].endings[0].when.thing",
+  );
+  await check({ games: [retrieval] }, "games[0].endings[0].when.thing", "port.box");
+  await check({}, "residentRounds[0].steps[2].objectId", "port.bell");
+  await check({ spaces, entities: light }, "spaces[0].exits[0].requires.entityId", "port.pin");
+  expect((await pack("port.courier", "port.hall", "play", { games: [retrieval] })).ok).toBe(true);
+  refusal(
+    {
+      residentRounds: [
+        { ...round, steps: [{ kind: "swap", objectId: "port.pin", leaveId: "port.keeper" }] },
+      ],
+      entities: describeEntity("port.keeper", { manner: { promise } }),
+    },
+    "residentRounds[0].steps[0].leaveId",
+  );
+});
+
+it("refuses a self-loop at the step taking it, even after changing rooms", () => {
+  refusal(
+    {
+      spaces: [
+        policy.spaces[0],
+        { ...policy.spaces[1], exits: [{ name: "around", to: "port.pier" }] },
+      ],
+      residentRounds: [
+        {
+          ...round,
+          repeat: false,
+          steps: [
+            { kind: "go", exit: "outside" },
+            { kind: "go", exit: "around" },
+          ],
+        },
+      ],
+    },
+    "residentRounds[0].steps[1].exit",
+  );
+});
+
+it("checks refill object roles against the expedition's actual fuel processes and danger spaces", async () => {
+  const root = join(import.meta.dirname, "../../simulator/test/fixtures/expedition");
+  const cwd = join(root, "resources");
+  const resources: Record<string, Uint8Array> = Object.fromEntries(
+    globSync("**/*.json", { cwd }).map((file) => [file, readFileSync(join(cwd, file))]),
+  );
+  const manifest = decodeResource(readFileSync(join(root, "manifest.json")), "manifest.json") as {
+    policies: { path: string; sha256: string }[];
+  };
+  const entry = manifest.policies[2]!;
+  const visitor = decodeResource(resources[entry.path]!, entry.path) as object;
+  async function danger(spaceId: string) {
+    const dangers = [{ spaceId, warnings: [{ afterMs: 1, text: "Beware." }], fatalAfterMs: 2 }];
+    const bytes = encodeResource({ ...visitor, playerNeeds: { dangers } });
+    resources[entry.path] = bytes;
+    entry.sha256 = await ports.sha256(bytes);
+    return validateWorldPack({ manifest, resources, dependencyArtifacts: [] }, ports);
+  }
+  const valid = await danger("cave.gallery");
+  expect(valid.ok || valid.error).toBe(true);
+  expect(await danger("cave.seep")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[2].playerNeeds.dangers[0].spaceId" },
+  });
+});
+
+it("accepts a learned round starting with an inspection", () => {
+  const learned = [
+    { ...round, learnFromDrops: true, steps: [{ kind: "inspect" }, ...round!.steps] },
+  ];
+  expect(parseVisitorPolicy({ ...policy, residentRounds: learned }).residentRounds).toEqual(
+    learned,
+  );
+});
+
+it("reports together the conflicting fields in a game, round and placed cast", async () => {
+  const game = {
+    id: "home",
+    name: "Home",
+    about: "Return.",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    score: {
+      name: "Visits",
+      points: [{ id: "home", when: { is: "player-in", space: "port.hall" } }],
+      ranks: [
+        { score: 2, title: "Guest" },
+        { score: 3, title: "Host" },
+      ],
+    },
+    hints: [{ point: "lost", nudge: "Near", pointer: "Here", answer: "Hall" }],
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Return.",
+        result: "win",
+        when: { is: "score", atLeast: 4 },
+      },
+    ],
+  };
+  const result = await pack(
+    "port.courier",
+    "port.hall",
+    "play",
+    {
+      workActs: ["stand", "join"],
+      games: [
+        game,
+        {
+          id: "away",
+          name: "Away",
+          about: "Away.",
+          players: game.players,
+          start: game.start,
+          endings: [],
+          hints: game.hints,
+        },
+      ],
+      entities: describeEntity("port.courier", {
+        light: true,
+        manner: {
+          home: "port.missing",
+          trusts: [
+            { resident: "port.courier", amount: 1 },
+            { resident: "port.keeper", amount: 1 },
+          ],
+        },
+      }),
+      spaces: [
+        policy.spaces[0],
+        { ...policy.spaces[1], exits: [{ name: "inside", to: "port.pier" }] },
+      ],
+    },
+    "port.keeper",
+  );
+  if (result.ok) throw new Error("accepted contradictory pack");
+  expect(result.error.code).toBe("INVALID_POLICY");
+  const paths = result.error.message.split("\n").map((line) => line.split(": ")[0]);
+  expect(result.error.path).toBe(paths[0]);
+  expect(paths).toEqual(
+    [
+      "games[0].endings[0].when.atLeast",
+      "games[0].score.ranks[0].score",
+      "games[0].score.ranks[1].score",
+      "games[0].hints[0].point",
+      "games[1].endings",
+      "games[1].hints[0].point",
+      "residentRounds[0].steps[3].exit",
+      "residentRounds[0].repeat",
+      "entities[0].manner.home",
+      "entities[0].manner.trusts[0].resident",
+      "workActs[0]",
+      "workActs[1]",
+      "entities[0].manner.trusts[1].resident",
+      "residentRounds[0].actorId",
+      "entities[0].manner",
+      "residentRounds[0].steps[6].recipientId",
+    ].map((field) => "manifest.policies[1]." + field),
+  );
+});
+
+it("reports together early policy errors and unreadable entries without a pack", () => {
+  const entities = [null, null, { ...named("port.courier"), manner: { wants: ["unknown"] } }];
+  try {
+    parseVisitorPolicy({ ...policy, allowRestore: 1, entities });
+    throw new Error("accepted malformed entries");
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    expect(error.message.split("\n").map((line) => line.split(": ")[0])).toEqual(
+      expect.arrayContaining([
+        "visitorPolicy.allowRestore",
+        "visitorPolicy.entities[0]",
+        "visitorPolicy.entities[1]",
+        "visitorPolicy.entities[2].manner.wants[0]",
+      ]),
+    );
+  }
 });

@@ -105,101 +105,23 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
+Each table declares its `kind` and `reason` in `db/undo/<table>.json`.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that every world table has a declaration
+and that the tables that go back are exactly those the database restores.
+
+- **Goes back** (`"goes back"`). Each write keeps what the row held for a world that has an undo
+  line. An undo puts the first image after the point back.
+- **Follows** (`"follows"`). Derived or pending work follows the change. For example, snapshots
+  that hold taken-back events are deleted. A place's memory of its state is dropped when the line moves on.
+- **Stays** (`"stays"`). The record, including the notes of undo itself, stays. So do things done
+  outside the world, people and operators, and the world's birth and its previews.
+
+Rows a taken-back act had added to a record move whole to a store which no role reads directly.
+Deleting media erases what derives from it there too, and nothing else. A document's versions lose
+only the lines that came of it, followed within the stretch they were set aside in.
 
 A restored table follows its dependencies in `undo_stores()` and gets the three
 `undo_` triggers. `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
 on it. All are in `db/schema/30_undo.sql` or beside the table.
-
-**Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
-an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
-record move whole to `taken_back_rows`, which no role reads directly; deleting media erases what
-derives from it there too, and nothing else: a document's versions lose only the lines that came of it, followed
-within the stretch they were set aside in.
-
-- State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
-  Visitors, their standing instructions, what they hold, private pieces and the decks they came from, offers and
-  trades, stances and closed subjects, pursuits, clashes, and games with the accounts given in them are in the
-  state. How far each player's own time has got is in the clock.
-- Schedules: `partition_schedules`.
-- Beliefs and memories: `cognitive_events`, `cognitive_search`, `cognitive_embeddings`, `actor_beliefs`,
-  `actor_relationships`, `consolidation_jobs`, `consolidation_wake_inputs`, `graph_nodes`,
-  `graph_edges`, `graph_evidence`, `graph_claims`, `graph_proposals`, `graph_proposal_decisions`.
-- Notebooks and what characters took from them: `document_change_sets`, `actor_documents`,
-  `actor_document_versions`, `actor_policy_bindings`, `actor_policy_retirements`.
-- What characters are busy with: `actor_processes`, `actor_process_segments`,
-  `actor_activation_policies`, `actor_activations`.
-- Perceptions and feeds: `perception_cursors`.
-- Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
-  the new one is another. One made before the act whose command ran after it waits again under a new id, and its
-  command runs anew. A pass over rules or perceptions that an undo overtakes records nothing, and a
-  firing set aside runs no command.
-- Guides shared and read in a Talk: `field_guide_operations`. A guide read in a Talk taken back teaches nothing.
-- Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
-  the next Talk starts afresh. It cannot be opened again, and a turn there does nothing more, also when its
-  player had archived it before the undo. An answer still coming to words that were taken back is never said: the
-  Talk gets `reply: null`, and so does the same Talk sent again. A prompt put together before an undo is put
-  together again before a model reads it.
-- Media: `media_writings`. A moderator still reads the words taken back.
-
-**Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
-deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
-freed for the next one, the old one getting a new name. An `event_dispatches` row of a taken-back act that still
-waits is settled, and one whose answer in another place was taken back waits again; only an undo may clear its
-`consumed_at`. The `waiting_acts` sent since the point are settled, whoever sent them.
-A photo or recording whose arrival was taken back leaves the search index at the next check (`media_search_items`).
-`timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
-it. A place's memory of its state is dropped when the line moves on.
-
-**Stays: the record.** `journal_events`, `authority_decisions` and `command_receipts` with their
-`decision_cognition_reads`, `decision_utility_inputs`, `decision_calls` and `decision_call_recoveries`; what was
-said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fibers`, `conversation_participants`,
-`context_manifests`, `turn_memory_selections`, `agent_runs`, `run_steps`, `actor_reply_shadow`, `wake_triage`,
-`world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
-`undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
-Undo keeps player replies in `hint_requests` and the town’s spoiler decisions in `hint_rulings`.
-
-**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) of calls already made,
-including Storyteller receipts, in `living_reports`. Their optional text stays separately protected in
-`living_report_words`.
-Model calls and costs include `model_calls`, `feature_model_calls`,
-`model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
-`usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Undo keeps finished files and attempt records in `world_media` so it cannot
-trigger another automatic charge for the same moment.
-
-[News](world-news.md) counts once a post of it succeeded; any other loses the
-taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
-`delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
-`effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
-`mcp_read_retry_refusals`, `mcp_read_switches`, `mcp_read_turn_budgets`. Files and documents brought in:
-`media_desk_items`, `media_desk_consents`, `media_desk_tickets`, `media_desk_gone`, `media_deletions`,
-`media_forgettings`, `media_forgotten_runs`, `artifact_references`, `artifact_data_keys`,
-`artifact_tombstones`, `ingestion_requests`, `ingestion_events`, `ingestion_chunks`,
-`ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Asking to delete media ends undo to before
-that moment, so nothing erased comes back.
-
-Player writing for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
-`game_writings`. Later worlds hold copies and town moderators may already be reading it.
-An ending taken back takes no new writing. When the players reach an
-ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
-and writing again never crowds out what others left.
-
-Each player's picture and sound settings stay in `turn_choices` until changed. `world_media` keeps finished files
-and attempt costs. Each file belongs to one player and one moment. The world rechecks access before delivery.
-
-**Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
-`moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
-`moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
-`moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
-`principal_sanction_journal`, `principal_sanction_statements`, `visitor_reviews`,
-`visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
-`runtime_operator_actions`, `owner_placements`, `world_modes`, `clock_admissions`.
-
-**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_points`, `fork_row_changes`, `fork_manifests`, `changesets`,
-`compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
-`preview_installation_denials`, `preview_model_binding_denials`, `kept_worlds`, `world_invitations`,
-`pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
-`birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
 [word-budget]: # (467)

@@ -40,6 +40,7 @@ import {
   list,
   message,
   object,
+  orderedJson,
   presents,
   turnMedia,
 } from "./schema.js";
@@ -584,10 +585,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     try {
       const look = await lookAt(token, scope);
       if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
+        const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
-        return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
+        return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
+      const report = await words?.report?.(observe, token, scope, payload);
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
@@ -596,7 +599,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)
           : undefined;
-      return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
+      return {
+        outcome: performed ? { ...outcome, performed } : outcome,
+        look,
+        ...report,
+        ...unread,
+      };
     } catch (error) {
       return {
         outcome,
@@ -832,12 +840,10 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
-/** A keyed action's identity: the tool and its arguments but the token, with sorted keys. */
+/** The token identifies the player separately. */
 function request(tool: string, args: Fields) {
   const { token: _token, ...rest } = args;
-  return JSON.stringify(
-    Object.fromEntries(Object.entries({ tool, ...rest }).sort(([a], [b]) => (a < b ? -1 : 1))),
-  );
+  return orderedJson({ tool, ...rest });
 }
 
 const retryable = new Set<string>();

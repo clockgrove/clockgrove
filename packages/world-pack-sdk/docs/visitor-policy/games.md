@@ -19,25 +19,27 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?, group?, bank?}` and is earned once per
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth?, when, undo?, says?, repeat?, group?, bank?}` and is earned once per
   player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
   Set `group: true` to pay only the first acting player who meets the condition in this game.
   A `thing-inside` point with `bank: true` implies group credit. Carry the thing and put it directly
   in that container to score. The pair stays locked even outside play. Neither option combines with
   `repeat` or `undo: "kept"`.
   The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
-  Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
+  Give a nonzero integer `worth` (default 1, negative for a loss) and the words to tell that player in `says` (default `id`).
   The personal `maximum` defaults to all positive points plus the largest ending bonus.
   Declare it for mutually exclusive objectives or positive repeat awards, which otherwise have no finite maximum.
   Set `shared: true` to also show the sum across players.
-  Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
+  Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Ranks require points, cannot exceed either the possible score or a declared maximum, and cannot accompany client tests of skill. Only the highest reached title is shown.
+  A required score threshold must be reachable before the ending bonus. An `any` ending can still hold through another branch, such as elapsed time. A condition such as `not(score >= 2)` can hold even if only one point is available.
+  When several game or resident declarations conflict, the refusal message lists each affected field.
 - Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
   Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.
   Each level costs zero to 1,000,000 points (default zero). Only
   `allowNegativeHintScore: true` lets a hint take the score below zero.
   [Buying help](../../../domain/docs/game-hints.md) survives undo.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
-  each level saying more. One with a `point` is passed over once the player has earned it.
+  each level saying more. Each point may be named by only one hint. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
   for when there is no hint. The referee checks `noHints` like a hint. Keep `hintFallback` safe even for a newcomer.
 - In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
@@ -61,6 +63,10 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
+
+A delivery to a room needs a movable thing. Combine `player-holds` and `player-in` with `all`
+to require arrival with it in hand. A standalone possession point may precede a permanent
+deposit. The route report can show an optional point as unattainable.
 
 A condition, at most 128 in a game, is one of:
 

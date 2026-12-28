@@ -1,0 +1,4 @@
+{
+  "kind": "goes back",
+  "reason": "Conversations. One the undo reaches into is closed with its words kept, and the next Talk starts afresh. It cannot be opened again, and a turn there does nothing more, also when its player had archived it before the undo. An answer still coming to words that were taken back is never said: the Talk gets `reply: null`, and so does the same Talk sent again. A prompt put together before an undo is put together again before a model reads it."
+}
