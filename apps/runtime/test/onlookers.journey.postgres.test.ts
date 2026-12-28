@@ -158,8 +158,9 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
     "Chest breaks into 2 boards and splinters. Axe comes out. Hammer comes out.",
   );
   await call("shared_go", { token: c.token, exit: "south" });
-  expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
-  expect(JSON.stringify((await look(c.token)).things)).not.toContain("visitor-object-9");
+  // It lies in the open now, so whoever comes later sees it too.
+  for (const { token } of [b, c])
+    expect(JSON.stringify((await look(token)).things)).toContain("visitor-object-9");
   await journalOf(world).replays();
 });
 
