@@ -9,7 +9,9 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  findEntity,
   isCharacter,
+  observerCandidates,
   type VisitorIdentity,
   type WorldEntity,
   type WorldState,
@@ -145,7 +147,8 @@ export function handlingAudience(
   const reduced: ObjectId[] = [];
   const seen: ObjectId[] = [],
     heard: ObjectId[] = [];
-  for (const actor of state.entities) {
+  for (const key of observerCandidates(state.entities, { room: spaceId })) {
+    const actor = findEntity(state.entities, key)!;
     const id = actor.objectId;
     if (
       actor.spaceId !== spaceId ||

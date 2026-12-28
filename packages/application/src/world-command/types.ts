@@ -283,7 +283,10 @@ export interface WorldLearningRead {
   /** Test ids supplied by the schedule or the actual handling audience, under the lock. */
   readonly decides?: (id: string) => boolean;
   readonly guardsProperty?: (id: string) => boolean;
-  readonly meeting?: (locked: LockedPartitionState) => {
+  readonly meeting?: (
+    locked: LockedPartitionState,
+    deedOwners: readonly string[],
+  ) => {
     holders: readonly string[];
     actors: readonly string[];
   };

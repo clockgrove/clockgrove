@@ -29,7 +29,10 @@ it("reads local witnesses for pickup and speech independently of distant househo
     const { spaceId, pose } = owner!;
     const scope = {
       ...FIXTURE_SCOPE,
-      tenantId:start.state.tenantId, worldId:start.state.worldId, timelineId:start.state.timelineId, partitionId:start.state.partitionId,
+      tenantId: start.state.tenantId,
+      worldId: start.state.worldId,
+      timelineId: start.state.timelineId,
+      partitionId: start.state.partitionId,
       spaceId,
     };
     const stone = {
@@ -71,6 +74,8 @@ it("reads local witnesses for pickup and speech independently of distant househo
       randomState: serializeNamedRandomState(start.random),
     });
     const world = live.begin(behavior);
+    world.moveClock(state.simulationTime);
+    void world.fingerprint;
     live.settle(true);
     expect(world.physicalHeader).not.toHaveProperty("state.lifecycle.households");
     let inspected = 0;
@@ -113,7 +118,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
             policyVersion: "1",
             scopeType: "world",
             scopeId: "world",
-            rules: { pickup: "allow", moveWithinSpace:"allow" },
+            rules: { pickup: "allow", moveWithinSpace: "allow" },
           },
         ],
       },
@@ -191,7 +196,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
                   return [];
                 },
               } as Parameters<WorldCommandStep>[0]);
-              expect(append.stableResult,type+JSON.stringify(append.stableResult,(_,v)=>typeof v==="bigint"?String(v):v)).toMatchObject({ status: "committed" });
+              expect(append.stableResult).toMatchObject({ status: "committed" });
               expect(consolidationCadenceOf(req, append)?.present).toEqual([
                 owner!.objectId,
                 blocked!.objectId,

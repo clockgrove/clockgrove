@@ -1104,7 +1104,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (row.prepared && row.answer) saved = row;
             }
           }
-          const meeting = learning?.meeting?.({ ...locked, ...visiting });
+          const meeting = learning?.meeting?.(
+            { ...locked, ...visiting },
+            visiting.visitorAnchor
+              ? []
+              : await deedOwners(
+                  this.client,
+                  { ...key, worldId: request.command.target.worldId },
+                  physicalBranch,
+                ),
+          );
           const encounterActors = meeting?.actors ?? learning?.encounters;
           const encounters = encounterActors?.length
             ? await readDeedEvidence(
@@ -1184,7 +1193,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
                 ...(encounters &&
-                  encounters !== "malformed-row" && encounterActors && { encounters, encounterActors }),
+                  encounters !== "malformed-row" &&
+                  encounterActors && { encounters, encounterActors }),
                 ...(learning?.guardsProperty && { guardEvidenceFor }),
                 learnedActors: learners,
                 ...(discretion &&
@@ -1682,6 +1692,23 @@ const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
           WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
             AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
      )`;
+
+/** Candidate rooms for unattended meetings. Evidence itself is read under the ordinary ceiling below. */
+async function deedOwners(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  branch: boolean,
+) {
+  const result = await client.query(
+    `${branch ? `WITH ${COGNITIVE_OVERLAY_CTE}` : ""}
+   SELECT DISTINCT actor_id FROM clockgrove.actor_beliefs
+   WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+     AND status IN ('active','weakened','consolidated') AND confidence>0 AND payload ? 'deed'
+   ${branch ? "UNION SELECT actor_id FROM cognitive_overlay WHERE timeline_id <> $3 AND event_type='BeliefRevised' AND payload ? 'deed'" : ""}`,
+    [key.tenantId, key.worldId, key.timelineId],
+  );
+  return result.rows.map((row) => String(record(row, "deed owner").actor_id));
+}
 
 /** Current deeds and outgoing ties, scoped to the asker for a discretion request. */
 async function readDeedEvidence(

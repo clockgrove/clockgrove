@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { type LearnedCognition, observerCandidates } from "@clockgrove/domain";
+import { findEntity, type LearnedCognition, observerCandidates } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
   declaredActors,
@@ -36,7 +36,7 @@ import {
 import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
-import { isRecord } from "../visitor/reading.js";
+import { actionOf, isRecord } from "../visitor/reading.js";
 import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
@@ -283,20 +283,34 @@ export async function runWorldCommand(
       : undefined;
   const meeting =
     encounters &&
-    ((locked: LockedPartitionState) => {
+    ((locked: LockedPartitionState, deedOwners: readonly string[]) => {
       const state = locked.document.state;
-      const room = locked.visitorAnchor ?? route?.spaceId;
-      if (!room) return { holders: [], actors: [] };
+      // The partition route can differ from every room inside it. A clock step
+      // starts with current deed holders, including those whose helpers must stay.
+      const rooms = new Set<string>();
+      if (locked.visitorAnchor) rooms.add(locked.visitorAnchor);
+      else
+        for (const id of deedOwners) {
+          if (!encounters(id)) continue;
+          const room = findEntity(state.entities, id)?.spaceId;
+          if (room) rooms.add(room);
+        }
       const inRoom = (room: string) =>
         observerCandidates(state.entities, { room }).filter(encounters);
-      const here = inRoom(room);
+      const here = [...rooms].flatMap(inRoom);
       const holders = meetingWitnesses(journalRequest, locked, perception!, ports.visitors, here);
       const actors = new Set(holders);
-      // A call needs the ties of possible helpers across one exit, never their private deeds.
       if (fetchHelp && holders.length && family?.id !== "speech")
-        for (const exit of installed?.spaces.find((s) => s.id === room)?.exits ?? [])
-          for (const helper of inRoom(exit.to)) actors.add(helper);
-      return { holders, actors: [...actors].sort() };
+        for (const room of rooms)
+          for (const exit of installed?.spaces.find((s) => s.id === room)?.exits ?? [])
+            for (const helper of inRoom(exit.to)) actors.add(helper);
+      // A pickup may need a helper's ties. It cannot ask a helper outside sight for beliefs.
+      const action = actionOf(fields)?.kind;
+      const all = [...actors].sort();
+      return {
+        holders: action === "pickup" || action === "removeFromContainer" ? holders : all,
+        actors: all,
+      };
     });
   const personaId = command.attribution.personaId;
   const discretion =
