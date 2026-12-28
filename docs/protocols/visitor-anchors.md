@@ -194,9 +194,9 @@ words. When the resident cannot take a turn, the sound is still made.
 
 ## Looking closely
 
-After joining, send `visitor.examine` with exactly `{schemaVersion: 1, target: string}` to look
+After joining, send `visitor.examine` with `{schemaVersion: 1, target: string, sense?: "look" | "listen" | "touch" | "smell" | "taste"}` to look
 closely at a thing in the room or in hand, the current place (`here` or its id), or another visible
-player here (persona id). The receipt's `examined` holds `targetId`, `name`, `text`
+player here (persona id). Omit `sense` for the combined reading. The receipt's `examined` holds `targetId`, `name`, `text`
 and `facts`, each `{fact, senses, value, words}`: what this visitor's senses and know-how
 [tell them](../../packages/kernel/docs/examining.md). The answer never says that anything was left
 out. A target they can't name there is refused as `unknown-target`, with no event.
@@ -281,6 +281,7 @@ At the locked state of a transition, active characters who recognise the visitor
 sight are recorded in sorted `arrivals` and `departures` lists. Each room has its own
 light. `heardArrivals` and `heardDepartures` record anonymous footsteps when sight
 fails. For a laden crossing they include everyone who hears the heavy footsteps.
+Visitors one passage from the arrival hear anonymous footsteps in either direction of travel through that passage.
 These lists stay private. The latest placement of the authenticated speaker supplies
 the transition for [talk](conversations.md#talk-and-say).
 
