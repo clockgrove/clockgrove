@@ -152,3 +152,10 @@ precedence = "override"
 path = ["apps/media-desk/licenses/mpg123-LICENSE.txt", "LICENSES/LGPL-2.1-only.txt"]
 SPDX-FileCopyrightText = "1991, 1999 Free Software Foundation, Inc."
 SPDX-License-Identifier = "LGPL-2.1-only"
+
+# ISC notice shipped with the media factory for heic-decode.
+[[annotations]]
+precedence = "override"
+path = ["apps/media-factory/release/heic-decode-2.1.0.LICENSE", "LICENSES/ISC.txt"]
+SPDX-FileCopyrightText = "Kiril Vatev"
+SPDX-License-Identifier = "ISC"
