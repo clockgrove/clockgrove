@@ -171,14 +171,19 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
 /** An arrival is physical history. Whether the caller still needs help depends on current evidence. */
 export function attendingCalls(
   state: WorldState,
+  actors: readonly string[],
   evidence: Omit<RegardInput, "personId" | "holderId" | "at">,
 ) {
   const attending = new Set<ObjectId>();
-  const beliefs = Map.groupBy(Array.from(evidence.beliefs), (b) => b.provenance.ownerActorId);
-  const ties = Map.groupBy(Array.from(evidence.relationships), (edge) => edge.fromActorId);
-  for (const actor of state.entities) {
-    if (!actor.answeredCall || !isCharacter(actor)) continue;
-    const { callerId: holderId, revision } = actor.answeredCall;
+  const answered = actors
+    .map((id) => findEntity(state.entities, id))
+    .filter(isCharacter)
+    .filter((actor) => actor.answeredCall);
+  if (!answered.length) return attending;
+  const beliefs = Map.groupBy(evidence.beliefs, (b) => b.provenance.ownerActorId);
+  const ties = Map.groupBy(evidence.relationships, (edge) => edge.fromActorId);
+  for (const actor of answered) {
+    const { callerId: holderId, revision } = actor.answeredCall!;
     const caller = findEntity(state.entities, holderId);
     if (!isCharacter(caller) || caller.spaceId !== actor.spaceId) continue;
     const { respondents } = encounterResponses(

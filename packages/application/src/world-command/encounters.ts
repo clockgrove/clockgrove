@@ -104,7 +104,7 @@ export function meetResidents(
     });
   // A helper must recognize the caller through ordinary perception before choosing to move.
   if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch")) {
-    const called = attendingCalls(after.state, { ...evidence, policy, deeds });
+    const called = attendingCalls(after.state, actors, { ...evidence, policy, deeds });
     const answered = new Set(Array.from(called, (id) => resident(id)!.answeredCall?.callerId));
     const busy = helpingResidents(after.state);
     for (const { actorId } of openExchanges(after.state)) busy.add(actorId);

@@ -142,12 +142,16 @@ export function answeredNo(
 }
 
 /** Asking or sending a respondent away cannot interrupt an active summons. */
-export function stayingToHelp(act: VisitorAct, id: ObjectId, name: string) {
+export function stayingToHelp(
+  act: VisitorAct,
+  id: ObjectId,
+  name: string,
+): WorldCommandAppend | undefined {
   const evidence = act.locked.encounters;
   const deeds = act.perception?.policy.deeds;
   if (!evidence?.beliefs.length || !deeds?.encounters?.includes("fetch")) return;
   if (
-    attendingCalls(act.state, {
+    attendingCalls(act.state, [id], {
       ...evidence,
       deeds,
       policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,

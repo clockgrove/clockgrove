@@ -335,7 +335,7 @@ export function runKernel(
       ...(resident?.answeredCall && { answeredCall: resident.answeredCall }),
       ...(locked.encounters?.beliefs.length &&
         perception?.policy.deeds?.encounters?.includes("fetch") && {
-          attending: attendingCalls(state, {
+          attending: attendingCalls(state, perception.policy.actors, {
             ...locked.encounters,
             deeds: perception.policy.deeds,
             policy: perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY,

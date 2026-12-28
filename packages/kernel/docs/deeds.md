@@ -164,7 +164,7 @@ In a deed policy, `encounters` enables any subset of these independent choices.
   then smaller actor ID. Only a free resident who recognizes the voice and can walk
   the exit can answer. Agreed help and open conversations take priority. One arrival
   suffices. While together and the caller still fears a wrong from before arrival
-  at command start, the respondent pauses rounds, searches and routine decisions
+  at command start, the respondent pauses rounds, searches and routines
   and declines competing summons, orders and requests to go.
 - **Guard** protects property taken, forced or broken even by an unnamed doer.
   It lasts while that belief stands, regardless of forgiveness or fading distrust.
@@ -172,8 +172,8 @@ In a deed policy, `encounters` enables any subset of these independent choices.
 - **Warn** at `refuseAtDistrust` replaces telling with a warning about the wrong,
   regardless of listener trust.
 
-Both kinds of speech respect promises about the named doer. The trust floor follows
-the reference game. All choices use simulation time.
+Speech respects promises of silence. Trust floors follow the reference game.
+Choices use simulation time.
 
 [word-budget]: # (235)
 
