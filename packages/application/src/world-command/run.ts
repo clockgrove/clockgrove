@@ -10,7 +10,9 @@ import {
   learningOn,
   perceptionIdOf,
   pursuersOf,
+  visitorsOf,
   withAmounts,
+  withOwners,
   withSharedWorld,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
@@ -625,7 +627,11 @@ export async function runWorldCommand(
           const choice =
             map &&
             answerRecall(
-              { ...map, ...withAmounts(map, behavior.policy.amounts, state) },
+              withOwners(
+                { ...map, ...withAmounts(map, behavior.policy.amounts, state) },
+                behavior.policy.ownership,
+                locked.sharedWorld === true || visitorsOf(state).shared(),
+              ),
               state,
               call,
               depart,

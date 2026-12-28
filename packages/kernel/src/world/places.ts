@@ -16,6 +16,7 @@ import {
   pendingTaskOf,
   solidEnd,
   type VisitorBody,
+  visitorKey,
   WORLD_MAX_THINGS,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -240,6 +241,8 @@ export function departTo(
   const fromDeepWater =
     input.search?.map.playerNeeds?.harmSteps?.deepWater &&
     state.elements?.water.some(([space, depth]) => space === fromSpaceId && depth === "deep");
+  const wearer =
+    input.recall && objectId && state.visitors?.find((body) => body.needs?.worn.includes(objectId));
   (settle as (event: PlaceEventData) => void)({
     type: "place.departed",
     payload: {
@@ -251,6 +254,7 @@ export function departTo(
       ...(isCharacter(traveller) &&
         residentTracks(input.ground, state, traveller, room.spaceId, along, "departs")),
       ...(input.recall && { recall: true }),
+      ...(wearer && { wornBy: visitorKey(wearer) }),
       fromPlaceId: state.place!.placeId,
       fromSpaceId,
       ...(fromDeepWater && { fromDeepWater: true }),
@@ -357,6 +361,7 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
       payload: {
         ...{ ...answers, departedAt, refusalEventId, check, cargo },
         ...(player && { fromSpaceId: departure.toSpaceId }),
+        ...(departure.wornBy && { wornBy: departure.wornBy }),
       },
     });
   } else {

@@ -77,6 +77,19 @@ it("walks to the lantern room and sees it through the running factory", async ({
   expect(upstairs.inventory).toEqual([axe]);
   expect(await carry(friend, "pickup")).toMatchObject({ status: "committed" });
   expect(await carry(friend, "recall")).toMatchObject({ code: "not-held" });
+  const title = async (kind: string) =>
+    (await call("shared_commons", { token: crossing.token, kind, objectId: axe })).value.outcome;
+  expect(await title("own-claim")).toMatchObject({ status: "committed" });
+  expect(await carry(friend, "recall", axe)).toMatchObject({ status: "committed" });
+  await expect
+    .poll(
+      async () =>
+        (await journal.events()).filter(({ payload }) => payload.fact?.kind === "recall-missed")
+          .length,
+    )
+    .toBe(1);
+  expect((await call("shared_look", { token: crossing.token })).value.inventory).toEqual([axe]);
+  expect(await title("own-release")).toMatchObject({ status: "committed" });
   await call("play_leave", { token: crossing.token });
   expect(await carry(friend, "recall", axe)).toMatchObject({ status: "committed" });
   await expect
@@ -91,6 +104,7 @@ it("walks to the lantern room and sees it through the running factory", async ({
     ),
   ).toEqual([
     [hammer, true],
+    [axe, true],
     [axe, false],
   ]);
   await journal.replays("beacon.gallery");
