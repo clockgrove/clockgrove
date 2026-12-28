@@ -84,8 +84,9 @@ it("speaks in every stock voice, each with its delivery, and another in the dark
 });
 
 it("refuses any voice that is no stock voice, and a delivery its model takes none of, saying why", async () => {
-  const styles =
-    'must be one of the voice styles of deepgram/aura-2 by name or { "model", "voice" }. Stock voices: deepgram/aura-2: luna, thalia, orion, apollo; google/gemini-3.8-flash-tts: Charon, Kore, Puck, Zephyr';
+  const choices =
+    "deepgram/aura-2: luna, thalia, orion, apollo; google/gemini-3.8-flash-tts: Charon, Kore, Puck, Zephyr";
+  const styles = `must be one of the voice styles of deepgram/aura-2 by name or { "model", "voice" }. Stock voices: ${choices}`;
   const none = `can't be given, because deepgram/aura-2 takes no delivery; ${GEMINI} does`;
   const tts = { model: "deepgram/aura-2", voice: "luna" };
   for (const [narrator, why] of [
@@ -95,7 +96,7 @@ it("refuses any voice that is no stock voice, and a delivery its model takes non
     [{ ...CHARON, sample: "mara.wav" }, ".sample: is not a look file field"],
     [
       { model: "elevenlabs/clone", voice: "Mara" },
-      `.model: must be one of: deepgram/aura-2, ${GEMINI}`,
+      `.model: must be one of: deepgram/aura-2, ${GEMINI}. Stock voices: ${choices}`,
     ],
     [
       { ...CHARON, voice: "voice_clone_1" },

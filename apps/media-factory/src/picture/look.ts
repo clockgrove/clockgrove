@@ -303,23 +303,29 @@ export async function parseLook(
 
 const KEY = /^[a-z0-9][a-z0-9.:_-]{0,63}$/;
 
+function stockChoices() {
+  return Object.entries(STOCK_VOICES)
+    .map(([model, { voices }]) => `${model}: ${Object.keys(voices).join(", ")}`)
+    .join("; ");
+}
+
 /** A style's name, or a stock voice by its model with its delivery where the model takes one. */
 function voice(value: unknown, path: string): LookVoice {
   if (isVoiceStyle(value)) return { model: SPEECH_MODEL, id: value };
   if (typeof value !== "object") {
-    const choices = Object.entries(STOCK_VOICES)
-      .map(([model, { voices }]) => `${model}: ${Object.keys(voices).join(", ")}`)
-      .join("; ");
     fail(
       path,
-      `must be one of the voice styles of ${SPEECH_MODEL} by name or { "model", "voice" }. Stock voices: ${choices}`,
+      `must be one of the voice styles of ${SPEECH_MODEL} by name or { "model", "voice" }. Stock voices: ${stockChoices()}`,
     );
   }
   const source = object(value, path);
   exact(source, path, ["model", "voice", "delivery", "dark", "stopped"]);
   const model = text(source.model, `${path}.model`);
   if (!Object.hasOwn(STOCK_VOICES, model))
-    fail(`${path}.model`, `must be one of: ${Object.keys(STOCK_VOICES).join(", ")}`);
+    fail(
+      `${path}.model`,
+      `must be one of: ${Object.keys(STOCK_VOICES).join(", ")}. Stock voices: ${stockChoices()}`,
+    );
   const { voices, takesDelivery } = STOCK_VOICES[model] as (typeof STOCK_VOICES)[string];
   const id = text(source.voice, `${path}.voice`);
   if (!Object.hasOwn(voices, id))
