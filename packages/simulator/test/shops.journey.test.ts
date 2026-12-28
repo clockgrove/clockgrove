@@ -104,6 +104,14 @@ it("pays the seller without a till and rejects a pack with only someone else's m
   };
   const purse = held("purse", "sec.cash", 9);
   const basket = held("basket", "sec.crate", 0);
+  const cash = initial.entities.find((row) => row.objectId === "sec.cash")!;
+  const cracked = {
+    ...cash,
+    objectId: decodeOpaqueId("cracked", "ObjectId"),
+    damage: { cause: "crack", step: "cracked" as const },
+  };
+  const policy = pack.value.behaviorPolicy;
+  const [account] = policy.ownership!.belongings!;
   const map = { entrySpaceId: "sec.hall", spaces: [], entities: [], spaceDefinitions: [] };
   for (const people of [["visitor"], ["visitor", "witness"]]) {
     const state = createWorldState({
@@ -119,12 +127,19 @@ it("pays the seller without a till and rejects a pack with only someone else's m
         crossings: [],
       })),
       entities: withEntities(initial.entities, [
+        [cracked.objectId, cracked],
         [purse.objectId, purse],
         [basket.objectId, basket],
       ]),
     });
     const result = decideStall(
-      pack.value.behaviorPolicy,
+      {
+        ...policy,
+        ownership: {
+          ...policy.ownership!,
+          belongings: [{ ...account!, objectId: cracked.objectId }, account!],
+        },
+      },
       map,
       { state, possessions: [purse, basket].map(({ objectId }) => ({ objectId, holder })) },
       { personaId, spaceId: purse.spaceId },
@@ -145,10 +160,10 @@ it("pays the seller without a till and rejects a pack with only someone else's m
       tillId: "sec.cash",
     });
     expect(
-      ["purse", "sec.cash", "basket", "sec.crate"].map(
+      ["purse", "sec.cash", "basket", "sec.crate", "cracked"].map(
         (id) => result.state.entities.find((row) => row.objectId === id)?.resource?.quantity,
       ),
-    ).toEqual([3, 11, 1, 2]);
+    ).toEqual([3, 11, 1, 2, 5]);
     expect(applyStallFact(state, result.fact)).toEqual(result.state);
   }
   await expect(shop([listing], "shell", true, "sec.child")).rejects.toThrow(
