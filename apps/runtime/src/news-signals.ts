@@ -594,12 +594,12 @@ async function newsSince(
             (!resident || happenedAt.getTime() <= actedAt.getTime() + AWAY_MS)
           )
             return;
-          if (category !== "game") {
+          // A distant call without its words is still resident news, but no separate act.
+          if (source.type === "character.called") {
+            if (frame.detailLevel === "full") found.push({ eventId, kind: "speech", happenedAt });
+          } else if (category !== "game") {
             const kind =
-              said ||
-              category === "say" ||
-              category === "whisper" ||
-              (source.type === "character.called" && frame.detailLevel === "full")
+              said || category === "say" || category === "whisper"
                 ? "speech"
                 : category === "join" || category === "movement" || category === "footsteps"
                   ? "visitor"
