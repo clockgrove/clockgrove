@@ -1047,14 +1047,12 @@ export async function runLocalWorld(
             // Keep draining earlier uploads even when this session takes no files.
             // Skip a tick if the previous pass is still using the Worker.
             let syncing: Promise<void> | undefined;
+            const recover = async () => {
+              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+            };
             const catchUp = setInterval(() => {
-              syncing ??= runtime
-                .getWorker()
-                .then((worker) => worker.scheduled({ cron: "* * * * *" }))
-                .then(
-                  () => undefined,
-                  () => undefined,
-                )
+              syncing ??= recover()
+                .catch(() => undefined)
                 .finally(() => {
                   syncing = undefined;
                 });
