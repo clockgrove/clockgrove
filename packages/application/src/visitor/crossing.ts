@@ -30,6 +30,20 @@ export const outOfPlace = (
   spaceId: string,
 ): boolean => place !== undefined && placeOfSpace(policy, spaceId)?.placeId !== place.placeId;
 
+/** Give a hypothetical walk the same destination frame as a real departure. */
+export function withRoomFrame(
+  state: WorldState,
+  frameId: WorldState["spatialFrames"][number]["frameId"],
+): WorldState {
+  if (state.spatialFrames.some((frame) => frame.frameId === frameId)) return state;
+  // Only the remote frame's existence matters for the ordinary mobility judgment.
+  const { parentFrameId: _, parentTransform: _transform, ...frame } = state.spatialFrames[0]!;
+  const spatialFrames = [...state.spatialFrames, { ...frame, frameId: frameId }].sort(
+    (left, right) => (left.frameId < right.frameId ? -1 : 1),
+  );
+  return { ...state, spatialFrames };
+}
+
 /** What a way into another place answers whoever may not take it so. */
 export const leadsOut = (why: string): WorldCommandAppend => ({
   ...refused({ code: "other-place", reason: `That way leads out of this place. ${why}` }),
@@ -80,12 +94,7 @@ export function crossPlaces(
     ...(installed.spaceDefinitions ?? []),
   ]).filter((one) => one.spaceId === spaceId);
   if (room === undefined) throw new TypeError("a way leads to an installed room");
-  // Only the remote frame's existence matters for the ordinary mobility judgment.
-  const { parentFrameId: _, parentTransform: _transform, ...frame } = state.spatialFrames[0]!;
-  const spatialFrames = [...state.spatialFrames, { ...frame, frameId: room.frameId }].sort(
-    (left, right) => (left.frameId < right.frameId ? -1 : 1),
-  );
-  const here = { ...state, spatialFrames };
+  const here = withRoomFrame(state, room.frameId);
   const party = recovery
     ? {
         along: state.entities
