@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
-import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
 import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
@@ -365,4 +366,98 @@ it("lets a recipient drop, give and offer hidden gifts from their own hand", asy
       ...expected.map((type) => [type, "courier", type === "resident.took" ? "pin" : "secret"]),
     ]);
   }
+});
+
+it("waits quietly after a remote refusal until traffic comes back through the exit", async () => {
+  const { base, map } = await walk();
+  const yard = {
+    spaceId: "yard" as SpaceId,
+    placeId: "outside",
+    frameId: "yard-ground" as typeof GROUND,
+  };
+  const route = {
+    ...map,
+    spaceDefinitions: map.spaceDefinitions.map((room) =>
+      room.id === "yard" ? { ...room, frame: { frameId: yard.frameId } } : room,
+    ),
+    residentRounds: [
+      {
+        actorId: "courier",
+        startSpaceId: "zone",
+        intervalMs: 1000,
+        steps: [{ kind: "go", exit: "across" }],
+      },
+    ],
+  };
+  const step = (state: WorldState, type: string, payload: object, extra: object = {}) => {
+    const current = { ...base, partition: { ...base.partition, state, revision: state.revision } };
+    const input = movementInput(
+      current,
+      type,
+      { schemaVersion: 1, ...payload },
+      type + state.revision,
+    );
+    const result = executeWorldKernel({ ...input, ...extra } as WorldKernelInput, { mode: "test" });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const replay = LiveWorld.from(state);
+    for (const event of result.result.events) replay.replay(event);
+    expect(replay.state).toEqual(result.result.state);
+    return result.result;
+  };
+  const advance = (state: WorldState, targetTime: bigint) =>
+    step(
+      state,
+      "world.advance",
+      { targetTime, maxInputs: 1024, maxEvents: 100 },
+      { search: { map: route }, otherRooms: [yard] },
+    );
+  const inside = {
+    ...base.partition.state,
+    place: { placeId: "inside", first: true as const },
+    entities: base.partition.state.entities.filter((e) => e.spaceId !== "yard"),
+  };
+  const left = advance(inside, 1000n);
+  const departure = left.events.find((e) => e.type === "place.departed");
+  if (departure?.type !== "place.departed") throw new Error("expected round departure");
+  const answer = { departureEventId: "left" as EventId };
+  const crossing = {
+    ...answer,
+    departedAt: departure.simulationTime,
+    departure: departure.payload,
+  };
+  const outside = {
+    ...(await spatialFixture([mover("porter", [0n, 0n])])).partition.state,
+    place: { placeId: "outside" },
+    simulationTime: departure.simulationTime,
+  };
+  const refused = step(outside, "place.arrive", answer, { crossing });
+  const check = "place.no-room";
+  expect(refused.events).toMatchObject([{ type: "place.refused", payload: { check } }]);
+  const back = step(left.state, "place.return", answer, {
+    crossing: { ...crossing, refusal: { eventId: "refused" as EventId, check } },
+  });
+  expect(back.events.map((e) => e.type)).toEqual(["place.returned"]);
+  let waiting = back.state;
+  for (const time of [5000n, 9000n]) {
+    const next = advance(waiting, time);
+    expect(
+      next.events.filter((e) => e.type.startsWith("place.") || e.type.startsWith("resident.")),
+    ).toEqual([]);
+    waiting = next.state;
+  }
+  const incoming = step(
+    refused.state,
+    "place.depart",
+    { objectId: "porter", toSpaceId: "zone", reason: "Coming inside." },
+    { otherRooms: [{ placeId: "inside", spaceId: "zone", frameId: GROUND }] },
+  );
+  const traffic = incoming.events.find((e) => e.type === "place.departed");
+  if (traffic?.type !== "place.departed") throw new Error("expected porter departure");
+  const arrival = { departureEventId: "porter" as EventId };
+  const arrived = step(waiting, "place.arrive", arrival, {
+    crossing: { ...arrival, departedAt: traffic.simulationTime, departure: traffic.payload },
+  });
+  expect(
+    advance(arrived.state, 10000n).events.filter((e) => e.type === "place.departed"),
+  ).toMatchObject([{ simulationTime: 10000n, payload: { objectId: "courier" } }]);
 });
