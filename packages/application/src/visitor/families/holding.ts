@@ -15,7 +15,7 @@ import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
-import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
+import { actionOf, decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
@@ -74,7 +74,10 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   // An offer goes to the model that reads a player's own words, and a hand is for its holder alone:
   // only the named act shows, passes or plays a piece.
   offers: () => [],
-  reads: () => ({}),
+  reads({ payload }) {
+    const recipient = actionOf(payload)?.personId;
+    return typeof recipient === "string" ? { personas: [recipient] } : {};
+  },
   run(act, { commons }) {
     const { policy, state, spaceId, locked } = act;
     if (commons.kind === "lay" || commons.kind === "draw-card") {
