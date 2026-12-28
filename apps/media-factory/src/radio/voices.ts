@@ -3,16 +3,14 @@
 // none and the desk names no other.
 
 /** Decision: the model whose stock voices a style's bare name means, on the Vercel gateway. */
-export const SPEECH_MODEL = "openai/tts-1";
+export const SPEECH_MODEL = "deepgram/aura-2";
 
 /** Each style by the stock voice's id, with how it sounds, for a world's author to choose from. */
 export const VOICE_STYLES: Readonly<Record<string, string>> = Object.freeze({
-  alloy: "even and clear",
-  echo: "low and steady",
-  fable: "a warm storyteller",
-  onyx: "deep and slow",
-  nova: "bright and quick",
-  shimmer: "soft and light",
+  luna: "friendly and natural",
+  thalia: "clear and energetic",
+  orion: "calm and steady",
+  apollo: "confident and relaxed",
 });
 
 /**

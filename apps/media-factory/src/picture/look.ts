@@ -7,7 +7,6 @@ import {
   SPEECH_MODEL,
   STOCK_VOICES,
   type StockVoice,
-  VOICE_STYLES,
 } from "../radio/voices.js";
 
 export type LookKind = "board" | "map" | "card";
@@ -307,11 +306,15 @@ const KEY = /^[a-z0-9][a-z0-9.:_-]{0,63}$/;
 /** A style's name, or a stock voice by its model with its delivery where the model takes one. */
 function voice(value: unknown, path: string): LookVoice {
   if (isVoiceStyle(value)) return { model: SPEECH_MODEL, id: value };
-  if (typeof value !== "object")
+  if (typeof value !== "object") {
+    const choices = Object.entries(STOCK_VOICES)
+      .map(([model, { voices }]) => `${model}: ${Object.keys(voices).join(", ")}`)
+      .join("; ");
     fail(
       path,
-      `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}; or a stock voice as { "model", "voice" }`,
+      `use a bare name for ${SPEECH_MODEL} or { "model", "voice" }. Stock voices: ${choices}`,
     );
+  }
   const source = object(value, path);
   exact(source, path, ["model", "voice", "delivery", "dark", "stopped"]);
   const model = text(source.model, `${path}.model`);

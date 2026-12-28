@@ -18,7 +18,7 @@
     "@anthropic-ai/sdk": "1.23.0",
     "@aws-sdk/client-rekognition": "3.1195.0",
     "@clockgrove/application": "workspace:*",
-    "@clockgrove/assetgrove-make": "1.6.0",
+    "@clockgrove/assetgrove-make": "1.8.0",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/model-gateway": "workspace:*",
     "@clockgrove/runtime": "workspace:*",
