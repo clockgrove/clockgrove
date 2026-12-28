@@ -16,9 +16,11 @@ export function recoverPlayer(
   body: VisitorBody,
   rule: NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>,
   frameId: SpatialFrameId,
+  departing: boolean,
 ): WorldState | undefined {
   if (!body.needs || !body.spaceId) return;
-  const spaceId = rule.wakeSpaceId as SpaceId;
+  // Only the destination owner can place the recovered body and its cargo there.
+  const spaceId = departing ? body.spaceId : (rule.wakeSpaceId as SpaceId);
   const roots = state.entities
     .filter(
       (item) =>

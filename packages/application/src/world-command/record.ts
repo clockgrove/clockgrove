@@ -70,6 +70,8 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
+  /** Confirmed care already applied to the state used to construct the departure cargo. */
+  readonly beforeDeparture?: object;
   readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
@@ -167,6 +169,7 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
+  if (record.beforeDeparture) journalAct("visitor.care", record.beforeDeparture);
   if (payload !== null) journalAct(type, payload);
   if (record.sound) journalAct("visitor.sound", record.sound);
   if (movement) journalMobility(movement.payload);
@@ -226,12 +229,14 @@ export function appendControl(
     const things = new Set(letGo.length > 0 ? state.entities.map(({ objectId }) => objectId) : []);
     // What was let go is recorded first, one event for each.
     const firstDrop = record.returning ? 1 : 0;
+    const appliedCare = record.beforeDeparture ? firstDrop + letGo.length : -1;
     return events
       .filter(
         (_, index) =>
-          index < firstDrop ||
-          index >= letGo.length + firstDrop ||
-          things.has(letGo[index - firstDrop]!),
+          index !== appliedCare &&
+          (index < firstDrop ||
+            index >= letGo.length + firstDrop ||
+            things.has(letGo[index - firstDrop]!)),
       )
       .reduce(recordVisitorFacts, state);
   };

@@ -231,6 +231,7 @@ export function placeBody(
   // The place they come to remembers the way they came; whoever is turned back went none.
   const stays = transition.kind === "moved" && crossing !== "departs";
   const way = transition.kind === "moved" &&
+    transition.exit &&
     (crossing === undefined || crossing === "arrives") && {
       fromSpaceId: transition.fromSpaceId,
       spaceId: transition.spaceId,
