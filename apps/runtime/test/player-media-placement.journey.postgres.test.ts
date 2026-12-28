@@ -27,7 +27,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
   const run=async (player:Body,tool:string,args:Body={})=>{
     const {value,error,text}=await call(tool,{token:player.token,...args});
     expect(error,text).toBe(false);
-    if(value.outcome) expect(value.outcome).toMatchObject({status:"committed"});
+    if(value.outcome) expect(value.outcome,value.outcome.reason).toMatchObject({status:"committed"});
     return value;
   };
   const why=(p:Body,id=thing)=>run(p,"play_why",{thing:id});
