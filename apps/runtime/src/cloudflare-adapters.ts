@@ -357,6 +357,7 @@ import {
   clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
   isWorldWatcher,
+  OVERDUE_DEADLINE_LIMIT,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -1824,6 +1825,72 @@ export class SpaceDO extends OwnerAdapter {
     await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));
   }
 
+  /** Reads may beat the native alarm, even in a town that never rests. Check the
+   * place first, then recheck the durable schedule after queued writes drain. */
+  private async settleBeforeRead(scope: RuntimeScope): Promise<void> {
+    const through = this.now();
+    const facts = this.place?.journal.alarmFacts(scope);
+    if (
+      facts &&
+      !facts.some((f) => f.policy.running && f.gameDeadline != null && f.gameDeadline <= through)
+    )
+      return;
+    const due = (clock: ClockOwnerState | undefined) =>
+      clock?.policy.running &&
+      !clock.previewStopped &&
+      clock.sealedDeadline !== undefined &&
+      clock.sealedDeadline <= through;
+    if (
+      !facts &&
+      !due(
+        await this.withOwner((owner) =>
+          owner.reader.clockOwner(scope, undefined, undefined, undefined, true),
+        ),
+      )
+    )
+      return;
+
+    // Each wake gets its own turn. A native alarm can arrive between two, so
+    // re-read after admission. Never join the alarm's mailbox slot: one alarm
+    // might only send a reminder, or might be waiting for played time.
+    let previous: bigint | undefined;
+    for (let steps = 0; ; steps++) {
+      await this.lived();
+      const more = await this.admit({ kind: "resume", scope }, scope, async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        const plan = await this.withOwner(async (owner) => {
+          let read: ClockOwnerState | undefined;
+          const next = await owner.clockAlarmPlan(
+            scope,
+            through,
+            generation,
+            undefined,
+            (clock) => {
+              read = clock;
+            },
+          );
+          if (!read || !due(read)) return;
+          await this.retainAlarm(scope, generation);
+          // As on command catch-up, leave excess work to recovery or the next read.
+          if (steps >= OVERDUE_DEADLINE_LIMIT) throw new WorldCatchingUpError();
+          const at = next.gameDeadline;
+          if (at === undefined || (previous !== undefined && at <= previous))
+            throw new WorldCatchingUpError();
+          previous = at;
+          this.hydrated([await owner.expireGames(scope, read, generation)]);
+          return owner.clockAlarmPlan(scope, through, generation);
+        }, true);
+        if (!plan) return false;
+        if (plan.played) this.livePlayed(scope);
+        else await this.reconcile(scope, generation, plan);
+        return plan.gameDeadline !== undefined && plan.gameDeadline <= through;
+      });
+      if (!more) break;
+    }
+    await this.lived();
+    this.waiting.wake(scope);
+  }
+
   /** Whether a visitor's read must first live through the time this world rested (`liveThrough`). */
   private async rested(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
     // A world still living through the time a player's act took is read once it has.
@@ -1848,6 +1915,7 @@ export class SpaceDO extends OwnerAdapter {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         await this.assertAlarmRoute(scope);
+        await this.settleBeforeRead(scope);
         if (this.played !== undefined) {
           await this.lived();
           return null;
@@ -1879,6 +1947,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
+    await this.settleBeforeRead(scope);
     return (
       this.played !== undefined ||
       (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
@@ -3291,8 +3360,8 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   /**
-   * A visitor's look, answered from the place this owner keeps (issue 1964). It only records read progress and
-   * claims nothing, so it takes no turn in the mailbox. `rested`: a private world may have been at rest,
+   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn.
+   * It can record read progress when requested. `rested`: a private world may have been at rest,
    * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
    */
   async lookAround(
@@ -3306,6 +3375,7 @@ export class SpaceDO extends OwnerAdapter {
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
         await this.assertCommandRoute("space", scope, context, grant);
+        await this.settleBeforeRead(scope);
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {

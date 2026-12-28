@@ -4,63 +4,40 @@ import path from "node:path";
 import { digest } from "../ci/evidence.mjs";
 import { databaseCreateOptions, psql, psqlQuery, run, verifyPgvectorVersion } from "./lib.mjs";
 
-export async function canonicalSnapshot(tools, environment) {
+/** Each table of `schema` with its rows as text. One psql session reads them all, so the time follows
+ * the rows, not one process start per table. */
+async function schemaRows(tools, environment, schema) {
   const tables = (
     await psqlQuery(
       tools,
       environment,
-      "SELECT tablename FROM pg_tables WHERE schemaname = 'clockgrove' ORDER BY tablename",
+      `SELECT tablename FROM pg_tables WHERE schemaname = '${schema}' ORDER BY tablename`,
     )
   )
     .trim()
     .split("\n");
-  const rows = [];
-  for (const table of tables) {
+  assert(tables[0], `${schema} has no tables`);
+  const reads = tables.map((table) => {
     assert(/^[a-z_]+$/u.test(table), "unexpected canonical table");
-    rows.push([
-      table,
-      (
-        await psqlQuery(
-          tools,
-          environment,
-          `SELECT COALESCE(jsonb_agg(row_data ORDER BY row_data::text), '[]'::jsonb) FROM (SELECT to_jsonb(t) AS row_data FROM clockgrove.${table} AS t) AS rows`,
-        )
-      ).trim(),
-    ]);
-  }
-  return JSON.stringify(rows);
+    return `SELECT COALESCE(jsonb_agg(row_data ORDER BY row_data::text), '[]'::jsonb) FROM (SELECT to_jsonb(t) AS row_data FROM ${schema}."${table}" AS t) AS rows;`;
+  });
+  // jsonb text escapes its line breaks, so each table's answer is exactly one line.
+  const rows = (await psqlQuery(tools, environment, reads.join("\n"))).trim().split("\n");
+  assert.equal(rows.length, tables.length, `${schema} snapshot missed a table`);
+  return tables.map((table, index) => [table, rows[index]]);
+}
+
+export async function canonicalSnapshot(tools, environment) {
+  return JSON.stringify(await schemaRows(tools, environment, "clockgrove"));
 }
 
 // Native recovery compares Management authority as well as world history.
 // Keep the delivered portable/restore receipt's comparison format unchanged.
 export async function completeAuthoritySnapshot(tools, environment) {
-  const schemas = ["clockgrove", "clockgrove_management"];
   const rows = [];
-  for (const schema of schemas) {
-    const tables = (
-      await psqlQuery(
-        tools,
-        environment,
-        `SELECT tablename FROM pg_tables WHERE schemaname = '${schema}' ORDER BY tablename`,
-      )
-    )
-      .trim()
-      .split("\n");
-    assert(tables.length && tables[0], "authority schema missing");
-    for (const table of tables) {
-      const quotedTable = `"${table.replaceAll('"', '""')}"`;
-      rows.push([
-        `${schema}.${table}`,
-        (
-          await psqlQuery(
-            tools,
-            environment,
-            `SELECT COALESCE(jsonb_agg(row_data ORDER BY row_data::text), '[]'::jsonb) FROM (SELECT to_jsonb(t) AS row_data FROM ${schema}.${quotedTable} AS t) AS rows`,
-          )
-        ).trim(),
-      ]);
-    }
-  }
+  for (const schema of ["clockgrove", "clockgrove_management"])
+    for (const [table, text] of await schemaRows(tools, environment, schema))
+      rows.push([`${schema}.${table}`, text]);
   return JSON.stringify(rows);
 }
 
