@@ -787,6 +787,7 @@ export async function readScenePerceptions(
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
+      replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
@@ -1169,6 +1170,8 @@ export async function readScenePerceptions(
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
+    undefined,
+    request.guestEvidence?.replayed,
   )) {
     if (page?.complete()) return finish();
     if (!entry) {

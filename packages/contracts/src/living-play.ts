@@ -87,7 +87,7 @@ export interface LivingInputs {
   };
   play_games: Player;
   play_undo: Player & { undoId?: string; answer?: "agree" | "decline"; key?: string };
-  play_recap: Player & { before?: string };
+  play_recap: Player & { before?: string; at?: string };
   play_notebook: Player & { about?: string; before?: string };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
@@ -345,6 +345,7 @@ export const livingAnswers = {
   play_games: fields({ ...state, playing: list(game), ended: list(game) }),
   play_undo: turn,
   play_recap: fields({
+    historical: maybe(flag),
     ...state,
     opening: maybe(string),
     look,

@@ -89,6 +89,7 @@ async function tell(
   result: Fields,
   fresh: boolean,
 ): Promise<Fields> {
+  if (result.historical === true) return result;
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {

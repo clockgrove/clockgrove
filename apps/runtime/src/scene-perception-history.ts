@@ -97,6 +97,7 @@ export async function* sceneHistory(
     readonly replay?: ReplayBudget;
   },
   onComplete?: (state: WorldState) => void,
+  replayed?: (event: StoredEvent, before: WorldState, state: WorldState) => void,
 ) {
   const after = startAfter === "origin" ? 0n : startAfter;
   const source = new PostgreSqlJournalRangeSource(client, authorization);
@@ -227,6 +228,7 @@ export async function* sceneHistory(
         state = reduceWorldEvent(state, kernelEvent);
       } else if (changesWorld(event.type) && through > covered)
         state = replayVisitorEvent(state, event);
+      if (through > after) replayed?.(event, before, state);
       if (
         through > after &&
         (kernelEvent !== undefined ||
