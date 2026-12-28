@@ -134,7 +134,7 @@ export function work(
 
 export type Work = NonNullable<ReturnType<typeof work>["work"]>;
 
-/** Prefer seeing the act to hearing its effect. Keep richer sight evidence (heat, deeds) intact. */
+/** Fill gaps in the existing effect perceptions without duplicating a witnessed act. */
 export function witnessedWork(
   event: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "type" | "payload">,
   other?: PerceiveRecorded,
@@ -151,7 +151,8 @@ export function witnessedWork(
         .filter(
           ({ draft }) =>
             draft.type === "PerceptionRecorded" &&
-            draft.payload.modality === "sight" &&
+            (draft.payload.modality === "sight" ||
+              (draft.payload.perceived as PerceivedEvent | undefined)?.handling) &&
             draft.payload.detailLevel !== "none",
         )
         .map(({ draft }) => draft.actorId),

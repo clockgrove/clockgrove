@@ -245,7 +245,7 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN handled h USING (source_id)
      WHERE r.source_event_type IN ('visitor.mobility', 'visitor.commons', 'visitor.use', 'visitor.fastening')
-       AND r.perception ->> 'modality' = 'sight' AND r.perception #> '{perceived,handling}' IS NOT NULL
+       AND (r.source_event_type = 'visitor.use' OR r.perception ->> 'modality' = 'sight') AND r.perception #> '{perceived,handling}' IS NOT NULL
   ), witnessed AS (
     SELECT p.event_id, clockgrove.cognitive_search_vector(format('%s %s %s',
              CASE r.perception #>> '{perceived,passage,direction}'

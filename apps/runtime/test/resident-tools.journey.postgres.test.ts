@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TalkReceipt } from "@clockgrove/contracts";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
   desk,
@@ -41,6 +42,22 @@ async function toolWorld() {
     source.resources[entry.path] = resource;
     entry.sha256 = await sha256Hex(resource);
   }
+  const path = "policies/disclosure.json";
+  const resource = encodeResource({
+    type: "clockgrove.disclosure-policy",
+    schemaVersion: 1,
+    actors: ["beacon.master", "beacon.pilot", "beacon.lamp"].map((actorId) => ({
+      actorId,
+      withhold: [],
+    })),
+  });
+  source.resources[path] = resource;
+  manifest.policies.push({
+    id: "beacon.disclosure",
+    version: 1,
+    path,
+    sha256: await sha256Hex(resource),
+  });
   const fire = await elementSource(
     [
       ["chest", "material", "pine"],
@@ -174,7 +191,7 @@ it("recalls witnessed work and failed attempts after recovery", async ({ onTestF
       const seen = (key: string, act: string, thing = "the way north", tool = "Hammer") => [
         "beacon.master",
         key,
-        "sight",
+        key === "hit" ? "sound" : "sight",
         "beacon.hall",
         { act, name, thing, ...(tool && { tool }) },
       ];

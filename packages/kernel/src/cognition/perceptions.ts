@@ -389,6 +389,11 @@ function deedIsIn(
 }
 
 export interface UseSource {
+  /** A use still triggers sound rules when the listener also saw the tool. */
+  readonly visibleUse?: {
+    readonly seen: readonly string[];
+    readonly handling: NonNullable<PerceivedEvent["handling"]>;
+  };
   readonly handling?: PerceivedEvent["handling"];
   readonly witnesses?: readonly string[];
   readonly eventId: string;
@@ -748,6 +753,9 @@ function ordinaryObservations(
       spaceId,
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
+      ...("visibleUse" in source &&
+        source.visibleUse?.seen.includes(reason.observerId) &&
+        reason.detailLevel === "full" && { handling: source.visibleUse.handling }),
       ...("handling" in source &&
         source.handling &&
         sense === "sight" && {

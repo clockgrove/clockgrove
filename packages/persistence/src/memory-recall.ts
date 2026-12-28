@@ -82,7 +82,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
       type === "visitor.use" ||
       type === "visitor.fastening") &&
     handling &&
-    object(recall.perception)?.modality === "sight"
+    (type === "visitor.use" || object(recall.perception)?.modality === "sight")
   ) {
     const act = text(handling.act);
     const verb =
@@ -97,7 +97,8 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
               : act === "tried to force"
                 ? "tried to force something but it held"
                 : `${act} something`;
-    const description = `${indexed}. I saw someone who ${verb}.`;
+    const heard = object(recall.perception)?.modality === "sound" ? " I heard it." : "";
+    const description = `${indexed}.${heard} I saw someone who ${verb}.`;
     if (!handling.name) return description;
     const quote = (value: unknown) => `${QUOTED_WORDS_MARKER} ${JSON.stringify(text(value))}`;
     const other = handling.tool

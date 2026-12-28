@@ -561,7 +561,12 @@ export function perceiveUse(
     );
   const { eventId, commandId } = event;
   return witnessedWork({ ...event, type: "visitor.use" }, (state, policy, options) =>
-    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options),
+    perceiveVisitorUse(
+      state,
+      { commandId, eventId, targetId, spaceId, ...(work && { visibleUse: work }) },
+      policy,
+      options,
+    ),
   )!;
 }
 

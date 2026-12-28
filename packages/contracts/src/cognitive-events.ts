@@ -298,7 +298,13 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(path, "expected a standing sound hearing");
   if (
     perceived?.handling &&
-    (input.modality !== "sight" || input.sourceEventType !== handlingSource(perceived.handling.act))
+    ((input.modality !== "sight" &&
+      !(
+        input.sourceEventType === "visitor.use" &&
+        input.modality === "sound" &&
+        detailLevel === "full"
+      )) ||
+      input.sourceEventType !== handlingSource(perceived.handling.act))
   )
     throw new ContractDecodeError(path, "expected witnessed handling");
   if (
