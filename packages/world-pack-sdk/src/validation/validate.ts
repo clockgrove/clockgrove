@@ -1039,11 +1039,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     decodeResource(bytesOf.get(entry.path)!, loc);
 
   const clocks: ClockPolicy[] = [];
+  let clockPolicySeen = false;
   const behaviors: WorldBehaviorPolicy[] = [];
   const visitorNames = new VisitorNames();
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
   let aiDisclosurePolicySeen = false;
+  let perceptionPolicySeen = false;
+  let behaviorPolicySeen = false;
   let perceptionPolicy: Rec | undefined;
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
@@ -1107,9 +1110,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       return;
     }
     if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
-      if (perceptionPolicy) fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
-      perceptionPolicy = decoded;
+      if (perceptionPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
+      perceptionPolicySeen = true;
       checkPerceptionPolicy(decoded, actorIds, policy.loc);
+      perceptionPolicy = decoded;
       return;
     }
     if (isRecord(decoded) && decoded.type === BELIEF_POLICY_TYPE) {
@@ -1372,8 +1377,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       return;
     }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
-      if (behaviors.length > 0)
+      if (behaviorPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
+      behaviorPolicySeen = true;
       const behavior = parseBehaviorPolicy(
         decoded,
         id,
@@ -1446,21 +1452,30 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         policy.loc,
         `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${DEED_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
       );
-    if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
+    if (clockPolicySeen) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
+    clockPolicySeen = true;
     clocks.push(parseClockPolicy(decoded, policy.loc));
   };
   policies.forEach((policy) => checkGroup(conflicts.report, () => checkPolicy(policy)));
   // Assigned inside the callback above, which narrowing does not follow.
-  const factSubjects = collectFactSubjects(
-    facts,
-    visitorPolicy as VisitorPolicy | undefined,
-    new Set(archetypes.map(({ entry }) => entry.id)),
-    conflicts.report,
-  );
+  // A failed declaration cannot establish that a required policy or subject is absent.
+  const factSubjects =
+    visitorPolicySeen && !visitorPolicy
+      ? []
+      : collectFactSubjects(
+          facts,
+          visitorPolicy as VisitorPolicy | undefined,
+          new Set(archetypes.map(({ entry }) => entry.id)),
+          conflicts.report,
+        );
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;
-  if (visitorPolicy?.playerNeeds && !behaviorPolicy?.wellbeing)
+  if (
+    visitorPolicy?.playerNeeds &&
+    (!behaviorPolicySeen || behaviorPolicy) &&
+    !behaviorPolicy?.wellbeing
+  )
     conflicts.report(
       "INVALID_POLICY",
       `${visitorPolicyLoc}.playerNeeds`,
@@ -1468,7 +1483,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     );
   if (visitorPolicy?.waters) {
     const path = visitorPolicyLoc + ".waters";
-    if (!behaviorPolicy)
+    if (!behaviorPolicySeen)
       conflicts.report("INVALID_POLICY", path, "water levels require a behavior policy");
     const standing = new Set(
       facts.filter(({ fact }) => fact === "water").map(({ subject }) => subject),
@@ -1658,14 +1673,16 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         "expected a pack rule",
       );
   // A character perceives only as the perception policy's actor, so another's rule would never fire.
-  const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
-  for (const { rule, loc } of ruleList)
-    if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
-      conflicts.report(
-        "INVALID_RULE",
-        `${loc}#rule.trigger.characterId`,
-        "expected an actor of the pack's perception policy",
-      );
+  if (!perceptionPolicySeen || perceptionPolicy) {
+    const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
+    for (const { rule, loc } of ruleList)
+      if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
+        conflicts.report(
+          "INVALID_RULE",
+          `${loc}#rule.trigger.characterId`,
+          "expected an actor of the pack's perception policy",
+        );
+  }
 
   const migrations =
     checkGroup(conflicts.report, () =>
@@ -2183,6 +2200,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     );
   }
 
+  if (clockPolicySeen && !clockPolicy) conflicts.refuseIfAny();
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
   conflicts.refuseIfAny();

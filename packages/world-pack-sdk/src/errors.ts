@@ -68,8 +68,8 @@ export class PolicyConflicts {
   };
 
   rethrow(error: unknown): never {
-    if (error instanceof WorldPackError && this.fields.size) {
-      this.report(error.code, error.path, error.message);
+    if (this.fields.size) {
+      if (error instanceof WorldPackError) this.report(error.code, error.path, error.message);
       this.refuseIfAny();
     }
     throw error;
