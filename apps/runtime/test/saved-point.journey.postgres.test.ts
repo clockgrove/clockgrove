@@ -71,7 +71,9 @@ it("returns to a private save after restart and replay, agrees together and eras
       const { start, go, act } = undoing(world, call, sql);
       const player = await start();
       expect(await go(player, "yard")).toMatchObject({ placeId: "tallowmere.yard" });
-      expect(await act(player, "undo-save")).toMatchObject({ saved: true });
+      expect(
+        (await call("play_undo", { token: player.token, point: "save" })).value.outcome,
+      ).toMatchObject({ saved: true });
       await go(player, "square");
       expect(await act(player, "undo-save")).toMatchObject({
         code: "replace-saved-point",
@@ -81,7 +83,8 @@ it("returns to a private save after restart and replay, agrees together and eras
     });
     await serve("resume", async (world, call) => {
       const { go, act, look, undo } = undoing(world, call, sql);
-      const back = () => act(mine, "undo-return");
+      const back = async () =>
+        (await call("play_undo", { token: mine.token, point: "return" })).value.outcome;
       expect(await back()).toMatchObject({ placeId: "tallowmere.yard", undone: { acts: 1 } });
       await readers(fixture, mine.scope);
       await go(mine, "square");
@@ -96,7 +99,10 @@ it("returns to a private save after restart and replay, agrees together and eras
       expect(await act(mine, "undo-replace", { undoId: stale.undoId })).toMatchObject({
         code: "no-such-replacement",
       });
-      expect(await act(mine, "undo-replace", { undoId: replace.undoId })).toMatchObject({
+      expect(
+        (await call("play_undo", { token: mine.token, answer: "replace", undoId: replace.undoId }))
+          .value.outcome,
+      ).toMatchObject({
         saved: true,
       });
       await go(mine, "square");
