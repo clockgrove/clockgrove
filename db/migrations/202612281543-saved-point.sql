@@ -8,12 +8,14 @@ CREATE OR REPLACE FUNCTION clockgrove.trim_undo(t text, tl text, keep integer) R
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   oldest clockgrove.undo_points;
+  first_save bigint;
 BEGIN
+  SELECT min(p.point_id) INTO first_save FROM clockgrove.undo_points p
+    WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.saved;
   DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND (keep = 0 OR p.point_id < (
     SELECT n.point_id FROM clockgrove.undo_points n WHERE (n.tenant_id, n.timeline_id) = (t, tl) AND NOT n.entry AND NOT n.saved
        -- Keep the undo window a player had at the earliest save, including the images since.
-       AND NOT EXISTS (SELECT FROM clockgrove.undo_points saved
-         WHERE (saved.tenant_id, saved.timeline_id) = (t, tl) AND saved.saved AND saved.point_id <= n.point_id)
+       AND (first_save IS NULL OR n.point_id < first_save)
      ORDER BY n.point_id DESC OFFSET greatest(keep, 1) - 1 LIMIT 1));
   SELECT * INTO oldest FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) ORDER BY p.point_id LIMIT 1;
   DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
@@ -69,6 +71,9 @@ BEGIN
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
       coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
       coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false), pg_current_xact_id(), pg_current_snapshot());
+  -- While pinned, another act cannot advance the trim boundary. Avoid scanning the pinned history.
+  IF EXISTS (SELECT FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND p.saved)
+    THEN RETURN NULL; END IF;
   SELECT count(*) INTO acts FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND NOT p.entry AND NOT p.saved;
   -- A hundred acts back, twice what issue 2172 asks for; trimmed a few at a time.
   IF acts = 1 OR acts > 110 THEN PERFORM clockgrove.trim_undo(line.tenant_id, line.timeline_id, 100); END IF;
