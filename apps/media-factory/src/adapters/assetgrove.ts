@@ -196,7 +196,7 @@ const MEASURE_PROFILE: SceneProfile = {
 /** Decision: how far a mix goes down for its peaks. No recorded sound is this much sharper than loud. */
 const QUIETEST = -48;
 
-// At the mix rate each PCM frame is one output frame. Counting decoded samples
+// At the mix rate each PCM frame is one output frame. Counting complete frames
 // avoids mastering and encoding a throwaway mix before the foreground clip.
 function pcmSeconds(bytes: Uint8Array): number | undefined {
   try {
@@ -212,8 +212,11 @@ function pcmSeconds(bytes: Uint8Array): number | undefined {
       ((audioFormat === 1 && wav.bitDepth === "16") ||
         (audioFormat === 3 && wav.bitDepth === "32f"))
     ) {
-      const samples = wav.getSamples(true).length;
-      if (samples && samples % numChannels === 0) return samples / numChannels / sampleRate;
+      // Use the actual payload, not the declared duration or chunk size.
+      const { samples } = wav.data as { samples: Uint8Array };
+      const frameBytes = numChannels * (wav.bitDepth === "16" ? 2 : 4);
+      if (samples.byteLength && samples.byteLength % frameBytes === 0)
+        return samples.byteLength / frameBytes / sampleRate;
     }
   } catch {
     // Let Assetgrove decode other formats and report invalid input as usual.
