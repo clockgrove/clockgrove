@@ -96,10 +96,14 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       };
       const move = (key: string, kind: string, extra: object = {}) =>
         act(key, "visitor.mobility", { action: { kind, objectId: "beacon.hammer", ...extra } });
-      const pass = async () =>
+      const scene = async (path = "perception-passes", fields: Record<string, string> = {}) =>
         expect(
-          (await owner.request(`/scene/perception-passes?${new URLSearchParams(scope)}`, null))
-            .status,
+          (
+            await owner.request(
+              `/scene/${path}?${new URLSearchParams({ ...scope, ...fields })}`,
+              null,
+            )
+          ).status,
         ).toBe(200);
       const name = 'Ada "Snow"';
       await act("join", "visitor.join", { name });
@@ -110,6 +114,8 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       const chest = { containerId: "beacon.chest" };
       await move("stow", "placeInContainer", chest);
       await move("fetch", "removeFromContainer", chest);
+      await scene();
+      await scene("perception-fault", { on: "true" });
       await move("offer", "give", {
         recipient: { kind: "persona", personaId: "persona-guest-abcdef" },
       });
@@ -120,7 +126,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await move("call", "recall");
       await act("feel", "visitor.sense", { action: { kind: "touch" } });
       await move("hidden", "pickup", { objectId: "visitor-object-9" });
-      await pass();
+      await scene();
       const memories = async () =>
         JSON.parse(
           await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}',e.payload->'participants') ORDER BY p.actor_sequence)
@@ -147,9 +153,11 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         seen("call", "called back"),
         seen("hidden", "picked up", { thing: "something" }),
       ];
-      expect(await memories()).toEqual(expected);
+      expect(await memories()).toEqual(expected.slice(0, 5));
       await owner.replace(true);
-      await pass();
+      await scene("perception-fault", { on: "false" });
+      await act("gone", "visitor.leave", {}, other);
+      await scene();
       await expectHistoryReplayInert(owner);
       expect(await memories()).toEqual(expected);
       const post = (path: string, fields: object) =>
