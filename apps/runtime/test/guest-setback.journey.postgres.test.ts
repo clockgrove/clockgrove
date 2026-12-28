@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 42
-// test-claim: Guests confirm a timed setback by action or words, while ordinary elapsed needs and care retain their journal shapes.
+// test-claim: Guests confirm lasting injury and a timed setback by action or words, while ordinary elapsed needs and care retain their journal shapes.
 // test-reason: The personal confirmation and persisted events cross the guest tools, Worker and PostgreSQL.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -117,5 +117,31 @@ it("records ordinary play without danger or setback", async ({ onTestFinished })
   expect(
     (await journal.events()).filter((e) => e.type === "visitor.care").map((e) => e.payload),
   ).toStrictEqual([{ action: { kind: "wear", objectId: axe } }]);
+  await journal.replays();
+});
+
+it("confirms lasting steps only after warning the guest", async ({ onTestFinished }) => {
+  const host = await (await guestWorlds(onTestFinished))("injury", true, undefined, {
+    modelsOff: true,
+    time: "play",
+    policy: { game: { harm: true }, playerNeeds: {}, actLengths: { care: 0 } },
+  });
+  const journal = journalOf(host);
+  const { token } = (await host.call("play_join")).value;
+  const act = player(host.call, token);
+  const before = await journal.events();
+  const warning = await act({ kind: "lasting" });
+  expect(warning.outcome).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will leave you with a lasting injury that treatment cannot heal. Continue?",
+    confirm: expect.any(String),
+  });
+  expect(warning.look.condition.injured).toBe(false);
+  expect(await journal.events()).toEqual(before);
+  const confirmed = await act("confirm lasting " + warning.outcome.confirm);
+  expect(confirmed.outcome.status).toBe("committed");
+  expect(confirmed.look.condition.injured).toBe(true);
+  expect((await journal.events()).filter((e) => e.type === "visitor.care").map((e) => e.payload.action))
+    .toEqual([{ kind: "lasting", agree: ["harm", "lasting"] }]);
   await journal.replays();
 });
