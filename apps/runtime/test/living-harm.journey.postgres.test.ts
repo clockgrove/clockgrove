@@ -18,7 +18,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     modelsOff: true,
     time: "play",
     steadyWeather: true,
-    tellDeeds: mode==="guard" || mode==="resident",
+    tellDeeds: mode==="resident",
     behavior:{wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
       ["beacon.axe-01", 1500, "wood"],
@@ -91,7 +91,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
           {
             actorId: keeper,
             startSpaceId: "beacon.hall",
-            intervalMs: 30000,
+            intervalMs: 15000,
             steps: [
               { kind: "take", objectId: toolId },
               { kind: "strike", objectId: toolId },
@@ -110,7 +110,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     ask("play_act", { token, ...(typeof action === "string" ? { words: action } : { action }) });
   const play = async (token: string, action: object | string) => {
     const result = await act(token, action);
-    expect(result.outcome, JSON.stringify([action, result.outcome])).toMatchObject({
+    expect(result.outcome, JSON.stringify([action, result.outcome?.code])).toMatchObject({
       status: "committed",
     });
     return result;
@@ -184,7 +184,7 @@ it("entry 2 perceives blows, falling things, collapse, battle loss and deep wate
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
   const { ada, play, state, sql } = await game(onTestFinished, "guard");
   await play(ada.token, present);
-  const rest=await play(ada.token, { kind: "rest", minutes: 2 });
+  const rest=await play(ada.token, { kind: "rest", minutes: 1 });
   const world=await state();
   expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
   expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toBeDefined();
