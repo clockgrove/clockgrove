@@ -40,7 +40,7 @@ async function rounds() {
             },
       ),
       entities: policy.entities.map((e) =>
-        e.id === keeper ? { ...e, manner: { heeds: ["lift", "steady", "hold"] } } : e,
+        e.id === keeper ? { ...e, manner: { heeds: ["lift", "steady", "hold", "go"] } } : e,
       ),
       mobility: {
         ...policy.mobility!,
@@ -82,12 +82,18 @@ it.each(["lift", "steady", "hold-for"])(
       kind === "steady" ? { exit: "rope" } : { objectId: kind === "lift" ? chest : hammer };
     expect((await act({ kind, personId: keeper, ...target })).refusal).toBeUndefined();
     if (kind === "lift") expect(world.lifts()).toMatchObject([{ up: true, objectId: chest }]);
+    await world.join("bo");
+    expect(
+      (
+        await world.act("bo", "visitor.ask", {
+          characterId: keeper,
+          action: { kind: "go", exit: "north" },
+        })
+      ).code,
+    ).toBe("declined");
     const due = world.now() + 3000n;
     const during = await advance(due);
-    expect(
-      during.types.filter((t) => t === "resident.stepped"),
-      during.types.join(","),
-    ).toEqual([]);
+    expect(during.types).not.toContain("resident.stepped");
     expect(world.now()).toBe(due);
     expect(world.thing(keeper)?.spaceId).toBe(hall);
     if (kind === "lift") expect(world.lifts()).toMatchObject([{ up: true, objectId: chest }]);
@@ -102,3 +108,24 @@ it.each(["lift", "steady", "hold-for"])(
     expect(world.thing(keeper)).toMatchObject({ spaceId: "beacon.gallery" });
   },
 );
+
+it("ends overlapping help together and sets down an absent asker's load", async () => {
+  const world = await rounds();
+  await world.join("bo");
+  const act = (action: object) => world.act("ada", "visitor.commons", { action });
+  const hold = () => act({ kind: "hold-for", objectId: hammer, personId: keeper });
+  await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } });
+  expect((await hold()).types).toEqual(["visitor.commons"]);
+  await act({ kind: "lift", objectId: chest, personId: PLAYERS.bo });
+  await world.act("bo", "visitor.commons", {
+    action: { kind: "accept", help: "lift", objectId: chest, personId: PLAYERS.ada },
+  });
+  expect((await act({ kind: "let-go" })).types).toEqual(["visitor.commons", "lift.set-down"]);
+  expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+  expect((await hold()).types).toEqual(["visitor.commons"]);
+  await world.act("ada", "visitor.move", { exit: "north" });
+  expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: keeper });
+  expect((await world.act("ada", "visitor.leave", {})).refusal).toBeUndefined();
+  expect(world.thing(hammer)?.heldBy).toBeUndefined();
+  expect(world.thing(hammer)?.heldFor).toBeUndefined();
+});

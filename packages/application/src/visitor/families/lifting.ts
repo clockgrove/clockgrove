@@ -158,7 +158,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             offer(
               { kind: "let-go" },
               !mine
-                ? "ask for what residents hold for you back"
+                ? "take back what residents are holding for you"
                 : ways.length
                   ? "let go of all your requests and commitments"
                   : mine.up
@@ -181,9 +181,9 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const lifter = lifterOf(act);
     if (lifting.kind === "let-go") {
       const free = decideLetGo(state, lifter);
-      return free.ok
-        ? recordTold(act, free.events)
-        : (releaseWay(act) ?? releaseHolds(act) ?? refused(free));
+      const released = releaseHolds(act, free.ok ? free.events : undefined);
+      if (released) return released;
+      return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
     }
     if ("exit" in lifting) return helpAtWay(act, lifting);
 

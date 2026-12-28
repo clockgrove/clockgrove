@@ -64,6 +64,7 @@ export type HoldFact =
     }
   | {
       readonly action: "release-holds";
+      readonly spaceId: SpaceId;
       readonly by: WorldPersonaId;
       readonly roots: readonly { readonly objectId: ObjectId; readonly returned: boolean }[];
     };
@@ -72,6 +73,7 @@ const holdFactSchema = z.union([
   z.strictObject({ action: z.literal("hold-for"), by: name, objectId: name, helper: name }),
   z.strictObject({
     action: z.literal("release-holds"),
+    spaceId: name,
     by: name,
     roots: z.array(z.strictObject({ objectId: name, returned: z.boolean() })).min(1),
   }),

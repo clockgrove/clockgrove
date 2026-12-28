@@ -1,7 +1,16 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { type HoldFact, parseHoldFact, type WorldState } from "@clockgrove/domain";
+import {
+  applyWayFact,
+  createWorldState,
+  type HoldFact,
+  type PersonEventData,
+  parseHoldFact,
+  type WorldState,
+} from "@clockgrove/domain";
 import { applyHoldFact, decideHoldFor, endHoldFor, mannerOf } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "./act.js";
+import { recordTold } from "./bearing.js";
+import { causedEvents, followed } from "./causing.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { recordFact, replayFact } from "./facts.js";
 import { findOperands, findPerson, othersIn } from "./finding.js";
@@ -47,8 +56,15 @@ export function askHold(act: VisitorAct, objectId: ObjectId, personId: string) {
   });
 }
 
-export function releaseHolds(act: VisitorAct) {
-  let current = act.current;
+export function releaseHolds(act: VisitorAct, lift?: readonly PersonEventData[]) {
+  const { state, spaceId, personaId: by } = act;
+  if (!state.entities.some((root) => root.heldFor === by)) return;
+  // Check the returning load with the asker's hands free of the other commitments.
+  const free = lift ? followed(state, causedEvents(act, state, lift)) : state;
+  let current = {
+    ...act.current,
+    state: applyWayFact(free, { action: "way-release", by, spaceId }),
+  };
   const roots = [];
   for (const { objectId, heldBy, heldFor } of act.state.entities) {
     if (heldFor !== act.personaId || heldBy?.kind !== "character") continue;
@@ -57,8 +73,22 @@ export function releaseHolds(act: VisitorAct) {
     roots.push({ objectId, returned: result.outcome === "returned" });
     current = result;
   }
-  if (roots.length) return record(act, { action: "release-holds", by: act.personaId, roots });
-  return undefined;
+  if (!roots.length) return;
+  const fact = { action: "release-holds", by, spaceId, roots } as const;
+  if (!lift) return record(act, fact);
+  // Commons facts precede lifecycle events in the journal.
+  const next = createWorldState({ ...applyHoldFact(state, fact), revision: state.revision + 1n });
+  return recordTold(
+    {
+      ...act,
+      state: next,
+      current: { ...current, state: next },
+      eventAt: (i) => act.eventAt(i + 1),
+    },
+    lift,
+    {},
+    fact,
+  );
 }
 
 export function holdOffers(scene: VisitorScene) {

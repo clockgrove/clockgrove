@@ -2,6 +2,7 @@
 
 import type { ObjectId } from "@clockgrove/contracts";
 import {
+  applyWayFact,
   characterHolder,
   findEntity,
   fitPart,
@@ -24,6 +25,7 @@ import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
 export function applyHoldFact(state: WorldState, fact: HoldFact) {
   if (fact.action === "hold-for")
     return recordHolder(state, fact.objectId, characterHolder(fact.helper), { heldFor: fact.by });
+  state = applyWayFact(state, { action: "way-release", by: fact.by, spaceId: fact.spaceId });
   for (const { objectId, returned } of fact.roots) {
     if (!returned) state = fitPart(state, objectId, true);
     state = recordHolder(state, objectId, returned ? personaHolder(fact.by) : null);

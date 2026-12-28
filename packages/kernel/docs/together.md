@@ -27,7 +27,7 @@ returns only in the same room and at its present load. Omit the asker for
 a forced set-down. A lost root requires reconciliation by the command owner.
 Living visitors ask a resident with `visitor.commons` action `hold-for`,
 naming `objectId` and `personId`. The root records the asker in `heldFor`.
-After shared lifts and ways are released, `let-go` ends the asker's holds.
+`let-go` ends the asker's holds, shared lift and way commitments together.
 The last body leaving play sets them down. Ordinary gifts never pause rounds.
 
 ## Shared loads
