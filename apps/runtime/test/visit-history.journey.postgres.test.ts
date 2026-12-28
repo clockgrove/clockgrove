@@ -50,7 +50,9 @@ it("pages back through the hall, upper room and hall after undo and changing app
       },
       visitors: (policy) => {
         policy.sharedGuests = true;
-        policy.spaces.find(({ id }: { id: string }) => id === "beacon.hall").dark = true;
+        const hall = policy.spaces.find(({ id }: { id: string }) => id === "beacon.hall");
+        hall.dark = true;
+        hall.exits.find(({ name }: { name: string }) => name === "north").lit = true;
         policy.entities.find(({ id }: { id: string }) => id === "beacon.lamp").light = true;
       },
       behavior: ({ policy }) => {
