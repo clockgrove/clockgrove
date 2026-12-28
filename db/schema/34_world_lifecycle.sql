@@ -33,8 +33,7 @@ BEGIN
       WHERE (m.tenant_id,m.world_id,m.principal_id) = (t,town,who)
         AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
         AND NOT ('actor' = ANY(m.roles))
-        AND ('runtime:world-command' = ANY(m.grants)
-          OR (action = 'give-up' AND 'runtime:private-world-entry' = ANY(m.grants))))
+        AND m.grants && ARRAY['runtime:world-command', 'runtime:private-world-entry'])
   THEN RETURN NULL; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || who, 2164));
   -- The replacement owns the receipt, so expiry of the source cannot strand a retry.

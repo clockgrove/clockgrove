@@ -1,15 +1,17 @@
-import type { SpaceId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   findEntity,
   samePerson,
   type VisitorIdentity,
   visitorKey,
+  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { sensesOf, visitorsOf } from "./bodies.js";
 import { visitorDark } from "./light.js";
+import { fitDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityAction, MobilityState } from "./possessions.js";
+import type { InstalledMap, MobilityAction, MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorHandle, visitorItem, visitorItemById } from "./things.js";
 
@@ -78,4 +80,40 @@ export function recallWitnesses(
     }
   }
   return [...seen];
+}
+
+export function loose(
+  entities: Map<string, WorldEntity>,
+  thing: WorldEntity,
+  moving?: ReadonlySet<string>,
+) {
+  for (let at: WorldEntity | undefined = thing; at; ) {
+    if (at.heldBy || moving?.has(at.objectId)) return false;
+    const parent: ObjectId | undefined = at.containment?.containerId;
+    if (!parent) return true;
+    at = entities.get(parent);
+  }
+  return false;
+}
+
+export function recallPlacement(
+  policy: InstalledMap,
+  state: WorldState,
+  thing: WorldEntity,
+  moving: ReadonlySet<string>,
+) {
+  const { objectId } = thing;
+  const home = thing.carriage!;
+  const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
+  const box = home.containerId && entities.get(home.containerId);
+  const fits =
+    box?.containment &&
+    box.spaceId === home.spaceId &&
+    loose(entities, box, moving) &&
+    state.entities.filter(
+      (t) => t.containment?.containerId === box.objectId && t.objectId !== objectId,
+    ).length < box.containment.capacity &&
+    !(policy.carrying && fitDenial(policy, state, objectId, box.objectId));
+  const fact = { kind: "recalled" as const, objectId, ...(fits && { containerId: box.objectId }) };
+  return fact;
 }
