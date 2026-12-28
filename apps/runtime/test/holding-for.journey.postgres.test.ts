@@ -13,6 +13,8 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   const world = await (await guestWorlds(onTestFinished))("hold", true, undefined, {
     time: "play",
     modelsOff: true,
+    // Keep the keeper free of scheduled errands during the handoff.
+    decisionAndTideIntervalMs: 3_600_000n,
     policy: ({ entities, spaces }) => ({
       carrying: true,
       spaces: spaces.map(({ denyEntry: _, ...space }) => space),
@@ -44,6 +46,19 @@ it("holds for friends in a town and undoes a resident handoff in private", async
     expect(answer.items).toContainEqual(
       expect.objectContaining({ category: "holding", private: true, text }),
     );
+  const own = await run("play_start", { name: "Di", entry: "one" });
+  const resident = { ...ask, personId: keeper };
+  const carrying = await act(own, pickup);
+  const held = await act(own, resident);
+  expect(carrying.may.act).toContainEqual(resident);
+  expect(held.look.holdsFor).toMatchObject([
+    { agreed: true, helper: { id: keeper }, name: "Hammer" },
+  ]);
+  expect(held.look.inventory).toEqual([]);
+  const undone = await run("play_undo", { token: own.token });
+  expect(undone.outcome).toMatchObject({ status: "committed", undone: { acts: 1 } });
+  expect(undone.look.holdsFor).toBeUndefined();
+  expect(undone.look.inventory).toEqual([objectId]);
   const first = await act(a, pickup);
   await act(a, "Ask Bo to hold Hammer for me.");
   expect(first.may.act).toContainEqual(ask);
@@ -106,16 +121,4 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   expect(alone.look.holdsFor).toBeUndefined();
   await act(a, pickup);
   await journalOf(world).replays();
-  const own = await run("play_start", { name: "Di", entry: "one" });
-  const resident = { ...ask, personId: keeper };
-  expect((await act(own, pickup)).may.act).toContainEqual(resident);
-  const held = await act(own, resident);
-  expect(held.look.holdsFor).toMatchObject([
-    { agreed: true, helper: { id: keeper }, name: "Hammer" },
-  ]);
-  expect(held.look.inventory).toEqual([]);
-  const undone = await run("play_undo", { token: own.token });
-  expect(undone.outcome).toMatchObject({ status: "committed", undone: { acts: 1 } });
-  expect(undone.look.holdsFor).toBeUndefined();
-  expect(undone.look.inventory).toEqual([objectId]);
 });
