@@ -74,19 +74,19 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     await town.stop();
     await town.start();
     // The harness moves alarms by an object's id alone; a read by its name starts the place first.
-    expect(await games()).toMatchObject({ turn: { round: 1, given: 1 } });
+    expect(await games()).toMatchObject({ turn: { round: 1, done: true } });
     await town.clock.advance(8 * DAY);
     // Seventeen days on, the round is open and nothing was written for it.
     expect(await events()).toBe(before);
     expect(await swept(17)).toBe("0");
-    expect(await games()).toMatchObject({ turn: { round: 1, given: 1, of: 2, done: true } });
+    expect(await games()).toMatchObject({ turn: { round: 1, of: 2, done: true } });
 
     await town.clock.advance(DAY + 60_000);
     await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder");
     await town.clock.advance(2 * DAY);
     await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder,opened");
     expect(await games()).toMatchObject({
-      turn: { round: 2, given: 0, done: false },
+      turn: { round: 2, done: false },
       lastRound: { private: true, round: 1, closed: "time", outcomes: [{ result: "done" }] },
     });
     const replay = await expectHistoryReplayInert({ ...town, scope: world.scope });
@@ -122,7 +122,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     const { named, undoId } = await asked();
     expect(named).toBe('["array",[]]');
     expect(await undo({ kind: "undo-agree", undoId })).toContain('"undone"');
-    expect(await games()).toMatchObject({ turn: { round: 2, given: 1, of: 2, done: false } });
+    expect(await games()).toMatchObject({ turn: { round: 2, of: 2, done: false } });
     // Given again, it settles again.
     await order(PERSON);
     await expect.poll(async () => (await games()).turn.round, { timeout: 30_000 }).toBe(3);
@@ -141,7 +141,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(players).toHaveLength(2);
     expect(players.join()).toContain("persona-");
     expect(players.join()).not.toContain(asker);
-    expect(await games()).toMatchObject({ turn: { round: 3, given: 0 } });
+    expect(await games()).toMatchObject({ turn: { round: 3, done: false } });
 
     // One departure leaves too few players. Nothing waits and the idle world goes.
     await committed(

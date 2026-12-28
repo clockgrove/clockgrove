@@ -73,29 +73,44 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   const turnOf = async (token: string) =>
     (await call("play_games", { token })).value.playing[0].turn;
   const opened = await turnOf(ada.token);
-  expect(opened).toMatchObject({ round: 1, given: 0, of: 2, deadline: expect.any(String) });
+  expect(opened).toMatchObject({ round: 1, of: 2, deadline: expect.any(String) });
 
+  const gamesOf = async (token: string) => (await call("play_games", { token })).value;
+  const before = await gamesOf(bo.token);
   const given = await give(ada.token, [mobility(PLANTED), mobility("beacon.hammer")]);
   expect(given.outcome, JSON.stringify(given)).toMatchObject({ status: "committed" });
   expect(await turnOf(ada.token)).toMatchObject({
     done: true,
     yours: { private: true, orders: [mobility(PLANTED), mobility("beacon.hammer")] },
   });
+  expect(await gamesOf(bo.token)).toEqual(before);
   const answers: string[] = [];
   for (const tool of ["play_look", "play_games", "play_recap", "shared_look", "shared_notebook"])
     answers.push((await call(tool, { token: bo.token })).text);
   answers.push(JSON.stringify(await give(bo.token, [mobility("beacon.nothing")], 7)));
   expect(answers.join("\n")).toContain("Round 7 has not opened. Round 1 is open now.");
   expect(answers.join("\n")).not.toContain(PLANTED);
-  expect(JSON.parse(answers[1]!).playing[0].turn).toMatchObject({ done: false, given: 1, of: 2 });
+  expect(JSON.parse(answers[1]!).playing[0].turn).toMatchObject({ done: false, of: 2 });
+
+  const old = "beacon.replaced-secret";
+  expect((await give(ada.token, [mobility(old)])).outcome.status).toBe("committed");
+  expect((await turnOf(ada.token)).yours.orders).toEqual([mobility(old)]);
+  expect((await give(ada.token, [])).outcome.status).toBe("committed");
+  expect((await turnOf(ada.token)).yours).toEqual({ private: true, orders: [] });
+  expect(await gamesOf(bo.token)).toEqual(before);
+  for (const token of [ada.token, bo.token])
+    for (const tool of ["play_games", "play_recap", "shared_notebook"])
+      expect((await call(tool, { token })).text).not.toContain(old);
 
   // Ada takes theirs back, which the round waits for again, and gives them once Bo is done. The world's
   // own alarm then settles them all, and a new round opens.
   const withdraw = { kind: "game-withdraw", gameId, round: 1 };
   const withdrawn = await call("play_act", { token: ada.token, action: withdraw });
   expect(withdrawn.value.outcome).toMatchObject({ status: "committed" });
+  expect(await turnOf(ada.token)).toEqual(opened);
+  expect(await gamesOf(bo.token)).toEqual(before);
   expect((await give(bo.token, [])).outcome).toMatchObject({ status: "committed" });
-  expect(await turnOf(bo.token)).toMatchObject({ round: 1, done: true, given: 1, of: 2 });
+  expect(await turnOf(bo.token)).toMatchObject({ round: 1, done: true, of: 2 });
   const last = await give(ada.token, [mobility(PLANTED), mobility("beacon.hammer")]);
   const rounds = () =>
     sql(`SELECT string_agg(payload #>> '{fact,turn,round}', ',' ORDER BY partition_sequence)
@@ -115,6 +130,9 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
     ...((await call("play_look", { token })).value.items as Item[]),
   ];
   const [adas, bos] = [await heard(ada.token, last.items), await heard(bo.token)];
+  expect(
+    JSON.stringify([adas, bos, await gamesOf(ada.token), await gamesOf(bo.token)]),
+  ).not.toContain(old);
   const closing = "Round 1 of Valleys closed: everyone's orders were in.";
   const waiting = expect.stringMatching(/^Round 2 of Valleys is open and waits for your orders\./);
   // The order that worked is an act like any other once it is carried out, so Bo sees the take.
