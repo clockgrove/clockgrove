@@ -14,7 +14,7 @@ function played({ act, type, payload }: Candidate) {
     return { kind: "carry", act: act.kind, thingId: act.objectId, ...(act.to && { toId: act.to }) };
   if (type === "visitor.use" && payload.use)
     return { kind: "use", toolId: act.toolId, targetId: act.targetId, use: payload.use };
-  if (type === "visitor.wait") return { kind: act.kind === "rest" ? "rest" : "sleep" };
+
   return act;
 }
 
@@ -73,12 +73,27 @@ export async function choices(
     add(action, "visitor.use", { action });
   }
   if (kinds.has("sleep")) {
-    add({ kind: "sleep" }, "visitor.wait", {});
+    // With nothing to rouse the player, offer the shortest duration the wait command takes.
+    const wait = sight.policy.rousing?.length ? {} : { minutes: 1 };
+    add({ kind: "sleep", ...wait }, "visitor.wait", wait);
     if (sight.policy.playerNeeds || sight.policy.tiredness?.warm)
-      add({ kind: "rest" }, "visitor.wait", {});
+      add({ kind: "rest", ...wait }, "visitor.wait", wait);
   }
   if (sight.policy.playerNeeds)
     add({ kind: "fatal" }, "visitor.care", { action: { kind: "fatal", agree: ["harm", "fatal"] } });
+  if (sight.policy.carrying)
+    for (const [id, container] of shown) {
+      const placed = livingLook(look).inView.get(id);
+      if (!placed?.entity.containment?.capacity) continue;
+      for (const [other, item] of shown) {
+        const loose = livingLook(look).inView.get(other);
+        if (other === id || !loose?.loose || loose.held) continue;
+        const pair = { objectId: item.id, containerId: container.id };
+        add({ kind: "put", ...pair }, "visitor.mobility", {
+          action: { kind: "placeInContainer", ...pair },
+        });
+      }
+    }
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
     if (type === "visitor.wait") return extra.includes(candidate);

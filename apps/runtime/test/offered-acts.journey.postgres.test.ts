@@ -6,13 +6,13 @@ import { guestWorlds } from "./guest-shared-world.js";
 
 it("offers complete current actions in a town and a private world", async ({ onTestFinished }) => {
   const hammer = "beacon.hammer";
-  const chest = "beacon.chest";
+  const glass = "beacon.glass";
   const { call } = await (await guestWorlds(onTestFinished))("choices", true, undefined, {
     policy: ({ entities }) => ({
       entities: entities.map((item) =>
         item.id === hammer
           ? { ...item, light: true, toolUses: ["open"] }
-          : item.id === chest
+          : item.id === glass
             ? { ...item, visitorUses: ["open"], targetUses: ["open"] }
             : item,
       ),
@@ -23,7 +23,7 @@ it("offers complete current actions in a town and a private world", async ({ onT
     let answer = (await call("play_look", { token })).value;
     const light = { kind: "light", target: hammer };
     const out = { kind: "extinguish", target: hammer };
-    const open = { kind: "use", use: "open", toolId: hammer, targetId: chest };
+    const open = { kind: "use", use: "open", toolId: hammer, targetId: glass };
     const play = async (choice: object) => {
       expect(answer.may.act).toContainEqual(choice);
       const action = answer.may.act.find((act: object) =>
@@ -34,7 +34,7 @@ it("offers complete current actions in a town and a private world", async ({ onT
     };
     expect(answer.may.act).not.toContainEqual(out);
     expect(answer.may.act).not.toContainEqual({ kind: "say" });
-    expect(answer.may.act).toContainEqual({ kind: "examine", target: chest });
+    expect(answer.may.act).toContainEqual({ kind: "examine", target: glass });
     await play({ kind: "carry", act: "pickup", thingId: hammer });
     await play(light);
     expect(answer.may.act).not.toContainEqual(light);

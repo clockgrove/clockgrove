@@ -46,11 +46,14 @@ it("offers the same tries on dark ways and gives nothing away for guessed ones",
       value.may.act.some(
         (act: { kind: string; exit: string }) => act.kind === "go" && act.exit === target,
       ),
-    ).toBe(target === "east");
+    ).toBe(false);
     for (const kind of ["fasten", "unfasten", "force"])
       expect(value.may.act).not.toContainEqual({ kind, target });
   }
   expect(value.may.act).not.toContainEqual(expect.objectContaining({ target: "steps" }));
+  expect(
+    (await call("play_act", { token, action: { kind: "go", exit: "east" } })).value.outcome,
+  ).toMatchObject({ status: "refused" });
   for (const target of ["steps", "invented"]) {
     const { value: tried } = await call("play_act", { token, action: { kind: "force", target } });
     expect(tried.outcome).toMatchObject({

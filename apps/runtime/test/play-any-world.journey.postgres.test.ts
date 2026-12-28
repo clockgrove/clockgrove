@@ -149,7 +149,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
     `${answer.outcome.examined.text}\n${seen.look.place.name}\n${seen.look.place.description}`,
   );
   // Time passes here by itself, so nobody is offered to sleep it away.
-  expect(seen.may.act).not.toContainEqual({ kind: "sleep" });
+  expect(seen.may.act).not.toContainEqual({ kind: "sleep", minutes: 1 });
 
   // `may` says she holds a hidden piece, and only her look, marked for her alone, says which.
   const [piece] = seen.look.holding.pieces;
@@ -291,7 +291,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   // Where time moves with play, every answer says so, and a player may let it pass.
   const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };
   const alone = await answered(call, "play_start", timed, PLAY);
-  expect(alone.may.act).toContainEqual({ kind: "sleep" });
+  expect(alone.may.act).toContainEqual({ kind: "sleep", minutes: 1 });
   const nap = { token: alone.token, action: { kind: "sleep", minutes: 5 } };
   const slept = await answered(call, "play_act", nap, PLAY);
   expect(slept.outcome).toMatchObject({ status: "committed" });
@@ -301,7 +301,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   expect(joined.skipQuestion).toContain("Use `sleep` with allowSkip");
   const { token } = joined;
   const together = (await answered(call, "play_look", { token }, PLAY)).may.act;
-  expect(together).toContainEqual({ kind: "sleep" });
+  expect(together).toContainEqual({ kind: "sleep", minutes: 1 });
   const held = await answered(call, "play_act", nap, PLAY);
   expect(held.outcome.waitingFor).toEqual([joined.personaId]);
   const word = { token, action: { kind: "sleep", allowSkip: true } };

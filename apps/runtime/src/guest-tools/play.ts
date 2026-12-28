@@ -68,6 +68,8 @@ async function tell(
     const act = offered.filter(
       ({ kind }) => kind === "wait" || (world.steppedOut === true && kind === "sleep"),
     );
+    if (world.steppedOut === true)
+      for (const choice of act) if (choice.kind === "sleep") choice.minutes = 1;
     const inputs = offered.filter((choice) => {
       const spec = playedActs.get(String(choice.kind));
       return (
