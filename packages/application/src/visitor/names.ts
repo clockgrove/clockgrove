@@ -1,4 +1,4 @@
-import { isCharacter } from "@clockgrove/domain";
+import { commonsClaimsOf, isCharacter } from "@clockgrove/domain";
 import {
   visitorBodySenses,
   visitorDark,
@@ -34,7 +34,6 @@ const things = new Set([
   "receiveId",
   "give",
   "want",
-
   "restore",
 ]);
 const people = new Set([
@@ -59,7 +58,23 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     part: Readonly<Record<string, unknown>>,
     family: string,
   ) => {
+    if (question) return word;
+    if (family === "commons" && field === "spaceId") {
+      const mine = new Set(commonsClaimsOf(state, act.personaId).map(({ id }) => id));
+      mine.add(spaceId);
+      const matches = visitorMatches(
+        policy.spaces.filter((room) => mine.has(room.id)),
+        word,
+      );
+      if (matches.length > 1) question = visitorQuestion(matches);
+      return matches[0]?.id ?? word;
+    }
     if (family === "commons" && part.kind === "name" && field === "objectId") {
+      if (
+        !visitorBodySenses(policy).includes("sight") ||
+        visitorDark(policy, spaceId, state, act.senses)
+      )
+        return word;
       const matches = visitorMatches(
         (state.commons?.objects ?? [])
           .filter((item) => item.spaceId === spaceId)
@@ -69,11 +84,14 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       if (matches.length > 1) question = visitorQuestion(matches);
       return matches[0]?.id ?? word;
     }
-    if (question || (!things.has(field) && !people.has(field))) return word;
+    const character = people.has(field) || (part.kind === "plot-allow" && field === "personaId");
+    if (!things.has(field) && !character) return word;
     if (field === "targetId" && part.kind === "strike") return word;
     view ??= visitorNames(policy, current, act, spaceId);
     const candidates = view.choices.filter(({ entity, held }) => {
-      if (people.has(field) || part.kind === "character") return isCharacter(entity);
+      if (field === "addressedId")
+        return entity.conversationMode === "interpreted" || entity.conversationMode === "cognitive";
+      if (character || part.kind === "character") return isCharacter(entity);
       if (field === "objectId" && family !== "asked") {
         if (part.kind === "pickup") return !held;
         if (typeof part.kind === "string" && hands.has(part.kind)) return held;
@@ -95,6 +113,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     const one = matches[0];
     if (!one) return word;
     if (
+      family === "amount" ||
       (family === "sound" && field === "characterId") ||
       field === "addressedId" ||
       field === "recipientActorId"

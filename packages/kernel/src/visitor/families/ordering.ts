@@ -21,6 +21,7 @@ import {
   orderPlace,
   relocated,
   roomForOrder,
+  visitorNameKey,
   type WorldEntity,
   type WorldOrder,
   type WorldState,
@@ -73,7 +74,7 @@ const calledSo = (policy: VisitorMap, named: string) =>
       (item) =>
         item.id === named ||
         visitorHandle(policy, item) === named ||
-        item.name.toLowerCase() === named.toLowerCase(),
+        visitorNameKey(item.name) === visitorNameKey(named),
     ),
   );
 

@@ -290,16 +290,17 @@ export const movingFamily: VisitorFamily<"moving"> = {
       world.simulationTime,
       anchor,
     );
+    const labels = new Map(spaces.map(({ id, name }) => [id, name]));
     const destinations = spaces
       .filter(({ id }) => id === anchor)
       .flatMap(({ exits }) =>
         exits.filter(({ name, to }) => {
           const word = payload.exit;
           if (typeof word !== "string") return false;
-          const destination = spaces.find((space) => space.id === to);
+
           return (
             name === word ||
-            visitorMatches([{ id: name, name: destination?.name ?? name }], word).length > 0
+            visitorMatches([{ id: name, name: labels.get(to) ?? name }], word).length > 0
           );
         }),
       )

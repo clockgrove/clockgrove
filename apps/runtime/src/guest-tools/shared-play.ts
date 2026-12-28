@@ -125,7 +125,12 @@ function commandRefusal(body: unknown): Fields | undefined {
       status: "refused",
       code: refusal.code,
       ...(value.others !== undefined && { others: value.others, clockChanges: value.clockChanges }),
-      reason: plain(refusal.code, refusal.reason),
+      reason:
+        refusal.code === "unavailable" &&
+        typeof refusal.reason === "string" &&
+        refusal.reason.startsWith("Which one? ")
+          ? refusal.reason
+          : plain(refusal.code, refusal.reason),
       // What the player agrees to by naming the warned command.
       ...(refusal.code === "confirmation-required" && { confirm: canonical(body)?.commandId }),
       // Who has yet to agree to an undo, and what they agree to.

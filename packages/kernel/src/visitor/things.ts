@@ -185,7 +185,13 @@ export function issuedVisitorHandle(policy: Items, item: Item): string {
 /** Whether the pack hides any thing until it is discovered, or shows any only as its group. */
 // package-export
 export function hidesVisitorItems(policy: Items): boolean {
-  return !!policy.handles || indexedItems(policy).hides;
+  return indexedItems(policy).hides;
+}
+
+/** A living act must translate public operands even in a plain pack when a handle was issued. */
+// package-export
+export function usesVisitorHandles(policy: VisitorMap): boolean {
+  return !!policy.handles || hidesVisitorItems(policy);
 }
 
 /** Whether this map declares visitor lights. */

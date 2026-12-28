@@ -13,11 +13,11 @@ import {
   decideDetention,
   decideOrder,
   decideQuestion,
-  hidesVisitorItems,
   LATER_MS,
   orderNames,
   orderReport,
   resolveVisitorTarget,
+  usesVisitorHandles,
   validSpeechText,
   wordWaits,
 } from "@clockgrove/kernel";
@@ -62,7 +62,7 @@ function decodeTask(value: unknown): AskedTask | undefined {
 
 /** The character a visitor names, as they find them where they stand. */
 function found(act: VisitorAct, characterId: ObjectId) {
-  return hidesVisitorItems(act.policy)
+  return usesVisitorHandles(act.policy)
     ? resolveVisitorTarget(act.policy, act.current, act, characterId)
     : ({ ok: true, objectId: characterId } as const);
 }

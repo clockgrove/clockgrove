@@ -76,6 +76,11 @@ it("names one reachable thing and records a choice without spending a turn", asy
     expect((await carry("the hammer")).outcome.status).toBe("committed");
     expect((await run("shared_go", { exit: "north" })).outcome.status).toBe("committed");
     expect((await carry("beacon.hammer", "drop")).outcome.status).toBe("committed");
+    // Here the same ID stands alone again, even on an ordinary map with no handles.
+    expect((await carry("Hammer")).outcome.status).toBe("committed");
+    expect((await run("shared_look")).inventory).toEqual(["beacon.hammer"]);
+    expect((await run("shared_go", { exit: look.place.name })).outcome.status).toBe("committed");
+    expect((await run("shared_look")).inventory).toEqual([handle]);
     await replays();
     if (!hidden) {
       const mine = (await call("start_world", { entry: "invited" })).value;
