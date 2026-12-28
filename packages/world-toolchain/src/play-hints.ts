@@ -18,16 +18,22 @@ export function ordinaryRoute(steps: Step[]) {
 
 export function hintExport(game: string) {
   const route: { at: string; elapsedMs: string; command: string }[] = [];
+  let overflow = false;
   return {
     record(position: Position, player: number, type: string, payload: object) {
       const { state } = position.document;
       const open = state.games?.open.find((g) => g.game === game);
       const who = person(player);
       const key = open && hintPosition(state, open, who, sensesOf(visitorsOf(state), who));
-      if (key) route.push({ ...key, command: canonicalSerialize([type, payload]) });
+      if (!key) return;
+      if (route.length === MAX_HINT_ATTEMPTS) {
+        overflow = true;
+        return;
+      }
+      route.push({ ...key, command: canonicalSerialize([type, payload]) });
     },
     finish() {
-      if (!route.length || route.length > MAX_HINT_ATTEMPTS) return;
+      if (!route.length || overflow) return;
       return { route };
     },
   };

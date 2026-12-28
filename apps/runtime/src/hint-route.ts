@@ -13,7 +13,7 @@ import type { Step } from "./walkthrough-hints.js";
 function signature(policy: VisitorMap, act: Step["act"]) {
   function handle(id: string) {
     const item = visitorItemById(policy, id);
-    return item && visitorHandle(policy, item);
+    return item ? visitorHandle(policy, item) : id;
   }
   switch (act.kind) {
     case "move":

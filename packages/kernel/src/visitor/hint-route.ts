@@ -12,7 +12,7 @@ export function hintPosition(
 ) {
   const seat = open.players.findIndex((p) => samePerson(p, who));
   const player = open.players[seat];
-  const space = state.visitors?.find((v) => v.personaId === who.personaId)?.spaceId;
+  const space = state.visitors?.find((v) => samePerson(v, who))?.spaceId;
   if (!space || !player || open.since === undefined) return;
   const held = state.entities.flatMap(({ objectId, heldBy }) =>
     heldBy?.kind === "persona" && heldBy.personaId === who.personaId ? [objectId] : [],
