@@ -46,7 +46,7 @@ BEGIN
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
   IF FOUND AND automatic AND result IS NULL THEN
     status := 'attempted';
-    RETURN NEXT;
+    RETURN QUERY SELECT status, result;
     RETURN;
   END IF;
   UPDATE clockgrove.world_media SET superseded=true
@@ -67,7 +67,7 @@ BEGIN
       status := 'spent';
     END IF;
   END IF;
-  RETURN NEXT;
+  RETURN QUERY SELECT status, result;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) TO clockgrove_runtime;
