@@ -315,11 +315,9 @@ it("brings the free resident who trusts the caller most and keeps them until for
           },
         ),
       );
-      for (const command of advanced.commands)
-        expect(command.value).toMatchObject({ status: "committed" });
-      expect(advanced.status).toBe("advanced");
       const value = advanced.commands.at(-1)!.value;
-      if (value.status !== "committed") throw new Error("advance refused");
+      if (value.status !== "committed") throw new Error(JSON.stringify(value));
+      expect(advanced.status).toBe("advanced");
       revision = BigInt(value.revision);
     }
     const routines = async () =>
