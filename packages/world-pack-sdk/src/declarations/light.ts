@@ -1,11 +1,13 @@
 import type { VisitorDeclaration } from "../declaration.js";
+import { fail } from "../errors.js";
 import { flag, roomList } from "../validation/policy-fields.js";
+import { text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     light: {
       space: "dark" | "lights";
-      exit: "lit";
+      exit: "lit" | "showsDestination" | "destinationLesson";
       entity: "light";
     };
   }
@@ -17,6 +19,8 @@ declare module "../visitor-policy.js" {
   }
   interface VisitorExit {
     readonly lit?: boolean;
+    readonly showsDestination?: boolean;
+    readonly destinationLesson?: string;
   }
   interface VisitorEntity {
     readonly light?: boolean;
@@ -37,6 +41,26 @@ export const lightDeclaration: VisitorDeclaration<"light"> = {
         ),
     },
   },
-  exit: { lit: { order: 10, read: flag } },
+  exit: {
+    lit: { order: 10, read: flag },
+    showsDestination: { read: flag },
+    destinationLesson: { read: (value, at) => text(value, at, "INVALID_POLICY") },
+  },
+  agrees: {
+    order: 166,
+    check({ path, policy }) {
+      const lessons = new Set(policy.knowHow?.map(({ id }) => id));
+      policy.spaces.forEach(({ exits }, i) => {
+        exits.forEach(({ destinationLesson }, j) => {
+          if (destinationLesson !== undefined && !lessons.has(destinationLesson))
+            fail(
+              "INVALID_POLICY",
+              `${path}.spaces[${i}].exits[${j}].destinationLesson`,
+              "expected a declared know-how",
+            );
+        });
+      });
+    },
+  },
   entity: { light: { order: 10, read: flag } },
 };

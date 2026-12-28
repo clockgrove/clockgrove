@@ -397,7 +397,7 @@ their authorized view. Controls lack projection revisions.
   [`speech`](perception-feed.md) or [`media`](perception-feed.md#found-media). `reduced` describes modality alone.
   Supplementary characters count as two UTF-16 units.
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
-- `space_description`: `spaceId`, `name`, `description`, `exits` (`name`, destination `to`)
+- `space_description`: `spaceId`, `name`, `description`, `exits` (local movement key `name`, optional [perceived destination](visitor-anchors.md) `to`)
   and visible `entities` (`id`, `name`, `description`, a list of public `visibleState` strings).
 - [Live presence](perception-feed.md#live-presence) delivers `who_is_here_result` and `presence`.
 

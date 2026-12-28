@@ -107,6 +107,7 @@ import {
   visitorItemsOf,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  visitorSpace,
   wayHelpDenial,
   wearSteps,
 } from "@clockgrove/kernel";
@@ -3740,14 +3741,16 @@ export function createPrivateGameWorld(
       const entities = [...look.entities, ...contained].map((entity) =>
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
-      if (!dark) return { ...look, entities };
-      const room = policy.spaces.find(({ id }) => id === spaceId)!;
+      // The separate private-game format names every visible destination.
+      if (!dark && !look.exits.length) return { ...look, entities };
+      const room = visitorSpace(policy, spaceId)!;
       const exits = room.exits
         .filter(
-          (exit) => exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
+          (exit) =>
+            !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
         )
         .map(({ name, to }) => {
-          const destination = policy.spaces.find(({ id }) => id === to)!;
+          const destination = visitorSpace(policy, to)!;
           const { proper, article } = nameReading(destination);
           return {
             name,

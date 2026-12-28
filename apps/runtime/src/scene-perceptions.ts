@@ -220,7 +220,7 @@ export function describeRoom(
     spaceId,
     name: room.name,
     description: room.description,
-    exits: room.exits.map(({ name, to }) => ({ name, to })),
+    exits: room.exits.map(({ name, to }) => (to === undefined ? { name } : { name, to })),
     entities: room.entities.map((entity) => {
       const visibleState = moving.has(entity.id) ? ["Moving."] : [];
       for (const zone of surfaces?.zones ?? []) {
@@ -914,7 +914,7 @@ export async function readScenePerceptions(
     });
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
-    sensing !== undefined &&
+    visitors !== undefined &&
     (await unlessRefused(
       (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
         () => true,
@@ -982,7 +982,7 @@ export async function readScenePerceptions(
       : sceneLabels(state, spaceId);
     const room = map.spaces.find((entry) => entry.id === spaceId);
     if (!room || room.denyEntry !== undefined) return { frames: [] };
-    const visitor = observerIn(state, await mayVisit());
+    const visitor = observerIn(state, !!sensing && (await mayVisit()));
     if (visitorDark(map, spaceId, state, visitor?.senses))
       return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
@@ -1036,7 +1036,10 @@ export async function readScenePerceptions(
           resources.map(({ value }) => value),
         ).policy
       : undefined;
-    const visitor = observerIn(state, await mayVisit());
+    // Even a world without hidden things or lights needs the visitor's own crossings.
+    const visitor = (await mayVisit())
+      ? { personaId, senses: sensesOf(visitorsOf(state), identity) }
+      : undefined;
     const spaceId = anchorIn(state);
     const room = describeRoom(
       state,
@@ -1046,7 +1049,13 @@ export async function readScenePerceptions(
           client,
           authorization,
           scope,
-          commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
+          commonsVisitorMap(
+            visitor && state.games ? { ...visitors, gameActor: identity } : visitors,
+            state.commons,
+            personaId,
+            state.simulationTime,
+            spaceId,
+          ),
           spaceId,
         )),
       possessions,
@@ -1125,7 +1134,7 @@ export async function readScenePerceptions(
     spaceId: SpaceId;
   }[] = [];
   const heard = request.absent
-    ? (await mayVisit())
+    ? sensing && (await mayVisit())
       ? []
       : undefined
     : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));

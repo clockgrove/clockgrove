@@ -403,7 +403,7 @@ export interface SceneSpaceDescription {
   readonly spaceId: string;
   readonly name: string;
   readonly description: string;
-  readonly exits: readonly { readonly name: string; readonly to: string }[];
+  readonly exits: readonly { readonly name: string; readonly to?: string }[];
   readonly entities: readonly {
     readonly id: string;
     readonly name: string;

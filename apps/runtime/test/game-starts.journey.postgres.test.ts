@@ -50,7 +50,7 @@ async function ferry(directory: string) {
     version: 1,
     sha256: await sha256Hex(wharf),
   });
-  policy.spaces[0].exits.push({ name: "east", to: id });
+  policy.spaces[0].exits.push({ name: "east", to: id, destinationLesson: "knot" });
   policy.spaces.push({
     id,
     name: "Wharf",
@@ -158,13 +158,16 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       }
       expect((await games(captain)).playing[0].start).toEqual(jo);
       const own = await look(captain);
+      expect(own.exits).toContainEqual({ id: "east", name: "Wharf", to: "wick.wharf" });
       expect(own.knowHow).toEqual([{ id: "knot", name: "Ferry knot" }]);
       expect(own.inventory.sort()).toEqual(["wick.basket-green-1", "wick.can-green-1"]);
       for (const [index, guest] of others.entries()) {
         const view = await games(guest);
         expect(view.playing[0].start).toEqual({ id: ["two", "three", "four"][index] });
         expect(JSON.stringify(view)).not.toMatch(/Boat keeper|The tide|knot|assignments/);
-        expect((await look(guest)).knowHow).toEqual([]);
+        const other = await look(guest);
+        expect(other.knowHow).toEqual([]);
+        expect(other.exits).toContainEqual({ id: "east" });
         expect(await open(guest)).toMatchObject({ code: "know-how" });
       }
       expect(await open(captain)).toMatchObject({ status: "committed" });
