@@ -1,8 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BlobStore, FileEntry, FileStore } from "@clockgrove/grovestore";
 import { openFiles } from "@clockgrove/grovestore";
-import { decodeJwt } from "jose";
-import type { DeskAnswer, DeskAnswers } from "./answers.js";
 import type {
   Appeal,
   HeldItem,
@@ -13,6 +11,8 @@ import type {
   MediaKind,
   PaintingShelf,
 } from "@clockgrove/media-factory/ports.js";
+import { decodeJwt } from "jose";
+import type { DeskAnswer, DeskAnswers } from "./answers.js";
 import type { UsedTokens } from "./tickets.js";
 
 /**

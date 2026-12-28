@@ -1,0 +1,204 @@
+import sharp from "sharp";
+import { budget } from "./budget.js";
+import { type MakingJobs, makingJobs } from "./making.js";
+import { notebookBoard } from "./picture/board.js";
+import {
+  altText,
+  createPaintings,
+  createPictures,
+  createSounds,
+  draw,
+  type Look,
+  parseLook,
+  type Shown,
+} from "./picture/index.js";
+import { stripMoments } from "./picture/painting.js";
+import type { Maker, PaintingShelf } from "./ports.js";
+import { ConfigError, readMaking } from "./settings.js";
+import type { Paid } from "./upload.js";
+
+export type Header = Record<string, unknown>;
+type Answer = Header & { bytes?: Uint8Array };
+const holder = { world: "factory", holder: "caller" };
+const shelf: PaintingShelf = {
+  async read() {
+    return undefined;
+  },
+  async put() {},
+};
+export function required(key: string) {
+  const value = process.env[key]?.trim();
+  if (!value) throw new ConfigError(key);
+  return value;
+}
+async function makers(body: Header, paid: Paid): Promise<MakingJobs> {
+  let maker: Maker | undefined;
+  if (body.making !== undefined) {
+    const config = readMaking(JSON.stringify(body.making), "making");
+    const { assetgroveMaker } = await import("./adapters/assetgrove.js");
+    maker = assetgroveMaker({ ...config, apiKey: required("AI_GATEWAY_API_KEY") });
+  }
+  return {
+    ...makingJobs(
+      maker,
+      paid,
+      () => false,
+      () => false,
+      new Set(),
+    ),
+    makers: () => maker,
+    countPainting() {},
+  };
+}
+
+type Frame = { alt: string; svg: string } | Shown;
+async function render(frames: readonly Frame[], format: unknown): Promise<Answer> {
+  if (format !== undefined && format !== "png" && format !== "jpeg" && format !== "webp")
+    throw new ConfigError("format");
+  const parts = await Promise.all(
+    frames.map(async (frame) => {
+      const input = "image" in frame ? Buffer.from(frame.image, "base64") : Buffer.from(frame.svg);
+      const bytes =
+        "image" in frame
+          ? input
+          : await sharp(input)
+              .toFormat(format ?? "png")
+              .toBuffer();
+      const type = "image" in frame ? frame.type : "image/" + (format ?? "png");
+      const extra =
+        "painted" in frame
+          ? frame.painted
+            ? { painted: true, madeBy: frame.madeBy }
+            : { painted: false, why: frame.why }
+          : {};
+      return { bytes, meta: { alt: frame.alt, type, length: bytes.length, ...extra } };
+    }),
+  );
+  if (parts.length === 1) return { ...parts[0]!.meta, bytes: parts[0]!.bytes };
+  return { panels: parts.map((p) => p.meta), bytes: Buffer.concat(parts.map((p) => p.bytes)) };
+}
+
+async function picture(body: Header, look: Look | undefined, desk?: MakingJobs): Promise<Answer> {
+  if (!desk) {
+    if (body.notebook !== undefined) {
+      const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
+      return board ? render([board], body.format) : { error: "invalid" };
+    }
+    if (body.panels !== undefined) {
+      const moments = stripMoments({ panels: body.panels, before: body.before });
+      if (typeof moments === "string") return { error: moments };
+      return render(
+        moments.map(({ view }) => ({ svg: draw(view, look), alt: altText(view) })),
+        body.format,
+      );
+    }
+    const result = createPictures(look).picture(body.answer, body.before, body.seen);
+    return typeof result === "string" ? { error: result } : render([result], body.format);
+  }
+  const reader = desk.makers()?.reader;
+  const qualification = { model: reader && body.qualifiedReader === reader ? reader : undefined };
+  const paintings = createPaintings({ desk, look, shelf, qualification });
+  const signal = new AbortController().signal;
+  const result =
+    body.panels === undefined
+      ? await paintings.paint(
+          holder,
+          {
+            answer: body.answer,
+            before: body.before,
+            seen: body.seen,
+            asked: body.asked ?? "look",
+          },
+          signal,
+        )
+      : await paintings.strip(holder, { panels: body.panels, before: body.before }, signal);
+  if (typeof result === "string") return { error: result };
+  return {
+    ...(await render("panels" in result ? result.panels : [result], body.format)),
+    reader,
+    qualifiedReader: qualification.model ?? null,
+  };
+}
+
+async function sound(
+  body: Header,
+  look: Look | undefined,
+  paid: Paid,
+  read: (name: string) => Promise<Uint8Array>,
+): Promise<Answer> {
+  const signal = new AbortController().signal;
+  const { assetgroveMixer } = await import("./adapters/assetgrove.js");
+  const mixer = assetgroveMixer();
+  if (body.kind === "clip") {
+    const sounds = await createSounds(look, mixer);
+    if (!sounds) return { error: "no-sounds" };
+    const clip = await sounds.clip(body.answer, body.before, body.seen);
+    if (typeof clip === "string") return { error: clip };
+    return { type: clip.type, bytes: clip.bytes, transcript: clip.transcript };
+  }
+  const desk = await makers(body, paid);
+  if (body.kind === "line") {
+    const { isVoiceStyle, SPEECH_MODEL } = await import("./radio/voices.js");
+    if (!isVoiceStyle(body.voice) || typeof body.words !== "string" || !body.words.trim())
+      throw new ConfigError("voice or words");
+    const made = await desk.speak(
+      [{ speaker: "Narrator", words: body.words, voice: { model: SPEECH_MODEL, id: body.voice } }],
+      { signal },
+    );
+    if (!made.ok) return { error: made.error };
+    const line = made.value[0]!;
+    const checked = await desk.checkLine(line, { signal });
+    if (!checked.ok) return { error: checked.error };
+    if (checked.value !== "pass") return { error: checked.value };
+    return { checked: true, type: line.mediaType, bytes: line.bytes, transcript: [line.words] };
+  }
+  if (!look?.radio) return { error: "no-radio" };
+  const { createRadio } = await import("./radio/play.js");
+  const { readySet, parseSet, soundSource } = await import("./radio/set.js");
+  const set = body.set === undefined ? readySet() : await parseSet(body.set, read);
+  const radio = createRadio({
+    desk,
+    look: { ...look, radio: look.radio },
+    mixer,
+    sounds: soundSource(set, desk, shelf),
+    shelf,
+  });
+  const result =
+    body.kind === "play"
+      ? await radio.play(holder, body, signal)
+      : body.kind === "ambience"
+        ? await radio.ambience(body, signal)
+        : body.kind === "memory"
+          ? await radio.memory(body.memory, signal)
+          : undefined;
+  if (result === undefined) throw new ConfigError("kind");
+  if (typeof result === "string") return { error: result };
+  if (!("audio" in result)) return result;
+  const { audio, ...meta } = result;
+  return { ...meta, bytes: Buffer.from(audio, "base64") };
+}
+
+export async function run(job: string, body: Header, file: Uint8Array): Promise<Answer> {
+  const free = job === "draw" || (job === "sound" && body.making === undefined);
+  const account = budget(free ? 0 : body.limitMicrousd);
+  const read = async (name: string) => {
+    const value = (body.files as Header | undefined)?.[name];
+    if (typeof value !== "string") throw new ConfigError("files");
+    return Buffer.from(value, "base64");
+  };
+  if (job === "check") {
+    const { check } = await import("./check.js");
+    return { ...(await check(body, file, account.paid)), spentMicrousd: account.spent() };
+  }
+  const look = body.look === undefined ? undefined : await parseLook(body.look, read);
+  if (job === "draw") return picture(body, look);
+  if (job === "paint" && body.making === undefined) throw new ConfigError("making");
+  const answer =
+    job === "paint"
+      ? await picture(body, look, await makers(body, account.paid))
+      : job === "sound"
+        ? await sound(body, look, account.paid, read)
+        : undefined;
+  if (!answer) throw new ConfigError("job");
+  return { ...answer, spentMicrousd: account.spent() };
+}

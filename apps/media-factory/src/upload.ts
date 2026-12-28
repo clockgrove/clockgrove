@@ -1,16 +1,17 @@
-import type {UploadChecks} from "./checks.js";
-import type {CallSize, CostCeiling, Describer, MediaFilters, MediaKind, ShadowDecider, Transcriber, WorldMode} from "./ports.js";
-import type {RefusalCategory} from "./refusals.js";
-import {
-  blurBoxes,
-  CleanError,
-  cleanPhoto,
-  cleanSound,
-  EditedError,
-  type SniffedType,
-  sniffType,
-} from "./clean.js";
+import type { UploadChecks } from "./checks.js";
+import { blurBoxes, cleanPhoto, cleanSound, type SniffedType, sniffType } from "./clean.js";
 import { type FilterStatus, filterPhoto, filterTranscript } from "./filters.js";
+import type {
+  CallSize,
+  CostCeiling,
+  Describer,
+  MediaFilters,
+  MediaKind,
+  ShadowDecider,
+  Transcriber,
+  WorldMode,
+} from "./ports.js";
+import type { RefusalCategory } from "./refusals.js";
 import { photoWords, screenText, soundWords } from "./words.js";
 /** A face or plate an open world can blur: four finite numbers, a real size, part in the picture. */
 export function placeable(box: { left: number; top: number; width: number; height: number }) {
@@ -42,7 +43,6 @@ export class Refused extends Error {
   }
 }
 
-/** Refusals no person can overturn: spending stopped by the owner's budget. */
 /** A filter's finding refuses with its own category; an unanswered question can't be checked. */
 function filtered(status: FilterStatus): void {
   if (status === "unjudged") throw new Refused("check-failed");
@@ -75,12 +75,23 @@ export interface ItemCheck {
   stopped?: Refused;
 }
 
-export type Paid = <T>(item:ItemCheck,adapter:CostCeiling,size:CallSize,work:()=>Promise<T>,cost:(result:T)=>number|null)=>Promise<T>;
-export function validateType(kind:MediaKind, body:Uint8Array){
-const type=sniffType(body);
-if(type===undefined || !ACCEPTED_TYPES[kind].includes(type)) throw new Refused("unsupported-type");
+export type Paid = <T>(
+  item: ItemCheck,
+  adapter: CostCeiling,
+  size: CallSize,
+  work: () => Promise<T>,
+  cost: (result: T) => number | null,
+) => Promise<T>;
+export function validateType(kind: MediaKind, body: Uint8Array) {
+  const type = sniffType(body);
+  if (type === undefined || !ACCEPTED_TYPES[kind].includes(type))
+    throw new Refused("unsupported-type");
 }
-export function checksFor({classifier,describer,transcriber,decider}:UploadChecks,paid:Paid,sentByPlayer:(bytes:Uint8Array)=>void){
+export function checksFor(
+  { classifier, describer, transcriber, decider }: UploadChecks,
+  paid: Paid,
+  sentByPlayer: (bytes: Uint8Array) => void,
+) {
   /** The item's own adapters: every call reserves from the budget and stops at the deadline. */
   function budgeted(item: ItemCheck) {
     const judge: ShadowDecider = {
@@ -90,7 +101,7 @@ export function checksFor({classifier,describer,transcriber,decider}:UploadCheck
           decider,
           { bytes: new TextEncoder().encode(request.state).byteLength },
           () => decider.pick(request),
-          (outcome) => outcome.costMicrousd ?? outcome.reservedMicrousd ?? null,
+          (outcome) => outcome.costMicrousd ?? null,
         ),
     };
     const describe: Describer = {
@@ -116,11 +127,11 @@ export function checksFor({classifier,describer,transcriber,decider}:UploadCheck
     return { judge, describe, transcribe };
   }
 
-type Policy={mode:WorldMode; filters:MediaFilters};
-async function photo(ticket:Policy,held:Uint8Array,item:ItemCheck){
-const {signal}=item;
-const options={signal};
-const {judge,describe}=budgeted(item);
+  type Policy = { mode: WorldMode; filters: MediaFilters };
+  async function photo(ticket: Policy, held: Uint8Array, item: ItemCheck) {
+    const { signal } = item;
+    const options = { signal };
+    const { judge, describe } = budgeted(item);
     const clean = await within(signal, () => cleanPhoto(held));
     sentByPlayer(clean.jpeg);
     const classified = await paid(
@@ -157,9 +168,9 @@ const {judge,describe}=budgeted(item);
     // The author's filters run only once every fixed check has passed.
     filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
     if (item.stopped) throw item.stopped;
-return {bytes:jpeg,words:words.text};
-}
-async function sound(ticket:Policy,held:Uint8Array,item:ItemCheck){
+    return { bytes: jpeg, words: words.text };
+  }
+  async function sound(ticket: Policy, held: Uint8Array, item: ItemCheck) {
     const { signal } = item;
     const { judge, transcribe } = budgeted(item);
     const clean = await within(signal, () => cleanSound(held));
@@ -177,7 +188,7 @@ async function sound(ticket:Policy,held:Uint8Array,item:ItemCheck){
       await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
     );
     if (item.stopped) throw item.stopped;
-return {bytes:clean.m4a,words:words.text,times:words.times};
-}
-return {photo,sound,budgeted};
+    return { bytes: clean.m4a, words: words.text, times: words.times };
+  }
+  return { photo, sound, budgeted };
 }

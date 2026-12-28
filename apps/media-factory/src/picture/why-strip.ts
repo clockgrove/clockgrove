@@ -48,6 +48,7 @@ export interface WhyStripsDeps {
   readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
   readonly look: Look | undefined;
   readonly shelf: PaintingShelf;
+  readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
 }
 
@@ -286,6 +287,7 @@ export function createWhyStrips(deps: WhyStripsDeps): WhyStrips {
   const { look } = deps;
   const lookDigest = digestOf(look);
   const check = createCheck<Form>({
+    ...(deps.qualification && { qualification: deps.qualification }),
     desk: deps.desk,
     shelf: deps.shelf,
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),

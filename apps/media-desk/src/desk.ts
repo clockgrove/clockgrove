@@ -1,21 +1,21 @@
-import {checksFor, MAX_BYTES, Refused, type ItemCheck, validateType, within} from "@clockgrove/media-factory/upload.js";
-export {MAX_BYTES,placeable} from "@clockgrove/media-factory/upload.js";
-import {makingJobs,type MakingJobs} from "@clockgrove/media-factory/making.js";
+import {
+  checksFor,
+  type ItemCheck,
+  MAX_BYTES,
+  Refused,
+  validateType,
+  within,
+} from "@clockgrove/media-factory/upload.js";
+
+export { MAX_BYTES, placeable } from "@clockgrove/media-factory/upload.js";
+
+import { type MakingJobs, makingJobs } from "@clockgrove/media-factory/making.js";
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, a connected matcher, the refusals or the cleaning.
 
 import { createHash, randomUUID } from "node:crypto";
 import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
-import {
-  ANSWER_MS,
-  type DeskAnswer,
-  type DeskAnswers,
-  type DeskAnswerView,
-  memoryAnswers,
-} from "./answers.js";
-import type { AuthoredFile, AuthoredFiles } from "./authored.js";
-import { CleanError,EditedError } from "@clockgrove/media-factory/clean.js";
-import { emptyLedgerState } from "./ledger.js";
+import { CleanError, EditedError } from "@clockgrove/media-factory/clean.js";
 import type {
   Appeal,
   CallSize,
@@ -28,24 +28,23 @@ import type {
   KeptFile,
   KnownImageMatcher,
   Ledger,
-  LineCheck,
-  MadeMedia,
-  MakeAnswer,
-  MakeKind,
-  MakeRequest,
   Maker,
-  Making,
   MediaKeep,
   MediaKind,
   PaintingCount,
-  ReadRequest,
-  ShadowDecider,
-  SpeechLine,
-  SpokenLine,
   Transcriber,
   TranscriptTimes,
 } from "@clockgrove/media-factory/ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "@clockgrove/media-factory/refusals.js";
+import {
+  ANSWER_MS,
+  type DeskAnswer,
+  type DeskAnswers,
+  type DeskAnswerView,
+  memoryAnswers,
+} from "./answers.js";
+import type { AuthoredFile, AuthoredFiles } from "./authored.js";
+import { emptyLedgerState } from "./ledger.js";
 import type { TellWorld } from "./tell.js";
 import { type IntakeRequest, type TicketBook, TicketError } from "./tickets.js";
 
@@ -196,6 +195,8 @@ export interface Desk extends MakingJobs {
    */
   missing(
     worldRequestToken: string,
+    items: readonly string[],
+  ): Promise<readonly string[] | undefined>;
   /** The answer to one file, for the world and sender of its intake request only. */
   answer(answerRequestToken: string): Promise<DeskAnswerView | undefined>;
   /** Whether the owner's budget is spent, for a world that asks with its signed budget request. */
@@ -487,8 +488,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return within(item.signal, () => startPaid(item, adapter, size, work, cost));
   }
 
-
-const checks=checksFor({classifier,describer,transcriber,decider},paid,sentByPlayer);
+  const checks = checksFor({ classifier, describer, transcriber, decider }, paid, sentByPlayer);
   function refuse(category: RefusalCategory, appealToken?: string): Refusal {
     counts.refused[category] = (counts.refused[category] ?? 0) + 1;
     return refusal(category, appealToken);
@@ -645,13 +645,17 @@ const checks=checksFor({classifier,describer,transcriber,decider},paid,sentByPla
       state.photoCleared = true;
     }
 
-const result=await checks.photo(ticket,held,item);
-return keepAndReceipt(ticket,result.bytes,result.words,signal);
-}
-async function sound(ticket:IntakeRequest,held:Uint8Array,item:ItemCheck):Promise<IntakeResult>{
-const result=await checks.sound(ticket,held,item);
-return keepAndReceipt(ticket,result.bytes,result.words,item.signal,result.times);
-}
+    const result = await checks.photo(ticket, held, item);
+    return keepAndReceipt(ticket, result.bytes, result.words, signal);
+  }
+  async function sound(
+    ticket: IntakeRequest,
+    held: Uint8Array,
+    item: ItemCheck,
+  ): Promise<IntakeResult> {
+    const result = await checks.sound(ticket, held, item);
+    return keepAndReceipt(ticket, result.bytes, result.words, item.signal, result.times);
+  }
   async function run(state: AdmissionState, body: Uint8Array | "too-large"): Promise<IntakeResult> {
     const { ticket } = state;
     if (body === "too-large" || body.length > MAX_BYTES[ticket.kind]) return refuse("too-large");
@@ -669,8 +673,8 @@ return keepAndReceipt(ticket,result.bytes,result.words,item.signal,result.times)
       signal: AbortSignal.any([deadline, finished.signal]),
     };
     try {
-validateType(ticket.kind,body);
-return ticket.kind==="photo"
+      validateType(ticket.kind, body);
+      return ticket.kind === "photo"
         ? await photo(state, body, drop, item)
         : await sound(ticket, body, item);
     } catch (error) {
@@ -1093,7 +1097,13 @@ return ticket.kind==="photo"
       return shutdown;
     },
 
-...makingJobs(maker,paid,()=>closing,(bytes)=>playerMedia.has(digest(bytes)),checking),
+    ...makingJobs(
+      maker,
+      paid,
+      () => closing,
+      (bytes) => playerMedia.has(digest(bytes)),
+      checking,
+    ),
     async file(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "file"));
       if (request === undefined) return undefined;

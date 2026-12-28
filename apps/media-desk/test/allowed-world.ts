@@ -15,6 +15,7 @@ import {
   decodeSettingsView,
   type SettingsView,
 } from "@clockgrove/contracts";
+import { createPictures, readLook, type Sounds } from "@clockgrove/media-factory/picture/index.js";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { SignJWT } from "jose";
 import { expect, vi } from "vitest";
@@ -32,7 +33,6 @@ import { allowedMediaOf, guestMediaOf } from "../../runtime/src/visitors.js";
 import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
-import { createPictures, readLook, type Sounds } from "@clockgrove/media-factory/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

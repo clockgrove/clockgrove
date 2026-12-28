@@ -1,5 +1,13 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import {
+  blurBoxes,
+  CleanError,
+  cleanPhoto,
+  cleanSound,
+  EditedError,
+  sniffType,
+} from "@clockgrove/media-factory/clean.js";
 import exifr from "exifr";
 import {
   ALL_FORMATS,
@@ -14,14 +22,6 @@ import {
 import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import {
-  blurBoxes,
-  CleanError,
-  cleanPhoto,
-  cleanSound,
-  EditedError,
-  sniffType,
-} from "@clockgrove/media-factory/clean.js";
 import { withEdits } from "./recorded.js";
 
 const fixture = (name: string) =>

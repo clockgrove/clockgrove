@@ -278,4 +278,4 @@ export function localMixer(): Mixer {
     },
   };
 }
-export {type PreparedCall, mixScene} from "@clockgrove/assetgrove-make";
+export { mixScene, type PreparedCall } from "@clockgrove/assetgrove-make";

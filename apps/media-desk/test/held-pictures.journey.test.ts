@@ -6,10 +6,15 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
 import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
-import { compare, factsOf, factsPrompt, readRequest } from "@clockgrove/media-factory/picture/paint.js";
+import {
+  compare,
+  factsOf,
+  factsPrompt,
+  readRequest,
+} from "@clockgrove/media-factory/picture/paint.js";
 import { buildView, decodeAnswer } from "@clockgrove/media-factory/picture/view.js";
+import { expect, it } from "vitest";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const inkDir = here("fixtures/pictures/ink/picture");

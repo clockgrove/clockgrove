@@ -2,8 +2,6 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
-import { XMLParser } from "fast-xml-parser";
-import { describe, expect, it } from "vitest";
 import {
   createPaintings,
   createPictures,
@@ -11,6 +9,8 @@ import {
   parseLook,
   readLook,
 } from "@clockgrove/media-factory/picture/index.js";
+import { XMLParser } from "fast-xml-parser";
+import { describe, expect, it } from "vitest";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const styleDir = (style: string) => here(`fixtures/pictures/${style}/picture`);

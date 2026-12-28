@@ -8,9 +8,10 @@ import {
 } from "@clockgrove/model-gateway";
 import { anthropicDescriber } from "./adapters/anthropic.js";
 import { gatewayJudge } from "./adapters/judge.js";
+import type { TranscriptionBilling } from "./adapters/openai.js";
 import { openaiTranscriber } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
-import type {TranscriptionBilling} from "./adapters/openai.js";
+
 interface TokenPrice {
   readonly inputMicrousdPerToken: number;
   readonly outputMicrousdPerToken: number;
@@ -50,31 +51,6 @@ export interface UploadChecks {
 
 /** Builds every check an upload passes through; none can be left out. */
 export function uploadChecks(config: UploadsConfig, worldId: string): UploadChecks {
-  const judgeAlias = decisionAlias({
-    alias: MEDIA_WORDS_POLICY.modelAlias,
-    model: config.judge.model,
-    credential: "AI_GATEWAY_API_KEY",
-    priceUsdPerMTok: config.judge.priceUsdPerMTok,
-    maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd,
-  });
-  const gateway = createModelGateway({
-    aliases: [],
-    adapters: {},
-    decisionAliases: [judgeAlias],
-    decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter((reference) =>
-        reference === "AI_GATEWAY_API_KEY" ? config.judge.apiKey : undefined,
-      ),
-    },
-    // The desk's own budget is the limit; the gateway's only stops a call past one reservation.
-    budget: new InMemoryModelBudget(() => Number.MAX_SAFE_INTEGER),
-    accounting: {
-      record() {
-        throw new Error("The desk makes decision calls only");
-      },
-      recordDecision() {},
-    },
-  });
   return {
     classifier: rekognitionClassifier({
       region: config.aws.region,
@@ -95,10 +71,38 @@ export function uploadChecks(config: UploadsConfig, worldId: string): UploadChec
       model: config.transcribe.model,
       billing: config.transcribe.billing,
     }),
-    decider: gatewayJudge(
-      gateway,
-      { tenantId: worldId, worldId, actorId: "media-desk" },
-      { maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd },
-    ),
+    decider: uploadJudge(config.judge, worldId),
   };
+}
+export function uploadJudge(judge: UploadsConfig["judge"], worldId: string): Judge {
+  const judgeAlias = decisionAlias({
+    alias: MEDIA_WORDS_POLICY.modelAlias,
+    model: judge.model,
+    credential: "AI_GATEWAY_API_KEY",
+    priceUsdPerMTok: judge.priceUsdPerMTok,
+    maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd,
+  });
+  const gateway = createModelGateway({
+    aliases: [],
+    adapters: {},
+    decisionAliases: [judgeAlias],
+    decisionAdapters: {
+      "vercel-ai-gateway": new AiSdkDecisionAdapter((reference) =>
+        reference === "AI_GATEWAY_API_KEY" ? judge.apiKey : undefined,
+      ),
+    },
+    // The desk's own budget is the limit; the gateway's only stops a call past one reservation.
+    budget: new InMemoryModelBudget(() => Number.MAX_SAFE_INTEGER),
+    accounting: {
+      record() {
+        throw new Error("The desk makes decision calls only");
+      },
+      recordDecision() {},
+    },
+  });
+  return gatewayJudge(
+    gateway,
+    { tenantId: worldId, worldId, actorId: "media-desk" },
+    { maxCostMicrousd: MEDIA_WORDS_POLICY.maxCostMicrousd },
+  );
 }

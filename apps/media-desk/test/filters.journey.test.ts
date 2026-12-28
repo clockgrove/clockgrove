@@ -1,6 +1,4 @@
 import type { ShadowModelOutcome } from "@clockgrove/application";
-import { beforeAll, describe, expect, it } from "vitest";
-import { createDesk } from "../src/desk.js";
 import { filterReport } from "@clockgrove/media-factory/filter-examples.js";
 import type {
   ImageFindings,
@@ -10,6 +8,8 @@ import type {
   WorldMode,
 } from "@clockgrove/media-factory/ports.js";
 import { REFUSAL_REASONS, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createDesk } from "../src/desk.js";
 import { fixture, JUDGE_MAX_MICROUSD, recordedDeps, smallPhoto } from "./recorded.js";
 
 type Request = Parameters<ShadowDecider["pick"]>[0];

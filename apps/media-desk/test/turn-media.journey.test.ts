@@ -7,6 +7,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
+import { createSounds, readLook } from "@clockgrove/media-factory/picture/index.js";
 import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -18,8 +20,6 @@ import { handleGuestMcpRequest } from "../../runtime/src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../../runtime/src/private-game-store.js";
 import { openPrivateGames } from "../../runtime/src/private-games.js";
 import { objectStorage } from "../../runtime/test/object-storage.js";
-import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
-import { createSounds, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { deskAndWorld } from "./allowed-world.js";
 import { tone } from "./radio-desk.js";
 

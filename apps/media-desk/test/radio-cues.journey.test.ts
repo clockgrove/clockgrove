@@ -2,11 +2,12 @@
 // test-seconds: 24
 // test-claim: The listener's hearing and successful acts reach the mixed clip, including a
 //  dark move, a named direction and an extra delivery only where a standing sound stops.
-import { mixScene } from "@clockgrove/media-factory/adapters/assetgrove.js";
+
 import { decodeWorldLook } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { afterEach, expect, it } from "vitest";
+import { mixScene } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { readySet } from "@clockgrove/media-factory/radio/set.js";
+import { afterEach, expect, it } from "vitest";
 import { cave } from "./living-turn.js";
 import { answer, closeRadioDesks, RADIO, radioDesk, sha } from "./radio-desk.js";
 

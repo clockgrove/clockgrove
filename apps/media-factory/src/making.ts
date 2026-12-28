@@ -1,5 +1,17 @@
-import type {MakeKind, Maker, MakeAnswer, Making, MadeMedia, MakeRequest, ReadRequest, SpeechLine, SpokenLine, LineCheck, CostCeiling} from "./ports.js";
-import {Refused, type Paid} from "./upload.js";
+import type {
+  CostCeiling,
+  LineCheck,
+  MadeMedia,
+  MakeAnswer,
+  MakeKind,
+  MakeRequest,
+  Maker,
+  Making,
+  ReadRequest,
+  SpeechLine,
+  SpokenLine,
+} from "./ports.js";
+import { type Paid, Refused } from "./upload.js";
 export interface PassHolder {
   readonly world: string;
   readonly holder: string;
@@ -31,8 +43,14 @@ export interface MakingJobs {
   countPainting(world: string, model: string, passed: boolean): void;
 }
 
-export function makingJobs(maker:Maker|undefined,paid:Paid, closing:()=>boolean,playerMedia:(bytes:Uint8Array)=>boolean,checking:Set<Promise<unknown>>):Omit<MakingJobs,"makers"|"countPainting"> {
-const noop=()=>undefined;
+export function makingJobs(
+  maker: Maker | undefined,
+  paid: Paid,
+  closing: () => boolean,
+  playerMedia: (bytes: Uint8Array) => boolean,
+  checking: Set<Promise<unknown>>,
+): Omit<MakingJobs, "makers" | "countPainting"> {
+  const noop = () => undefined;
   function making<T>(
     call: MakeKind | "read" | "speech" | "check",
     media: readonly Uint8Array[],
@@ -59,8 +77,7 @@ const noop=()=>undefined;
     if ((call === "speech" || call === "check") && !maker.speaks)
       return { ok: false, error: "off", costMicrousd: 0 };
     if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
-    if (media.some(playerMedia))
-      return { ok: false, error: "player-media", costMicrousd: 0 };
+    if (media.some(playerMedia)) return { ok: false, error: "player-media", costMicrousd: 0 };
     const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) * calls };
     try {
       const answer = await paid(
@@ -84,7 +101,7 @@ const noop=()=>undefined;
       return { ok: false, error: "provider", costMicrousd: "unknown" };
     }
   }
-return {
+  return {
     make(request, { signal }) {
       return making(
         request.kind,
@@ -131,4 +148,5 @@ return {
     checkLine(line, { signal }) {
       return making("check", [], signal, (chosen) => chosen.checkLine(line, { signal }), noop);
     },
-};}
+  };
+}

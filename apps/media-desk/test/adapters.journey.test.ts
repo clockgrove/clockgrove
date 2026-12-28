@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { DecisionRequest } from "@clockgrove/model-gateway";
-import { describe, expect, it, vi } from "vitest";
 import { anthropicDescriber } from "@clockgrove/media-factory/adapters/anthropic.js";
 import { gatewayJudge } from "@clockgrove/media-factory/adapters/judge.js";
 import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
 import { openaiTranscriber } from "@clockgrove/media-factory/adapters/openai.js";
 import { rekognitionClassifier } from "@clockgrove/media-factory/adapters/rekognition.js";
 import type { ImageClassifier, ImageFindings } from "@clockgrove/media-factory/ports.js";
+import type { DecisionRequest } from "@clockgrove/model-gateway";
+import { describe, expect, it, vi } from "vitest";
 
 const recorded = JSON.parse(
   readFileSync(new URL("./fixtures/recorded-http.json", import.meta.url), "utf8"),

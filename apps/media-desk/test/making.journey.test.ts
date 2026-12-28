@@ -1,9 +1,12 @@
 import { globSync, readFileSync } from "node:fs";
 import type { PreparedCall } from "@clockgrove/media-factory/adapters/assetgrove.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AssetgroveMakerConfig, assetgroveMaker } from "@clockgrove/media-factory/adapters/assetgrove.js";
-import { createDesk, type DeskDeps } from "../src/desk.js";
+import {
+  type AssetgroveMakerConfig,
+  assetgroveMaker,
+} from "@clockgrove/media-factory/adapters/assetgrove.js";
 import type { Maker } from "@clockgrove/media-factory/ports.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDesk, type DeskDeps } from "../src/desk.js";
 import { fixture, recordedDeps, smallPhoto } from "./recorded.js";
 
 type Recorded = {

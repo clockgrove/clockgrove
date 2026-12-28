@@ -1,9 +1,9 @@
 import { request as httpRequest } from "node:http";
+import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
+import { REFUSAL_REASONS, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
 import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
 import { createDesk } from "../src/desk.js";
-import { REFUSAL_REASONS, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
 import { createDeskServer } from "../src/server.js";
 import { createTicketBook, memoryUsedTokens } from "../src/tickets.js";
 import {

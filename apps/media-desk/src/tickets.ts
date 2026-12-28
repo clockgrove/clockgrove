@@ -1,7 +1,7 @@
 // Tokens between a world and the media desk: the world signs intake, file, asset and erase requests with its Ed25519 key; the desk signs receipts and appeals with its own. Every token the
 // world signs is accepted once only, except a media pass and a budget request, which make and
 // keep nothing. No token is ever echoed in an error.
-import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
+
 import type {
   ItemOrigin,
   MediaFilters,
@@ -11,6 +11,7 @@ import type {
   WorldMode,
 } from "@clockgrove/media-factory/ports.js";
 import { REFUSAL_CATEGORIES, type RefusalCategory } from "@clockgrove/media-factory/refusals.js";
+import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
