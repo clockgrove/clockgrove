@@ -3,10 +3,10 @@ import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
   DWELL_SCHEDULE_KIND,
+  jumpNamedRandomStream,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
-  shuffleNamedRandomStream,
 } from "@clockgrove/kernel";
 
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
@@ -523,8 +523,9 @@ export function startWorld(
     deal(cursor) {
       const randomState = cursor ?? initial;
       let next = restoreNamedRandomState(randomState);
-      for (const deck of decks)
-        next = shuffleNamedRandomStream(next, deck.stream, deck.pieces).randomState;
+      // A single shuffle would leave the next birth at this world's second game.
+      for (const stream of new Set(decks.map((deck) => deck.stream)))
+        next = jumpNamedRandomStream(next, stream);
       return {
         next: serializeNamedRandomState(next),
         start: {
