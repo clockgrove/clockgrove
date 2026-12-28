@@ -23,7 +23,7 @@ export function tierEntry(file: string): TierEntry | undefined;
 export function shareOfFiles<File extends { name: string; seconds: number }>(
   files: File[],
   share: { index: number; count: number },
-  tier?: number,
+  tier1Directory?: string,
 ): File[];
 export function selectedTiers(environment?: NodeJS.ProcessEnv): number[] | undefined;
 export function outsideTier(

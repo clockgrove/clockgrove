@@ -160,9 +160,11 @@ class LongWorldsApart extends BaseSequencer {
       const name = relative(import.meta.dirname, file.moduleId).replaceAll("\\", "/");
       return { file, name, seconds: tierList[name]?.seconds ?? 0 };
     });
-    return shareOfFiles(timed, shard, tiers?.length === 1 ? tiers[0] : undefined).map(
-      ({ file }) => file,
-    );
+    return shareOfFiles(
+      timed,
+      shard,
+      tiers?.length === 1 && tiers[0] === 1 ? import.meta.dirname : undefined,
+    ).map(({ file }) => file);
   }
 
   override async sort(files: TestSpecification[]) {

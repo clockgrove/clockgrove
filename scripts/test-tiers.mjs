@@ -187,12 +187,12 @@ export function outsideTier(
 /**
  * The files of share `index` (from 1) of `count`: each file, longest first, goes to the share with the
  * least time so far, so every share computes the same division and the shares take about as long.
- * `file` is `{ name, seconds }`.
+ * `file` is `{ name, seconds }`. For tier 1, pass the absolute directory whose files are split.
  */
-export function shareOfFiles(files, { index, count }, tier) {
+export function shareOfFiles(files, { index, count }, tier1Directory) {
   const shares = Array.from({ length: count }, () => ({ seconds: 0, files: [] }));
   let fallback = 0;
-  if (tier === 1) {
+  if (tier1Directory) {
     // A missing or zero time gets a typical runtime file's weight. If none are timed,
     // equal unit weights still spread the files by count.
     const known = files
@@ -201,9 +201,7 @@ export function shareOfFiles(files, { index, count }, tier) {
       .sort((a, b) => a - b);
     fallback = known[Math.floor(known.length / 2)] ?? 1;
     // tier1-evidence runs every package suite alongside the first runtime shard.
-    const packages = tierListDirectories().filter(
-      (directory) => directory !== path.join(root, "apps/runtime"),
-    );
+    const packages = tierListDirectories().filter((directory) => directory !== tier1Directory);
     for (const [, entry] of allTierEntries(packages))
       if (entry.tier === 1) shares[0].seconds += entry.seconds || fallback;
   }

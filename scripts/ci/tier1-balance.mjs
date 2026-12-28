@@ -2,7 +2,8 @@
 // Measurements score the deal. Only declarations may influence it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { allTierEntries, shareOfFiles, tierListDirectories } from "../test-tiers.mjs";
+import path from "node:path";
+import { allTierEntries, root, shareOfFiles, tierListDirectories } from "../test-tiers.mjs";
 
 const paths = process.argv.slice(2);
 assert(
@@ -32,14 +33,15 @@ else assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4"
 
 const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
 assert.deepEqual([...measured.keys()].sort(), entries.map(([file]) => file).sort());
+const runtimeDirectory = "apps/runtime";
 const runtime = [];
 let packages = 0;
 for (const [name, entry] of entries) {
-  if (name.startsWith("apps/runtime/")) runtime.push({ name, seconds: entry.seconds });
+  if (name.startsWith(`${runtimeDirectory}/`)) runtime.push({ name, seconds: entry.seconds });
   else packages += measured.get(name);
 }
 const totals = [1, 2, 3, 4].map((index) => {
-  const files = shareOfFiles(runtime, { index, count: 4 }, 1);
+  const files = shareOfFiles(runtime, { index, count: 4 }, path.join(root, runtimeDirectory));
   return files.reduce((sum, file) => sum + measured.get(file.name), index === 1 ? packages : 0);
 });
 const average = [...measured.values()].reduce((sum, seconds) => sum + seconds, 0) / totals.length;
