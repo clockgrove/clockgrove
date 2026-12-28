@@ -8,8 +8,8 @@ type Doc = Record<string, unknown>;
  * The lighthouse with a dog in its gallery, and a keeper who takes an axe, will not give up the
  * chair and does some of what it is asked: by the pack's facts and manner, and nothing else.
  */
-export async function charactersSource(perceptions = false) {
-  const source = await buildVisitorWorldSource(perceptions);
+export async function charactersSource() {
+  const source = await buildVisitorWorldSource();
   const { manifest, resources } = source;
   const rewrite = async (path: string, change: (doc: Doc) => object) => {
     const bytes = encodeResource(change(decodeResource(resources[path]!, path) as Doc));
