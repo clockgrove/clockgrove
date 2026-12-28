@@ -176,6 +176,15 @@ try {
     run(tasks, ["links", "pages", "secrets", "terms"]),
   );
   plant("scripts/check-doc-terms.mjs", append("// change"), () => run(["terms"], ["terms"]));
+  plant("scripts/check-doc-pages.mjs", append("// change"), () => run(["pages"], ["pages"]));
+  plant("scripts/feature-lists.mjs", append("// change"), () =>
+    run(["accounting"], ["accounting"]),
+  );
+  plant(
+    "packages/contracts/src/scene-versions.ts",
+    (source) => source.replace(/SCENE_PROTOCOL_VERSION = [0-9]+/u, "$& + 1"),
+    () => run(["scene"], ["scene"], "scene connection schema drift"),
+  );
   const failures = [];
   for (const [name, [file, change, problem]] of Object.entries(violations)) {
     try {

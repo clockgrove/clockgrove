@@ -70,7 +70,7 @@ const pass = [
   "GITHUB_STEP_SUMMARY",
 ];
 const tasks = {
-  accounting: [[runtime, browser]],
+  accounting: [[runtime, browser, "scripts/feature-lists.mjs"]],
   biome: [
     [
       "biome.jsonc",
@@ -143,7 +143,7 @@ const tasks = {
     ],
     [compiler],
   ],
-  pages: [["**/*.md"]],
+  pages: [["scripts/check-doc-pages.mjs", "**/*.md"]],
   provenance: [["provenance.json", ...supply], [names]],
   providers: [
     [
@@ -170,6 +170,7 @@ const tasks = {
     [
       "packages/contracts/schema/**/*.mjs",
       "docs/protocols/scene-connection.schema.json",
+      "packages/contracts/src/scene-versions.ts",
       "packages/contracts/src/scene-wire.generated.ts",
     ],
     ["CHECK_LICENSE"],
