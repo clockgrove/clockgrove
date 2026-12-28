@@ -269,3 +269,16 @@ Optional `presents` defaults to `both`. Read the current `answer` and ordered
 For pending radio, ask again with `{ turnMedia: "radio", clip }`.
 
 [word-budget]: # (74)
+
+For a shared visitor, `{ turnMedia: "board", gameId }` draws the notebook with
+any account the game released. Pass `before` for an earlier page. Use
+`memoryRequest(reply, sourceIndex)` or `reviewRequest(gameId, character, from, until)`
+to select a hearing. Skip the read on `null`. The latter uses simulation milliseconds
+and excludes `until`. `hearingWindow` also gives the timed transcript locally.
+
+Call `SoundVisits.returning()` on one instance per player for each message to
+choose a clip after a break. The default is 30 minutes. Pass `now` and
+`returnAfterMs` to the constructor to change it. Bound a read with
+`AbortSignal.timeout(ms)` as the shared signal or private `options.signal`.
+
+[word-budget]: # (106)

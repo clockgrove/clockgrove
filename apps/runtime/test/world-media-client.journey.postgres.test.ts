@@ -12,6 +12,16 @@ import { recordedFactory } from "./recorded-factory.js";
 
 it("reads a visitor's picture and sound at their play origin", async () => {
   const { factory, inputs } = recordedFactory({ clips: true });
+  const command = factory.mediaCommand;
+  let damage = false;
+  factory.mediaCommand = async (...args) => {
+    const frame = await command(...args);
+    if (!damage) return frame;
+    const end = frame.indexOf(10);
+    const header = JSON.parse(frame.toString("utf8", 0, end));
+    header.transcript.push({ words: "untimed" });
+    return Buffer.concat([Buffer.from(JSON.stringify(header)), frame.subarray(end)]);
+  };
   await lighthouseWorld(
     "",
     async ({ tool, live }) => {
@@ -49,6 +59,12 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
       ]);
       expect(inputs.map((job) => job.answer.guestId)).toEqual([personaId, personaId]);
+      damage = true;
+      const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
+      expect(refused.content).toEqual([
+        { type: "text", text: expect.stringContaining("unavailable") },
+      ]);
+      expect(refused.answer?.guestId).toBe(personaId);
     },
     { art: true, factory },
   );

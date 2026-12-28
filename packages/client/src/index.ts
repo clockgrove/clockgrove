@@ -19,7 +19,7 @@ export {
 export * from "./living-world.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export type { BoardRequest } from "./media-pictures.js";
-export type { HearingRequest } from "./media-radio.js";
+export { type HearingRequest, memoryRequest, reviewRequest } from "./media-radio.js";
 export { RETURN_AFTER_MS, SoundVisits } from "./media-sounds.js";
 export * from "./private-game-turn.js";
 export * from "./private-games.js";

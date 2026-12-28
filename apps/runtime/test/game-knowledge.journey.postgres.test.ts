@@ -11,6 +11,7 @@ import { expect, it } from "vitest";
 import {
   decodeBrowserScope,
   hearingWindow,
+  reviewRequest,
   visitorRequest,
   WorldClient,
 } from "../../../packages/client/src/index.js";
@@ -219,7 +220,8 @@ it("keeps the account shut through play and opens it only to the players on surr
     if (token === a.token) {
       const character = actors.find((one: { actor: string }) => one.actor === personId);
       const at = character.sounds.find((one: { effect: string }) => one.effect === "clapping").at;
-      expect(hearingWindow(character, at, at)).toBeNull();
+      expect(reviewRequest(gameId, character, at, at)).toBeNull();
+      expect(reviewRequest(gameId, character, at + 5000, at + 5001)).toBeNull();
       expect(hearingWindow(character, at + 500, at + 1500)?.transcript).toContainEqual({
         start: 0,
         end: 1,
@@ -259,7 +261,7 @@ it("keeps the account shut through play and opens it only to the players on surr
       });
       expect(clip.content[1]?.type, JSON.stringify([clip.content[0], results[1]])).toBe("audio");
       expect((await review(token, at + 500, at + 1500)).content).toEqual(clip.content);
-      expect((await review(token, at, at + 1000)).content).toEqual([
+      expect((await review(token, at, at + 2000)).content).toEqual([
         { type: "text", text: "Clip transcript: wick.bettany’s memory of clapping." },
         { type: "text", text: expect.stringContaining("used up its media budget") },
       ]);

@@ -1217,6 +1217,7 @@ export class PrivateGameClient {
     decode: Decode<T>,
     method = "GET",
     body?: object,
+    signal?: AbortSignal,
   ): Traced<T> {
     return traced(
       options,
@@ -1224,6 +1225,7 @@ export class PrivateGameClient {
         const route = path === inspectPath ? path : `/v1/private-games${path}`;
         const response = await send(new URL(route, this.origin), {
           method,
+          ...(signal && { signal }),
           headers: {
             ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
             ...(options?.call !== undefined ? { "Clockgrove-Call": callHeader(options.call) } : {}),
@@ -1255,7 +1257,7 @@ export class PrivateGameClient {
     gameId: string,
     token: string,
     request: TurnMediaRequest,
-    options?: PrivateGamePlayerOptions,
+    options?: PrivateGamePlayerOptions & { readonly signal?: AbortSignal },
   ) {
     return this.request(
       options,
@@ -1264,6 +1266,7 @@ export class PrivateGameClient {
       turnDecoder(request, decodePrivateGameAnswer),
       "POST",
       turnRequest(request),
+      options?.signal,
     );
   }
 
