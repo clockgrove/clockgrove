@@ -9,6 +9,9 @@ VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
 
 INSERT INTO clockgrove.referee_budgets VALUES ('tenant-b', 'world-b', false, 0);
 INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 0);
+INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 1, 1, 'media');
+INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
+  VALUES ('tenant-b', 'world-b', '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, 'world-b');
 INSERT INTO clockgrove.pilot_world_budgets VALUES ('tenant-b', 'world-b', 1);
 INSERT INTO clockgrove.pilot_turn_budgets VALUES ('tenant-b', 'session-b', 'message-b', 1);
 
