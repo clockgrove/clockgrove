@@ -176,10 +176,22 @@ function departures(
 }
 type Whereabouts = (who: GamePerson) => { readonly spaceId?: unknown; readonly out?: boolean };
 
+// Keep the same 500-character excerpt for each private outcome, within MAX_WHY_LENGTH.
+const excerpt = (text: string) => text.slice(0, 500);
+
+// A deadline has no visitor receipt. Return only what the sensing player would have received.
+function sensed(append: WorldCommandAppend) {
+  const { found = [], sounds = [] } = append.stableResult as {
+    found?: readonly { name: string }[];
+    sounds?: readonly string[];
+  };
+  return excerpt([...found.map(({ name }) => `You found ${name}.`), ...sounds].join(" "));
+}
+
 const clippedReason = (append: WorldCommandAppend) => {
   const { refusal } = append.stableResult as { readonly refusal?: { readonly reason?: unknown } };
   const { reason } = refusal ?? {};
-  return typeof reason === "string" ? reason.slice(0, 500) : "it could not be done then.";
+  return typeof reason === "string" ? excerpt(reason) : "it could not be done then.";
 };
 
 /**
@@ -340,11 +352,12 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
                 ? event
                 : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
             );
-          report("done");
+          report("done", claim.order.type === "visitor.sense" ? sensed(tried.done) : undefined);
         }
     }
 
-    const missing = asked.filter((who) => plays(who) && !given.some((one) => samePerson(one, who)));
+    const submitted = new Set(given.map(keyOf));
+    const missing = asked.filter((who) => plays(who) && !submitted.has(keyOf(who)));
     const unasked = open.players.filter(
       (one) => one.status === "playing" && !outcomes.has(keyOf(one)),
     );
@@ -355,7 +368,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         ? "unasked"
         : mine.length
           ? "ordered"
-          : given.some((one) => samePerson(one, who))
+          : submitted.has(keyOf(who))
             ? "empty"
             : "missed";
       const leaves = missing.includes(who) && phase.missing === "leave";

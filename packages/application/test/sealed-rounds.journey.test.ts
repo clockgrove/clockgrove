@@ -844,7 +844,22 @@ it("plays authored orders for speech, whispers, waits and senses alongside named
     { ...night, orders: { most: 6, kinds, clashOn: "named" } },
     never,
     ["ada", "bo"],
-    { turns: { acts: kinds } },
+    {
+      turns: { acts: kinds },
+      policy: {
+        standingSounds: [
+          {
+            id: "hum",
+            spaceId: "beacon.hall",
+            radius: 0,
+            silentWhenBurningIn: ["beacon.gallery"],
+            description: "A low hum.",
+            stopped: "The hum stops.",
+            returned: "The hum returns.",
+          },
+        ],
+      },
+    },
   );
   const whisper = {
     type: "visitor.whisper",
@@ -874,6 +889,8 @@ it("plays authored orders for speech, whispers, waits and senses alongside named
     { kind: "take", result: "clashed", clash: { rule: "none", things: [HAMMER] } },
     ...["say", "whisper", "wait", "listen", "touch"].map((kind) => ({ kind, result: "done" })),
   ]);
+  expect(view("ada").lastRound?.outcomes[4]?.says).toContain("A low hum.");
+  expect(JSON.stringify(view("bo").lastRound)).not.toContain("A low hum.");
   expect(
     settled.events.filter((event) => event.type === "VisitorSpeech").map((event) => event.payload),
   ).toMatchObject([
