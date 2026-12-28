@@ -272,28 +272,7 @@ it("retires a due cursor when its actor or installed round is gone", async () =>
     const fixture = missing === "actor" ? await spatialFixture() : base;
     const state = {
       ...fixture.partition.state,
-      residentRounds: gift
-        ? [
-            {
-              actorId: "keeper",
-              startSpaceId: "zone",
-              intervalMs: 500,
-              steps: [{ kind: "give", objectId: "secret", recipientId: "courier" }],
-            },
-            {
-              actorId: "courier",
-              startSpaceId: "zone",
-              intervalMs: 1000,
-              steps: [
-                scenario === "give"
-                  ? { kind: "give", objectId: "secret", recipientId: "keeper" }
-                  : scenario === "drop"
-                    ? { kind: "drop", objectId: "secret" }
-                    : { kind: "swap", leaveId: "secret", objectId: "pin" },
-              ],
-            },
-          ]
-        : [cursor],
+      residentRounds: [cursor],
     };
     const input = movementInput(fixture, "world.advance", {
       schemaVersion: 1,

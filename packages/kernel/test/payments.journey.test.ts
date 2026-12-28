@@ -103,7 +103,8 @@ it("checks resident loads before committing a sale or payment", async () => {
   } as unknown as NonNullable<WorldKernelInput["people"]>["policy"];
   const people = { policy: map, possessions: [] };
   for (const terms of [sale, { purpose: "rent", quantity: 9 }]) {
-    expect(pay(world, terms, "buyer", LiveWorld.from(world.state), people)).toMatchObject({
+    const live = LiveWorld.from(world.state);
+    expect(pay({ ...world, state: live.state }, terms, "buyer", live, people)).toMatchObject({
       ok: false,
       error: { check: "shop.payment@1", path: "payload.tillId" },
     });
