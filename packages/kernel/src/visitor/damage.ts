@@ -40,6 +40,7 @@ import { thingsInWorld } from "../world/executing.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
+import { bankPlacement } from "./banking.js";
 import { visitorBodySenses } from "./body-senses.js";
 import {
   fewer,
@@ -239,6 +240,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     };
   };
   const remove = (id: ObjectId) => {
+    // Removing a container detaches its direct children, even during a cascade.
+    if (policy.games?.length) {
+      if (bankPlacement(policy, id, get(id)?.containment?.containerId))
+        return refuse("inaccessible", "That deposit is permanent.");
+      for (const child of entitiesInside(state.entities, id))
+        if (bankPlacement(policy, child, id))
+          return refuse("inaccessible", "That deposit is permanent.");
+    }
     const { ecology } = state;
     const tracks = (entry: { objectId: string }) => entry.objectId === id;
     if (

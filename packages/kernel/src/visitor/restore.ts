@@ -30,6 +30,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { withAmounts } from "./amounts.js";
+import { bankPlacement } from "./banking.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
@@ -310,9 +311,16 @@ export function decideRestore(
       ...(links?.length && { links }),
       ...(loss.claim && !expired && { claim: { ...loss.claim, id: objectId } }),
     };
-  } else if (hasCharacter(live) || live.containment?.kind === "persona-inventory") {
+  } else if (
+    hasCharacter(live) ||
+    live.containment?.kind === "persona-inventory" ||
+    bankPlacement(policy, objectId, live.containment?.containerId)
+  ) {
     return unavailable;
   } else if (state.elements?.things[objectId]?.ash) {
+    // Restoring ash spills the container's entire contents.
+    for (const id of entitiesInside(state.entities, objectId))
+      if (bankPlacement(policy, id, objectId)) return unavailable;
     const { burning: _, useCondition, damage, ...rest } = live;
     const thing = {
       ...rest,

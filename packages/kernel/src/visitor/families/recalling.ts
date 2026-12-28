@@ -12,6 +12,7 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { bankPlacement } from "../banking.js";
 import { recordHolder } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
@@ -111,7 +112,8 @@ export function recallChoices(
         : present.has(thing.carriage.last) || !loose(entities, thing)
     )
       return [];
-    if (isBorne(state, item.id)) return [];
+    if (bankPlacement(policy, item.id, thing.containment?.containerId) || isBorne(state, item.id))
+      return [];
     return [{ thing, item, id: visitorHandle(policy, item) }];
   });
 }

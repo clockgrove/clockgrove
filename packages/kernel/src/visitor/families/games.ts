@@ -85,7 +85,7 @@ export interface GameWorld {
     (
       | { is: "sensed"; thing: string }
       | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
-      | { is: "acted"; act: string; thing?: string; space?: string }
+      | { is: "acted"; act: string; thing?: string; container?: string; space?: string }
     ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
@@ -749,10 +749,36 @@ export function settleGames(
           holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
-    for (const { id, worth, when, says, repeat } of game.score?.points ?? [])
-      for (const player of holding(when))
+    for (const { id, worth, when, says, repeat, group, bank } of game.score?.points ?? []) {
+      if (group && current().groupAwards?.includes(id)) continue;
+      const eligible = holding(when);
+      let earner = actor;
+      // Combined commands retain each act's performer in order, even when the sender differs.
+      if (bank && when.is === "thing-inside") {
+        if (world.thing(when.thing)?.containment?.containerId !== when.container) continue;
+        earner = world.evidence?.find(
+          (fact) =>
+            fact.is === "acted" &&
+            fact.act === "placeInContainer" &&
+            fact.thing === when.thing &&
+            fact.container === when.container,
+        );
+      } else if (group) {
+        earner =
+          world.evidence?.find(
+            (fact) =>
+              fact.is === "acted" &&
+              (when.is !== "acted" ||
+                (fact.act === when.act &&
+                  (when.thing === undefined || fact.thing === when.thing))) &&
+              eligible.some((player) => samePerson(player, fact)),
+          ) ?? actor;
+      }
+      for (const player of eligible) {
+        if (group && (!earner || !samePerson(player, earner))) continue;
         if (repeat || !player.awarded.includes(id))
           record({
+            ...(group && { group }),
             action: "game-points",
             ...personOf(player),
             gameId,
@@ -761,6 +787,8 @@ export function settleGames(
               repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
             credit: credit(player, says ?? id, game.score?.shared),
           });
+      }
+    }
     for (const ending of game.endings) {
       const named = holding(ending.when);
       if (named.length < (ending.who === "all" ? stillPlaying(current()).length : 1)) continue;
