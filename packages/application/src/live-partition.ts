@@ -13,8 +13,10 @@ import {
   type PlaceSeeds,
   type RowChange,
   StagingFailed,
+  settledContinuation,
   visitorsOf,
   WORLD_HEADER_TABLE,
+  type WorldContinuation,
   type WorldHold,
   type WorldVersion,
   type WorldVisitors,
@@ -223,6 +225,12 @@ export class LivePartition {
     return this.#world === undefined
       ? this.#document.state.entities.find((entity) => entity.objectId === objectId)
       : this.#world.thing(objectId);
+  }
+
+  /** Bind to the staged rows and queue, before settle publishes the new schedules. */
+  bindContinuation(continuation: WorldContinuation): WorldContinuation {
+    if (!this.#world || !this.#next) throw new TypeError("no live advance to resume");
+    return settledContinuation(continuation, this.#world, this.#next.schedules);
   }
 
   /** The named random streams as the open act has left them so far. */

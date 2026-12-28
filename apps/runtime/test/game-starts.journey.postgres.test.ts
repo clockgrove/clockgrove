@@ -5,6 +5,7 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -14,6 +15,7 @@ import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js"
 import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, poster } from "./guest-shared-world.js";
 import { serving, wickerfold } from "./wickerfold-world.js";
+import { truthOf } from "./world-fixture.js";
 
 const jo = {
   id: "one",
@@ -202,6 +204,21 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       expect(await look(late)).toMatchObject({
         place: { id: "wick.wharf" },
         inventory: ["wick.basket-green-3"],
+      });
+      const placed = await truthOf(fixture)(
+        `SELECT value FROM clockgrove.partition_state_rows
+           WHERE collection='visitor' AND row_key::jsonb->>2='${late.personaId}'`,
+      );
+      expect(decodeCanonicalNode(JSON.parse(placed))).toMatchObject({
+        places: [
+          { spaceId: "wick.village" },
+          {
+            spaceId: "wick.wharf",
+            name: "Wharf",
+            light: "daylight",
+            exits: [{ name: "west", to: "wick.village" }],
+          },
+        ],
       });
       await play(captain, "game-start", { game: "draw" });
       await invite(second, "game-3");

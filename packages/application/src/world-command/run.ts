@@ -56,6 +56,7 @@ import { type GameResponse, refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
+import { watchQuotes } from "./quotes.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { decideEncounter } from "./resident-decision.js";
 import { playResidents } from "./resident-play.js";
@@ -379,6 +380,7 @@ export async function runWorldCommand(
         const clock = request.trustedWallTime ?? ports.wallTime;
         let sampled: bigint | undefined;
         const wallTime = clock && (() => (sampled ??= clock()));
+        const quotes = watchQuotes(locked, behavior?.policy.shops);
         const settled = (step: WorldCommandAppend) => {
           if (placeMessage && step.outcome === "rejected")
             throw new PlaceMessageRefusedError(
@@ -401,8 +403,12 @@ export async function runWorldCommand(
                 criticalHealth,
               ),
               games,
-              !!residents,
+              !!residents || !!quotes,
             );
+          const finish = (result: WorldCommandAppend) => {
+            const { after: _, ...done } = quotes ? quotes(journalRequest, result) : result;
+            return done;
+          };
           const first = settle(step);
           if (
             !residents ||
@@ -413,8 +419,8 @@ export async function runWorldCommand(
             first.continuation ||
             locked.physicalBranch
           )
-            return first;
-          const { after: _, ...played } = playResidents(
+            return finish(first);
+          const played = playResidents(
             {
               request: journalRequest,
               locked,
@@ -432,7 +438,7 @@ export async function runWorldCommand(
             settle,
             model,
           );
-          return played;
+          return finish(played);
         };
         const anchor = locked.visitorAnchor;
         if (visit) {

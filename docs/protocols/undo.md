@@ -185,8 +185,8 @@ An ending taken back takes no new writing. When the players reach an
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
 and writing again never crowds out what others left.
 
-Finished pictures and sounds, with what each attempt cost, stay in `world_media`. Each belongs to one player and the
-exact moment it shows, and the world checks that the player may still have it before giving it out.
+Each player's picture and sound settings stay in `turn_choices` until changed. `world_media` keeps finished files
+and attempt costs. Each file belongs to one player and one moment. The world rechecks access before delivery.
 
 **Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,

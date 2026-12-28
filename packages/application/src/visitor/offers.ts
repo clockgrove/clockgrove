@@ -6,14 +6,13 @@ import {
   hidesVisitorItems,
   identifiableItem,
   lookAsVisitor,
-  remembersVisitorExit,
   type VisitorMap,
   visitorBodySenses,
   visitorDark,
   visitorInView,
   visitorItem,
   visitorItemById,
-  visitorSpace,
+  waysToTry,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -184,17 +183,16 @@ export function visitorScene(
     },
   );
   // A known way is still a target when it is held shut.
-  const room = visitorSpace(policy, spaceId);
-  const exits = lit
-    ? look.exits.map(({ name, destination }) => ({
-        name,
-        description: destination === undefined ? "a way out" : `to ${destination}`,
-      }))
-    : (room?.exits ?? []).flatMap((exit) =>
-        (sight && exit.lit) || (room && remembersVisitorExit(policy, act, room, exit))
-          ? [{ name: exit.name, description: "a way out, in the dark" }]
-          : [],
-      );
+  const ways: typeof look.exits = waysToTry(policy, look, act, lit);
+  const exits = ways.map(({ name, destination }) => ({
+    name,
+    description:
+      destination !== undefined
+        ? `to ${destination}`
+        : lit
+          ? "a way out"
+          : "a way out, in the dark",
+  }));
   return {
     ...surroundings,
     act,

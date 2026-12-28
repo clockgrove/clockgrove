@@ -1,0 +1,73 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Only the sender learns the deletion reason and the distant holder learns the loss.
+import { expect, it } from "vitest";
+import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+
+it("delivers the reason and the loss privately across rooms", async () => {
+  await lighthouseWorld("A boat.", async ({ tool, post, live, move, desk }) => {
+    const join = async () => (await tool("play_join", {})).token;
+    const token = await join(),
+      holder = await join(),
+      observer = await join();
+    const agree = (await tool("play_media", { token })).notice.version;
+    const news = async (token: string) => {
+      const { items, perceived } = await tool("play_look", { token });
+      return items
+        .filter((item: Body) => item.category === "withdrawal")
+        .map((item: Body) => {
+          expect(item.private).toBe(true);
+          expect(perceived).not.toContain(item.text);
+          return item.text;
+        });
+    };
+    const reasons = {
+      owner: "The world's owner deleted something you brought. It is gone.",
+      desk: "The file of something you brought was deleted by the media desk. It is gone.",
+      bringer: "You deleted something you brought. It is gone.",
+      tear: "Something you brought was torn up. Its file and words are gone.",
+    };
+    for (const by of ["owner", "desk", "bringer", "tear"] as const) {
+      const { upload } = await tool("play_media_send", {
+        token,
+        agree,
+        kind: by === "desk" || by === "tear" ? "sound" : "photo",
+        upload: btoa("boat"),
+      });
+      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      expect(await move(token, "drop", thingId)).toBe(200);
+      expect(await move(holder, "pickup", thingId)).toBe(200);
+      expect((await tool("shared_go", { token: holder, exit: "north" })).outcome.status).toBe(
+        "committed",
+      );
+      for (const who of [token, holder, observer]) await news(who);
+      let torn: Body | undefined;
+      if (by === "tear") {
+        const args = { token: holder, target: thingId };
+        const warning = await tool("shared_tear", args);
+        torn = await tool("shared_tear", { ...args, confirm: warning.outcome.confirm });
+        expect(torn.outcome.status).toBe("committed");
+      } else if (by === "desk") {
+        const response = await post("/v1/runtime/media/gone", {}, await desk.remove(upload.item));
+        expect(await response.json()).toMatchObject({ gone: true, finished: true });
+      } else {
+        const erased = await post(
+          "/v1/runtime/media/erase",
+          { version: 1, ...live.scope, item: upload.item },
+          by === "owner" ? live.owner.credential : token,
+        );
+        expect(await erased.json()).toMatchObject({ thing: "withdrawn" });
+      }
+      expect(await news(token)).toEqual([reasons[by]]);
+      const loss = "Something you held is gone: it was deleted.";
+      if (torn)
+        expect(torn.items).toContainEqual(
+          expect.objectContaining({ private: true, category: "withdrawal", text: loss }),
+        );
+      else expect(await news(holder)).toEqual([loss]);
+      expect(await news(observer)).toEqual([]);
+      expect(await news(holder)).toEqual([]);
+      await tool("shared_go", { token: holder, exit: "south" });
+    }
+  });
+});

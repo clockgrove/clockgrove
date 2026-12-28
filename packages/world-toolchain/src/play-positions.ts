@@ -57,9 +57,9 @@ function positionParts(
         invitations: invitations?.map(({ revision, ...invitation }) => invitation) ?? [],
       })) ?? [],
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
-    // The move count describes the route taken and cannot change the next act.
+    // The search issues moves by exit id. Neither remembered labels nor the move count affect them.
     visitors:
-      visitors?.map(({ placedBy, moves, discoveries, crossings, ...body }) => {
+      visitors?.map(({ placedBy, moves, places, discoveries, crossings, ...body }) => {
         const observer = {
           personaId: body.personaId,
           senses: {

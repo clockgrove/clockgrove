@@ -22,6 +22,7 @@ import {
   decideGame,
   type GameAction,
   gameChoices,
+  observedMove,
   perceiveVisitorSpeech,
   placePlayer,
   restoreNamedRandomState,
@@ -38,6 +39,7 @@ import { frameOf } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
+import { rememberPlacement } from "../transitions.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -294,10 +296,19 @@ export const gamesFamily: VisitorFamily<"games"> = {
         code: "start-unavailable",
         reason: "The things or place for this start are unavailable.",
       });
+    const places =
+      placement.spaceId !== act.spaceId
+        ? observedMove(policy, act, state, next, act.spaceId, placement.spaceId as SpaceId)
+        : undefined;
     return recordFact(
       act,
-      { ...accepted, state: next, fact: physical ? { ...fact, placement } : fact },
       {
+        ...accepted,
+        state: rememberPlacement(next, holding.by, places),
+        fact: physical ? { ...fact, placement } : fact,
+      },
+      {
+        ...(places && { places }),
         holding,
         ...(shuffled && { randomState: serializeNamedRandomState(shuffled.randomState) }),
       },
@@ -319,7 +330,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
         const by = fact.action === "game-start" ? fact.players[0] : fact;
         const placed = by && placePlayer(next, by, fact.placement);
         if (!placed) throw new DomainValidationError("placement", "invalid player placement");
-        return placed;
+        return rememberPlacement(placed, by, isRecord(payload) ? payload.places : undefined);
       }),
   },
   /** An ending is perceived as words said aloud where it happened are; nothing else of a game is. */

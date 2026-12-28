@@ -7,8 +7,8 @@ import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
-import { remembersVisitorExit, visitorSpace } from "./rooms.js";
-import { type lookAsVisitor, UNSEEN } from "./scene.js";
+import { visitorSpace } from "./rooms.js";
+import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
 import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
@@ -18,7 +18,7 @@ export type LivingScene = {
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
   made: { id: string; name: string; description: string }[];
-  ways: readonly { name: string }[];
+  ways: Room["exits"];
   residents: ReadonlySet<string>;
   inView: NonNullable<ReturnType<typeof visitorInView>>;
   shown: ReadonlyMap<string, Thing>;
@@ -115,14 +115,7 @@ export function livingLook(read: Read): LivingScene {
   // Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
-  const room = visitorSpace(policy, base.spaceId);
-  const ways = visible
-    ? base.exits
-    : (room?.exits ?? []).flatMap((exit) =>
-        (sight && exit.lit) || (room && remembersVisitorExit(policy, observer, room, exit))
-          ? [{ name: exit.name }]
-          : [],
-      );
+  const ways = waysToTry(policy, base, observer, visible);
   const made =
     visible && policy.commons
       ? (state.commons?.objects ?? [])
