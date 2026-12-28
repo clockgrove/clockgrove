@@ -8,7 +8,6 @@ const code = "INVALID_POLICY";
 export interface RoleActor {
   kind: string;
   space?: string;
-  container: boolean;
   resource: boolean;
 }
 
@@ -34,7 +33,6 @@ export function checkLivingRoles(
       entity.discoverBy ||
       entity.group ||
       entity.targetUses?.includes("consume") ||
-      actor?.container ||
       actor?.resource
     )
       fail(code, at, "expected a visible, individual resident who cannot be carried or used up");
@@ -70,8 +68,13 @@ export function checkLivingRoles(
       resident(id, `${path}.entities[${i}].${manner ? "manner" : "unavailable"}`);
   });
 
-  policy.mobility?.acceptsGifts.forEach((id, i) =>
-    resident(id, `${path}.mobility.acceptsGifts[${i}]`),
+  // A gift permission alone does not identify a resident to the player.
+  policy.residentRounds?.forEach(({ steps }, i) =>
+    steps.forEach((step, j) => {
+      const at = `${path}.residentRounds[${i}].steps[${j}]`;
+      if (step.kind === "give") resident(step.recipientId, at + ".recipientId");
+      if (step.kind === "strike" && step.targetId) resident(step.targetId, at + ".targetId");
+    }),
   );
 
   function canCarry(
@@ -88,12 +91,12 @@ export function checkLivingRoles(
         (action === "crossSpace" && profile.mobility !== "world"))
     )
       return false;
-    return !policy.mobility?.bindings.some(
-      (b) =>
-        b.rules[action] === "deny" &&
-        (b.scopeType === "world" ||
-          (b.scopeType === "object" && b.scopeId === id) ||
-          (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
+    return !policy.mobility?.bindings.some((b) =>
+      b.scopeType === "world"
+        ? b.rules[action] !== "allow"
+        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
+          ((b.scopeType === "object" && b.scopeId === id) ||
+            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
     );
   }
 
@@ -158,7 +161,11 @@ export function checkLivingRoles(
       if (step.kind === "go" || step.kind === "strike") return;
       const at = `${path}.residentRounds[${i}].steps[${j}]`;
       available(step.objectId, at + ".objectId");
-      if (step.kind === "swap") available(step.leaveId, at + ".leaveId");
+      if (step.kind === "swap") {
+        available(step.leaveId, at + ".leaveId");
+        if (!canCarry(step.leaveId, "drop"))
+          fail(code, at + ".leaveId", "expected a thing the resident can leave");
+      }
     }),
   );
 
@@ -168,8 +175,24 @@ export function checkLivingRoles(
       case "any":
         when.of.forEach((child, i) => goal(child, at + ".of[" + i + "]", ending));
         break;
+      case "dropped":
+        available(when.thing, at + ".thing");
+        if (
+          !canCarry(when.thing, "drop") ||
+          (actors &&
+            when.space &&
+            actors.get(when.thing)?.space !== when.space &&
+            !canCarry(when.thing, "crossSpace"))
+        )
+          fail(code, at + ".thing", "expected a thing that can be dropped there");
+        break;
       case "thing-in":
-        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
+        if (
+          actors &&
+          actors.get(when.thing)?.space !== when.space &&
+          !residents.has(when.thing) &&
+          !entities.get(when.thing)?.pursuitMs
+        ) {
           available(when.thing, at + ".thing");
           if (!canCarry(when.thing, "crossSpace"))
             fail(code, at + ".thing", "expected a thing that can leave its room");
@@ -205,13 +228,24 @@ export function checkLivingRoles(
     );
     endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
   });
-  if (!actors || !policy.playerNeeds?.dangers) return;
+  if (actors && policy.playerNeeds?.dangers) checkFuelSources(policy, path, actors, processes);
+}
+
+function checkFuelSources(
+  policy: VisitorPolicy,
+  path: string,
+  actors: ReadonlyMap<string, RoleActor>,
+  processes: NonNullable<WorldBehaviorPolicy["processes"]>,
+) {
+  const lights = new Set(
+    policy.entities.filter((entity) => entity.light).map((entity) => entity.id),
+  );
   const fuels = new Set(
     processes.flatMap(({ command }) =>
       command.type === "amount.settle" &&
       command.payload.change === "use" &&
       command.payload.when?.burning &&
-      entities.get(command.payload.objectId)?.light
+      lights.has(command.payload.objectId)
         ? [command.payload.kind]
         : [],
     ),
@@ -225,7 +259,7 @@ export function checkLivingRoles(
         : [],
     ),
   );
-  policy.playerNeeds.dangers.forEach(({ spaceId }, i) => {
+  policy.playerNeeds?.dangers?.forEach(({ spaceId }, i) => {
     if (sources.has(spaceId))
       fail(
         code,

@@ -19,7 +19,6 @@ import {
   type ArchetypeDefinition,
   amountKind,
   CompositionError,
-  containmentSchema,
   createDefinitionRegistry,
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
@@ -1963,9 +1962,6 @@ export async function validateWorldPackSource(
         kind: item.archetypeRef.id,
         ...(item.placement && { space: item.placement.space.id }),
         resource: !!components["clockgrove.resource"],
-        container:
-          containmentSchema.safeParse(components["clockgrove.containment"]?.state).data?.kind ===
-          "object",
       });
     if (
       shopResidents.has(actorId) &&

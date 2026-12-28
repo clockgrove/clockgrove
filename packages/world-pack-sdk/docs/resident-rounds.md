@@ -37,6 +37,14 @@ Name things and recipients by visitor entity id. A swap asks for a loose thing a
 a different thing already in hand. A gift needs a recipient in `mobility.acceptsGifts`.
 The declaration gives no knowledge of where things are and grants no permission to move them.
 
+A round's exit must leave its current room. A decision can supply a reply during a
+round, but cannot send the walker elsewhere. Residents must be placed, individually
+visible, and separate from tools, lights, media, containers and portable or consumable things.
+A swap needs two movable things. Dropping a swapped thing lets a player take it home.
+A gift the recipient keeps or a permanently banked deposit cannot also supply a
+round or a required light. A way requiring a burning thing needs a portable light.
+Keep fuel replenishment outside the danger spaces in `playerNeeds.dangers`.
+
 ## Striking someone
 
 With `playerNeeds.harmSteps.blow`, a step such as
@@ -47,11 +55,3 @@ A refusal consumes the step without wearing the tool or trying another player.
 
 To aim at another resident instead, set `harmSteps.residents` and name their
 visitor entity in `targetId`. They need wellbeing and must be within reach.
-
-A round's exit must leave its current room. A decision can supply a reply during a
-round, but cannot send the walker elsewhere. Residents must be placed, individually
-visible, and separate from tools, lights, media, containers and portable or consumable things.
-A swap needs two movable things. Dropping a swapped thing lets a player take it home.
-A gift the recipient keeps or a permanently banked deposit cannot also supply a
-round or a required light. A way requiring a burning thing needs a portable light.
-Keep fuel replenishment outside the danger spaces in `playerNeeds.dangers`.

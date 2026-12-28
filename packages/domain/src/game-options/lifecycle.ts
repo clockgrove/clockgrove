@@ -477,7 +477,11 @@ export const option: GameOption = {
                   fail(CODE, `${inner}.group`, "expected true");
                 const group = given.group === true || given.bank === true;
                 if (group && (given.repeat !== undefined || given.undo !== undefined))
-                  fail(CODE, inner, "a group point is earned once and follows undo");
+                  fail(
+                    CODE,
+                    inner + (given.repeat !== undefined ? ".repeat" : ".undo"),
+                    "a group point is earned once and follows undo",
+                  );
                 earned.add(id);
                 if (
                   given.repeat !== undefined &&

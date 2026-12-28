@@ -360,8 +360,37 @@ it("checks resident roles against visitor actions, movement and seeded mobility"
   );
   expect(await pack("port.courier", "port.hall", "play", {}, "port.keeper")).toMatchObject({
     ok: false,
-    error: { code: "INVALID_POLICY", path: "manifest.policies[1].mobility.acceptsGifts[0]" },
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[1].residentRounds[0].steps[6].recipientId",
+    },
   });
+  const turns = {
+    acts: ["take"],
+    pieces: ["port.box"],
+    leaveOnExit: false,
+    characters: [{ actorId: "port.box" }],
+    phases: [{ id: "free", rule: "free" }],
+  };
+  const game = {
+    id: "walk",
+    name: "Walk",
+    about: "Walk",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    turns,
+    endings: [
+      {
+        id: "end",
+        name: "End",
+        says: "Done.",
+        how: "Wait.",
+        result: "win",
+        when: { is: "elapsed", ms: 1 },
+      },
+    ],
+  };
+  refusal({ games: [game] }, "games[0].turns.characters[0].actorId");
   for (const profile of [
     { mobility: "world" },
     { mobility: "anchored", container: { open: true } },
