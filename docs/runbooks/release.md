@@ -46,7 +46,7 @@ Every `main` push automatically runs **Client release** (`.github/workflows/clie
 for `@clockgrove/client`, `@clockgrove/media-factory`, `clockgrove` and `create-clockgrove`.
 
 1. Compare packed contents against npm's latest, ignoring `version` and `clockgroveRevision`.
-   Stage only changed packages, bumping npm's minor version before 1.0.
+   Stage changed packages and their release partners, bumping npm's minor version before 1.0.
    Leave source versions at `0.0.0`.
 2. Recheck archive identity, digests and registry versions. Publish staged tarballs via
    OIDC (`npm publish --provenance --access public`). Hold the `client-release` concurrency
@@ -54,8 +54,8 @@ for `@clockgrove/client`, `@clockgrove/media-factory`, `clockgrove` and `create-
 
 A maintainer publishes the first factory version and registers trusted publishing.
 If either the factory or toolchain changes, publish both from one revision, factory first.
-The toolchain pins the factory version. The generator embeds those exact bytes, downloading
-the pinned archive from npm for generator-only releases to preserve
+The toolchain pins the factory version. The generator embeds the exact toolchain archive,
+downloading it from npm for generator-only releases to preserve
 [lockfile integrity](../../packages/create-clockgrove/docs/scaffolding.md).
 
 PR **Quality** checks preview source versions with `npm publish --dry-run`.

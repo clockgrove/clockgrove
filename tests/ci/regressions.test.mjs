@@ -249,7 +249,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       import childProcess from "node:child_process";
       import { syncBuiltinESMExports } from "node:module";
       const releases = new Map();
-      for (const dir of ["initial", "deploy", "docs", "local", "config"]) {
+      for (const dir of ["initial", "deploy", "docs", "local", "config", "helper"]) {
         if (dir === process.argv[3]) break;
         for (const entry of JSON.parse(readFileSync(dir + "/release.json")))
           releases.set(entry.name, { ...entry, path: process.cwd() + "/" + dir + "/" + entry.file });
@@ -326,6 +326,25 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       },
       { name: "clockgrove", version: "0.4.0", file: "clockgrove-0.4.0.tgz" },
       { name: "create-clockgrove", version: "0.4.0", file: "create-clockgrove-0.4.0.tgz" },
+    ]);
+    // An archive-only change needs a new pin even when deploy inputs stayed the same.
+    const packer = "scripts/ci/media-factory-pack.mjs";
+    await put(
+      packer,
+      (await readFile(file(packer), "utf8")).replace(
+        "const manifest = { name,",
+        "const manifest = { description: 'new factory', name,",
+      ),
+    );
+    commit(packer);
+    expect(await build("factory")).toEqual([
+      {
+        name: "@clockgrove/media-factory",
+        version: "0.5.0",
+        file: "clockgrove-media-factory-0.5.0.tgz",
+      },
+      { name: "clockgrove", version: "0.5.0", file: "clockgrove-0.5.0.tgz" },
+      { name: "create-clockgrove", version: "0.5.0", file: "create-clockgrove-0.5.0.tgz" },
     ]);
     // The digest follows a contract's meaning at the commit, not its text or the checkout.
     const contract = "packages/contracts/src/channels.ts";
