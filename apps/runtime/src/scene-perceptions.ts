@@ -1209,7 +1209,7 @@ export async function readScenePerceptions(
     const changed =
       at.elements?.fire &&
       (entering ||
-        placeIn(before) !== placeIn(at) ||
+        before.visitors !== at.visitors ||
         before.entities !== at.entities ||
         before.elements !== at.elements ||
         (policy && before.simulationTime !== at.simulationTime) ||
