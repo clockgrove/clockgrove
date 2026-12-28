@@ -41,6 +41,7 @@ declare module "../world.js" {
       readonly spaceId: SpaceId;
       readonly pose: SemanticPose;
       readonly containerId?: ObjectId;
+      readonly residents?: readonly ObjectId[];
       readonly last?: WorldPersonaId;
       readonly witnesses?: readonly string[];
       readonly gift?: true;
@@ -62,6 +63,7 @@ const keptPromises = z
 const carriage = z.strictObject({
   spaceId: id,
   containerId: id.optional(),
+  residents: quietFor.optional(),
   last: id.optional(),
   witnesses: z.array(id).optional(),
   gift: z.literal(true).optional(),

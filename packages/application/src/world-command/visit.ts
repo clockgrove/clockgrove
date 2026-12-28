@@ -148,7 +148,7 @@ export function visitorPlace(
     referenced: new Set(),
     receivers: new Set(named),
   };
-  if (reads.localOwners && anchor && locked.live)
+  if (reads.localVisitors && anchor && locked.live)
     for (const body of locked.live.visitors.standing(anchor)) place.personas.push(body.personaId);
   // A vote can start someone else’s requested rest in another room.
   if (

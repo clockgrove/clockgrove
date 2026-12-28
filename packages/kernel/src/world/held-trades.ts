@@ -9,6 +9,7 @@ import {
   heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
+  isVisitorTradeOffer,
   type OwnershipPass,
   offererStore,
   ownerOf,
@@ -33,6 +34,7 @@ import { bodyKind, bodyOf, carriedLoad } from "../visitor/loads.js";
 import { keptFromTrade } from "../visitor/owning.js";
 import { sharedBy } from "../visitor/possession-acts.js";
 import { ceilingOf, givingDenial, type InstalledMap } from "../visitor/possessions.js";
+import { visitorItemById } from "../visitor/things.js";
 import { passAmountPath } from "./amount-rules.js";
 import { executing } from "./executing.js";
 import { active, carriedHolder, heldBy } from "./things.js";
@@ -166,6 +168,7 @@ export interface HandsRefusal {
 }
 
 export interface HandsTradeAsked {
+  readonly recipientKey?: string | undefined;
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
   readonly open: TradeOffer;
@@ -367,7 +370,16 @@ export function settleByHand(
   passes.push(...receipts);
   const moves: TradeMoves = {
     changes,
-    hands: given.map(({ objectId, to }) => ({ objectId, to })),
+    hands: given.map(({ objectId, to }) => {
+      const item = map && visitorItemById(map, objectId);
+      const learn =
+        to === offerer && isVisitorTradeOffer(open) && objectId === open.want.objectId
+          ? open.learnWant
+          : to === self && (item?.discoverBy || item?.group)
+            ? asked.recipientKey
+            : undefined;
+      return { objectId, to, ...(learn && { learn }) };
+    }),
     ...(passes.length > 0 && { passes }),
   };
   const next = applyTradeMoves(state, moves);

@@ -53,6 +53,7 @@ import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
 import { keptFromTrade } from "../owning.js";
 import { givingDenial, type InstalledMap } from "../possessions.js";
+import { visitorItemById } from "../things.js";
 
 function offererOf(open: TradeOffer) {
   return isVisitorTradeOffer(open)
@@ -384,6 +385,7 @@ export type VisitorTradeAction =
     };
 
 export interface TradeVisitor {
+  readonly visitorKey?: string;
   readonly personaId: string;
   readonly spaceId: string;
   /**
@@ -690,6 +692,7 @@ function accept(
       state,
       open,
       receiveObjectId: into,
+      recipientKey: visitor.visitorKey,
       spaceId,
       map,
       ...(roles && { roles }),
@@ -772,7 +775,13 @@ function decide(
 ): VisitorTradeFact | Refusal {
   if (policy.trading === undefined || state.trades === undefined)
     return refuse("no-trading", "No one trades in this world.");
-  if (action.kind === "trade-offer") return offer(policy, state, visitor, action);
+  if (action.kind === "trade-offer") {
+    const result = offer(policy, state, visitor, action);
+    if (!("offer" in result) || !visitor.policy || !visitor.visitorKey) return result;
+    const wanted = visitorItemById(visitor.policy, result.offer.want.objectId);
+    if (!wanted?.discoverBy && !wanted?.group) return result;
+    return { ...result, offer: { ...result.offer, learnWant: visitor.visitorKey } };
+  }
   const open = state.trades.find((entry) => entry.tradeId === action.tradeId);
   const { personaId } = visitor;
   // An offer between two growers is no visitor's business.
