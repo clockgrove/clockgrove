@@ -18,7 +18,6 @@ import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
   isNativeWorldOwnerChild,
-
   runNativeWorldOwnerJourney,
 } from "./world-owner/native-harness.js";
 
@@ -74,24 +73,12 @@ it("remembers visible media and hidden gestures by sense after restart", async (
       directory,
       await editVisitorPolicy(fixture, (p) => ({
         ...p,
-        holdings:[{id:"hand",stream:"weather",...playtest.holdings}],
-        bringing:{level:"words",photograph:{becomes:"a print",needsLight:false,perVisitor:3,worldTotal:9},recording:{becomes:"a cassette",needsPlayer:false,perVisitor:3,worldTotal:9}},
-      })),
-    });
-    fixture.resources[path] = resource;
-    fixture.manifest.policies.push({
-      id: "beacon.disclosure",
-      version: 1,
-      path,
-      sha256: await sha256Hex(resource),
-    });
-    await writePack(
-      directory,
-      await editVisitorPolicy(fixture, (p) => ({
-        ...p,
-        entities: p.entities.map((item) =>
-          item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
-        ),
+        holdings: [{ id: "hand", stream: "weather", ...playtest.holdings }],
+        bringing: {
+          level: "words",
+          photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
+          recording: { becomes: "a cassette", needsPlayer: false, perVisitor: 3, worldTotal: 9 },
+        },
       })),
     );
   }
@@ -135,42 +122,73 @@ it("remembers visible media and hidden gestures by sense after restart", async (
             )
           ).status,
         ).toBe(200);
-      const photo="0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a11";
-      const tape="0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a12";
+      const photo = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a11";
+      const tape = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a12";
       await sql(`INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
        VALUES ('${scope.tenantId}','${scope.worldId}','principal-runtime','${photo}','photo','words','PRIVATE-SIGN'),
               ('${scope.tenantId}','${scope.worldId}','principal-runtime','${tape}','sound','words','PRIVATE-VOICE')`);
-      await act("join","visitor.join",{name:"Ada"});
-      await act("second","visitor.join",{name:"Bo"},other);
-      await act("resume","ResumeWorld");
-      await act("pause","PauseWorld");
-      const pieceId=await sql("SELECT payload#>>'{pieces,0}' FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='dealt' AND payload#>>'{by,personaId}'!='persona-guest-abcdef'");
+      await act("join", "visitor.join", { name: "Ada" });
+      await act("second", "visitor.join", { name: "Bo" }, other);
+      await act("resume", "ResumeWorld");
+      await act("pause", "PauseWorld");
+      const pieceId = await sql(
+        "SELECT payload#>>'{pieces,0}' FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='dealt' AND payload#>>'{by,personaId}'!='persona-guest-abcdef'",
+      );
       expect(pieceId).toBeTruthy();
-      const gesture=(kind:string)=>act(kind,"visitor.commons",{action:{kind,pieceId,personId:"persona-guest-abcdef"}});
-      await act("print","visitor.bring",{item:photo});
+      const gesture = (kind: string) =>
+        act(kind, "visitor.commons", {
+          action: { kind, pieceId, personId: "persona-guest-abcdef" },
+        });
+      await act("print", "visitor.bring", { item: photo });
       await gesture("show");
       await scene();
-      await scene("perception-fault",{on:"true"});
-      await act("tape","visitor.bring",{item:tape});
+      await scene("perception-fault", { on: "true" });
+      await act("tape", "visitor.bring", { item: tape });
       await gesture("pass");
       await scene();
-      const memories=async()=>JSON.parse(await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}',e.payload->'participants') ORDER BY p.actor_id,p.actor_sequence)
+      const memories = async () =>
+        JSON.parse(
+          await sql(`SELECT json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',p.payload#>'{perceived,handling}',e.payload->'participants') ORDER BY p.actor_id,p.actor_sequence)
  FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
- WHERE p.event_type='PerceptionRecorded' AND p.command_id IN ('print','show','tape','pass')`));
-      const seen=(key:string,act:string,thing:string)=>["beacon.master",key,"sight","beacon.hall",{act,name:"Ada",thing,...(thing==="something hidden"&&{recipient:"Bo"})},[]];
-      const heard=(key:string,act:string)=>["beacon.pilot",key,"sound","beacon.hall",{act},[]];
-      const print=seen("print","brought out","Print");
-      const show=seen("show","showed","something hidden");
-      const rustle=heard("show","showed");
-      expect(await memories()).toEqual([print,show,rustle]);
+ WHERE p.event_type='PerceptionRecorded' AND p.command_id IN ('print','show','tape','pass')`),
+        );
+      const seen = (key: string, act: string, thing: string) => [
+        "beacon.master",
+        key,
+        "sight",
+        "beacon.hall",
+        { act, name: "Ada", thing, ...(thing === "something hidden" && { recipient: "Bo" }) },
+        [],
+      ];
+      const heard = (key: string, act: string) => [
+        "beacon.pilot",
+        key,
+        "sound",
+        "beacon.hall",
+        { act },
+        [],
+      ];
+      const print = seen("print", "brought out", "Print");
+      const show = seen("show", "showed", "something hidden");
+      const rustle = heard("show", "showed");
+      expect(await memories()).toEqual([print, show, rustle]);
       await owner.replace(true);
-      await scene("perception-fault",{on:"false"});
-      await act("gone","visitor.leave",{},other);
+      await scene("perception-fault", { on: "false" });
+      await act("gone", "visitor.leave", {}, other);
       await scene();
       await expectHistoryReplayInert(owner);
-      expect(await memories()).toEqual([print,show,seen("tape","brought out","Cassette"),seen("pass","passed","something hidden"),rustle,heard("pass","passed")]);
-      expect(await sql(`SELECT string_agg(e.command_id,',' ORDER BY e.actor_sequence) FROM clockgrove.cognitive_events e JOIN clockgrove.events j ON j.event_id=e.payload->>'sourceEventId'
-      WHERE e.event_type='EpisodeRecorded' AND j.event_type='visitor.brought' AND j.payload->>'objectId'=ANY(clockgrove.episode_event_refs(e.tenant_id,e.world_id,e.timeline_id,e.payload))`)).toBe("print,tape");
+      expect(await memories()).toEqual([
+        print,
+        show,
+        seen("tape", "brought out", "Cassette"),
+        seen("pass", "passed", "something hidden"),
+        rustle,
+        heard("pass", "passed"),
+      ]);
+      expect(
+        await sql(`SELECT string_agg(e.command_id,',' ORDER BY e.actor_sequence) FROM clockgrove.cognitive_events e JOIN clockgrove.events j ON j.event_id=e.payload->>'sourceEventId'
+      WHERE e.event_type='EpisodeRecorded' AND j.event_type='visitor.brought' AND j.payload->>'objectId'=ANY(clockgrove.episode_event_refs(e.tenant_id,e.world_id,e.timeline_id,e.payload))`),
+      ).toBe("print,tape");
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
       const created = await post("conversations/create", { actorId: "beacon.master" });
@@ -188,6 +206,6 @@ it("remembers visible media and hidden gestures by sense after restart", async (
       expect(answer).toContain('"Cassette"');
       expect(answer).not.toMatch(/PRIVATE-|PLANTED-/u);
     },
-    {referenceModel:true},
+    { referenceModel: true },
   );
 });
