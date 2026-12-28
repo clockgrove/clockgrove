@@ -73,6 +73,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             if (clip !== undefined && (typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip)))
               throw new ContractDecodeError("clip", "expected a radio id");
             const grant = () => server.mediaGrant(scope, context);
+            const turn = await read(scope, context);
+            if (!turn.ok) return { answer: turn, ok: false };
             if (asked === "available")
               return {
                 answer: {
@@ -82,8 +84,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 },
                 ok: true,
               };
-            const turn = await read(scope, context);
-            if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
             const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
             const media = factory
@@ -95,7 +95,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     grant,
                     presents: shows,
                     answer,
-                    ...(saved && { radio: saved.radio }),
+                    radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
                     story: async () =>
                       saved?.moments ?? story(server.bindings.worldCommands!, scope, context),

@@ -118,6 +118,10 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
   const { look, files, paid } = factory.settings;
+  if (form === "radio" && (!look || !("radio" in look)))
+    return missing("This world has radio off.");
+  if (form === "sound" && (!look || !("sounds" in look)))
+    return missing("This world has sound clips off.");
   const audio = form === "sound" || form === "radio";
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
@@ -192,6 +196,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
         return run();
       },
     );
+    if (result.status === "failed") return missing(failure ?? "The job failed.");
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
     if (result.status === "superseded") return missing("A newer request took its place.");
     if (result.status === "pending") {

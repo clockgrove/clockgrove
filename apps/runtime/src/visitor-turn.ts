@@ -1,20 +1,26 @@
-// Where a visitor of a living world now is, as one answer the media desk makes a picture and a sound
+// Where a visitor of a living world now is, as one answer the factory makes a picture and a sound
 // clip from (issue 2187). It holds what their own look tells and nothing more.
 
-import { lookAsVisitor } from "@clockgrove/kernel";
+import {
+  burningSpaces,
+  heardStandingSounds,
+  lookAsVisitor,
+  visitorBodySenses,
+} from "@clockgrove/kernel";
 
+import { turnSnapshot } from "./turn-radio.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
 
 /**
- * The desk reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
- * world has no turn or score of its own to tell, and the desk draws neither.
+ * The factory reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
+ * world has no turn or score of its own to tell, and the factory draws neither.
  */
 export async function readVisitorTurn(
   read: SightedRead,
 ): Promise<
-  | { readonly ok: true; readonly answer: object }
+  | { readonly ok: true; readonly answer: object; readonly radio: object }
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
   const { visitor, state, sight } = read;
@@ -26,12 +32,34 @@ export async function readVisitorTurn(
   const people = await peopleHere({
     ...read,
     view,
-
     watching: false,
     clockPolicy: undefined,
   });
+  const { policy, observer } = sight;
+  const hearing = visitorBodySenses(policy).includes("hearing");
+  const visitors = people.map(read.person);
+  const snapshot = turnSnapshot({
+    look: {
+      place: { id: view.spaceId, name: view.name, description: view.description },
+      people: visitors,
+      things: view.entities,
+      made,
+      inventory: carried.map(({ id }) => id),
+      ...(hearing
+        ? {
+            heard: heardStandingSounds(
+              policy,
+              view.spaceId,
+              new Set(burningSpaces(state, observer.senses, policy)),
+              state,
+            ),
+          }
+        : { withoutHearing: true }),
+    },
+  });
   return {
     ok: true,
+    radio: snapshot!.radio,
     answer: {
       gameId: visitor.worldId,
       guestId: personaId,
@@ -46,7 +74,7 @@ export async function readVisitorTurn(
       light: lighting.light,
       inventory: carried,
       people: [
-        ...people.map(read.person),
+        ...visitors,
         ...view.entities.flatMap(({ id, name }) =>
           residents.has(id) ? [{ id, name, kind: "inhabitant" as const }] : [],
         ),

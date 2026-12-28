@@ -93,6 +93,10 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         token,
       );
       expect(((await kept.json()) as Body).content).toEqual(turn());
+      const jobs = inputs.length;
+      const same = await post(route, { scope, turnMedia: "radio", presents: "sound" }, token);
+      expect(((await same.json()) as Body).content).toEqual(turn());
+      expect(inputs).toHaveLength(jobs);
       expect(inputs.at(-1)).toMatchObject({
         world: { place: plain.look.place, heard: plain.look.heard, lines: [] },
       });
