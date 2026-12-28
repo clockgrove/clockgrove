@@ -2,6 +2,8 @@
 
 import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
 import {
+  findEntity,
+  isCharacter,
   sha256Hex,
   type VisitorIdentity,
   visitorKey,
@@ -12,12 +14,24 @@ import { canonicalBytes } from "../canonical.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
+import { actingHolder } from "./game-turns.js";
 import { knownTo } from "./know-how.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { recoverPlayer } from "./player-setback.js";
 
 export { fallPossessions } from "./player-setback.js";
+
+/** Where someone can tend a player. A character has no visitor needs or membership. */
+export function caregiverSpace(state: WorldState, actor: VisitorIdentity) {
+  const person = actingHolder(actor);
+  if (person.kind === "character") {
+    const entity = findEntity(state.entities, person.objectId);
+    return isCharacter(entity) ? entity.spaceId : undefined;
+  }
+  const body = visitorsOf(state).body(actor);
+  return body?.steppedOut || body?.needs?.diedBy ? undefined : body?.spaceId;
+}
 
 export type PlayerCare = "injure" | "lasting" | "fatal" | "treat";
 
@@ -40,19 +54,10 @@ export function applyPlayerCare(
   departing = false,
 ) {
   const visitors = visitorsOf(state);
-  const who = visitors.body(actor);
+  const here = caregiverSpace(state, actor);
   const body = visitors.body(target);
   const needs = body?.needs;
-  if (
-    !map.playerNeeds ||
-    !who?.spaceId ||
-    who.steppedOut ||
-    who.needs?.diedBy ||
-    !body ||
-    body.spaceId !== who.spaceId ||
-    !needs ||
-    needs.diedBy
-  )
+  if (!map.playerNeeds || !here || !body || body.spaceId !== here || !needs || needs.diedBy)
     return { ok: false, code: "unreachable" } as const;
   if (action === "treat") {
     const { illness, injury, ...rest } = needs;
@@ -75,7 +80,7 @@ export function applyPlayerCare(
     return { ok: false, code: "no-harm" } as const;
   if (
     action !== "injure" &&
-    (body.steppedOut || visitorKey(who) !== visitorKey(body) || !consent.agreed.includes(action))
+    (body.steppedOut || visitorKey(actor) !== visitorKey(body) || !consent.agreed.includes(action))
   )
     return { ok: false, code: "no-consent" } as const;
   if (action === "fatal") {
@@ -134,27 +139,22 @@ export function observePlayer(
   target: VisitorIdentity,
 ) {
   const visitors = visitorsOf(state);
-  const viewer = visitors.body(observer);
+  const here = caregiverSpace(state, observer);
   const body = visitors.body(target);
   const needs = body?.needs;
   if (
     !map.playerNeeds ||
-    !viewer?.spaceId ||
-    viewer.steppedOut ||
-    viewer.needs?.diedBy ||
+    !here ||
     !needs ||
-    viewer.spaceId !== body?.spaceId ||
-    screenedByCover(state, viewer.spaceId, body.coverId) ||
+    here !== body?.spaceId ||
+    screenedByCover(state, here, body.coverId) ||
     !visitorBodySenses(map).includes("sight") ||
-    lighting(map, state, sensesOf(visitors, viewer)).dark(viewer.spaceId)
+    lighting(map, state, sensesOf(visitors, observer)).dark(here)
   )
     return undefined;
   const diagnosis = map.playerNeeds.diagnosis;
   const informed =
-    diagnosis &&
-    knownTo(map, state, { kind: "persona", personaId: viewer.personaId }).some(
-      (k) => k.id === diagnosis,
-    );
+    diagnosis && knownTo(map, state, actingHolder(observer)).some((k) => k.id === diagnosis);
   return {
     worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
     injured: !!needs.injury,

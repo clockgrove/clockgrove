@@ -300,7 +300,7 @@ export function feltOnLift(
 export function examineThing(
   policy: CarryingMap,
   current: MobilityState,
-  visitor: Here,
+  visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
   target: string,
   sense?: ExaminationSense,
 ):

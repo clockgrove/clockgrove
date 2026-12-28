@@ -1,5 +1,5 @@
-import { personaHolder } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideVisitorWait,
   MAXIMUM_WAIT_MS,
   tirednessOf,
@@ -28,9 +28,10 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   visitorDenial: "policy-denied",
 });
 
-function restFeedback({ policy, state, personaId }: VisitorAct) {
+function restFeedback(act: VisitorAct) {
+  const { policy, state } = act;
   if (!policy.tiredness) return { code: "policy-denied", reason: "Nothing here tires you." };
-  if (tirednessOf(policy, state, personaHolder(personaId)) === 0)
+  if (tirednessOf(policy, state, actingHolder(act)) === 0)
     return { code: "not-tired", reason: "You are not tired." };
   return undefined;
 }

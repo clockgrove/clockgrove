@@ -245,10 +245,13 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return world.visitors.some(
         (visitor) => samePerson(visitor, player) && visitor.spaceId === condition.space,
       );
-    case "player-holds":
-      return (
-        present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
-      );
+    case "player-holds": {
+      const thing = present(condition.thing);
+      if (!thing) return false;
+      if (samePerson(player, characterSeat(player.personaId)))
+        return thing.heldBy?.kind === "character" && thing.heldBy.objectId === player.personaId;
+      return world.holds(player.personaId, condition.thing);
+    }
     case "move-is":
       return (
         playing.move?.length === condition.pieces.length &&

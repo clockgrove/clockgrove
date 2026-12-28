@@ -1411,9 +1411,9 @@ export const holdNextPlaceWrite = (name: string, seconds: number) =>
      RETURN NEW;
    END $$;
    CREATE TRIGGER ${name} BEFORE UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION public.${name}()`;
-/** How many runtime sessions sleep in a held write. */
+/** Concurrent worlds share the cluster, so count held writes only in this test’s database. */
 export const HELD_PLACE_WRITES =
-  "SELECT count(*) FROM pg_stat_activity WHERE usename='clockgrove_runtime' AND wait_event='PgSleep'";
+  "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename='clockgrove_runtime' AND wait_event='PgSleep'";
 
 /** Observe real provider completion; the backstop only stops a workflow that never gets there. */
 export async function waitForNativeWorkflow(

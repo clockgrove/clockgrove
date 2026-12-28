@@ -1,7 +1,9 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   ABANDONED,
   AGREED,
   applyGameFact,
+  characterHolder,
   GAVE_UP,
   type GameDeclaration,
   type GameFact,
@@ -12,10 +14,20 @@ import {
   gamePhase,
   nextPlayer,
   type OpenGame,
+  personaHolder,
   personOf,
   samePerson,
+  type VisitorIdentity,
 } from "@clockgrove/domain";
 import { openRound, roundDue, sealedView, settleRound } from "./sealed-rounds.js";
+
+/** A seat acts with its character's hands and skills. A matching persona name alone grants neither. */
+// package-export
+export function actingHolder(who: VisitorIdentity) {
+  return samePerson(who, characterSeat(who.personaId))
+    ? characterHolder(decodeOpaqueId(who.personaId, "ObjectId"))
+    : personaHolder(who.personaId);
+}
 
 // A game identity only. It has no visitor body, credential or world grant.
 // package-export
