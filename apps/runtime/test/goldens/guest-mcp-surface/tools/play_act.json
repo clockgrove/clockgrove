@@ -1080,6 +1080,29 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "harm-agreement"
+              },
+              "choice": {
+                "type": "string",
+                "enum": [
+                  "present",
+                  "including-away",
+                  "withdraw"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "choice"
+            ],
+            "additionalProperties": false,
+            "description": "Read the harm question to the player. Only send their explicit choice. Including away allows injuries even while stepped out."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "wear"
               },
               "objectId": {
