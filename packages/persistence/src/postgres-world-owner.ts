@@ -139,7 +139,7 @@ export class PostgreSqlWorldOwnerReader {
       const { rows } = await this.client.query(
         `SELECT e.payload, e.payload_hash AS "payloadHash"
            FROM clockgrove.taken_back g
-           JOIN clockgrove.events e USING (tenant_id, timeline_id, partition_id)
+           JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
           WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
             AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
             AND e.event_type='VisitorTransition' AND e.payload ? 'places'

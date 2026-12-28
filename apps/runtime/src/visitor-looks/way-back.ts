@@ -71,7 +71,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
           if (!visited.has(to) || to === start || (previous && previous.distance < distance))
             continue;
           if (previous && previous.obstacles === 0) continue;
-          const step = judge(from, name, projected, to);
+          const step = judge(from, name, projected, decodeOpaqueId(to, "SpaceId"));
           if (!step || step.spaceId !== to || (!allowBlocked && step.reason !== undefined))
             continue;
           const obstacles = (reached.get(from)?.obstacles ?? 0) + Number(step.reason !== undefined);
