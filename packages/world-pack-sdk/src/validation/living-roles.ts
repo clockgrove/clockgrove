@@ -63,7 +63,12 @@ export function checkLivingRoles(
         fail(code, at, "a seated character cannot be a playing piece");
     }),
   );
-  policy.entities.forEach(({ id, manner, unavailable }, i) => {
+  policy.entities.forEach(({ id, manner, unavailable, pursuitMs }, i) => {
+    if (pursuitMs) {
+      const at = `${path}.entities[${i}].pursuitMs`;
+      resident(id, at);
+      if (walkers.has(id)) fail(code, at, "a pursuer cannot follow a fixed round");
+    }
     if (manner || unavailable)
       resident(id, `${path}.entities[${i}].${manner ? "manner" : "unavailable"}`);
   });
@@ -93,7 +98,7 @@ export function checkLivingRoles(
       return false;
     return !policy.mobility?.bindings.some((b) =>
       b.scopeType === "world"
-        ? b.rules[action] !== "allow"
+        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
         : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
           ((b.scopeType === "object" && b.scopeId === id) ||
             (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
@@ -192,12 +197,7 @@ export function checkLivingRoles(
           fail(code, at + ".thing", "expected a thing that can be dropped there");
         break;
       case "thing-in":
-        if (
-          actors &&
-          actors.get(when.thing)?.space !== when.space &&
-          !residents.has(when.thing) &&
-          !entities.get(when.thing)?.pursuitMs
-        ) {
+        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
           available(when.thing, at + ".thing");
           if (!canCarry(when.thing, "crossSpace"))
             fail(code, at + ".thing", "expected a thing that can leave its room");

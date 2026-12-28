@@ -38,7 +38,7 @@ a different thing already in hand. A gift needs a recipient in `mobility.accepts
 The declaration gives no knowledge of where things are and grants no permission to move them.
 
 A round's exit must leave its current room. A decision can supply a reply during a
-round, but cannot send the walker elsewhere. Residents must be placed, individually
+round, but cannot send the walker elsewhere. A pursuer needs to choose its own route. Residents must be placed, individually
 visible, and separate from tools, lights, media, containers and portable or consumable things.
 A swap needs two movable things. Dropping a swapped thing lets a player take it home.
 A gift the recipient keeps or a permanently banked deposit cannot also supply a

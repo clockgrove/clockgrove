@@ -365,6 +365,10 @@ it("checks resident roles against visitor actions, movement and seeded mobility"
       path: "manifest.policies[1].residentRounds[0].steps[6].recipientId",
     },
   });
+  refusal(
+    { entities: describeEntity("port.courier", { pursuitMs: 1000 }) },
+    "entities[0].pursuitMs",
+  );
   const turns = {
     acts: ["take"],
     pieces: ["port.box"],
