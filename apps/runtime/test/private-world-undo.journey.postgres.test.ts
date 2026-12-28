@@ -39,6 +39,10 @@ const REVISION = /\["revision", \["bigint", "\d+"\]\]/gu;
 const MINTED =
   /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}(?:\/line\/\d+)?|Guest [0-9a-f]{6}|\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d|(?<=evision": )\d+|(?<=wick\.village:)\d+(?=:)/gu;
 
+/** Each world is dealt its own cards, from its own place in the deck's random stream. */
+const DEALT =
+  /"(?:tide|gull|lamp|moth)"|(?<=\\"weather\\"\],\[\\"string\\",\\"pure-rand@[^[]+(?:\[\\"string\\",\\"\d+\\"\],){2}\[\\"array\\",)\[\[.+?\]\]/gu;
+
 const LIE = "I came on it like that.";
 const DONE = "We are done with that.";
 const NO = "Bettany Crake will not do that when asked.";
@@ -236,7 +240,8 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
-      const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
+      const unnamed = (rows: string[]) =>
+        rows.map((row) => row.replace(MINTED, "#").replace(DEALT, "#")).sort();
       // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
       // Freeze the first page on arrival alone, before a greeting can enter its manifests.
       const arrived = async () => {
