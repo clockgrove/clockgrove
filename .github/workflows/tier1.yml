@@ -18,15 +18,15 @@ permissions:
 
 jobs:
   # Tier 1 (issue 726): the real-stack journeys, after each merge to main and never on a pull
-  # request, so it blocks no merge. It runs as four shares side by side, dealt by each file's
-  # `test-seconds` (owner decision, 2026-12-25, issue 2371); 10 minutes is each share's budget, and a
-  # file over 60 s is reported by name (scripts/test-file-limit.mjs).
+  # request, so it blocks no merge. It runs as five shares side by side, dealt by each file's
+  # `test-seconds` (owner decisions, 2026-12-25 and 2026-12-28, issue 2371); 10 minutes is each
+  # share's budget, and a file over 60 s is reported by name (scripts/test-file-limit.mjs).
   tier1:
-    name: tier1 (${{ matrix.share }}/4)
+    name: tier1 (${{ matrix.share }}/5)
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2, 3, 4]
+        share: [1, 2, 3, 4, 5]
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 20
     env:
@@ -60,7 +60,7 @@ jobs:
 
       - name: Run tier 1
         timeout-minutes: 10
-        run: pnpm run test:tier1 --share=${{ matrix.share }}/4
+        run: pnpm run test:tier1 --share=${{ matrix.share }}/5
 
       - name: Preserve structured test results and toolchain versions
         if: ${{ always() }}
