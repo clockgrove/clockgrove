@@ -17,6 +17,7 @@ import {
   initializeNamedRandomStreams,
   knownOrders,
   serializeNamedRandomState,
+  visitorDark,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -372,19 +373,22 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
     } as never);
     play.burning = ["lamp"];
     const senses = { ...emptyVisitorSenses, burning: play.burning } as never;
+    const dark = visitorDark(play.pack as never, "cellar", play.state, senses);
     const lookup = (id: string) => play.state.entities.find((thing) => thing.objectId === id);
     const rooms = [play.state, lookup].map((state) =>
       burningSpaces(state, senses, play.pack as never),
     );
     await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
     await play.until(200);
-    return { rooms, words: play.words() };
+    return { dark, rooms, words: play.words() };
   };
   expect(await report(true)).toEqual({
+    dark: true,
     rooms: [[], []],
     words: ["The keeper says: it was too dark to see in the cellar."],
   });
   expect(await report(false)).toEqual({
+    dark: false,
     rooms: [["cellar"], ["cellar"]],
     words: ["The keeper says: the coin is in the cellar."],
   });
