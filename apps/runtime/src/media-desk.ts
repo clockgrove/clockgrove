@@ -1051,6 +1051,7 @@ export interface DeskAccess {
 
 /** The world's media desk: its signer, its store of items and the desk's erase route. */
 export interface MediaDeskPort extends DeskAccess {
+  expiresWithWorld?(scope:RuntimeScope,context:TrustedExecutionContext):Promise<boolean>;
   searchable?(scope: RuntimeScope): boolean;
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;

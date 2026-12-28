@@ -7,7 +7,8 @@ import { lighthouseWorld } from "./lighthouse-world.js";
 it("shows the lifetime of the file and words before accepting a private upload", async () => {
   await lighthouseWorld("A boat.", async ({ tool }) => {
     const town = await tool("play_join", {});
-    const { token } = await tool("play_start", {time:"play"});
+    const { token } = await tool("play_start", {});
+    expect(token).toBeTypeOf("string");
     const ordinary = (await tool("play_media", {token:town.token})).notice;
     const {notice,agreed} = await tool("play_media", { token });
     expect(agreed).toBe(false);
