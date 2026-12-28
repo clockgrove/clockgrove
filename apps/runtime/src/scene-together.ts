@@ -28,6 +28,8 @@ export const isTogether = (event: WorldEvent | undefined): event is Together =>
   event !== undefined && TOGETHER.has(event.type);
 
 interface Onlooker {
+  readonly visible: (person: Holder) => boolean;
+  readonly invitedBy: Holder | undefined;
   readonly player: (id: string) => string;
   readonly personaId: Parameters<typeof personaHolder>[0];
   readonly spaceId: string;
@@ -50,7 +52,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export function describeTogether(
   { type, payload }: Together,
-  { personaId, spaceId, player, nameOf, knowHow, here }: Onlooker,
+  { personaId, spaceId, player, nameOf, knowHow, here, visible, invitedBy }: Onlooker,
 ):
   | {
       readonly text: string;
@@ -102,14 +104,26 @@ export function describeTogether(
             `${name(payload.by)} asks you to help lift ${thing}. You can accept or decline.`,
             payload.by,
           )
-        : undefined;
+        : !isSelf(payload.by) && visible(payload.by) && visible(payload.person)
+          ? seen(
+              `${name(payload.by)} asks ${name(payload.person)} to help lift ${thing}.`,
+              payload.by,
+              payload.person,
+            )
+          : undefined;
     case "lift.answered":
       return payload.others.some(isSelf)
         ? told(
             `${name(payload.person)} ${payload.agreed ? "agrees to" : "will not"} help lift ${thing}.`,
             payload.person,
           )
-        : undefined;
+        : invitedBy && !isSelf(payload.person) && visible(invitedBy) && visible(payload.person)
+          ? seen(
+              `${name(payload.person)} ${payload.agreed ? "agrees to" : "will not"} help ${name(invitedBy)} lift ${thing}.`,
+              payload.person,
+              invitedBy,
+            )
+          : undefined;
     case "lift.raised":
       return here(payload.objectId)
         ? seen(`${all(payload.bearers)} lift ${thing} together.`, ...payload.bearers)

@@ -143,7 +143,9 @@ export function refusedAt(path: string, code: string, reason?: string): WorldCom
   return {
     outcome: "rejected",
     // Keep the specific explanation in the receipt and the journal's policy denial in the decision.
-    ...(!ANSWERS.has(code) && { visitorDenial: code === "no-harm" ? "policy-denied" : code }),
+    ...(!ANSWERS.has(code) && {
+      visitorDenial: code === "no-harm" || code === "cannot-help" ? "policy-denied" : code,
+    }),
     events: [],
     projectionDelta: null,
     stableResult: {
