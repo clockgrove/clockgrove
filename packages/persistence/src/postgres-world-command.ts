@@ -1967,3 +1967,29 @@ export async function mayRestore(
   );
   return record(result.rows[0], "restore right").allowed === true;
 }
+
+/** A repeat look can answer the same question without issuing another act. */
+export async function readFatalQuestion(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scene: string,
+) {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT command_id, result #>> '{value,refusal,reason}' AS question
+ FROM clockgrove.command_receipts
+ WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
+ AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+ AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
+ ORDER BY committed_at DESC, command_id LIMIT 1`,
+      [authorization.tenantId, scene],
+    ),
+  );
+  if (!rows.length) return;
+  const row = record(rows[0], "fatal question");
+  return {
+    question: text(row, "question"),
+    yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
+    no: "Leave the step unconfirmed.",
+  };
+}

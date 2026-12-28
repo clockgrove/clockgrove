@@ -39,3 +39,8 @@ For example, `{id: "three sevens", act: "lay", pile: "meld", when: {is: "move-is
 pieces: ["7C", "7D", "7H"]}}` requires exactly those cards in any order.
 Combine alternatives with `any`. A goal or rule can test `{is: "player-laid",
 piece: "7C", pile: "meld"}` while that player's card remains there.
+
+Each fresh private world from a town gets its own sequence for each holding stream.
+The first starts at the pack’s arrival state. The town advances each stream by one
+generator jump per birth, so later games in one world do not consume the next
+world’s sequence. Repeating a start key reuses the recorded world.

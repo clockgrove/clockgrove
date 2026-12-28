@@ -7,7 +7,7 @@ import {
 
 type Connection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
-interface MediaRequest {
+export interface MediaRequest {
   /** Stable authenticated holder, scoped to the game or membership. */
   readonly holder: string;
   readonly medium: "picture" | "sound";
@@ -26,7 +26,7 @@ interface MediaBill {
   readonly frame?: Uint8Array;
 }
 
-type Outcome =
+export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
   | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" | "failed" };
 

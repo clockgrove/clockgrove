@@ -1,4 +1,6 @@
-# Media desk: the world's side
+# World media
+
+For pictures and sound made from a turn, use [the world’s settings](settings.md#turn-media) and [turn route](#pictures). The upload settings below apply only to files people bring.
 
 A world may turn on the optional [media desk](../../apps/media-desk/docs/media-desk.md), a service its owner runs beside it that checks, cleans and keeps a photo or recording a member sends. The world signs what it asks of the desk, accepts only what the desk passed, and keeps an item's id, kind and words. It never keeps the file: it only passes it through, from the player who [sends it](#sending-a-file) to the desk, and to a player who may [open it](#opening-it).
 
@@ -166,7 +168,7 @@ The pack can describe its pictures in `picture/look.json`. The world supplies th
 
 Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
 
-In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. Each explicit request waits for checked art and returns it inline with its description or an explanation. Never share the file or its words with other players.
+In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. Never share the file or its words with other players.
 
 ## Sounds
 

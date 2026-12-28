@@ -13,7 +13,11 @@ declare module "../group.js" {
 declare module "../visitor-read.js" {
   interface VisitorReads {
     claimOpening?(scope: RuntimeScope, context: TrustedContext, opening: string): Promise<boolean>;
-    look?(scope: RuntimeScope, context: TrustedContext): ReturnType<PostgreSqlCommandOwner["look"]>;
+    look?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      remember: boolean,
+    ): ReturnType<PostgreSqlCommandOwner["look"]>;
     visitorContext?(
       scope: RuntimeScope,
       context: TrustedContext,
@@ -45,7 +49,11 @@ export const lookingRoutes: RouteGroup<"looking"> = {
         visitorRead(server, request, note, right, {
           name: "look",
           ask: async (read, scope, context) => {
-            const { premise, ...answer } = await read(scope, context);
+            const { premise, ...answer } = await read(
+              scope,
+              context,
+              !request.headers.has("clockgrove-defer-opening"),
+            );
             if (!answer.ok) return { answer, ok: false };
             const leader = await server.bindings.privateWorlds?.leader(scope, context);
             // MCP combines the opening with unread perceptions only after its whole look succeeds.

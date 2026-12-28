@@ -3,6 +3,7 @@
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
 
 import { expect, it } from "vitest";
+import { localFactory } from "../../../infra/media-factory.js";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -123,7 +124,10 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       art: true,
       factory: {
         spendCapMicrousd: 300000,
-        mediaFactory: { paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } },
+        mediaFactory: localFactory(
+          JSON.stringify({ paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } }),
+          "recording",
+        )!,
         mediaCommand: async (verb, frame, options) => {
           jobs.push(verb);
           if (jobs.length > 4) throw new Error("lost command");

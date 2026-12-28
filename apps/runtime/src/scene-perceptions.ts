@@ -824,6 +824,7 @@ export async function readScenePerceptions(
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
+      transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
       joined(sequence: bigint): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
@@ -1218,6 +1219,7 @@ export async function readScenePerceptions(
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
+    request.guestEvidence?.transition?.(entry.before, at, event);
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     const person = (id: string, state = at) =>
       (id === actingPersona ? residentPlayer(visitors, event.attribution) : undefined) ??
