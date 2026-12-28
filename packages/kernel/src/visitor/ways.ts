@@ -68,7 +68,7 @@ export function heldWords(
   if (!sensing || !hold || !holdsFast(hold)) return "That way is held shut.";
   const { fastening, condition, inside, own, far } = hold;
   const keys = new Set<string>(visitorInventory(visitor.possessions ?? [], visitor.personaId));
-  const carries = (id: string) => keys.has(id) && !visitor.state.elements?.things[id]?.ash;
+  const carries = (id: string) => keys.has(id);
   const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
   const name =
     own.length && sensing === "sight"
