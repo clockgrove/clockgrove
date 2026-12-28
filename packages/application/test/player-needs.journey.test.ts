@@ -1347,8 +1347,10 @@ it.each(["instant", "timed"] as const)(
     expect(body("sam").needs).toMatchObject({ health, injury: { cause: event.eventId } });
     expect(body("sam").needs?.diedBy).toBeUndefined();
     if (battle === "timed") {
-      await advance(300n);
-      expect(body("sam").needs?.health).toBe(7600);
+      const later = await advance(300n);
+      for (const event of later.events) expect(event.payload).not.toHaveProperty("battleHarm");
+      // COMFORT_SPEC restores 1000 per second. Only that recovery applies over the next 100 ms.
+      expect(body("sam").needs?.health).toBe(7700);
       return;
     }
     const warning = await run("sam", { kind: "fatal", agree: ["harm", "fatal"] });
