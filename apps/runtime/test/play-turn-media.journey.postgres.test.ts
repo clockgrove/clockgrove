@@ -15,6 +15,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const { inputs, factory } = recordedFactory({ clips: true });
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
+  const started: string[] = [];
   let stall = false;
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
@@ -24,7 +25,17 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       return new Promise<Buffer>(() => {});
     }
     // Both programs in the first turn start after the old two-second deadline.
-    if (inputs.length < 2) await delay(2100);
+    if (inputs.length < 2) {
+      await delay(2100);
+      const [verb, frame, options] = args;
+      return command(verb, frame, {
+        ...options,
+        ready() {
+          started.push(verb);
+          options.ready?.();
+        },
+      });
+    }
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
     return command(...args);
@@ -50,6 +61,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(inputs).toEqual([]);
 
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      expect(started).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);

@@ -137,12 +137,12 @@ async function sound(
   look: Look | undefined,
   paid: Paid,
   read: (name: string) => Promise<Uint8Array>,
-  ready: () => void,
+  ready?: () => void,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
   const { localMixer } = await import("./adapters/assetgrove.js");
   const mixer = localMixer();
-  ready();
+  ready?.();
   if (body.kind === "clip") {
     const sounds = await createSounds(look, mixer);
     if (!sounds) return { error: "no-sounds" };
@@ -196,7 +196,7 @@ export async function run(
   job: string,
   body: Header,
   file: Uint8Array,
-  ready: () => void,
+  ready?: () => void,
 ): Promise<Answer> {
   if (
     (job === "draw" || job === "paint") &&
@@ -219,7 +219,7 @@ export async function run(
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);
   if (job === "draw") {
-    ready();
+    ready?.();
     return picture(body, look);
   }
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
