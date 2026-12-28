@@ -73,3 +73,13 @@ what they learned to another player.
 in the same room, and nobody in the dark. The
 [event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
 
+
+## Choosing one sense
+
+Pass an optional `sense` to `visitor.examine` or `shared_examine`. A `look` uses sight,
+`listen` uses hearing, and `touch` and `smell` use their own channels. An intentional
+`taste` can tell a thing's material and condition as smell can, subject to the body's
+declared senses. Only sight can read writing or describe another person.
+The offered actions include specific examinations with something to tell.
+Omitting the choice keeps the combined reading. Searching for hidden things
+with `visitor.sense` remains a separate act.

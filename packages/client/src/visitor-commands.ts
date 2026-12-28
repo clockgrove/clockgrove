@@ -473,7 +473,7 @@ type OrdinaryAct =
   | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }
   /** Looks closely at a thing, by the id or name a look gives it. */
-  | { kind: "examine"; target: string }
+  | { kind: "examine"; target: string; sense?: "look" | "listen" | "touch" | "smell" | "taste" }
   | { kind: "say" | "emote"; text: string }
   | { kind: "whisper"; text: string; recipient: { kind: "persona"; personaId: string } }
   | {

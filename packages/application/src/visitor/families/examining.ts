@@ -1,5 +1,7 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import {
+  EXAMINATION_SENSES,
+  type ExaminationSense,
   examineThing,
   examiningWitnesses,
   perceiveVisitorSpeech,
@@ -25,7 +27,7 @@ export const VISITOR_EXAMINED = "visitor.examined";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    examining: { readonly examine: { readonly target: string } };
+    examining: { readonly examine: { readonly target: string; readonly sense?: ExaminationSense } };
   }
 }
 
@@ -86,9 +88,10 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   perceived: true,
   decode({ payload }) {
     const { target } = payload;
-    return holdsOnly(payload, "target") && validSpeechText(target)
-      ? joined({ examine: { target } })
-      : undefined;
+    if (!validSpeechText(target)) return;
+    if (holdsOnly(payload,"target")) return joined({examine:{target}});
+    const sense = EXAMINATION_SENSES.find(choice=>choice===payload.sense);
+    return sense && holdsOnly(payload,"target","sense") ? joined({examine:{target,sense}}) : undefined;
   },
   offers({ things, people, personaId, place, policy, state, spaceId, act }) {
     const visible =
@@ -99,6 +102,13 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       { id: "here", name: place.name },
       ...(visible ? people.filter((person) => person.id !== personaId) : []),
     ];
+    const map = { ...policy, ...(act.installed.facts && {facts:act.installed.facts}) };
+    const choices = targets.flatMap(({id:target,name})=>EXAMINATION_SENSES.flatMap(sense=>{
+      const result = examineThing(map,act.current,act,target,sense);
+      if (!result.ok || (!result.examined.facts.length && (sense !== "look" || !visible || target==="here"))) return [];
+      const verb = sense==="look" ? "look at" : sense==="listen" ? "listen to" : sense;
+      return [offer({kind:"examine",target,sense},`${verb} ${name}`,VISITOR_EXAMINE,{target,sense})];
+    }));
     return [
       {
         ...offer(
@@ -123,6 +133,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         hint: "to inspect or read something nearby",
         everywhere: true,
       },
+      ...choices,
     ];
   },
   reads({ payload }) {
@@ -132,7 +143,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
     const facts = installed.facts && { facts: installed.facts };
-    const looked = examineThing({ ...policy, ...facts }, current, act, examine.target);
+    const looked = examineThing({ ...policy, ...facts }, current, act, examine.target, examine.sense);
     if (!looked.ok) return refused(looked);
     const recorded: VisitorExamined = {
       objectId: looked.objectId,
