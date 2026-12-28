@@ -587,6 +587,7 @@ function worldFactory(
   return {
     service,
     settings,
+    retain: waitUntil,
     store: (scope) =>
       worldMediaStore(
         (run) => withHyperdrivePostgreSqlClient(connection, run),
@@ -2482,9 +2483,10 @@ export interface RuntimeEnvironment {
   readonly MCP_APPS?: string;
   readonly MEDIA_SEARCH?: string;
   readonly MEDIA_SEARCH_KEY?: string;
-  /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
+  /** Private one-job command binding and world-owned policy. */
   readonly MEDIA_FACTORY?: { fetch: typeof fetch };
   readonly WORLD_MEDIA?: string;
+  /** Upload service credentials stay separate from generated media. */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
   readonly MEDIA_DESK_SERVICE?: MediaDeskService;

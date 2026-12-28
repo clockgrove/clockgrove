@@ -18,6 +18,7 @@ export interface WorldMediaSettings {
 }
 
 export interface WorldMedia {
+  retain(job: Promise<unknown>): void;
   settings: WorldMediaSettings;
   service: { fetch: typeof fetch };
   store(scope: RuntimeScope): ReturnType<typeof worldMediaStore>;
@@ -125,7 +126,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
     const response = await factory.service.fetch("https://factory/" + verb, {
       method: "POST",
       body: input,
-      signal,
+      ...(free && { signal }),
     });
     if (response.status === 503 || response.status === 402) {
       failure =
@@ -191,10 +192,13 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         content.push(...missing);
         continue;
       }
+      const running = render(factory, turn, form, controller.signal).catch(() => [
+        text(labels[form] + " unavailable. The job failed."),
+      ]);
+      // Keep the bill and verified frame even when the response has already gone out.
+      if (form !== "pictures" && form !== "sound") factory.retain(running);
       const result = await Promise.race([
-        render(factory, turn, form, controller.signal).catch(() => [
-          text(labels[form] + " unavailable. The job failed."),
-        ]),
+        running,
         new Promise<typeof missing>((resolve) =>
           controller.signal.addEventListener("abort", () => resolve(missing)),
         ),

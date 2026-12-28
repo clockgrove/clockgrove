@@ -9,6 +9,7 @@ import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 it("draws and paints the authenticated lighthouse turn and keeps play open on overload", async () => {
   const factory = new URL("../../media-factory/", import.meta.url);
+  const finishPainting = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const jobs: string[] = [];
@@ -42,13 +43,25 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       await tool("play_look", { token, ...request });
       expect(content()).toEqual(body.content);
       const paint = { ...request, turnMedia: "painting" };
+      const charge = () =>
+        sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
+      try {
+        const slow = await post(route, { scope, ...paint }, token);
+        const pending = (await slow.json()) as Body;
+        expect(pending.answer.guestId).toBe(personaId);
+        expect(pending.content).toEqual([
+          { type: "text", text: "Painting unavailable. The world took too long." },
+        ]);
+        expect(await charge()).toBe("100000");
+      } finally {
+        finishPainting.resolve();
+      }
+      await expect.poll(charge).toBe("44000");
       await tool("play_look", { token, ...paint });
       expect(content()[0].text).toContain("Made by AI");
       png(content()[1]);
       const paid = await post(route, { scope, ...paint }, token);
       expect(((await paid.json()) as Body).content).toEqual(content());
-      const charge = () =>
-        sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
       expect(await charge()).toBe("44000");
       expect(jobs).toEqual(["draw", "draw", "paint"]);
       const friend = await tool("play_join", { name: "Bo" });
@@ -94,6 +107,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         mediaFactory: { paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } },
         mediaCommand: async (verb, frame, options) => {
           jobs.push(verb);
+          if (verb === "paint") await finishPainting.promise;
           if (jobs.length === 4) {
             started.resolve();
             await release.promise;
