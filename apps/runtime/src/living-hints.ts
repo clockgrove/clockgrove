@@ -54,9 +54,9 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
 async function screen(
   read: SightedRead,
   text: string,
-  model?: () => WordsModel | undefined,
+  model: (() => WordsModel | undefined) | undefined,
+  knowledge: Knowledge | undefined,
 ): Promise<{ ruling: string; claim?: HintClaim }> {
-  const knowledge = hintKnowledge(read);
   if (!knowledge) return { ruling: "no-view" };
   const words = model?.();
   const plan = planScreen(read, text, knowledge, words);
@@ -83,7 +83,7 @@ export async function recordedHint(
   level: GameHintLevel,
   gameId?: string,
   model?: () => WordsModel | undefined,
-  progress?: HintProgress,
+  current?: { progress: HintProgress; knowledge: Knowledge | undefined },
   preview = false,
 ) {
   if (!candidate.ok) {
@@ -102,6 +102,7 @@ export async function recordedHint(
     candidate,
     model,
     preview,
+    current?.knowledge,
   );
   await recordHint(
     read,
@@ -112,7 +113,7 @@ export async function recordedHint(
       cost,
       outcome,
       ruling,
-      ...(outcome === "given" && progress && { progress }),
+      ...(outcome === "given" && current && { progress: current.progress }),
     },
     claim,
   );
@@ -124,11 +125,15 @@ export async function screenedHint(
   candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
   model?: () => WordsModel | undefined,
   preview = false,
+  knowledge = hintKnowledge(read),
 ) {
   const { hint, fallback, payment } = candidate;
   const { ruling, claim } = candidate.incomplete
     ? { ruling: candidate.reason ?? "incomplete", claim: undefined }
-    : await screen(read, hint.text, model).catch(() => ({ ruling: "failed", claim: undefined }));
+    : await screen(read, hint.text, model, knowledge).catch(() => ({
+        ruling: "failed",
+        claim: undefined,
+      }));
   const cleared = ruling === "known" || ruling === "cleared";
   const quote = cleared && payment;
   const reply =

@@ -14,6 +14,8 @@ import {
   gameHint,
   gamesView,
   lookAsVisitor,
+  visitorRoute,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import {
   type HintProgress,
@@ -255,23 +257,32 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const id = first.hint.gameId;
       const open = state.games?.open.find((g) => g.gameId === id);
       const member = open?.players.find((one) => samePerson(one, player));
-      const { discoveries, crossings } = sight.observer.senses;
+      const { discoveries } = sight.observer.senses;
+      const knowledge = hintKnowledge(read);
+      const route = visitorRoute(visitorsOf(state).body(player));
       const progress: HintProgress = {
         head: read.head.toString(),
         partition: visitor.partitionId,
         observations: {
           awarded: member?.awarded ?? [],
-          visible: [...(hintKnowledge(read)?.handles ?? [])],
+          visible: [...(knowledge?.handles ?? [])],
           found: discoveries
             .filter((d) => d.personaId === visitor.personaId)
             .map((d) => d.objectId),
-          ways: crossings
-            .filter((c) => c.personaId === visitor.personaId)
-            .map((c) => [c.fromSpaceId, c.exit]),
+          places: [...route.keys()],
+          ways: [...route].flatMap(([from, exits]) => [...exits].map((exit) => [from, exit])),
         },
       };
       const level = requested ?? (await nextHintLevel(read, id, progress, state.simulationTime));
-      return recordedHint(read, select(level, progress), level, id, model, progress, preview);
+      return recordedHint(
+        read,
+        select(level, progress),
+        level,
+        id,
+        model,
+        { progress, knowledge },
+        preview,
+      );
     },
     async visitorGames(read) {
       const { client, authorization, installed, state, visitor, person } = read;

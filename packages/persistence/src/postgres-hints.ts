@@ -120,7 +120,13 @@ export function hintHistory(
 }
 
 export interface HintProgress {
-  observations: object;
+  observations: {
+    awarded: readonly string[];
+    visible: string[];
+    found: string[];
+    places: string[];
+    ways: string[][];
+  };
   partition: string;
   head: string;
   step?: { event: string; payload: object; until?: string };
@@ -141,7 +147,7 @@ export function nextHintLevel(
          AND h.progress->>'partition'=$4
          AND NOT EXISTS (
            SELECT FROM clockgrove.events e
-           WHERE (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
+           WHERE h.progress ? 'step' AND (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
              AND principal_id=clockgrove.runtime_principal_id()
              AND attribution->>'personaId'=$7
              AND partition_sequence>(h.progress->>'head')::bigint AND partition_sequence<=$10
