@@ -6,7 +6,7 @@ import {
 import type { SpaceId } from "@clockgrove/contracts";
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { visitorRoute, visitorSpace, visitorsOf } from "@clockgrove/kernel";
+import { visitorsOf } from "@clockgrove/kernel";
 import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
@@ -14,7 +14,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { nowDate } from "../clock.js";
-import { installedSpaces } from "../visitors.js";
+import { installedSpaces, visitorPlaces } from "../visitors.js";
 import { worldCommandBytes } from "../world-command-bytes.js";
 import type { SightedRead } from "./family.js";
 
@@ -37,7 +37,9 @@ export async function wayBack(read: SightedRead, backTo: string) {
   } as const;
   if (!anchor) return refused;
   const body = visitorsOf(state).body({ ...visitor, principalId: authorization.principalId });
-  const visited = visitorRoute(body);
+  const visited = new Map(
+    visitorPlaces(policy, state, body, sight.observer).map((place) => [place.spaceId, place]),
+  );
   if (!visited.has(backTo) || !visited.has(anchor)) return refused;
   function answer(steps: Step[]) {
     const exits = steps.map((step) => step.exit);
@@ -47,7 +49,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
     return { ok: true as const, hint: { backTo, exits, text: text || "You are already there." } };
   }
   if (anchor === backTo) return answer([]);
-  const first = visitorSpace(policy, anchor)?.exits.find(({ to }) => visited.has(to));
+  const first = visited.get(anchor)?.exits.find(({ to }) => to !== undefined);
   if (!first) return refused;
   const decide = await withVisitorSnapshot(read, first.name, visitorMoveJudge);
   if (!decide) return refused;
@@ -58,9 +60,10 @@ export async function wayBack(read: SightedRead, backTo: string) {
     for (let distance = 1; frontier.size; distance++) {
       const next = new Map<SpaceId, WorldState | undefined>();
       for (const [from, projected] of frontier) {
-        const room = visitorSpace(policy, from);
-        if (!room || room.denyEntry !== undefined) continue;
+        const room = visited.get(from);
+        if (!room) continue;
         for (const { name, to } of room.exits) {
+          if (!to) continue;
           const previous = reached.get(to);
           if (!visited.has(to) || to === start || (previous && previous.distance < distance))
             continue;

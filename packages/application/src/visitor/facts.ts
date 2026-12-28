@@ -9,6 +9,7 @@ import {
   parseVisitorTradeFact,
   parseWayFact,
   undoneFactOf,
+  type VisitedPlace,
   type WorldState,
 } from "@clockgrove/domain";
 import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
@@ -33,10 +34,12 @@ export function recordFact(
     | { readonly ok: false; readonly code: string; readonly reason: string }
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
   {
+    places,
     perceive = false,
     acts,
     ...record
   }: Pick<ControlRecord, "holding" | "randomState" | "receipt" | "settlement"> & {
+    readonly places?: readonly VisitedPlace[];
     readonly perceive?: boolean;
     readonly acts?: RecordedActs;
   } = {},
@@ -50,6 +53,7 @@ export function recordFact(
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
+      ...(places && { places }),
       ...acts,
     },
     { ...record, changed: next },

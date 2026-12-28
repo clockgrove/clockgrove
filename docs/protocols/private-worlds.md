@@ -4,8 +4,10 @@ A person starts a [world](../world-and-play.md#world) of their own from a town's
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
 `why` and owner's views are the town's code and routes, used with the private world's scope. Only three
 things differ: who may enter, that its clock may rest, stop or move with play, and that a player may
-[take back their last act](undo.md). `scripts/check-world-kinds.mjs` lists every
-place that tells one kind of world from another, with the reason, and fails on one it does not know.
+[take back their last act](undo.md).
+Each place that tells one kind of world from another gives its reasons in a JSON array under
+`scripts/world-kinds/`. Use the source path followed by `.json` for TypeScript or by
+`/<object>.json` for SQL. `scripts/check-world-kinds.mjs` checks for missing and stale reasons.
 
 Code: `apps/runtime/src/private-worlds.ts`, `db/schema/28_world_entry.sql`. Birth, how many worlds a
 person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).

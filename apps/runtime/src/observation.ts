@@ -17,6 +17,7 @@ import {
   shownWithout,
   VISITOR_REFEREE,
   VISITOR_USE,
+  visitorStanding,
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
@@ -75,6 +76,7 @@ import {
   sha256Hex,
   usesVisitorSenses,
   visitorItem,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import {
   type HydratedWorldOwner,
@@ -1649,6 +1651,7 @@ export class PostgreSqlEntitySelectionReader {
     input: EntitySelectionRequest,
     context: TrustedExecutionContext,
     wallTime: bigint,
+    guestRoom = false,
   ): Promise<EntitySelection> {
     assertWorldCommandContext(context, input, OBSERVE_GRANT);
     if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
@@ -1663,8 +1666,15 @@ export class PostgreSqlEntitySelectionReader {
       throw new EntitySelectionUnavailableError();
     const stored = await owner.inspect(authorization, input, wallTime);
     const state = stored.document.state;
+    // Membership authorizes the place. Only the guest's body locates the conversation.
+    const { principalId, worldMembershipId, personaId } = context;
+    const room = !guestRoom
+      ? input.spaceId
+      : personaId && worldMembershipId
+        ? visitorStanding(visitorsOf(state), { principalId, worldMembershipId, personaId }).anchor
+        : null;
     const entity = state.entities.find(
-      (candidate) => candidate.objectId === input.objectId && candidate.spaceId === input.spaceId,
+      (candidate) => candidate.objectId === input.objectId && candidate.spaceId === room,
     );
     if (
       entity === undefined ||

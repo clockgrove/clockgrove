@@ -827,6 +827,8 @@ export async function readScenePerceptions(
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
       transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
+      hearing?(id: string, sequence: bigint): void;
+      replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
@@ -1141,6 +1143,7 @@ export async function readScenePerceptions(
       change.text.length <= available
         ? change.text
         : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+    request.guestEvidence?.hearing?.(change.eventId, sequence);
     hearings.push({
       eventId: change.eventId,
       sequence,
@@ -1213,6 +1216,8 @@ export async function readScenePerceptions(
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
+    undefined,
+    request.guestEvidence?.replayed,
   )) {
     if (page?.complete()) return finish();
     if (!entry) {

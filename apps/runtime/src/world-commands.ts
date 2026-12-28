@@ -128,8 +128,6 @@ import {
   sha256Hex,
   standingIn,
   type VisitorMap,
-  visitorDark,
-  visitorRoute,
   visitorsOf,
   withAmounts,
   worldContinuousAt,
@@ -1001,7 +999,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
+      ownerReads((scope, context, name, stored) => this.sightedRead(scope, context, name, stored)),
     );
   }
   /**
@@ -1023,13 +1021,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     purpose?: "look" | "hint",
+    stored?: HydratedWorldOwner,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const state = await this.reader.hydrate(authorization, scope);
+    const state = stored ?? (await this.reader.hydrate(authorization, scope));
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
@@ -1200,13 +1199,20 @@ export class PostgreSqlCommandOwner {
     await requireVisitor(this.client, authorization, visitor);
     const { principalId } = authorization;
     const visitors = visitorsOf(state.document.state);
-    const route = visitorRoute(visitors.body({ ...visitor, principalId }));
+    const body = visitors.body({ ...visitor, principalId });
     const { commons, simulationTime } = state.document.state;
-    const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime);
-    const senses = sensesOf(visitors, { ...visitor, principalId });
-    const places = visitorPlaces(policy, route, (spaceId) =>
-      visitorDark(policy, spaceId, state.document.state, senses),
+    const policy = commonsVisitorMap(
+      installed.policy,
+      commons,
+      visitor.personaId,
+      simulationTime,
+      body?.spaceId ?? undefined,
     );
+    const senses = sensesOf(visitors, { ...visitor, principalId });
+    const places = visitorPlaces(policy, state.document.state, body, {
+      personaId: visitor.personaId,
+      senses,
+    });
     return { version: 1, ...scope, places };
   }
 
@@ -1215,11 +1221,13 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     name: string,
+    stored?: SightedRead["stored"],
   ): Promise<SightedRead> {
     const read = await this.visitorRead(
       scope,
       context,
-      name === "visitorHint" ? "hint" : undefined,
+      stored ? "look" : name === "visitorHint" ? "hint" : undefined,
+      stored,
     );
     const { authorization, state, installed, resources, visitor } = read;
     return {

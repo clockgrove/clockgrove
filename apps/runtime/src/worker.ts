@@ -356,7 +356,11 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       version: 1;
       relationships: readonly import("@clockgrove/domain").StructuralRelationship[];
     }>;
-    select?(input: EntitySelectionRequest, context: TrustedContext): Promise<EntitySelection>;
+    select?(
+      input: EntitySelectionRequest,
+      context: TrustedContext,
+      guestRoom?: boolean,
+    ): Promise<EntitySelection>;
     residentHistory?(
       input: ResidentHistoryRequest,
       context: TrustedContext,
@@ -1478,10 +1482,16 @@ export class RuntimeWorker {
         );
         return said.stored?.value.status === "committed";
       };
-      const voice = await this.addressed(scope, actorId, context, note, begun).catch((error) => {
-        if (sound === undefined || !(error instanceof EntitySelectionUnavailableError)) throw error;
-        return this.observationRefusal(note, error);
-      });
+      // A sound can carry beyond the speaker's room. Only speech uses the guest's
+      // standing and witnessed words to open a conversation outside the membership room.
+      const speaking = sound === undefined;
+      const voice = await this.addressed(scope, actorId, context, note, begun, speaking).catch(
+        (error) => {
+          if (sound === undefined || !(error instanceof EntitySelectionUnavailableError))
+            throw error;
+          return this.observationRefusal(note, error);
+        },
+      );
       if (voice instanceof Response) return sound ? undefined : voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
@@ -1540,6 +1550,7 @@ export class RuntimeWorker {
             scope,
             actorId,
             threadId: guestThread(actorId),
+            heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
             voiceMode: voice,
           }),
         );
@@ -1868,12 +1879,14 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     allowDead: boolean | (() => Promise<boolean>) = false,
+    guestRoom = false,
   ): Promise<Response | VoiceMode> {
     const select = this.bindings.observation?.select;
     if (select === undefined) return refusal(note, "inspector_unavailable", 503);
     const actor = await select(
       { version: 1, ...scope, objectId: actorId } as EntitySelectionRequest,
       context,
+      guestRoom,
     );
     if (
       actor.physical.lifecycle === "dead" &&
@@ -2282,6 +2295,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type !== VISITOR_TRANSITION) return event;
     const {
+      places: _places,
       arrivalWay: _arrivalWay,
       heardArrivals: _heardArrivals,
       heardDepartures: _heardDepartures,

@@ -1,0 +1,4 @@
+{
+  "kind": "stays",
+  "reason": "Undo keeps finished files and attempt records so it cannot trigger another automatic charge for the same moment. Finished files and attempt costs stay. Each file belongs to one player and one moment. The world rechecks access before delivery."
+}

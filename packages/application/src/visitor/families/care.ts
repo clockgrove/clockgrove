@@ -16,6 +16,7 @@ import {
   type HarmChoice,
   identifiableItem,
   localPlayer,
+  observedMove,
   observePlayer,
   PLAIN_FEEDS,
   perceiveVisitorSpeech,
@@ -45,6 +46,7 @@ import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
+import { rememberPlacement } from "../transitions.js";
 
 const CARE = "visitor.care";
 type Care = BodyAction | { readonly kind: "harm-agreement"; readonly choice: HarmChoice };
@@ -334,10 +336,12 @@ export const careFamily: VisitorFamily<"care"> = {
       setback,
       wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
     };
+    let places: ReturnType<typeof observedMove> | undefined;
     const payload = (warning?: string) => ({
       action: care,
       ...(serving && { serving }),
       ...recovery,
+      ...(places && { places }),
       ...witnesses(),
       ...(warning && { warning, confirmCommandId }),
       ...(care.kind === "fatal" && policy.playerNeeds?.finalDeath && { finalDeath: true }),
@@ -389,6 +393,14 @@ export const careFamily: VisitorFamily<"care"> = {
             },
           );
         }
+        places = observedMove(
+          policy,
+          act,
+          state,
+          confirmed.state,
+          act.spaceId,
+          recovery.setback.wakeSpaceId as SpaceId,
+        );
       }
     }
     if (care.kind === "observe") {
@@ -505,7 +517,9 @@ export const careFamily: VisitorFamily<"care"> = {
       const next =
         !asked.ok && asked.code === "confirm-fatal" && warning ? decide(asked.warning) : asked;
       if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
-      return next.state;
+      return recovery
+        ? rememberPlacement(next.state, visitorOf(event.attribution), payload.places)
+        : next.state;
     },
   },
 };
