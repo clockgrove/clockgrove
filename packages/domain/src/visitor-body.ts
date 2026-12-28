@@ -87,6 +87,8 @@ export interface VisitorBody extends VisitorIdentity {
   readonly moves?: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
+  /** The subset found by feeling around, even when another sense could have found them. */
+  readonly touchFinds?: readonly ObjectId[];
   /** The last instruction, or why it ended. */
   readonly standing?: StandingAct;
   /** Local views in first-entry order. */
@@ -307,6 +309,10 @@ const visitorBodySchema = z.strictObject({
   standing: standingAct.optional(),
   turn: z.number().int().positive(),
   moves: z.number().int().positive().optional(),
+  touchFinds: z
+    .array(id)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   places: z.array(visitedPlace).optional(),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
@@ -324,8 +330,11 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
   JSON.stringify([visitor.principalId, visitor.worldMembershipId, visitor.personaId]);
 
 export function validateVisitorBody(body: VisitorBody): void {
+  if (!visitorBodySchema.safeParse(body).success)
+    throw new DomainValidationError("state.visitors", "invalid visitor");
+  const known = body.touchFinds && new Set(body.discoveries);
   if (
-    !visitorBodySchema.safeParse(body).success ||
+    body.touchFinds?.some((id) => !known?.has(id)) ||
     (body.lessons !== undefined &&
       (new Set(body.lessons.map(({ id }) => id)).size !== body.lessons.length ||
         body.lessons.some(({ id }) => !body.knowHow?.includes(id)))) ||

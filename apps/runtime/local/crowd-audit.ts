@@ -42,7 +42,7 @@ interface Fact {
     spaceId: string;
     text: string;
     action: { objectId: string; recipient: { personaId: string } };
-    fact: { action: string; gift: { spaceId: string } };
+    fact: { action: string; gift?: { spaceId: string } };
   };
 }
 
@@ -126,7 +126,7 @@ export async function createCrowdAudit(
         )
           expected.push({ sequence, spaceId: room });
         // An offer is seen by everyone here, the two it is between among them.
-        if (type === "visitor.commons" && payload.fact.gift.spaceId === room)
+        if (type === "visitor.commons" && payload.fact.gift && payload.fact.gift.spaceId === room)
           expected.push({ sequence, spaceId: room });
       }
       await withClient(fixture.environment, async (client) => {

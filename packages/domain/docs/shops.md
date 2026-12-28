@@ -46,3 +46,13 @@ player the positive whole `amount` from the till for delivering one unit of the 
 held by `receiveId`. That pile can start empty. Rent goes from player to till without
 goods. These declarations schedule no transfers. The resident must have needs or a
 conversation mode. Keep the resident, till and any stock or receiving pile in one place.
+
+For work without a delivery, replace the wages offer's `receiveId` with a service
+and a placed target. Use the damaged object for `mend` or the plot's plant for
+`plot-water`. Declare only one wage per service and target.
+
+```json
+{ "id": "desk", "purpose": "wages", "name": "Mend the desk", "actorId": "yard.cooper", "tillId": "yard.till", "service": "mend", "targetId": "yard.desk", "amount": 4 }
+```
+
+Each completed act earns the stated amount, independent of the quantity poured.

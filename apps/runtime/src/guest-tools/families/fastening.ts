@@ -1,4 +1,5 @@
-import type { GuestFamily } from "../family.js";
+import { turnAct } from "@clockgrove/contracts/client";
+import type { GuestCommand, GuestFamily } from "../family.js";
 import { list } from "../schema.js";
 
 declare module "../family.js" {
@@ -7,17 +8,24 @@ declare module "../family.js" {
   }
 }
 
+function command(kind: string): GuestCommand {
+  return {
+    partitionRevision: true,
+    performed: ({ payload }, receipt) => payload && turnAct(kind, payload, receipt),
+  };
+}
+
 export const fasteningGuestFamily: GuestFamily<"fastening"> = {
   id: "fastening",
   look: {
     actions: [{ order: 65, actions: (seen) => list(seen.fasteningActs) }],
   },
   commands: {
-    "visitor.fasten": { partitionRevision: true },
-    "visitor.unfasten": { partitionRevision: true },
-    "visitor.force": { partitionRevision: true },
-    "visitor.brace": { partitionRevision: true },
-    "visitor.bar": { partitionRevision: true },
+    "visitor.fasten": command("fasten"),
+    "visitor.unfasten": command("unfasten"),
+    "visitor.force": command("force"),
+    "visitor.brace": command("brace"),
+    "visitor.bar": command("bar"),
   },
   answered: ({ value }) =>
     typeof value.fastening === "string"

@@ -264,8 +264,8 @@ export class PostgreSqlWorldOwnerReader {
       .find(({ wait }) => wait?.commandId === commandId);
   }
 
-  /** Points earned while the wait's time passed, in journal order even after undo. */
-  async waitedPoints(
+  /** Points and game results earned while the wait's time passed, in journal order even after undo. */
+  async waitedGameFacts(
     authorization: RuntimeAuthorizationContext,
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
@@ -273,9 +273,9 @@ export class PostgreSqlWorldOwnerReader {
   ) {
     // The next player command may start at the same instant the wait ended.
     // A clock command can emit events attributed to a player acting on standing orders.
-    const points = await withClientTransaction(this.client, { authorization }, () =>
+    const facts = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
-        `SELECT e.payload -> 'fact' AS fact
+        `SELECT e.payload -> 'fact' AS fact, asked.attribution AS player
            FROM clockgrove.journal_events asked
            LEFT JOIN LATERAL (
              SELECT later.partition_sequence FROM clockgrove.journal_events later
@@ -297,16 +297,32 @@ export class PostgreSqlWorldOwnerReader {
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
             AND asked.command_id = $4 AND asked.event_type = $5
             AND e.command_id <> asked.command_id AND e.simulation_time <= $6
-            AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-points'
+            AND e.event_type = 'visitor.commons' AND ((e.payload #>> '{fact,action}' = 'game-points'
             AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
             AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
-            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
+            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId')
+            OR (e.payload #>> '{fact,action}' = 'game-ended'
+                AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
+                  'principalId', asked.attribution ->> 'principalId',
+                  'worldMembershipId', asked.attribution ->> 'worldMembershipId',
+                  'personaId', asked.attribution ->> 'personaId'))))
             AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
           ORDER BY e.partition_sequence`,
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
       ),
     );
-    return points.rows.map((row) => record(row, "points").fact);
+    return facts.rows.map((row) => {
+      const { fact, player } = record(row, "game fact");
+      const by = record(player, "waiter");
+      return {
+        fact,
+        player: {
+          principalId: text(by, "principalId"),
+          worldMembershipId: text(by, "worldMembershipId"),
+          personaId: text(by, "personaId"),
+        },
+      };
+    });
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */
