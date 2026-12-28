@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -48,15 +49,15 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
   else if (recording) {
     env.NODE_OPTIONS = "--import=" + new URL("preload.mjs", import.meta.url).href;
     env.RECORDING = recording;
-    env.AI_GATEWAY_API_KEY = "recorded";
+    env.AI_GATEWAY_API_KEY = randomUUID();
     if (body.kind === "photo")
       Object.assign(env, {
-        AWS_ACCESS_KEY_ID: "recorded",
-        AWS_SECRET_ACCESS_KEY: "recorded",
+        AWS_ACCESS_KEY_ID: randomUUID(),
+        AWS_SECRET_ACCESS_KEY: randomUUID(),
         AWS_REGION: "us-east-1",
-        ANTHROPIC_API_KEY: "recorded",
+        ANTHROPIC_API_KEY: randomUUID(),
       });
-    if (body.kind === "sound") env.OPENAI_API_KEY = "recorded";
+    if (body.kind === "sound") env.OPENAI_API_KEY = randomUUID();
   }
   const start = performance.now();
   const task = promisify(execFile)(command, [job], {
