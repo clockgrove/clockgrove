@@ -185,7 +185,6 @@ export function materialScene(
     const entity = entities.get(id);
     if (!entity || !active(entity) || hasCharacter(entity)) continue;
     if (entity.useCondition?.broken || entity.useCondition?.consumed) broken.add(id);
-    if (entity.useCondition?.consumed) continue;
     if (placedBy) placements.set(id, placedBy);
     else if (entity.carriage?.last)
       placements.set(id, holderKey({ kind: "persona", personaId: entity.carriage.last }));

@@ -14,6 +14,7 @@ import { decideDamage, replayDamage } from "../src/visitor/damage.js";
 import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { decideVisitorUse } from "../src/visitor/families/using.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
+import { burningSpaces } from "../src/visitor/light.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { decideRestore, replayRestore } from "../src/visitor/restore.js";
 import { elementScene, initialWorldElements } from "../src/world/elements.js";
@@ -164,6 +165,24 @@ it("spills on impact and last use without waiting or refilling", async () => {
   });
   expect(createWorldState(spent).elements).toMatchObject({ spilled: spill, fuels: [], things: {} });
   expect(spent.entities.map((t) => t.objectId)).toEqual([hammer]);
+});
+it("keeps a consumed jug exposed until burnout or rain ends its light", async () => {
+  for (const rain of [false, true]) {
+    const base = await start("burning", rain);
+    const used = decideVisitorUse(policy, live(base.state), visitor, {
+      toolId: hammer,
+      targetId: jug,
+      use: "consume",
+    });
+    if (!used.ok) throw new Error(used.reason);
+    const state = createWorldState(used.state);
+    expect(burningSpaces(state, emptyVisitorSenses)).toEqual(["zone"]);
+    const after = runChain({ ...base, state }, "exposure", rain ? 1000n : 3000n).world.state;
+    expect(after.elements!.things.jug).toEqual(
+      rain ? { heat: "charred", wetness: "damp" } : { heat: "charred", wetness: "dry", ash: true },
+    );
+    expect(burningSpaces(after, emptyVisitorSenses)).toEqual([]);
+  }
 });
 it("attributes exposed pieces and returned fuel to their latest placement", async () => {
   const wet = await start("cold", true);
