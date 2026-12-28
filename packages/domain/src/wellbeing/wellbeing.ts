@@ -32,6 +32,12 @@ export interface WellbeingPolicy {
 }
 
 export interface WellbeingEntry {
+  /** Next warning index for this stay. Null marks a spent danger. */
+  readonly danger?: {
+    readonly spaceId: string;
+    readonly since: SimTimeMs;
+    readonly next: number | null;
+  };
   readonly objectId: ObjectId;
   readonly thirst: number;
   readonly thirstRemainder: bigint;
@@ -51,6 +57,8 @@ export type WellbeingEventData =
   | Readonly<{
       type: "wellbeing.integrated";
       payload: Readonly<{
+        danger?: WellbeingEntry["danger"] | null;
+        dangerWarning?: string;
         objectId: ObjectId;
         thirst: number;
         thirstRemainder: bigint;
@@ -196,6 +204,7 @@ export function validateWellbeingState(
         "healthRemainder",
         "comfort",
         "integratedAt",
+        ...(entry && Object.hasOwn(entry, "danger") ? ["danger"] : []),
       ],
       at,
     );
@@ -216,7 +225,20 @@ export function validateWellbeingState(
     const time = record.integratedAt;
     if (typeof time !== "bigint" || time < 0n || time > MAX_SIM_TIME)
       fail(`${at}.integratedAt`, "expected nonnegative signed-64-bit simulation milliseconds");
-    if (frozen) validEntries.add(entry as object);
+    if (record.danger !== undefined) {
+      const d = exactObject(record.danger, ["spaceId", "since", "next"], at + ".danger");
+      if (
+        typeof d.spaceId !== "string" ||
+        !d.spaceId.trim() ||
+        typeof d.since !== "bigint" ||
+        d.since < 0n ||
+        d.since > time ||
+        (d.next !== null &&
+          (typeof d.next !== "number" || !Number.isSafeInteger(d.next) || d.next < 0))
+      )
+        fail(at + ".danger", "invalid resident exposure");
+    }
+    if (frozen && record.danger === undefined) validEntries.add(entry as object);
   }
 }
 

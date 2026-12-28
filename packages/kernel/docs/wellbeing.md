@@ -32,12 +32,16 @@ actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainde
 
 ## Events
 
-Version 1, one reducer each. None is perceivable. `resource.event-authority.<world command>@1`
+Version 1, one reducer each. Only the exposed actor perceives an authored `dangerWarning`.
+Resident dangers use clock barriers. Settle overdue steps after rule edits at the current time.
+Record entry, warnings and fatal exposure on `wellbeing.integrated`. Leaving ends the stay.
+The last step takes health to zero once per stay and triggers health death under lifecycle rules.
+`resource.event-authority.<world command>@1`
 allows all four.
 
 | Event | Payload | Effect |
 | --- | --- | --- |
-| `wellbeing.integrated` | `{objectId, thirst, thirstRemainder, health, healthRemainder, integratedAt}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
+| `wellbeing.integrated` | `{objectId, thirst, thirstRemainder, health, healthRemainder, integratedAt, danger?, dangerWarning?}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
 | `needs.threshold-crossed` | `{objectId, need, value}` for `hunger` or `thirst` reaching its urgent level | None |
 | `comfort.changed` | `{objectId, comfort, causes}` | Sets the entry's comfort |
 | `health.threshold-crossed` | `{objectId, threshold: "critical", direction: "entered" \| "left", health}` | None |
@@ -70,7 +74,7 @@ The minimum is `perActor*actors + plants + water holders + 1`. `perActor` is 2 w
 
 | Group | Counts |
 | --- | --- |
-| Crossing | `perActor` per concerned actor, plus crossings, comfort, health, environment and ecology events |
+| Crossing | `perActor` per concerned actor, plus one per exposure change, crossings, comfort, health, environment and ecology events |
 | Decision | The actor's integration events, plant integrations and `routine.selected`; unchanged decisions are empty except the checkpoint below ([utility decisions](utility-decisions.md)) |
 | Final | The minimum above: every integration plus `time.advanced` |
 

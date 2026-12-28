@@ -121,6 +121,7 @@ export async function startWorld(
     clashes?: Parameters<typeof comeInAmounts>[3];
     behavior?: object;
     tellDeeds?: boolean;
+    dog?: boolean;
     soundOnly?: true;
     /** What those things can be made into. */
     recipes?: readonly object[];
@@ -140,9 +141,19 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
-    const source = extra.soundOnly
-      ? await visitorSource("sound")
-      : await buildVisitorWorldSource(extra.tellDeeds);
+    const visitor = (tellDeeds?: boolean) =>
+      extra.soundOnly ? visitorSource("sound") : buildVisitorWorldSource(tellDeeds);
+    const source = extra.dog
+      ? await (await import("./characters-fixture.js")).charactersSource()
+      : await visitor(extra.tellDeeds);
+    if (extra.dog) {
+      const senses = await visitor(true);
+      const path = "policies/perception.json";
+      source.manifest.policies.push(
+        senses.manifest.policies.find((p: { path: string }) => p.path === path)!,
+      );
+      source.resources[path] = senses.resources[path]!;
+    }
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;

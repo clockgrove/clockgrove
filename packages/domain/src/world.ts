@@ -95,6 +95,7 @@ import { lifecycleDeath } from "./sections/lifecycle.js";
 import { liftsAfter } from "./sections/people.js";
 import { isResidentContact } from "./sections/residentRounds.js";
 import { validateResourcePerception } from "./sections/resources.js";
+import { wellbeingAfterMovement } from "./sections/wellbeing.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
 import type { MovementRecord } from "./spatial/movement.js";
@@ -1037,7 +1038,9 @@ export function reducePlaceEvent(
   event: WorldEvent,
   elsewhere: Elsewhere,
 ): WorldState {
-  const next = reduceContact(state, event, elsewhere);
+  let next = reduceContact(state, event, elsewhere);
+  const wellbeing = wellbeingAfterMovement(next, event);
+  if (wellbeing) next = nextWorldState(next, { ...next, wellbeing });
   return event.waterHarm
     ? nextWorldState(
         state,
