@@ -120,6 +120,28 @@ export interface VisitorWaiting {
   readonly startsInMs?: number;
 }
 
+export type VisitorPreview =
+  | Readonly<{ status: "accepted" }>
+  | Readonly<{ status: "confirm" | "refused"; refusal: VisitorRefusal }>
+  | Readonly<{ status: "failed"; refused: string }>;
+
+export function decodeVisitorPreview(body: unknown): VisitorPreview {
+  const { status, refusal } = record(body, "visitor preview");
+  if (status === "accepted") return { status };
+  if (status !== "confirm" && status !== "refused")
+    throw new ContractDecodeError("status", "unexpected visitor preview");
+  const { code, reason } = record(refusal, "refusal");
+  if ((code === "confirmation-required") !== (status === "confirm"))
+    throw new ContractDecodeError("code", "inconsistent confirmation");
+  return {
+    status,
+    refusal: {
+      code: string(code, "code"),
+      reason: reason === null ? null : string(reason, "reason"),
+    },
+  };
+}
+
 export type VisitorCommandResult =
   | VisitorReceipt
   | VisitorWaiting
@@ -411,7 +433,21 @@ export type AskedAction =
   | { kind: "take" | "light" | "extinguish"; objectId: string }
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
-export type VisitorAction =
+type SkillAct = Extract<OrdinaryAct, { kind: "move" | "mobility" | "use" | "sense" }>;
+type SkillAttempt<T extends SkillAct = SkillAct> = T extends SkillAct
+  ? {
+      kind: "try";
+      gameId: string;
+      result: "good" | "fair" | "poor";
+      type: `visitor.${T["kind"]}`;
+      action: Omit<T, "kind" | "confirmCommandId">;
+      confirmCommandId?: string;
+    }
+  : never;
+
+export type VisitorAction = OrdinaryAct | SkillAttempt;
+
+type OrdinaryAct =
   | { kind: "commons"; action: { kind: "encounter"; label: string } }
   | {
       kind: "commons";
@@ -421,7 +457,10 @@ export type VisitorAction =
         answers: readonly { answer: string; citation: string }[];
       };
     }
-  | { kind: "sense"; action: { kind: "light" | "extinguish"; target: string } }
+  | {
+      kind: "sense";
+      action: { kind: "light" | "extinguish"; target: string } | { kind: "listen" | "touch" };
+    }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "bar"; confirmCommandId?: string; objectId: string; targetId: string }
@@ -475,6 +514,7 @@ export type VisitorAction =
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
   "commons",
+  "try",
   "fasten",
   "unfasten",
   "force",

@@ -77,6 +77,7 @@ import {
   visitorCommandGrant,
   visitorStanding,
   type WorldBehaviorPack,
+  type WorldCommandJournal,
   type WorldCommandResult,
   type WorldCommandValue,
   WorldContinuationPendingError,
@@ -947,6 +948,33 @@ function sightOf(
     brought,
     act: view.body?.standing,
   };
+}
+
+/** Leaves the journal through rollback, carrying only what the visitor may hear. */
+class VisitorPreview extends Error {
+  constructor(
+    readonly answer:
+      | { status: "accepted" }
+      | { status: "confirm" | "refused"; refusal: { code: string; reason: string | null } },
+  ) {
+    super("visitor preview");
+  }
+
+  static from(value: WorldCommandValue) {
+    if (value.status === "refused") {
+      const { code, reason } = value.refusal;
+      return new VisitorPreview({
+        status: code === "confirmation-required" ? "confirm" : "refused",
+        refusal: { code, reason: reason ?? null },
+      });
+    }
+    if (value.status === "denied")
+      return new VisitorPreview({
+        status: "refused",
+        refusal: { code: value.reasonCode, reason: VISITOR_DENIED },
+      });
+    return new VisitorPreview({ status: "accepted" });
+  }
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -2296,8 +2324,53 @@ export class PostgreSqlCommandOwner {
     }
   }
 
+  /** Judge a fresh act at stored time. No catch-up, model ports, queue, notifications or append.
+   * Even begin_command and any early journal refusal must leave no receipt. */
+  async previewVisitor(input: WorldCommandInput, context: TrustedExecutionContext) {
+    if (!isVisitorCommand(input.command.type))
+      throw new ContractDecodeError("command.type", "expected visitor act");
+    try {
+      return await withAtomicWorldCommands(
+        this.client,
+        worldAuthorization(context),
+        async (scoped): Promise<never> => {
+          const owner = new PostgreSqlCommandOwner(scoped);
+          const journal = new PostgreSqlWorldCommandJournal(
+            scoped,
+            undefined,
+            {},
+            undefined,
+            input.epochs,
+          );
+          const probe: WorldCommandJournal = {
+            executeWorldCommand(request, step, ...rest) {
+              return journal.executeWorldCommand(
+                request,
+                (locked) => {
+                  const answer = step(locked);
+                  throw VisitorPreview.from(restoreWorldCommandValue(answer.stableResult));
+                },
+                ...rest,
+              );
+            },
+          };
+          const result = await owner.submitAt(
+            { ...input, probe },
+            context,
+            () => BigInt(now()),
+            undefined,
+          );
+          throw VisitorPreview.from(result.value);
+        },
+      );
+    } catch (error) {
+      if (error instanceof VisitorPreview) return error.answer;
+      throw error;
+    }
+  }
+
   private async submitAt(
-    input: WorldCommandInput,
+    input: WorldCommandInput & { readonly probe?: WorldCommandJournal },
     context: TrustedExecutionContext,
     trustedWallTime: () => bigint,
     ownerGeneration: bigint | undefined,
@@ -2423,28 +2496,30 @@ export class PostgreSqlCommandOwner {
         }),
       },
       {
-        journal: place
-          ? place.journal.forAct(
-              {
+        journal:
+          input.probe ??
+          (place
+            ? place.journal.forAct(
+                {
+                  fence,
+                  ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+                  ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
+                  ...(place.meter === undefined ? {} : { meter: place.meter }),
+                  ...place.turn,
+                },
+                run?.policyVersion,
+              )
+            : new PostgreSqlWorldCommandJournal(
+                this.client,
+                this.notifier,
+                {},
+                undefined,
                 fence,
-                ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
-                ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
-                ...(place.meter === undefined ? {} : { meter: place.meter }),
-                ...place.turn,
-              },
-              run?.policyVersion,
-            )
-          : new PostgreSqlWorldCommandJournal(
-              this.client,
-              this.notifier,
-              {},
-              undefined,
-              fence,
-              run?.policyVersion,
-              ownerGeneration,
-              this.metrics,
-              input.removePlayer,
-            ),
+                run?.policyVersion,
+                ownerGeneration,
+                this.metrics,
+                input.removePlayer,
+              )),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal),
         ...(command.type === "visitor.referee" &&

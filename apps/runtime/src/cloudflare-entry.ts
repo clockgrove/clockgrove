@@ -4672,11 +4672,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         },
         visitorContext: async (asked, caller, revision) => {
           const { scope, context } = await atHome(env, asked, caller);
-          if (scope.timelineId.startsWith("branch:"))
+          if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          if (revision) await livedThrough(scope, context);
+          if (revision === true) await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
-            ...(await owner.visitorContext(scope, context, revision)),
+            ...(await owner.visitorContext(scope, context, revision !== false)),
             // Acts are asked, and their caller checked, for the room this was asked of.
             spaceId: asked.spaceId,
           }));
@@ -4854,6 +4854,22 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
+        previewVisitor: async (input, context, placed) => {
+          const { scope } = input;
+          if (!placed && scope.timelineId.startsWith("branch:"))
+            throw new AuthorizationRefusedError("branch command required");
+          const home = placed ? { scope, context } : await atHome(env, scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.previewVisitor(
+              {
+                ...input,
+                scope: home.scope,
+                ...(home.scope.spaceId !== scope.spaceId && { room: scope.spaceId }),
+              },
+              home.context,
+            ),
+          );
+        },
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         plainLine: (scope, context, actorId) =>

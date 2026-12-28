@@ -398,6 +398,11 @@ export interface RuntimeOwnerBindings extends RouteBindings {
    */
   readonly journal?: Journal;
   readonly worldCommands?: VisitorReads & {
+    previewVisitor?(
+      input: WorldCommandInput,
+      context: TrustedContext,
+      placed?: boolean,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["previewVisitor"]>;
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
@@ -755,7 +760,12 @@ export class RuntimeWorker {
     );
   }
 
-  async worldCommand(request: Request, note: RequestNote, mcpClientId?: string): Promise<Response> {
+  async worldCommand(
+    request: Request,
+    note: RequestNote,
+    mcpClientId?: string,
+    preview = false,
+  ): Promise<Response> {
     let visitor: WorldCommandInput["command"] | undefined;
     let scope: RuntimeScope | undefined;
     let chosen: ChosenAct | undefined;
@@ -766,6 +776,19 @@ export class RuntimeWorker {
       async () => {
         // Read from a copy: an act the player's words become is asked for with the same request.
         let input = decodeWorldCommandInput(await request.clone().json());
+        if (preview) {
+          if (!isVisitorCommand(input.command.type))
+            throw new ContractDecodeError("command.type", "expected visitor act");
+          // Always judge now, even when asked with a previously submitted envelope.
+          input = {
+            ...input,
+            requireVisitorIdentity: true,
+            command: {
+              ...input.command,
+              commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+            },
+          };
+        }
         scope = input.scope;
         let writing: HeldWords | undefined;
         let attempt: HeldWords | undefined;
@@ -830,8 +853,8 @@ export class RuntimeWorker {
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
-          ...(heard === undefined ? {} : { heard }),
-          ...(seen === undefined ? {} : { seen }),
+          ...(preview || heard === undefined ? {} : { heard }),
+          ...(preview || seen === undefined ? {} : { seen }),
           ...(writing === undefined ? {} : { writing }),
           ...(attempt === undefined ? {} : { attempt }),
         };
@@ -849,7 +872,10 @@ export class RuntimeWorker {
           };
         return worldResult(note, result, replayed, visitor);
       },
-      { physicalCommand: mcpClientId === undefined },
+      {
+        physicalCommand: mcpClientId === undefined,
+        ...(preview && { preview: true, recordDenial: false, authorizeFirst: true }),
+      },
     );
     return chosen && scope ? this.playChosen(request, note, scope, chosen) : answer;
   }
@@ -1007,6 +1033,7 @@ export class RuntimeWorker {
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
       readonly physicalCommand?: boolean;
+      readonly preview?: true;
     } = {},
   ): Promise<Response> {
     let input: WorldCommandInput | undefined;
@@ -1066,6 +1093,8 @@ export class RuntimeWorker {
           identified.identity.externalIdentityId,
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
+      // A preview must never enter the receipt replay path, which can finish a turn.
+      if (options.preview && prepared.stored) throw new WorldOwnerUnavailableError();
       const { personalDetails } = this.bindings;
       const { judgement } = prepared;
       if (judgement?.admission?.decision === "admitted") {
@@ -1220,6 +1249,11 @@ export class RuntimeWorker {
       const placed =
         prepared.placed ??
         (prepared.branchMember && mayWriteBranch(input, context, prepared.branchMember));
+      if (options.preview) {
+        if (!bindings.previewVisitor) throw new WorldOwnerUnavailableError();
+        const preview = await bindings.previewVisitor(submission, context, placed);
+        return jsonResponse(preview, 200);
+      }
       const result = await withTrace(
         {
           ...(currentTrace() ?? { traceId: freshTraceId() }),
