@@ -3,6 +3,7 @@ import {
   DomainValidationError,
   giftFact,
   holdFact,
+  parseHoldFact,
   parseStallFact,
   parseVisitorElementFact,
   parseWayFact,
@@ -149,7 +150,10 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
   }
   // The participants and the seller identity are journal details.
   const privateFact =
-    holdFact(payload.fact) ?? parseWayFact(payload.fact) ?? parseStallFact(payload.fact);
+    holdFact(payload.fact) ??
+    parseHoldFact(payload.fact) ??
+    parseWayFact(payload.fact) ??
+    parseStallFact(payload.fact);
   if (privateFact) {
     const shown = { ...payload, fact: { action: privateFact.action } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };

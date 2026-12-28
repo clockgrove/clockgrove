@@ -103,11 +103,20 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
   let hold: HoldFor;
   if (asking) {
     const helper = findPerson(act, action.personId);
+    const recipient = locked.holdings?.presentRecipient;
     const player =
       helper?.kind === "persona"
         ? visitors
             .using(helper.personaId)
-            .find((b) => b.spaceId === spaceId && !b.steppedOut && !b.needs?.diedBy)
+            .find(
+              (b) =>
+                b.spaceId === spaceId &&
+                !b.steppedOut &&
+                !b.needs?.diedBy &&
+                (!recipient ||
+                  (recipient.recipientPrincipalId === b.principalId &&
+                    recipient.recipientWorldMembershipId === b.worldMembershipId)),
+            )
         : undefined;
     if (!helper || (helper.kind === "persona" && (!player || helper.personaId === personaId)))
       return refused({

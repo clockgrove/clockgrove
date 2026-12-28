@@ -6,7 +6,8 @@ import type { Look, OpenAct, SightedRead } from "./family.js";
 import { peopleHere } from "./people.js";
 import { withVisitorSnapshot } from "./way-back.js";
 
-type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
+  Partial<Pick<VisitorOffer, "says">>;
 
 const orderActs = new Set(["visitor.question", "visitor.detain", "visitor.hear"]);
 
@@ -58,7 +59,8 @@ export async function choices(
 ) {
   const { sight, state, visitor, authorization } = read;
   const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
-  if (!view.ok || state.games?.over) return [];
+  const holdChoices: { act: VisitorOffer["act"]; says: string }[] = [];
+  if (!view.ok || state.games?.over) return { ready: [], holdChoices };
   const look: Look = { ...read, view, watching: false, clockPolicy: undefined };
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
@@ -120,8 +122,22 @@ export async function choices(
     : undefined;
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
-    if (typeof act.personId === "string" && !nearby.has(act.personId)) return false;
+    if (
+      typeof act.personId === "string" &&
+      !nearby.has(act.personId) &&
+      !(act.kind === "ask-hold" && visible.has(act.personId))
+    )
+      return false;
     if (typeof act.objectId === "string" && !visible.has(act.objectId)) return false;
+    // Keep the words of visible requests even when the answer will be a refusal.
+    if (
+      type === "visitor.commons" &&
+      candidate.says &&
+      ["ask-hold", "accept-hold", "decline-hold", "end-hold"].includes(act.kind)
+    ) {
+      holdChoices.push({ act, says: candidate.says });
+      return true;
+    }
     if (act.kind === "amount-clash")
       return !!clashes?.some(
         ({ id, left, right }) =>
@@ -160,6 +176,7 @@ export async function choices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
         { people, shown, extra, available },
       ),
+    true,
   );
-  return (judged ?? []).map(played);
+  return { ready: (judged ?? []).map(played), holdChoices };
 }

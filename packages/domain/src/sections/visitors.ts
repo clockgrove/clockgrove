@@ -16,7 +16,7 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors";
-      thing: "quietFor" | "carriage" | "heldBy" | "burning";
+      thing: "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
     };
   }
 }
@@ -30,6 +30,8 @@ declare module "../world.js" {
     readonly quietFor?: readonly WorldPersonaId[];
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
+    /** A temporary handoff to a resident. Ownership stays unchanged. */
+    readonly heldFor?: WorldPersonaId;
     /** First placement and last visitor to carry this thing, including inside another. */
     readonly carriage?: {
       readonly spaceId: SpaceId;
@@ -80,6 +82,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
     carriage: {
       check: (thing) => validateOwnedPart(thing.carriage, carriage.parse),
+      kept: () => true,
+    },
+    heldFor: {
+      check: (thing) => validateOwnedPart(thing.heldFor, id.parse),
       kept: () => true,
     },
     heldBy: {

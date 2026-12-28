@@ -19,6 +19,8 @@ import {
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   giftFact,
+  type HoldFact,
+  holdFact,
   parseOwningFact,
   parseVisitorElementFact,
   returnExit,
@@ -27,6 +29,24 @@ import {
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
 import { visibleUse } from "./scene-damage.js";
+
+/** Explicit answers and releases, plus involuntary endings caused by other acts. */
+export function* holdChanges(
+  event: StoredEvent,
+  before: WorldState,
+  after: WorldState,
+): Generator<HoldFact> {
+  const explicit =
+    event.type === VISITOR_COMMONS
+      ? holdFact((event.payload as { fact?: unknown }).fact)
+      : undefined;
+  if (explicit) yield explicit;
+  const active = new Set(after.holdsFor?.map((h) => h.id));
+  for (const hold of before.holdsFor ?? []) {
+    if (hold.id !== explicit?.hold.id && !active.has(hold.id) && hold.agreed)
+      yield { kind: "holding-for", action: "set-down", hold };
+  }
+}
 
 export function handlingName(thing: ReturnType<typeof visitorItem>) {
   return thing && "article" in thing

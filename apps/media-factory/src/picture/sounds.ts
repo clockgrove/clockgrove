@@ -116,9 +116,19 @@ export async function createSounds(
 ): Promise<Sounds | undefined> {
   if (look === undefined || look.sounds.size === 0) return undefined;
   const sounds = look.sounds;
+  // Several light levels can use one bed. Measure identical assets once per
+  // invocation, still applying the role-specific duration check to every key.
+  const measured = new Map<string, { bytes: Buffer; seconds: number }>();
   for (const sound of sounds.values()) {
-    const seconds = await mixer.seconds(sound.bytes, {
-      signal: AbortSignal.timeout(MIX_DEADLINE_MS),
+    const prior = measured.get(sound.path);
+    const seconds = prior?.bytes.equals(sound.bytes)
+      ? prior.seconds
+      : await mixer.seconds(sound.bytes, {
+          signal: AbortSignal.timeout(MIX_DEADLINE_MS),
+        });
+    measured.set(sound.path, {
+      bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
+      seconds,
     });
     const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
     if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)

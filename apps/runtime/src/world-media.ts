@@ -47,12 +47,26 @@ type Turn = {
   grant(): Promise<Grant>;
   presents: ClientPresents;
   answer: object;
+  radio?: object;
+  clip?: string;
+  pending?(id: string): void;
   story(): Promise<readonly object[] | undefined>;
   automatic: boolean;
 };
 
 function gate(form: Form, { allowed, granted }: Grant) {
   return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
+}
+
+export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
+  if (!factory) return [];
+  const { look, paid } = factory.settings;
+  return (Object.keys(kinds) as Form[]).filter((form) => {
+    if (!gate(form, grant).allowed) return false;
+    if (form === "sound") return look && "sounds" in look;
+    if (form === "radio") return paid && look && "radio" in look;
+    return form === "pictures" || !!paid;
+  });
 }
 
 function unpack(frame: Uint8Array, audio: boolean) {
@@ -104,10 +118,16 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
   const { look, files, paid } = factory.settings;
+  if (form === "radio" && (!look || !("radio" in look)))
+    return missing("This world has radio off.");
+  if (form === "sound" && (!look || !("sounds" in look)))
+    return missing("This world has sound clips off.");
   const audio = form === "sound" || form === "radio";
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
-  if (!free && !show) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
+  if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
+  if (form === "painting" && "light" in answer && answer.light === "dark")
+    return missing("It is dark.");
   const moments = form === "strip" ? await turn.story() : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
@@ -117,7 +137,11 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
       look,
       files,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
-      ...(moments ? { chain: { world: scope.worldId, visitor: holder, moments } } : { answer }),
+      ...(moments
+        ? { chain: { world: scope.worldId, visitor: holder, moments } }
+        : form === "radio" && turn.radio
+          ? turn.radio
+          : { answer }),
       ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
     }) + "\n";
   let failure: string | undefined;
@@ -149,12 +173,14 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
     if (frame && !(await allowed())) return missing();
   } else {
     if (!paid) return missing("This world has paid media off.");
-    const moment = Buffer.from(
-      await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(JSON.stringify([scope.timelineId, scope.spaceId, form, input])),
-      ),
-    ).toString("hex");
+    const moment =
+      turn.clip ??
+      Buffer.from(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(JSON.stringify([scope.timelineId, scope.spaceId, form, input])),
+        ),
+      ).toString("hex");
     const result = await factory.store(scope)(
       {
         holder,
@@ -162,18 +188,27 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
         medium: audio ? "sound" : "picture",
         limitMicrousd: paid.limitMicrousd,
         automatic,
+        collect: !!turn.clip,
         allowed,
       },
-      run,
+      async () => {
+        if (form === "radio" && !signal.aborted) turn.pending?.(moment);
+        return run();
+      },
     );
+    if (result.status === "failed") return missing(failure ?? "The job failed.");
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
     if (result.status === "superseded") return missing("A newer request took its place.");
-    if (result.status === "pending") return missing("The world is still making it.");
+    if (result.status === "pending") {
+      if (turn.clip) turn.pending?.(moment);
+      return missing("The world is still making it.");
+    }
     if (result.status === "attempted") return missing("This job was already attempted.");
     if ("frame" in result) frame = result.frame;
   }
   const content = frame && unpack(frame, audio).content;
   if (!content) return missing(failure);
+  if (turn.clip && !show) return content.slice(0, 1);
   return show
     ? content
     : [...content.slice(0, 1), ...missing(MEDIA_REFUSAL_SENTENCES.client_cannot)];
@@ -183,19 +218,30 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
   // Match the existing foreground turn wait. The command host also enforces its own deadline.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const forms: Form[] = asked === "both" ? ["pictures", "sound"] : [asked];
     const content = [];
+    let clip: string | undefined;
     for (const form of forms) {
       const missing = [text(labels[form] + " unavailable. The world took too long.")];
       if (controller.signal.aborted) {
         content.push(...missing);
         continue;
       }
-      const running = render(factory, turn, form, controller.signal).catch(() => [
-        text(labels[form] + " unavailable. The job failed."),
-      ]);
+      // Give the second command its own interval only when the first finished.
+      timer = setTimeout(() => controller.abort(), 2000);
+      const running = render(
+        factory,
+        {
+          ...turn,
+          pending: (id) => {
+            clip = id;
+          },
+        },
+        form,
+        controller.signal,
+      ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
       if (form !== "pictures" && form !== "sound") factory.retain(running);
       const result = await Promise.race([
@@ -204,9 +250,18 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           controller.signal.addEventListener("abort", () => resolve(missing)),
         ),
       ]);
+      clearTimeout(timer);
+      if (clip && (controller.signal.aborted || turn.clip)) {
+        content.push(
+          text(
+            `Radio play pending. Call play_look with this player's token and clip "${clip}", or collect it on the turn route.`,
+          ),
+        );
+        return { content, clip };
+      }
       content.push(...result);
     }
-    return content;
+    return { content };
   } finally {
     clearTimeout(timer);
   }

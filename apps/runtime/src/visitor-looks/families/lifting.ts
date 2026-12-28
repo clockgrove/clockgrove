@@ -1,4 +1,11 @@
-import { type Holder, invitation, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
+import {
+  type Holder,
+  invitation,
+  openLifts,
+  personaHolder,
+  sameHolder,
+  visitorKey,
+} from "@clockgrove/domain";
 import {
   identifiableItem,
   pendingLift,
@@ -36,6 +43,13 @@ declare module "../family.js" {
     lifting: true;
   }
   interface LookFields {
+    readonly holdsFor: readonly {
+      readonly holdId: string;
+      readonly agreed: boolean;
+      readonly asker: Participant;
+      readonly helper?: Participant;
+      readonly name?: string;
+    }[];
     readonly wayHelp: readonly {
       readonly actions: readonly HelpAction[];
       readonly help: string;
@@ -86,7 +100,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           remembersVisitorExit(policy, { personaId, senses }, room, exit)
         );
       }) ?? [];
-    const held = support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
+    const held =
+      state.entities.some((item) => item.heldFor === personaId) ||
+      support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
     return [
       ...(ways.some((e) => e.way?.high) ? actsOf("leg-up") : []),
       ...(ways.some((e) => e.way?.steady) ? actsOf("steady", "hold-open") : []),
@@ -96,6 +112,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           : [],
       ),
       ...(policy.mobility ? actsOf("lift") : []),
+      ...(policy.mobility && policy.entities.some(({ manner }) => manner?.heeds?.includes("hold"))
+        ? actsOf("hold-for")
+        : []),
       ...(lifts.some(({ asked }) => asked.some(isSelf))
         ? ["accept", "decline"].map((kind) => ({ kind, help: "lift" }))
         : []),
@@ -110,10 +129,12 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         state,
         resources,
         person,
-        visitor: { personaId },
+        visitor,
+        authorization,
         sight: { policy, observer },
       }) {
-        if (!state.lifts && !state.waySupport) return {};
+        if (!state.lifts && !state.waySupport && !state.holdsFor) return {};
+        const { personaId } = visitor;
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
         const lit =
@@ -133,6 +154,26 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           const character = identifiableItem(policy, observer, one.objectId, lit);
           return character && { id: character.id, name: character.name };
         };
+        const key = visitorKey({ ...visitor, principalId: authorization.principalId });
+        const holdsFor = (state.holdsFor ?? []).flatMap((h) => {
+          if (visitorKey(h.asker) !== key && (!h.player || visitorKey(h.player) !== key)) return [];
+          const named = (id: string) => {
+            const { id: publicId, name } = person(id);
+            return { id: publicId, name };
+          };
+          const helper =
+            h.helper.kind === "persona" ? named(h.helper.personaId) : participant(h.helper);
+          const thing = seen(h.objectId);
+          return [
+            {
+              holdId: h.id,
+              agreed: h.agreed,
+              asker: named(h.asker.personaId),
+              ...(helper && { helper }),
+              ...(thing && { name: thing.name }),
+            },
+          ];
+        });
         const participants = (people: readonly Holder[]) =>
           people.flatMap((one) => participant(one) ?? []);
         const lifts = openLifts(state).flatMap((lift) => {
@@ -203,7 +244,11 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
             ];
           },
         );
-        return { ...(lifts.length && { lifts }), ...(wayHelp.length && { wayHelp }) };
+        return {
+          ...(holdsFor.length && { holdsFor }),
+          ...(lifts.length && { lifts }),
+          ...(wayHelp.length && { wayHelp }),
+        };
       },
     },
   ],

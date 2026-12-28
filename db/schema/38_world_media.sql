@@ -38,6 +38,15 @@ BEGIN
      OR clockgrove.world_is_ready(t,w) IS NOT TRUE THEN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
   END IF;
+  -- A collection cannot reserve, supersede or extend the lifetime of a job.
+  IF job IS NULL THEN
+    SELECT frame, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+      INTO result, active FROM clockgrove.world_media
+      WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
+    status := CASE WHEN result IS NOT NULL THEN 'kept' WHEN active THEN 'pending' ELSE 'refused' END;
+    RETURN QUERY SELECT status, result;
+    RETURN;
+  END IF;
   -- The upsert locks this world's media account through lookup and admission.
   INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,purpose,limit_microusd)
     VALUES(t,town,'media',allowance)
