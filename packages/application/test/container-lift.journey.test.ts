@@ -18,7 +18,7 @@ it("takes a shared load out of an open chest on the last yes", async () => {
     }),
     [{ subject: objectId, fact: "people", value: 2, status: "confirmed" }],
   );
-  for (const who of ["ada", "bo","cal"] as const) {
+  for (const who of ["ada", "bo", "cal"] as const) {
     await world.join(who);
     await world.act(who, "visitor.sense", { action: { kind: "touch" } });
   }
@@ -38,7 +38,8 @@ it("takes a shared load out of an open chest on the last yes", async () => {
   expect(world.lifts()).toMatchObject([
     { up: true, objectId, bearers: [{ personaId: PLAYERS.ada }, { personaId: PLAYERS.bo }] },
   ]);
-  const claim = () => world.act("cal","visitor.commons",{action:{kind:"own-claim",objectId}});
+  const claim = () =>
+    world.act("cal", "visitor.commons", { action: { kind: "own-claim", objectId } });
   expect((await claim()).code).toBe("target-unreachable");
   expect((await world.play(["ada", { kind: "let-go" }])).types).toEqual(["lift.set-down"]);
   expect(world.thing(objectId)?.containment?.containerId).toBeUndefined();

@@ -9,11 +9,11 @@ import {
   heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
-  offererStore,
-  passedAlong,
-  ownerOf,
-  passTo,
   type OwnershipPass,
+  offererStore,
+  ownerOf,
+  passedAlong,
+  passTo,
   sameHolder,
   type TradeLapsedPayload,
   type TradeMoves,
@@ -221,7 +221,12 @@ function carries(map: InstalledMap | undefined, state: WorldState, who: Holder):
 }
 
 /** A purchase or payment poured into an untitled pile in the player's hands. */
-export function receiptTitle(state: WorldState, policy: WorldBehaviorPolicy, id: string, to: Holder) {
+export function receiptTitle(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  id: string,
+  to: Holder,
+) {
   const found = ownerOf(state, policy.ownership, id);
   if (found?.owner || found?.by === "pack") return;
   return passTo(state, policy.ownership, id as ObjectId, to, "trade");
