@@ -9,9 +9,9 @@ import {
   decodeWorldLook,
   worldTurnRecord,
 } from "../../../packages/client/src/index.js";
-import { altText } from "../../media-desk/src/picture/alt.js";
-import { buildView } from "../../media-desk/src/picture/view.js";
-import { readTurn } from "../../media-desk/src/radio/turn.js";
+import { altText } from "../../media-factory/src/picture/alt.js";
+import { buildView } from "../../media-factory/src/picture/view.js";
+import { readTurn } from "../../media-factory/src/radio/turn.js";
 import { screenedHint } from "../src/living-hints.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
 import { commonsLookFamily } from "../src/visitor-looks/families/commons.js";

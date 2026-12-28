@@ -4,7 +4,7 @@
 // returned when it is asked for again. Every call goes through the desk's making, so it spends from
 // the owner's one budget.
 import { createHash } from "node:crypto";
-import type { Desk } from "../desk.js";
+import type { MakingJobs as Desk } from "../making.js";
 import type { MadeMedia, MakeRequest, Making, PaintingShelf, ReadRequest } from "../ports.js";
 import type { Look } from "./look.js";
 import type { Verdict } from "./paint.js";
@@ -43,6 +43,7 @@ export interface CheckDeps<Form> {
   readonly shelf: PaintingShelf;
   readonly deadlineMs?: number;
   /** The reading of the desk's own board, fixed, so no caller's facts can make it misread. */
+  readonly qualification?: { model: string | undefined };
   board(): Promise<ReadRequest<Form>>;
   readsBoard(form: Form | null): boolean;
 }
@@ -89,7 +90,7 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
       count(false);
       return no(deadline.aborted ? "timeout" : "failed");
     };
-    if (!qualified) {
+    if (!qualified && deps.qualification?.model !== models.reader) {
       if (misread) return no("unqualified");
       const board = await desk.read(await deps.board(), { signal: deadline });
       if (!board.ok) return failed(board);
@@ -99,6 +100,7 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
         return no("unqualified");
       }
       qualified = true;
+      if (deps.qualification) deps.qualification.model = models.reader;
     }
     const made = await desk.make(await job.request(), { signal: deadline });
     if (!made.ok) return failed(made);

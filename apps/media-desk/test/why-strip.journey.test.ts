@@ -12,16 +12,19 @@ import {
   type PrivateGameWhyChain,
 } from "@clockgrove/client";
 import { openBlobStore } from "@clockgrove/grovestore";
+import {
+  type AssetgroveMakerConfig,
+  assetgroveMaker,
+} from "@clockgrove/media-factory/adapters/assetgrove.js";
+import { createWhyStrips, readLook } from "@clockgrove/media-factory/picture/index.js";
 import { expect, it, onTestFinished } from "vitest";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../../runtime/local/world-pack.js";
 import { durableObjectGameSql, openGameStore } from "../../runtime/src/private-game-store.js";
 import { openPrivateGames } from "../../runtime/src/private-games.js";
 import { objectStorage } from "../../runtime/test/object-storage.js";
-import { type AssetgroveMakerConfig, assetgroveMaker } from "../src/adapters/assetgrove.js";
 import { createDesk } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
-import { createWhyStrips, readLook } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 

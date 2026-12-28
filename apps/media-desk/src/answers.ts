@@ -1,6 +1,6 @@
 // What the desk answered each file the world passed it, kept so the world can read it again: the
 // world's own request may end before a long check does.
-import type { RefusalCategory } from "./refusals.js";
+import type { RefusalCategory } from "@clockgrove/media-factory/refusals.js";
 
 /**
  * Decision: an answer is kept for a day, as long as the holding place keeps a file, so the player
