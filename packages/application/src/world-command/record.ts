@@ -38,7 +38,12 @@ import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
 import type { DamageNotice } from "../visitor/damage.js";
-import { VISITOR_HOLDING, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
+import {
+  VISITOR_HOLDING,
+  VISITOR_MOBILITY,
+  VISITOR_SPEECH,
+  VISITOR_USE,
+} from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
@@ -70,6 +75,8 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
+  /** Confirmed care already applied to the state used to construct the departure cargo. */
+  readonly beforeDeparture?: object;
   readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
@@ -77,6 +84,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly promisedSpeech?: import("@clockgrove/kernel").VisitorSpeech;
   readonly notices?: readonly DamageNotice[];
   readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
     kind: "noise";
@@ -167,9 +175,12 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
+  const appliedCare = record.beforeDeparture && nextEventId();
+  if (record.beforeDeparture) journalAct("visitor.care", record.beforeDeparture);
   if (payload !== null) journalAct(type, payload);
   if (record.sound) journalAct("visitor.sound", record.sound);
   if (movement) journalMobility(movement.payload);
+  if (record.promisedSpeech) journalAct(VISITOR_SPEECH, record.promisedSpeech);
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
   for (const event of lifecycle) {
@@ -228,10 +239,11 @@ export function appendControl(
     const firstDrop = record.returning ? 1 : 0;
     return events
       .filter(
-        (_, index) =>
-          index < firstDrop ||
-          index >= letGo.length + firstDrop ||
-          things.has(letGo[index - firstDrop]!),
+        (event, index) =>
+          event.eventId !== appliedCare &&
+          (index < firstDrop ||
+            index >= letGo.length + firstDrop ||
+            things.has(letGo[index - firstDrop]!)),
       )
       .reduce(recordVisitorFacts, state);
   };

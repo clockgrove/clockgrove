@@ -521,3 +521,36 @@ it("replays how a journal from before offers lapsed settled and dropped them", a
   expect(left(false)).toEqual([open!.tradeId]);
   expect(left(true)).toEqual([open!.tradeId, "poured"]);
 });
+
+it("checks resident loads including stores before settling a hand trade", async () => {
+  const room = await roomOf(ANN, PEER);
+  const state = storing(room.state);
+  const made = offered({ ...room, state }, ANN, PEER, DRUM, HAT);
+  const accept = { kind: "trade-accept", tradeId: "swap" };
+  const settle = (mass: number) =>
+    act(
+      {
+        ...room,
+        input: {
+          ...room.input,
+          people: {
+            policy: {
+              ...CARRYING,
+              carrying: true,
+              facts: [
+                { subject: "peer-food", fact: "mass", value: 24000 },
+                { subject: "drum", fact: "mass", value: mass },
+              ],
+            },
+            possessions: [],
+          },
+        } as unknown as Room["input"],
+      },
+      made.state!,
+      PEER,
+      accept,
+    );
+  expect(settle(1000).events).toEqual(["trade.settled"]);
+  expect(settle(1001)).toEqual({ refused: "trade.quantity@1" });
+  expect(holderOf(made.state!, "drum")).toEqual(ANN);
+});

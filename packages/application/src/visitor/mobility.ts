@@ -138,6 +138,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly keptPromise?: true;
   readonly leftOnDeparture?: true;
   readonly acceptedGiftId?: string;
   readonly offered?: NonNullable<WorldState["gifts"]>[number];

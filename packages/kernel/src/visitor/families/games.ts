@@ -1050,13 +1050,18 @@ export function gamesView(
   nameOf: (personaId: string) => string,
   tableOf: FindTable = () => undefined,
   witnessed: ReadonlyMap<string, { id: string; name: string; text: string }> = new Map(),
+  characterName?: (id: string) => string | undefined,
 ) {
   const is = (one: GamePerson) => samePerson(one, person);
+  const playerName = (one: GamePerson) =>
+    (characterName && samePerson(one, characterSeat(one.personaId))
+      ? characterName(one.personaId)
+      : undefined) ?? nameOf(one.personaId);
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
   const named = <T extends GamePerson>(one: T) => {
     const { personaId: id, principalId: _principal, worldMembershipId: _member, ...rest } = one;
     if (!is(one) && "assisted" in rest) delete rest.assisted;
-    return { id, name: nameOf(id), you: is(one), ...rest };
+    return { id, name: playerName(one), you: is(one), ...rest };
   };
   const witness = (source: EndedGame["source"]) => {
     if (source && samePerson(source, person))
@@ -1122,7 +1127,7 @@ export function gamesView(
           round,
           results: results.map(({ by, ...result }) => ({
             ...result,
-            ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
+            ...(by && { by: { id: by.personaId, name: playerName(by), you: is(by) } }),
           })),
         })),
       }),
@@ -1176,7 +1181,7 @@ export function gamesView(
               }),
             })),
           }),
-          turn: turnView(game, open, person, nameOf),
+          turn: turnView(game, open, person, playerName),
           ...rounds(open),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
@@ -1238,7 +1243,7 @@ export function gamesView(
         game: about(game),
         ...choices(game, open),
         ...(open.sides && { sideId: open.invited.find(is)?.sideId }),
-        players: open.players.map(({ personaId: id }) => ({ id, name: nameOf(id) })),
+        players: open.players.map((one) => ({ id: one.personaId, name: playerName(one) })),
       })),
     mayStart: declared
       .filter(({ start }) => start.on === "players")

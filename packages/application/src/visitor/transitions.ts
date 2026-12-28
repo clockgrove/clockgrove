@@ -80,6 +80,7 @@ export function witnessedVisit(
     const arrivalWay =
       act.perception &&
       transition.kind === "moved" &&
+      transition.exit &&
       (into.seen.length || heardArrivals.length) &&
       (transition.crossing === "returns"
         ? transition.exit
@@ -98,6 +99,7 @@ export function witnessedVisit(
       ...transition,
       ...(arrivalWay && { arrivalWay }),
       ...(transition.kind === "moved" &&
+        transition.exit &&
         !act.sharedPassenger &&
         walkMarks(
           act.installed?.facts ? { ...act.policy, facts: act.installed.facts } : act.policy,

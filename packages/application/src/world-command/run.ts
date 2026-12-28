@@ -145,6 +145,7 @@ export async function runWorldCommand(
       placementPolicy.workActs?.length ||
       pursuers ||
       placementPolicy.residentRounds?.length ||
+      (placementPolicy.carrying && behavior?.policy?.trading && behavior.policy.utility?.work) ||
       ("game" in placementPolicy &&
         placementPolicy.game &&
         typeof placementPolicy.game === "object" &&

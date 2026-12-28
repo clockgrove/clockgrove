@@ -110,8 +110,8 @@ export async function choices(
     // With nothing to rouse the player, offer the shortest duration the wait command takes.
     const wait = sight.policy.rousing?.length ? {} : { minutes: 1 };
     add({ kind: "sleep", ...wait }, "visitor.wait", wait);
-    if (sight.policy.playerNeeds || sight.policy.tiredness?.warm)
-      add({ kind: "rest", ...wait }, "visitor.wait", wait);
+    if (sight.policy.playerNeeds || sight.policy.tiredness)
+      add({ kind: "rest", ...wait }, "visitor.wait", { ...wait, rest: true });
   }
   for (const action of harmActs(sight.policy)) add(action, "visitor.care", { action });
   if (sight.policy.playerNeeds)

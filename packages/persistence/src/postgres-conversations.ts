@@ -2512,7 +2512,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       const disclosure = withStances(
         declared,
         actorId,
-        (await this.stances(request.scope, actorId, text)).guarded,
+        (await this.residentAnswers(request.scope, actorId, text)).hearing.guarded,
       );
       const inputs: ContextInputs = scopedInputs(
         {
@@ -2618,32 +2618,50 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return rows.length > 0;
   }
 
-  /** What the installed pack's stances make of a message to the actor, by the world as it stands. */
-  private async stances(scope: BrowserScope, actorId: string, text: string) {
+  /** What the resident can say from their stances and the gift they remember receiving. */
+  private async residentAnswers(scope: BrowserScope, actorId: string, text: string) {
     const { tenantId, worldId, timelineId } = scope;
     const found = await this.client.query(
-      `SELECT decoded.policy -> 'policy' -> 'stances' AS policy
+      `SELECT decoded.policy -> 'policy' -> 'stances' AS policy,
+              jsonb_path_query_first(decoded.policy, '$.entities[*] ? (@.id == $actor).manner.promise',
+                jsonb_build_object('actor', $3::text)) AS promise
          FROM clockgrove_birth.pack_installations AS installation
          JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
          CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
         WHERE installation.tenant_id = $1 AND installation.world_id = $2
-          AND resource.resource_kind = 'policies' AND decoded.policy -> 'policy' ? 'stances'`,
-      [tenantId, worldId],
+          AND resource.resource_kind = 'policies' AND (decoded.policy -> 'policy' ? 'stances'
+            OR decoded.policy ->> 'type' = 'clockgrove.visitor-policy')`,
+      [tenantId, worldId, actorId],
     );
-    const policy = (found.rows[0] as Row | undefined)?.policy;
-    if (policy === undefined) return stancesOnMessage(undefined, [], actorId, text);
-    // The world's header holds what has ended, in whichever part of the world the character stands.
+    const declarations = found.rows as Row[];
+    const policy = declarations.find((row) => row.policy)?.policy;
+    const promise = declarations.find((row) => row.promise)?.promise as
+      | { ask: string; kept: string }
+      | undefined;
+    if (!policy && !promise)
+      return { hearing: stancesOnMessage(undefined, [], actorId, text), line: undefined };
+    // Only this resident's own fulfilled promise informs their answer.
     const { rows } = await this.client.query(
-      `SELECT stances.node
+      `SELECT field
          FROM clockgrove.partition_states AS state
          CROSS JOIN LATERAL jsonb_path_query(state.document,
-           'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]'
-         ) AS stances(node)
+           'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances" || @[0] == "keptPromises")'
+         ) AS stored(field)
         WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3`,
       [tenantId, worldId, timelineId],
     );
-    const states = (rows as { node: CanonicalNode }[]).map(({ node }) => node);
-    return stancesOnMessage(policy, states, actorId, text);
+    const fields = (rows as { field: [string, CanonicalNode] }[]).map((row) => row.field);
+    const states = fields.flatMap(([key, node]) => (key === "stances" ? [node] : []));
+    const kept =
+      promise &&
+      fields.some(
+        ([key, node]) =>
+          key === "keptPromises" && (decodeCanonicalNode(node) as string[]).includes(actorId),
+      );
+    return {
+      hearing: stancesOnMessage(policy, states, actorId, text),
+      line: kept ? promise?.kept : promise?.ask,
+    };
   }
 
   /**
@@ -2948,7 +2966,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }> {
     // Keep these reads in one existing preparation transaction; never cache across claims.
     const input = await this.text(participant, stored, fiber.inputArtifactId);
-    const { revision, fields, promptEpoch, stances } = await this.transaction(
+    const { revision, fields, promptEpoch, answers } = await this.transaction(
       participant,
       async () => {
         if (await this.runs.full(participant.tenantId, fiber.sessionId))
@@ -2975,17 +2993,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
         // Only a person's own words raise a subject; the fixture's and an activation's are nobody's.
         // Anyone may name their message `activation:`, so the stored activation decides.
         const spoken = fiber.previewFixtureRunKey === undefined && !(await this.wokenBy(fiber));
-        const stances = spoken
-          ? await this.stances(fiber.scope, String(stored.row.actor_id), input)
+        const answers = spoken
+          ? await this.residentAnswers(fiber.scope, String(stored.row.actor_id), input)
           : undefined;
-        return { revision: read.revision, fields, promptEpoch: String(read.epoch), stances };
+        return { revision: read.revision, fields, promptEpoch: String(read.epoch), answers };
       },
     );
     const count = Number(stored.row.message_count);
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
-    const scriptedLines = fields.get("scriptedConversationLines");
+    const scriptedLines = answers?.line ? [answers.line] : fields.get("scriptedConversationLines");
+    const stances = answers?.hearing;
     const raised = stances && (await this.hearTurn(participant, fiber, input, stances));
     const authored =
       raised !== undefined || (Array.isArray(scriptedLines) && scriptedLines.length > 0);

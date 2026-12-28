@@ -45,6 +45,7 @@ import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
 import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
+import { keepPromise } from "../visitor/promises.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { actionOf } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
@@ -356,6 +357,10 @@ export function runVisit(
           const denial = missingPiece(act, doneBy({ type, payload, record }));
           if (denial) return denial;
         }
+        const promised = keepPromise(act, record);
+        if (!promised)
+          return refused({ code: "declined", reason: "They cannot keep their promise here." });
+        record = promised;
         return appendControl(
           request,
           locked,

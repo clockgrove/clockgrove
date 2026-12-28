@@ -204,12 +204,14 @@ function handingDenial(
     : undefined;
 }
 
-function carries(map: InstalledMap | undefined, state: WorldState, who: Holder): boolean {
+export function carries(map: InstalledMap | undefined, state: WorldState, who: Holder): boolean {
   if (!map?.carrying) return true;
   const possessions = possessionsIn(state);
   if (who.kind === "persona") return canCarry(map, { state, possessions }, who.personaId);
   const body = thingIn(state, who.objectId);
   const held = heldByCharacter(possessions, who.objectId);
+  for (const thing of state.entities)
+    if (thing.containment?.containerId === who.objectId) held.push(thing.objectId);
   return (
     body === undefined ||
     carriedLoad(map, state, bodyOf(map, bodyKind(body)), held, sharedBy(state, who)).band !==
