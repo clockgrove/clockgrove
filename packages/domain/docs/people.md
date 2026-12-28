@@ -80,8 +80,9 @@ A player answers with `accept-hold` or `decline-hold` and the request’s
 Either party can use `end-hold`. The asker can also withdraw a pending request.
 
 `WorldState.holdsFor` keeps one request or agreement per root. The helper
-carries it without gaining ownership. The private `visitor.commons` fact
-records the answer or return. A departure, lost grip or forbidden handoff
+carries it without gaining ownership. The asker can travel, but the helper
+must end the agreement before carrying the thing into another place. The private `visitor.commons` fact
+records the answer or return. Leaving the world, lost grip or forbidden handoff
 ends the agreement in the event that caused it.
 
 [word-budget]: # (100)

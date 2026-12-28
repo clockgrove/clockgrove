@@ -543,6 +543,7 @@ export function heldInPlace(
     ["surface", surfaces?.zones.map(({ host }) => host)],
     ["exchange", policy.boundaryExchanges],
     ["trade", state.trades],
+    ["hold", state.holdsFor?.filter(({ agreed }) => agreed).map(({ objectId }) => objectId)],
     ["promise", state.promises],
     ["stall", state.stalls?.map(({ stockId, tillId }) => [stockId, tillId])],
     ["encounter", state.confrontations?.filter(({ phase }) => phase !== "win" && phase !== "lose")],

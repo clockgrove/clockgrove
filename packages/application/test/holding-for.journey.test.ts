@@ -127,17 +127,24 @@ it("defers the keeper's scheduled choice until release", async () => {
   const keeper = "beacon.master";
   const id = await ask(keeper);
   const advance = async () => {
-    const targetTime = world.state().simulationTime + 1n;
-    const step = await world.act("ada", "world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
+    // The keeper has a decision due now. Dispatch it without advancing the clock.
+    const targetTime = world.state().simulationTime;
+    const step = await world.act("ada", "world.advance", {
+      targetTime,
+      maxInputs: 64,
+      maxEvents: 1024,
+    });
     expect(step.refusal).toBeUndefined();
-    expect(world.state().simulationTime).toBe(targetTime);
   };
   await advance();
   expect(world.thing(keeper)?.selectedAction).toBeUndefined();
   expect(holder()).toEqual({ kind: "character", objectId: keeper });
   await answer("ada", "end-hold", id);
   await advance();
-  expect(world.thing(keeper)?.selectedAction).toBeDefined();
+  expect(world.thing(keeper)?.selectedAction).toEqual({
+    kind: "seek-food",
+    targetObjectId: "beacon.larder",
+  });
 });
 
 it("lets a resident resume walking only after returning the thing", async () => {
