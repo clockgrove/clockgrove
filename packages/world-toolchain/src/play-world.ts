@@ -50,7 +50,7 @@ import { type PlayRuleState, playRules } from "./play-rules.js";
 import type { seating } from "./play-starters.js";
 
 export interface Position {
-  seating?: ReturnType<typeof seating>;
+  seating: ReturnType<typeof seating>;
   rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -62,10 +62,7 @@ export interface Position {
 export function person(player: number, position: Position) {
   return {
     principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
-    personaId: decodeOpaqueId(
-      position.seating?.[player - 1]?.persona ?? `guest-${player}`,
-      "WorldPersonaId",
-    ),
+    personaId: decodeOpaqueId(position.seating[player - 1]!.persona, "WorldPersonaId"),
     worldMembershipId: decodeOpaqueId(`member-${player}`, "WorldMembershipId"),
   };
 }
@@ -122,6 +119,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       state.simulationTime,
       0n,
     ),
+    seating: [],
     sequence: 0,
     awards: [],
   };
@@ -157,7 +155,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     warningActHash?: string,
   ) {
     const identity = person(player, before);
-    const memberships = new Map(before.seating?.map((s) => [s.persona, s.roles]));
+    const memberships = new Map(before.seating.map((s) => [s.persona, s.roles]));
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
     const authorization = {
@@ -382,7 +380,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     return {
       defaultedGame,
       position: {
-        ...(before.seating && { seating: before.seating }),
+        seating: before.seating,
         document: live.document,
         clock,
         sequence,

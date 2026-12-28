@@ -8,7 +8,7 @@ function positionParts(
   { document, clock, seating }: Position,
   world: Position["document"]["state"],
 ) {
-  const { simulationTime, revision, visitors, gifts, entities, ...state } = world;
+  const { simulationTime, revision, visitors, gifts, lifts, entities, ...state } = world;
   // A solo player always starts the next act at now. With another player,
   // the same move can overlap an earlier act and leave a decision pending.
   const shared = visitors && visitors.length > 1 && clock.shared;
@@ -41,6 +41,13 @@ function positionParts(
       }),
     ),
     // Walkthrough replies select a person. Their menu resolves the current offer id.
+    // A lift invitation's revision only selects the request on the current
+    // menu. Keep the people and the request, as for gift ids.
+    lifts:
+      lifts?.map(({ invitations, ...lift }) => ({
+        ...lift,
+        invitations: invitations?.map(({ revision, ...invitation }) => invitation) ?? [],
+      })) ?? [],
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
     // The move count describes the route taken and cannot change the next act.
     visitors: visitors?.map(({ placedBy, moves, ...body }) => body) ?? [],
@@ -103,21 +110,9 @@ export function playPositions(clocks: Set<string>) {
       const { footprints, ...rest } = state;
       compared = rest;
     }
-    // The invitation revision selects a pending request on the current menu.
-    // Like gift ids it cannot affect the next choice. Keep asker, helper and bearers.
     const { lifts, ...rest } = compared;
     if (!canMergePlayState(rest, clocks)) return;
-    const parts = positionParts(position, {
-      ...rest,
-      ...(lifts && {
-        lifts: lifts.map((lift) => ({
-          ...lift,
-          ...(lift.invitations && {
-            invitations: lift.invitations.map((i) => ({ ...i, revision: "0" })),
-          }),
-        })),
-      }),
-    });
+    const parts = positionParts(position, compared);
     const key = digest(parts);
     const found = seen.get(key);
     if (found !== undefined) return found;

@@ -219,7 +219,13 @@ async function check(
   };
   const won = (p: Position) =>
     ending(p)?.players.some(
-      (player) => player.result === "win" && player.principalId !== "game-character",
+      (player) =>
+        player.result === "win" &&
+        player.principalId !== "game-character" &&
+        (players === 1 ||
+          p.document.state.visitors?.some(
+            (v) => v.personaId === player.personaId && v.spaceId !== null,
+          )),
     ) ?? false;
   if (replay) {
     let position = initial;
@@ -316,7 +322,7 @@ async function check(
         to,
         step: { kind: "setup", player: 1, outcomes: opening.answers },
         spaceId: null,
-        says: `Start as ${initial.seating![0]!.persona} (${initial.seating![0]!.roles.join(", ")})`,
+        says: `Start as ${initial.seating[0]!.persona} (${initial.seating[0]!.roles.join(", ")})`,
         sources: opening.sources,
         durationMs: elapsed(initial),
         awards: [...initialAwards],
@@ -431,6 +437,12 @@ async function check(
               : undefined;
           report.connect({
             ...(says && { says: `Player ${step.player}: ${says}` }),
+            ...(players > 1 &&
+              step.kind === "move" && { says: `Player ${step.player}: go ${step.exit}` }),
+            ...(players > 1 &&
+              (step.kind === "pickup" || step.kind === "drop") && {
+                says: `Player ${step.player}: ${step.kind === "pickup" ? "pick up" : "drop"} ${step.objectId}`,
+              }),
             ...(step.kind === "leave" && { says: `Player ${step.player} leaves` }),
             ...(step.kind === "move" &&
               position.document.state.lifts?.some(

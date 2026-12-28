@@ -3,7 +3,7 @@ import type { Step } from "./play-actions.js";
 import type { Position } from "./play-world.js";
 
 export function playerState({ document: { state }, seating }: Position) {
-  return seating!.map(({ persona, roles }, i) => {
+  return seating.map(({ persona, roles }, i) => {
     const body = state.visitors?.find((v) => v.personaId === persona);
     const held = state.entities.flatMap(({ heldBy, objectId }) =>
       heldBy?.kind === "persona" && heldBy.personaId === persona ? [objectId] : [],
@@ -47,14 +47,18 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     edges.push(edge);
     visits[edge.to]!.incoming.push(edge);
   }
-  function route(index: number) {
-    const steps: Step[] = [];
+  function path(index: number) {
+    const steps: Edge[] = [];
     while (index !== 0) {
       const edge = visits[index]!.incoming[0]!;
-      steps.push(edge.step);
+      steps.push(edge);
       index = edge.from;
     }
     return steps.reverse();
+  }
+
+  function route(index: number) {
+    return path(index).map((edge) => edge.step);
   }
 
   function finish(complete: boolean, forced: (index: number) => boolean | null) {
@@ -148,7 +152,14 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         if (step.kind !== "join" && step.kind !== "leave") survivors.add(from);
     function failureAt(index: number) {
       if (index < 0) return null;
-      return { position: index, players: visits[index]!.players, walk: route(index) };
+      return {
+        position: index,
+        players: visits[index]!.players,
+        walk: route(index),
+        directions: path(index).map(
+          ({ says, step }) => says ?? `Player ${step.player}: ${step.kind}`,
+        ),
+      };
     }
     const stranded = complete
       ? visits.findIndex((v, i) => v.players && v.players.length > 1 && !survivors.has(i))

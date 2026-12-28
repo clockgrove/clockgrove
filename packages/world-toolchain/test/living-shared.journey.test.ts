@@ -5,32 +5,34 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
-import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 
 const hammer = "beacon.hammer";
-async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
+async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain" | "held" | "safe") {
   const cwd = await mkdtemp(join(tmpdir(), "shared-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const source = await privateLighthouseSource();
   // Keep the room stationary so pass and rejoin cycles can close.
-  for (const {path} of source.manifest.cognitiveSeeds) delete source.resources[path];
-  source.manifest.cognitiveSeeds=[];
+  for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
+  source.manifest.cognitiveSeeds = [];
   const path = "policies/behavior.json";
-  const behavior = decodeResource(source.resources[path]!,path) as Json;
+  const behavior = decodeResource(source.resources[path]!, path) as Json;
   delete behavior.policy.environment;
   delete behavior.policy.utility;
   delete behavior.policy.wellbeing;
   behavior.policy.hungerPerInterval = 0;
-  source.resources[path]=encodeResource(behavior);
-  source.manifest.policies.find((p:Json)=>p.path===path).sha256=await sha256Hex(source.resources[path]);
+  source.resources[path] = encodeResource(behavior);
+  source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+    source.resources[path],
+  );
   if (mode === "lift")
     source.manifest.facts = [{ subject: hammer, fact: "people", status: "confirmed", value: 2 }];
-  const resident = mode === "resident";
+  const resident = mode === "resident" || mode === "safe";
   const handling = mode === "gift" || mode === "lift";
   await writePack(
     cwd,
@@ -40,7 +42,9 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
       maximumPlayers: 2,
       spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({
         ...space,
-        exits: space.exits.filter((e) => handling && e.name === "north"),
+        exits: space.exits.filter(
+          (e) => (handling || mode === "held" || mode === "safe") && e.name === "north",
+        ),
       })),
       mobility: {
         ...policy.mobility,
@@ -51,7 +55,7 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
         })),
         bindings: [
           ...policy.mobility!.bindings,
-          ...(mode === "bound" || resident
+          ...(mode === "bound" || mode === "resident"
             ? [
                 {
                   policyId: "hands",
@@ -89,10 +93,25 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
               how: "Take it.",
               says: "Done.",
               result: "win",
-              when: handling
-                ? { is: "thing-in", thing: hammer, space: "beacon.gallery" }
-                : { is: "player-holds", thing: hammer },
+              when:
+                mode === "held" || mode === "safe"
+                  ? { is: "player-in", space: "beacon.gallery" }
+                  : handling
+                    ? { is: "thing-in", thing: hammer, space: "beacon.gallery" }
+                    : { is: "player-holds", thing: hammer },
             },
+            ...(mode === "held"
+              ? [
+                  {
+                    id: "lost",
+                    name: "Lost",
+                    how: "Take it.",
+                    says: "Lost.",
+                    result: "loss",
+                    when: { is: "player-holds", thing: hammer },
+                  },
+                ]
+              : []),
           ],
         },
       ],
@@ -110,7 +129,7 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
   const checked = await run(resident ? "winnability-worst-case" : "winnability", {
     "--max-positions": handling ? "60" : "100",
   });
-  if (!handling) expect(checked.result.complete,checked.refusal?.message).toBe(true);
+  if (!handling) expect(checked.result.complete, checked.refusal?.message).toBe(true);
   expect(checked.result, JSON.stringify(checked.refusal)).toHaveProperty("routes");
   return {
     ...checked,
@@ -124,6 +143,14 @@ it("requires a win without a departed helper and seats each distinct starter", a
     status: "ok",
     result: { complete: true, walkthrough: [{ player: 1, kind: "pickup", objectId: hammer }] },
   });
+  const held = await check("held");
+  expect(held.result.stranded).toMatchObject({
+    players: [
+      { spaceId: "beacon.hall", held: [hammer] },
+      { spaceId: "beacon.hall", held: [] },
+    ],
+    walk: [{ player: 1, kind: "pickup", objectId: hammer }],
+  });
   const bound = await check("bound");
   expect(bound).toMatchObject({
     refusal: { code: "TRAP" },
@@ -134,6 +161,7 @@ it("requires a win without a departed helper and seats each distinct starter", a
           { persona: "guest-1", spaceId: null, held: [] },
           { persona: "ada", spaceId: "beacon.hall", held: [] },
         ],
+        directions: [expect.stringContaining("guest-1"), "Player 1 leaves"],
         walk: [
           { kind: "setup", outcomes: [0, 1] },
           { player: 1, kind: "leave" },
@@ -177,6 +205,8 @@ it("describes offers, consent, recall and a shared carry on the walk", async () 
 });
 
 it("finds the first opening without a forced win across resident replies", async () => {
+  const safe = await check("safe");
+  expect(safe).toMatchObject({ status: "ok", result: { forcedWin: true, unforced: null } });
   const { result, refusal } = await check("resident");
   expect(refusal.code).toBe("NOT_FORCED");
   expect(result).toMatchObject({
