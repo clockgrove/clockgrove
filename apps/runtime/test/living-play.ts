@@ -21,7 +21,17 @@ export async function journey(
     ...options,
   });
   const run = async (name: string, args: object) => {
-    const result = await world.call(name, { ...args });
+    let result = await world.call(name, { ...args });
+    // Ask once for the same pending command. Sending the action again could apply it twice.
+    if (
+      name === "play_act" &&
+      !result.error &&
+      result.value.outcome?.status === "pending" &&
+      "token" in args &&
+      result.value.outcome.retry
+    ) {
+      result = await world.call(name, { token: args.token, retry: result.value.outcome.retry });
+    }
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
