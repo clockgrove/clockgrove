@@ -245,3 +245,20 @@ export function witnessedWork(
     return [...prior.filter(({ draft }) => !taken.has(draft.actorId)), ...added];
   };
 }
+
+/** Record appearances while both people are here. Hearing words alone identifies neither face. */
+export function dialogue(act: VisitorAct, residentId?: string) {
+  const { state, spaceId, perception } = act;
+  const { seen } = visitorAudience(state, spaceId, act, perception?.policy);
+  const visitor = person(act, act);
+  if (!residentId) return { seen, visitor };
+  const recognized = visitorAudience(state, spaceId, act, perception?.policy, residentId).seen;
+  const label = thing(act, residentId);
+  return {
+    seen,
+    visitor,
+    residentId,
+    resident: label === "something" ? "someone" : label,
+    recognized,
+  };
+}

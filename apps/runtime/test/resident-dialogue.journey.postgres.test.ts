@@ -1,0 +1,171 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Residents remember questions, answers and requests for silence after restart by their own senses.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TalkReceipt } from "@clockgrove/contracts";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { advanceCommand } from "./world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
+import {
+  isNativeWorldOwnerChild,
+  runNativeWorldOwnerJourney,
+} from "./world-owner/native-harness.js";
+
+it("recalls who spoke to whom, the answer and a silent request after recovery", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "resident-dialogue-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const keeper = "beacon.master",
+    pilot = "beacon.pilot",
+    lamp = "beacon.lamp";
+  if (!isNativeWorldOwnerChild()) {
+    const fixture = await buildVisitorWorldSource(true, false, true);
+    const path = "policies/perception.json";
+    const perception = decodeResource(fixture.resources[path]!, path) as Json;
+    perception.policy.occlusions.push({ observerId: lamp, modality: "sight" });
+    perception.policy.modalities[1].range = 20000;
+    const deeds = "policies/deeds.json";
+    fixture.manifest.policies.push({ id: "beacon.deeds", path: deeds, version: 1 });
+    for (const [file, policy] of [
+      [path, perception],
+      [deeds, { type: "clockgrove.deed-policy", schemaVersion: 1, encounters: ["warn"] }],
+    ] as const) {
+      const bytes = encodeResource(policy);
+      fixture.resources[file] = bytes;
+      fixture.manifest.policies.find((item: Json) => item.path === file).sha256 =
+        await sha256Hex(bytes);
+    }
+    await writePack(directory, fixture);
+  }
+  await runNativeWorldOwnerJourney(
+    directory,
+    async (owner) => {
+      const { sql, scope } = owner;
+      await sql(`UPDATE clockgrove.world_memberships SET roles=array_append(roles,'world-guest'),
+ grants=ARRAY(SELECT DISTINCT unnest(grants||ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
+ privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}'`);
+      const act = async (key: string, type: string, fields: object = {}) => {
+        const result = await owner.submit({
+          ...advanceCommand(
+            owner.world,
+            key,
+            0n,
+            BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
+          ),
+          type,
+          payload: { schemaVersion: 1, ...fields },
+        });
+        expect(result.status, key + JSON.stringify(result.body)).toBe(200);
+        expect(JSON.stringify(result.body)).not.toContain('"dialogue"');
+      };
+      const scene = async (path = "perception-passes", fields: Record<string, string> = {}) => {
+        const result = await owner.request(
+          `/scene/${path}?${new URLSearchParams({ ...scope, ...fields })}`,
+          null,
+        );
+        expect(result.status).toBe(200);
+      };
+      const post = async (path: string, fields: object) => {
+        const result = await owner.request("/v1/runtime/" + path, {
+          version: 1,
+          ...scope,
+          ...fields,
+        });
+        expect(result.status, path + JSON.stringify(result.body)).toBe(200);
+        return result.body;
+      };
+      await act("join", "visitor.join", { name: "Ada" });
+      await act("north", "visitor.move", { exit: "north" });
+      await scene();
+      const question = "Where is the moonstone?";
+      const { reply } = (await post("guests/talk", {
+        actorId: keeper,
+        messageId: "moonstone",
+        text: question,
+      })) as { reply: { text: string } };
+      expect(reply.text).toBeTruthy();
+      await scene();
+      await scene("perception-fault", { on: "true" });
+      await act("secret", "visitor.whisper", {
+        recipient: { kind: "character", characterId: keeper },
+        text: "The saffron seal.",
+      });
+      await act("hush", "visitor.ask", { characterId: keeper, action: { kind: "quiet" } });
+      await scene();
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id IN ('secret','hush') AND event_type='EpisodeRecorded'",
+        ),
+      ).toBe("0");
+      await owner.replace(true);
+      await scene("perception-fault", { on: "false" });
+      await act("gone", "visitor.leave");
+      await scene();
+      await expectHistoryReplayInert(owner);
+      const rows =
+        await sql(`SELECT json_agg(json_build_array(p.actor_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',CASE WHEN j.payload ? 'speakerActorId' THEN 'answer'
+ WHEN j.event_type='VisitorTransition' THEN j.command_id ELSE coalesce(j.payload->>'kind',j.event_type) END) ORDER BY p.actor_id,p.actor_sequence)
+ FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
+ JOIN clockgrove.events j ON j.event_id=p.payload->>'sourceEventId'
+ WHERE p.event_type='PerceptionRecorded' AND j.event_type IN ('VisitorSpeech','visitor.quiet','VisitorTransition') AND j.command_id <> 'join'`);
+      const memory = (id: string, kind: string, sense = "sound") => [
+        id,
+        sense,
+        "beacon.gallery",
+        kind,
+      ];
+      expect(JSON.parse(rows)).toEqual(
+        [lamp, keeper, pilot].flatMap((id) => [
+          memory(id, "north", id === lamp ? "sound" : "sight"),
+          memory(id, "say"),
+          memory(id, "answer"),
+          ...(id === lamp
+            ? []
+            : [
+                memory(id, "whisper", id === keeper ? "sound" : "sight"),
+                memory(id, "visitor.quiet", "sight"),
+              ]),
+          memory(id, "gone", id === lamp ? "sound" : "sight"),
+        ]),
+      );
+      const recall = async (actorId: string) => {
+        const { sessionId } = (await post("conversations/create", { actorId })) as {
+          sessionId: string;
+        };
+        return (
+          (await post("talk", {
+            sessionId,
+            messageId: "remember",
+            text: "Who asked about the moonstone, answered, whispered or asked for silence?",
+          })) as TalkReceipt
+        ).reply.text;
+      };
+      const own = await recall(keeper);
+      expect(own).toContain('"Ada" speak to me');
+      expect(own).toContain("I answered");
+      expect(own).toContain(JSON.stringify(reply.text));
+      expect(own).toContain("ask me to keep quiet");
+      expect(own).toContain("The saffron seal.");
+      const seen = await recall(pilot);
+      expect(seen).toContain('"Ada" speak to Keeper');
+      expect(seen).toContain(question);
+      expect(seen).toContain("Keeper answer");
+      expect(seen).toContain(JSON.stringify(reply.text));
+      expect(seen).toContain("ask Keeper to keep quiet");
+      expect(seen).toContain("whisper to Keeper and caught no words");
+      expect(seen).not.toContain("saffron");
+      const heard = await recall(lamp);
+      expect(heard).toContain(question);
+      expect(heard).toContain(JSON.stringify(reply.text));
+      expect(heard).not.toMatch(/Ada|Keeper|saffron|quiet|whisper|persona-runtime/u);
+    },
+    { referenceModel: true },
+  );
+});

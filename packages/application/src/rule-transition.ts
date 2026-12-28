@@ -147,17 +147,26 @@ function perceivedEvents(
       ? []
       : visitorActsDone(source.payload ?? {});
   };
-  return perceivedRuleEvents(drafts, about, acts).map((event) => {
-    const source = sources.get(event.sourceEventId)!;
-    // A visitor acts at its own earned time, which the world's clock may trail.
-    const at = BigInt(source.simulationTime ?? event.simulationTime);
-    return {
-      ...event,
-      simulationTime: after !== undefined && at > after.simulationTime ? after.simulationTime : at,
-      triggerCommandId: source.commandId!,
-      journalEventId: source.eventId,
-    };
-  });
+  // Remembering one's own reply is not a new cue to answer it again.
+  return perceivedRuleEvents(drafts, about, acts)
+    .filter(
+      ({ payload, sourceEventId }) =>
+        payload.eventType !== "VisitorSpeech" ||
+        (sources.get(sourceEventId)?.payload as { speakerActorId?: string })?.speakerActorId !==
+          payload.characterId,
+    )
+    .map((event) => {
+      const source = sources.get(event.sourceEventId)!;
+      // A visitor acts at its own earned time, which the world's clock may trail.
+      const at = BigInt(source.simulationTime ?? event.simulationTime);
+      return {
+        ...event,
+        simulationTime:
+          after !== undefined && at > after.simulationTime ? after.simulationTime : at,
+        triggerCommandId: source.commandId!,
+        journalEventId: source.eventId,
+      };
+    });
 }
 
 /** Fold the committed physical journal in the same order as partition replay. */

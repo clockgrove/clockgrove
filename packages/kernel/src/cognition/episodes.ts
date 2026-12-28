@@ -114,13 +114,13 @@ export function episodeSaliencePolicy(
         "visitor.commons": SALIENCE_POLICY.threshold,
       },
     };
-  if (sourceEventType === "VisitorSpeech")
+  if (sourceEventType === "VisitorSpeech" || sourceEventType === "visitor.quiet")
     return {
       ...SALIENCE_POLICY,
       version: "clockgrove-visitor-speech-salience@1",
       eventWeights: {
         ...SALIENCE_POLICY.eventWeights,
-        VisitorSpeech: SALIENCE_POLICY.threshold,
+        [sourceEventType]: SALIENCE_POLICY.threshold,
       },
     };
   // Only the resident who completed the exchange receives this perception.

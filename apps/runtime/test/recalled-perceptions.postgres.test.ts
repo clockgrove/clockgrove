@@ -242,15 +242,15 @@ it("recalls what each character itself perceived of a recording, a visitor's act
         };
         // The keeper heard the say and saw a whisper to the pilot without its words.
         expect(await recall("session-a")).toEqual([
-          `${spoken}I heard visitor persona-guest say; ${quote(said)}`,
-          `${spoken}I saw visitor persona-guest whisper to someone and caught no words`,
+          `${spoken}I heard a visitor say; ${quote(said)}`,
+          `${spoken}I saw a visitor whisper to someone and caught no words`,
         ]);
         // The pilot, no witness of the say, recalls it without words; it saw the emote, heard the whisper.
         expect(await recall("session-b")).toEqual([
           indexed,
-          `${spoken}I saw visitor persona-guest emote; ${quote("waves")}`,
-          `${spoken}I saw visitor persona-guest whisper to someone and caught no words`,
-          `${spoken}Visitor persona-guest whispered to me; ${quote(hushed)}`,
+          `${spoken}I heard a visitor whisper to me; ${quote(hushed)}`,
+          `${spoken}I saw a visitor emote; ${quote("waves")}`,
+          `${spoken}I saw a visitor whisper to someone and caught no words`,
         ]);
         expect(await recall("session-c")).toEqual([]);
         const used = await documents.retrieve(tenantId, "session-b", "visitor.use", (all) => all);
