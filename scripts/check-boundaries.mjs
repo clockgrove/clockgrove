@@ -6,18 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { forbidden } from "../dependency-cruiser.config.mjs";
-import { checkInfrastructure } from "../infra/check-configuration.mjs";
 import { assertAuthProviderNeutral } from "./auth-boundaries.mjs";
 import { scanDependencies as cruise, parseSource, withBoundaryRun } from "./boundary-run.mjs";
 import {
   assertCapabilityManifestNeutral,
   assertCapabilitySourceNeutral,
 } from "./capability-boundaries.mjs";
-import { checkBrowserTests } from "./check-browser-tests.mjs";
-import { checkDeterminism } from "./check-determinism.mjs";
 import { checkDocumentationLinks, documentationLinkProblems } from "./check-doc-links.mjs";
 import { checkDocumentationPages, documentationPageProblems } from "./check-doc-pages.mjs";
-import { checkDocumentTerms } from "./check-doc-terms.mjs";
 import {
   checkEnvironmentExamples,
   environmentExampleProblems,
@@ -25,21 +21,11 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
-import { checkFeatureLists } from "./check-feature-lists.mjs";
-import { checkFeatureMerges } from "./check-feature-merges.mjs";
 import { checkFeatureModules } from "./check-feature-modules.mjs";
 import { checkGameSubjects } from "./check-game-subjects.mjs";
-import { checkMembershipInForce } from "./check-membership-in-force.mjs";
-import { checkModelAccounting } from "./check-model-accounting.mjs";
 import { checkPrivateGameEngine } from "./check-private-game-engine.mjs";
-import { checkRetention } from "./check-retention.mjs";
 import { checkRouteGroups } from "./check-route-groups.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
-import { checkRuntimeCommands } from "./check-runtime-commands.mjs";
-import { checkScriptTestFiles } from "./check-script-test-files.mjs";
-import { checkRepositorySecrets } from "./check-secrets.mjs";
-import { checkTaskInputs } from "./check-task-inputs.mjs";
-import { checkTestBudget } from "./check-test-budget.mjs";
 import { checkTestFileLimit } from "./check-test-file-limit.mjs";
 import { checkTestTimeouts } from "./check-test-timeouts.mjs";
 import { checkVisitorFamilies } from "./check-visitor-families.mjs";
@@ -48,8 +34,6 @@ import { checkWorldKinds } from "./check-world-kinds.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
-import { checkSchemaReleases } from "./database/check-releases.mjs";
-import { checkSceneConnectionSchema } from "./scene-connection-schema.mjs";
 import {
   checkDependencyPolicy,
   checkProvenanceInventory,
@@ -1244,66 +1228,80 @@ function assertProvenanceInventoryFixturesAreRejected() {
   );
 }
 
-process.chdir(repositoryRoot);
-await withBoundaryRun(repositoryRoot, async (releaseTrees) => {
-  await assertRandomAdapterBoundaries();
-  await assertCompilerResolution();
-  await checkDependencyPolicy(repositoryRoot);
-  await checkContractDrift(repositoryRoot);
-  await checkContractVocabulary(repositoryRoot);
-  await assertNoRendererLibrariesInEngine();
-  await assertInPageDependencies();
-  await checkInfrastructure(repositoryRoot);
-  await checkTestBudget(repositoryRoot);
-  await checkTaskInputs(repositoryRoot);
-  await checkSchemaReleases(repositoryRoot);
-  await checkRetention(repositoryRoot);
-  await checkMembershipInForce(repositoryRoot);
-  await checkFaultMatrix(repositoryRoot);
-  await checkRuntimeCommands(repositoryRoot);
-  await checkScriptTestFiles(repositoryRoot);
-  await checkModelAccounting(repositoryRoot);
-  await checkRuntimeClock(repositoryRoot);
-  await checkBrowserTests(repositoryRoot);
-  await checkTestTimeouts(repositoryRoot);
-  await checkTestFileLimit(repositoryRoot);
-  await checkWorldBoundaries(repositoryRoot);
-  await checkWorldKinds(repositoryRoot);
-  await checkGameSubjects(repositoryRoot);
-  await checkVisitorFamilies(repositoryRoot);
-  await checkFeatureLists(repositoryRoot);
-  await checkFeatureModules(repositoryRoot);
-  await checkFeatureMerges(repositoryRoot);
-  await checkRouteGroups(repositoryRoot);
-  await checkPrivateGameEngine(repositoryRoot);
-  await checkRepositorySecrets(repositoryRoot);
-  assertDocumentationLinkFixturesAreRejected();
-  checkDocumentationLinks(repositoryRoot);
-  checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
-  assertDocumentationPageFixturesAreRejected();
-  checkDocumentationPages(repositoryRoot);
-  assertEnvironmentExampleFixturesAreRejected();
-  checkEnvironmentExamples(repositoryRoot);
-  assertProvenanceInventoryFixturesAreRejected();
-  checkProvenanceInventory(repositoryRoot);
-  await assertCloudflareBoundaries();
-  await assertPostgresBoundaries();
-  await assertAuthenticationBoundaries();
-  await assertDurableAuthorityComposition();
-  await assertCapabilityBoundaries();
-  // Only dependency graphs and independent type-checking programs follow.
-  releaseTrees();
-  await assertNoFactoryDependencies();
-  await assertForbiddenFixtureIsRejected();
-  await assertPurePackageNegativeFixturesAreRejected();
-  await assertDomainZodExceptionIsNarrow();
-  await assertWorldPackSdkBoundaryIsNarrow();
-  await assertSimulatorBoundaryIsNarrow();
-  await assertCliBoundaryIsNarrow();
-  await assertTrustedEntrypointIsConfined();
-  await assertContractsAreProviderNeutral();
-  await assertAdapterDirectionNegativeFixturesAreRejected();
-});
-await checkDeterminism(repositoryRoot);
-await checkSceneConnectionSchema(repositoryRoot);
-console.log("dependency boundaries and negative fixture verified");
+const checks = {
+  async compiler() {
+    await assertCompilerResolution();
+  },
+  async manifests() {
+    await checkDependencyPolicy(repositoryRoot);
+    await assertNoFactoryDependencies();
+  },
+  async contracts() {
+    await checkContractDrift(repositoryRoot);
+    await checkContractVocabulary(repositoryRoot);
+  },
+  async links() {
+    assertDocumentationLinkFixturesAreRejected();
+    checkDocumentationLinks(repositoryRoot);
+  },
+  async pages() {
+    assertDocumentationPageFixturesAreRejected();
+    checkDocumentationPages(repositoryRoot);
+  },
+  async environment() {
+    assertEnvironmentExampleFixturesAreRejected();
+    checkEnvironmentExamples(repositoryRoot);
+  },
+  async provenance() {
+    assertProvenanceInventoryFixturesAreRejected();
+    checkProvenanceInventory(repositoryRoot);
+  },
+  async fixtures() {
+    await assertForbiddenFixtureIsRejected();
+    await assertPurePackageNegativeFixturesAreRejected();
+    await assertDomainZodExceptionIsNarrow();
+    await assertWorldPackSdkBoundaryIsNarrow();
+    await assertSimulatorBoundaryIsNarrow();
+    await assertCliBoundaryIsNarrow();
+    await assertAdapterDirectionNegativeFixturesAreRejected();
+  },
+  async syntax() {
+    await assertRandomAdapterBoundaries();
+    await checkFaultMatrix(repositoryRoot);
+    await checkRuntimeClock(repositoryRoot);
+    await checkTestTimeouts(repositoryRoot);
+    await checkTestFileLimit(repositoryRoot);
+    await checkWorldBoundaries(repositoryRoot);
+    await checkWorldKinds(repositoryRoot);
+    await checkGameSubjects(repositoryRoot);
+    await checkVisitorFamilies(repositoryRoot);
+    await checkFeatureModules(repositoryRoot);
+    await checkRouteGroups(repositoryRoot);
+    await checkPrivateGameEngine(repositoryRoot);
+    await assertCloudflareBoundaries();
+    await assertPostgresBoundaries();
+    await assertAuthenticationBoundaries();
+    await assertDurableAuthorityComposition();
+    await assertCapabilityBoundaries();
+  },
+  async inpage() {
+    await assertInPageDependencies();
+  },
+  async renderer() {
+    await assertNoRendererLibrariesInEngine();
+  },
+  async trusted() {
+    await assertTrustedEntrypointIsConfined();
+  },
+  async providers() {
+    await assertContractsAreProviderNeutral();
+  },
+};
+export function runBoundary(name) {
+  return withBoundaryRun(repositoryRoot, checks[name]);
+}
+if (import.meta.main) {
+  process.chdir(repositoryRoot);
+  const { runChecks } = await import("./repository-checks.mjs");
+  runChecks();
+}
