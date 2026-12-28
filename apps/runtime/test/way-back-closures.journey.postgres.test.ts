@@ -13,12 +13,15 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   const { call } = await start("door", true, undefined, {
     time: "play",
     modelsOff: true,
-    ...facts(desk, { mass: 5000, material: "wood" }),
-    ...facts(hammer, { mass: 3000, material: "iron" }),
-    facts: [...facts(board, { mass: 1000, material: "oak" })],
+    facts: [
+      ...facts(board, { mass: 1000, material: "oak" }),
+      ...facts(desk, { mass: 5000, material: "wood" }),
+      ...facts(hammer, { mass: 3000, material: "iron" }),
+    ],
     policy: {
       livingOnly: true,
       carrying: true,
+      actLengths: { pickup: 0, drop: 0, move: 0, use: 0 },
       game: {
         structure: [
           { id: desk, part: "post", bears: 20000 },
@@ -58,9 +61,8 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   };
   await blocked("keyhole");
   expect(await act({ kind: "unfasten", target: "north" })).toMatchObject({ status: "committed" });
-  expect(await act({ kind: "brace", objectId: hammer, exit: "north" })).toMatchObject({
-    status: "committed",
-  });
+  const brace = { kind: "brace", objectId: hammer, exit: "north" };
+  expect((await act(brace)).status).toBe("committed");
   await blocked("take it away first");
   expect((await call("play_undo", { token })).value.outcome.status).toBe("committed");
   const hit = { kind: "hit", toolId: hammer, targetId: desk };
