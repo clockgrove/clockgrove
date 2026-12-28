@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 12
+// test-seconds: 20
 // test-claim: Residents answer from their past and seek trusted help over a forced door.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -102,9 +102,18 @@ it("answers about the time before play without losing the current request", asyn
   });
 });
 
-it.each([8000, 1000])(
-  "responds to a forced home with a helper whose starting trust is %i",
-  async (amount) => {
+it.each([
+  {
+    helper: 8000,
+    teller: 8000,
+    events: "character.called,character.arrived,social.told",
+    account: "told|beacon.master|reader-persona",
+  },
+  { helper: 1000, teller: 8000, events: "", account: "" },
+  { helper: 8000, teller: 1000, events: "character.called,character.arrived", account: "" },
+])(
+  "responds to a forced home with helper trust $helper and teller trust $teller",
+  async ({ helper, teller, events, account }) => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       const keeper = "beacon.master",
         pilot = "beacon.pilot";
@@ -143,10 +152,10 @@ it.each([8000, 1000])(
           visitors.livingOnly = true;
           visitors.entities.find((e: Json) => e.id === keeper).manner = {
             home: "beacon.hall",
-            trusts: [{ resident: pilot, amount: 8000 }],
+            trusts: [{ resident: pilot, amount: teller }],
           };
           visitors.entities.find((e: Json) => e.id === pilot).manner = {
-            trusts: [{ resident: keeper, amount }],
+            trusts: [{ resident: keeper, amount: helper }],
           };
           visitors.fastenings = [
             {
@@ -201,12 +210,12 @@ it.each([8000, 1000])(
         await sql(
           "SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('character.called','character.arrived','social.told')",
         ),
-      ).toBe(amount === 8000 ? "character.called,character.arrived,social.told" : "");
+      ).toBe(events);
       expect(
         await sql(
           "SELECT payload->'deed'->>'source',payload->'deed'->>'tellerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE actor_id='beacon.pilot' AND payload->'proposition'->>'relation'='took'",
         ),
-      ).toBe(amount === 8000 ? "told|beacon.master|reader-persona" : "");
+      ).toBe(account);
       await expectHistoryReplayInert({
         sql,
         scope: { ...target, ...route },

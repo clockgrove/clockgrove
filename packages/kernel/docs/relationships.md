@@ -40,7 +40,7 @@ A pack may install one `clockgrove.relationship-policy` resource:
 | `type`, `schemaVersion` | `clockgrove.relationship-policy`, `1` |
 | `relationships` | `on` or `off` for the whole world |
 | `optOutActors` | unique, sorted actor ids that hold no relationships |
-| `strangerTrust` | optional basis points from 0 to 10000 used for testimony when no trust edge exists, default 5000 |
+| `strangerTrust` | optional basis points from 0 to 10000 used for testimony without a trust edge or prior, default 5000 |
 | `decayIntervalMs` | simulation milliseconds per decay step, a positive integer |
 | `types` | exactly the four types, each exactly `{cap, decay}` (highest magnitude; what one decay step removes); integers 0 to 10000 |
 | `evidence` | exactly `presence` and `harm`, each exactly the four types: the signed change one experience makes, -10000 to 10000 |
@@ -102,8 +102,8 @@ or nothing. `history` is the edge's latest visible revisions, ascending and cont
 | Evidence older than the edge's latest revision | nothing (a second fold is a no-op) |
 | Evidence at or after the latest revision, but `history` does not reach revision 1 or a revision before the evidence's time | `RangeError` |
 | A perception `history` already cites | nothing |
-| A negative change with no history | nothing (never weakened into existence) |
-| Otherwise | previous magnitude (0 without history) plus the change, clamped to 0 to `cap` |
+| A negative change without history or prior trust | nothing (never weakened into existence) |
+| Otherwise | previous magnitude (prior trust or 0 without history) plus the change, clamped to 0 to `cap` |
 
 A revision is made even when the cap leaves the magnitude unchanged; it restarts the decay clock.
 An evidence revision has cause `evidence`, cites `{kind, perceptionId, sourceEventId}`, and its
