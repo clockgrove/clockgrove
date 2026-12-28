@@ -103,10 +103,10 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       expect(born.error,born.value.error).toBe(false);
       const {token,world:mine}=born.value;
       expect(mine.worldId).not.toEqual(world.scope.worldId);
-      let reply = (await call("play_act", { token, action: { kind: "wait", minutes: 1 } })).value;
+      let reply = (await call("play_act", { token, action: { kind: "sleep", minutes: 5 } })).value;
       while (reply.outcome?.status === "pending")
         reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
-      expect(reply.outcome?.status, reply.error ?? reply.outcome?.code).toBe("committed");
+      expect(reply.outcome?.status, reply.error ?? reply.outcome?.code ?? Object.keys(reply).join(",")).toBe("committed");
       expect(await warnings(mine.worldId)).toEqual(await warnings());
     }
   }
