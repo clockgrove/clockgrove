@@ -142,6 +142,7 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `context_manifests`, `turn_memory_selections`, `agent_runs`, `run_steps`, `actor_reply_shadow`, `wake_triage`,
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
+Undo keeps player replies in `hint_requests` and the town’s spoiler decisions in `hint_rulings`.
 
 **Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) of calls already made,
 including Storyteller receipts, in `living_reports`. Their optional text stays separately protected in
