@@ -13,11 +13,12 @@ const { toolId, targetId: desk } = pair,
 const defeat = { name: "Defeat", says: "You lost.", result: "loss", others: "neither" };
 const present = { kind: "harm-agreement", choice: "present" };
 const pickup = { kind: "carry", act: "pickup", thingId: toolId };
-async function game(finish: OnTestFinishedHandler, mode = "normal") {
+async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "normal") {
   const { call, fixture } = await (await guestWorlds(finish))("injury", true, undefined, {
     modelsOff: true,
     time: "play",
     steadyWeather: true,
+    behavior:{wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
       ["beacon.axe-01", 1500, "wood"],
       [chest, 2000, "glass"],
@@ -30,6 +31,7 @@ async function game(finish: OnTestFinishedHandler, mode = "normal") {
     policy: {
       livingOnly: true,
       carrying: true,
+      actLengths:{use:0,care:0,pickup:0,drop:0,move:0},
       steppedOutBody: "live",
       game: {
         harm: true,
@@ -44,7 +46,7 @@ async function game(finish: OnTestFinishedHandler, mode = "normal") {
           ? {}
           : {
               harmSteps: {
-                blow: mode === "fatal" ? 10000 : 1500,
+                blow: mode === "fatal" ? 5000 : 1500,
                 fall: 500,
                 collapse: 900,
                 deepWater: 1300,
@@ -177,14 +179,18 @@ it("entry 2 perceives blows, falling things, collapse, battle loss and deep wate
   felt(await play(token, { kind: "go", exit: "north" }), "Deep water", 7500, 6200);
 });
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
-  const { ada, play } = await game(onTestFinished, "guard");
+  const { ada, play, state } = await game(onTestFinished, "guard");
   await play(ada.token, present);
-  felt(await play(ada.token, { kind: "rest", minutes: 1 }), "A blow", 10000, 8500);
+  const rest=await play(ada.token, { kind: "rest", minutes: 2 });
+  const world=await state();
+  expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
+  expect(world.entities.find(e=>e.objectId===toolId)?.heldBy).toBeDefined();
+  felt(rest, "A blow", 10000, 8500);
 });
-it("entry 3 refuses before agreement and immediately after withdrawal", async ({
+it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation", async ({
   onTestFinished,
 }) => {
-  const { ada, join, play, act, ask } = await game(onTestFinished);
+  const { ada, join, play, act, ask, state } = await game(onTestFinished,"fatal");
   const ben = await join();
   await play(ada.token, pickup);
   await play(ada.token, present);
@@ -199,17 +205,17 @@ it("entry 3 refuses before agreement and immediately after withdrawal", async ({
   await play(ada.token, strike(ben.personaId));
   await play(ben.token, "withdraw harm agreement");
   await refused();
-  expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(8500);
-});
-it("entry 4 waits at zero until the victim confirms permanent death", async ({
-  onTestFinished,
-}) => {
-  const { ada, join, play, act, state } = await game(onTestFinished, "fatal");
-  const ben = await join();
-  await play(ada.token, pickup);
-  await play(ada.token, present);
-  await play(ben.token, present);
+  expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(5000);
+  await play(ben.token,present);
+  const away = () => ask("play_leave", { token: ben.token, stepOut: true });
+  const back = () => ask("play_join", { token: ben.token });
+  await away();
+  expect((await act(ada.token, strike(ben.personaId))).outcome.reason).toContain("while away");
+  expect((await back()).look.condition.health).toBe(5000);
+  await play(ben.token, { ...present, choice: "including-away" });
+  await away();
   await play(ada.token, strike(ben.personaId));
+  expect((await back()).look.condition.health).toBe(0);
   const warning = await act(ben.token, { kind: "fatal" });
   expect(warning.outcome).toMatchObject({
     code: "confirmation-required",
@@ -220,22 +226,6 @@ it("entry 4 waits at zero until the victim confirms permanent death", async ({
   expect((await needs()).diedBy).toBeUndefined();
   await play(ben.token, { kind: "fatal", confirm: warning.outcome.confirm });
   expect((await needs()).diedBy).toBeTruthy();
-});
-it("entry 5 requires separate permission while stepped out", async ({ onTestFinished }) => {
-  const { ada, join, play, act, ask } = await game(onTestFinished);
-  const ben = await join();
-  await play(ada.token, pickup);
-  await play(ada.token, present);
-  await play(ben.token, present);
-  const away = () => ask("play_leave", { token: ben.token, stepOut: true });
-  const back = () => ask("play_join", { token: ben.token });
-  await away();
-  expect((await act(ada.token, strike(ben.personaId))).outcome.reason).toContain("while away");
-  expect((await back()).look.condition.health).toBe(10000);
-  await play(ben.token, { ...present, choice: "including-away" });
-  await away();
-  await play(ada.token, strike(ben.personaId));
-  expect((await back()).look.condition.health).toBe(8500);
 });
 it("entry 6 records the injured keeper's memory of the visible attacker", async ({
   onTestFinished,

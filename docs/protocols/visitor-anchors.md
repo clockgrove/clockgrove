@@ -56,11 +56,6 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
 - `wear` and `remove` take the held garment's `objectId`.
 - `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
   signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
-In living play, `play_start` and `play_join` include the risk question in `howTo` and
-`look.condition.harmQuestion` where external harm is declared. Read it to the player.
-Use `play_act` with the exact choice from `look.care` only on their answer. A private
-danger item gives the cause, health before and after, and event ID for each injury.
-
 - `harm-agreement` sets your own choice for the declared external harm steps. Send
   `choice: "present"` for active play, `"including-away"` to include time stepped out in
   the world, or `"withdraw"` to revoke immediately. Send this directly, even between
@@ -71,6 +66,11 @@ danger item gives the cause, health before and after, and event ID for each inju
   command ID in `payload.confirmCommandId`. An intervening event invalidates the warning.
   Without a setback the body stays there, cannot act or rejoin, and nobody waits for its agreement.
   A death ends the offers the player was party to.
+
+In living play, `play_start` and `play_join` include the risk question in `howTo` and
+`look.condition.harmQuestion` where external harm is declared. Read it to the player.
+Use `play_act` with the exact choice from `look.care` only on their answer. A private
+danger item gives the cause, health before and after, and event ID for each injury.
 
 With [timed danger](../../packages/world-pack-sdk/docs/player-needs.md), the exposed player
 receives the author's warnings as private `danger` items. Leaving ends that exposure. Even if

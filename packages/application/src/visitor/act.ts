@@ -142,7 +142,8 @@ export function answeredNo(
 export function refusedAt(path: string, code: string, reason?: string): WorldCommandAppend {
   return {
     outcome: "rejected",
-    ...(!ANSWERS.has(code) && { visitorDenial: code }),
+    // Keep the specific explanation in the receipt and the journal's policy denial in the decision.
+    ...(!ANSWERS.has(code) && { visitorDenial: code === "no-harm" ? "policy-denied" : code }),
     events: [],
     projectionDelta: null,
     stableResult: {
