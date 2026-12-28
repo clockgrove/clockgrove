@@ -8,9 +8,9 @@
 // With a known base, test-runtime runs only the tier 0 files Vitest's module graph relates to the
 // change (`--changed <base>`: the changed test files and those importing a changed file, issue
 // 1142), in its own runtime share beside the package tests' shares (issue 1146); runtime.yml runs every
-// tier 0 runtime file on the newest main. Before a merge the runtime and tests shares also run
-// the tier 1 files the change itself edits, by name: tier1.yml runs tier 1 only after the merge, so
-// a rewritten tier 1 file would otherwise first run on main.
+// tier 0 runtime file on the newest main. On a pull request the runtime and tests shares also run
+// the tier 1 files the change itself edits, by name: all of tier 1 runs only in the merge queue, so
+// a rewritten tier 1 file would otherwise first run there.
 //
 //   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
 //                                                          to GITHUB_OUTPUT when set
@@ -145,7 +145,7 @@ export function runtimeFiles(base) {
   return result.stdout.split("\n").filter((line) => /\.test\.[cm]?[jt]s$/u.test(line));
 }
 
-// The suite test:runtime's config runs (apps/runtime/vitest.runtime.config.ts): tier1.yml runs
+// The suite test:runtime's config runs (apps/runtime/vitest.runtime.config.ts): test:tier1 runs
 // every tier 1 file of apps/runtime through that config, the files test:db names included.
 const RUNTIME = "apps/runtime";
 // The files infra-validate runs, every tier of them (untieredCommands), when a change touches them.
@@ -155,7 +155,7 @@ const INFRA_TESTS = "tests/infra/";
  * The test files above tier 0 that a change edits (deleted files excepted), by their tier entries.
  * `tier1`: the tier 1 files a share runs by name before the merge, by the directory of their tier
  * entries: apps/runtime's through test:runtime, a package's through its own `test` script, as
- * tier1.yml runs them. `unrun`: what no pull request check runs, as `[file, tier]`: every tier 2
+ * test:tier1 runs them. `unrun`: what no pull request check runs, as `[file, tier]`: every tier 2
  * file (nightly Qualification) and a tier 1 file no package script runs. tests/infra's tier 1
  * file is neither: a change to it runs infra-validate, which runs it.
  */
@@ -206,7 +206,7 @@ export function unrunNotice(unrun) {
   const lines = unrun.map(([file, tier]) =>
     tier === 2
       ? `- \`${file}\` (tier 2): nightly Qualification, job \`${qualificationJob(file)}\``
-      : `- \`${file}\` (tier 1): after the merge, in Tier 1`,
+      : `- \`${file}\` (tier 1): in the merge queue, in tier 1`,
   );
   const dispatch = unrun.some(([, tier]) => tier === 2)
     ? "\n\nTo run a tier 2 file on this branch before the merge, dispatch Qualification with `only` set to its job: `gh workflow run qualification.yml --ref <branch> -f only=<job>`."
@@ -214,7 +214,7 @@ export function unrunNotice(unrun) {
   return `### Edited test files no pull request check runs\n\n${lines.join("\n")}${dispatch}\n`;
 }
 
-/** `tier1`: the tier 1 files the change edits (editedTierFiles); none after a merge. */
+/** `tier1`: the tier 1 files the change edits (editedTierFiles); none but on a pull request. */
 export function shareCommands(
   share,
   scope,
@@ -300,9 +300,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (mode === "run") {
     const share = rest[0];
     const suites = share === "checks" ? everySuite : changeSuites(base, changed);
-    // tier1.yml runs every tier 1 file on a push to main, so only a run before the merge (a pull
-    // request, the merge queue) names the edited ones.
-    const beforeMerge = process.env.GITHUB_EVENT_NAME !== "push";
+    // The merge queue runs every tier 1 file in its own job, so only a pull request (or a run by
+    // hand) names the edited ones.
+    const namesEdited = !["merge_group", "push"].includes(process.env.GITHUB_EVENT_NAME);
     const related =
       changed && suites.runtime && RUNTIME_SHARES.includes(share) ? runtimeFiles(base) : undefined;
     const commands = shareCommands(
@@ -310,7 +310,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       scope,
       suites,
       changed && base,
-      beforeMerge ? edited.tier1 : {},
+      namesEdited ? edited.tier1 : {},
       changed && share in TEST_SHARES ? affectedTests(affectedPackages(base), changed) : undefined,
       related?.length,
     );
@@ -329,7 +329,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       console.log(`${name} runs ${files.length} tier 1 files the change edits:`);
       for (const file of files) console.log(`  ${file}`);
     }
-    if (share === "runtime" && beforeMerge && edited.unrun.length) {
+    if (share === "runtime" && namesEdited && edited.unrun.length) {
       const notice = unrunNotice(edited.unrun);
       process.stdout.write(notice);
       if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, notice);

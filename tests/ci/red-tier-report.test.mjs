@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { formatEvidence } from "../../scripts/ci/red-tier-report.mjs";
 import { readEvidence } from "../../scripts/ci/tier1-evidence.mjs";
 
-// Issue 726: a red tier opens one P0 issue, or comments on the open one.
+// Issues 726 and 1142: a red tier opens one P0 issue, or comments on the open one.
 const script = fileURLToPath(new URL("../../scripts/ci/red-tier-report.mjs", import.meta.url));
 const ENV = { GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "abc123", RUN_URL: "https://run/1" };
 let dir;
@@ -70,43 +70,32 @@ function run(args, open = "", evidence = false) {
 }
 
 it("opens a labelled P0 issue when none is open and comments on the open one otherwise", () => {
-  const list = ["issue", "list", "--repo", "o/r", "--state", "open", "--label", "tier1-red"];
+  const list = ["issue", "list", "--repo", "o/r", "--state", "open", "--label", "tier0-red"];
   const query = [...list, "--json", "number", "--jq", ".[0].number // empty"];
-  expect(run(["--tier", "1"])).toEqual({
+  expect(run(["--tier", "0"])).toEqual({
     status: 0,
     stdout: "opened a P0 issue\n",
     calls: [
       query,
-      ["label", "create", "tier1-red", "--repo", "o/r", "--color", "B60205", "--force"],
-      ["issue", "create", "--repo", "o/r", "--label", "tier1-red", "--label", "P0"].concat(
-        ["--title", "Tier 1 tests failed on main", "--body-file", "-"],
-        "Tier 1 (pnpm run test:tier1) failed on abc123: https://run/1. Fix it before merging more work.",
+      ["label", "create", "tier0-red", "--repo", "o/r", "--color", "B60205", "--force"],
+      ["issue", "create", "--repo", "o/r", "--label", "tier0-red", "--label", "P0"].concat(
+        ["--title", "Tier 0 tests failed on main", "--body-file", "-"],
+        "Tier 0 (every tier 0 test:runtime file, after merge) failed on abc123: https://run/1. Fix it before merging more work.",
       ),
     ],
   });
   const comment = ["issue", "comment", "41", "--repo", "o/r", "--body-file", "-"];
-  const again = "Tier 1 failed again on abc123: https://run/1";
+  const again = "Tier 0 failed again on abc123: https://run/1";
   const commented = {
     status: 0,
     stdout: "commented on #41\n",
     calls: [query, [...comment, again]],
   };
-  expect(run(["--tier", "1"], "41\n")).toEqual(commented);
+  expect(run(["--tier", "0"], "41\n")).toEqual(commented);
 });
 
-it("refuses a tier other than 0, 1 or 2 without calling gh", () => {
-  expect(run(["--tier", "3"])).toEqual({ status: 1, stdout: "", calls: [] });
-});
-
-// Issue 1142: runtime.yml's red run of every tier 0 runtime file opens its own P0 issue.
-it("opens the tier 0 P0 issue under its own label for the post-merge runtime run", () => {
-  const { calls } = run(["--tier", "0"]);
-  expect(calls.at(-1)).toEqual(
-    ["issue", "create", "--repo", "o/r", "--label", "tier0-red", "--label", "P0"].concat(
-      ["--title", "Tier 0 tests failed on main", "--body-file", "-"],
-      "Tier 0 (every tier 0 test:runtime file, after merge) failed on abc123: https://run/1. Fix it before merging more work.",
-    ),
-  );
+it("refuses a tier other than 0 or 2 without calling gh", () => {
+  expect(run(["--tier", "1"])).toEqual({ status: 1, stdout: "", calls: [] });
 });
 
 it("formats runner JSON failures, exact prior test outcomes and both observed version sets", () => {
@@ -152,7 +141,7 @@ it("formats runner JSON failures, exact prior test outcomes and both observed ve
   ).toBe(
     [
       "### Failed tests",
-      "Last green tier 1 on main: `green123`.",
+      "Last green tier 0 on main: `green123`.",
       "- `apps/runtime/test/a.test.ts` — `world writes`: `AssertionError: expected 2 to be 1`. Last green: passed at `green123`.",
       "- `apps/runtime/test/a.test.ts` — `world missing`: `Error: disconnected`. Last green: unknown (not recorded as passed) at `green123`.",
       "- `apps/runtime/test/a.test.ts` — `world skipped`: `Error: timeout`. Last green: unknown (not recorded as passed) at `green123`.",
@@ -178,7 +167,7 @@ it("preserves file errors and explicitly unknown missing runner and version evid
   ).toBe(
     [
       "### Failed tests",
-      "Last green tier 1 on main: unknown.",
+      "Last green tier 0 on main: unknown.",
       "- `test/a.ts` — file error: `Error: import failed`. Last green: unknown (no test result).",
       "",
       "### Toolchain",
@@ -223,7 +212,7 @@ it("reads all artifact runner reports and normalizes paths against the producing
 
 it("fake-only CLI wiring downloads the last earlier green artifact and includes details in issues and follow-ups", () => {
   for (const id of ["104", "103"]) {
-    const artifact = path.join(dir, "artifacts", id, `tier1-evidence-${id === "104" ? 3 : 2}`);
+    const artifact = path.join(dir, "artifacts", id, `tier0-evidence-${id === "104" ? 3 : 2}`);
     mkdirSync(artifact, { recursive: true });
     writeFileSync(path.join(artifact, "partial.json"), '{"testResults":[');
     writeFileSync(
@@ -249,7 +238,7 @@ it("fake-only CLI wiring downloads the last earlier green artifact and includes 
     );
   }
   for (const open of ["", "41"]) {
-    const result = run(["--tier", "1"], open, true);
+    const result = run(["--tier", "0"], open, true);
     expect(result.status).toBe(0);
     expect(result.calls.filter((call) => call[0] === "run").map((call) => call[2])).toEqual([
       "104",
@@ -263,10 +252,10 @@ it("fake-only CLI wiring downloads the last earlier green artifact and includes 
     );
     expect(write.at(-1)).toContain("- postgresql: `18.7`; last green: `18.6` **CHANGED**.");
     expect(write.at(-1)).toContain(
-      "Evidence unavailable: current run: tier1-evidence-3/partial.json is unreadable or incomplete JSON.",
+      "Evidence unavailable: current run: tier0-evidence-3/partial.json is unreadable or incomplete JSON.",
     );
     expect(write.at(-1)).toContain(
-      "Evidence unavailable: last green run: tier1-evidence-2/partial.json is unreadable or incomplete JSON.",
+      "Evidence unavailable: last green run: tier0-evidence-2/partial.json is unreadable or incomplete JSON.",
     );
   }
 });
@@ -325,7 +314,7 @@ it("consumes actual Vitest JSON rather than runner log text", () => {
 });
 
 it("fake-only CLI bounds oversized diagnostics and publishes every failure across sized issue and follow-up bodies", () => {
-  const artifact = path.join(dir, "artifacts", "104", "tier1-evidence-3");
+  const artifact = path.join(dir, "artifacts", "104", "tier0-evidence-3");
   mkdirSync(artifact, { recursive: true });
   const failures = Array.from({ length: 130 }, (_, index) => ({
     fullName: `failure-${index}-🌲`,
@@ -337,7 +326,7 @@ it("fake-only CLI bounds oversized diagnostics and publishes every failure acros
     JSON.stringify({ testResults: [{ name: "test/oversized.ts", assertionResults: failures }] }),
   );
   for (const open of ["", "41"]) {
-    const result = run(["--tier", "1"], open, true);
+    const result = run(["--tier", "0"], open, true);
     expect(result.status).toBe(0);
     const writes = result.calls.filter(
       (call) => call[0] === "issue" && ["create", "comment"].includes(call[1]),
@@ -363,7 +352,7 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
     [103, 1, "failed"],
     [103, 2, "passed"],
   ]) {
-    const artifact = path.join(dir, "artifacts", String(id), `tier1-evidence-${attempt}`);
+    const artifact = path.join(dir, "artifacts", String(id), `tier0-evidence-${attempt}`);
     mkdirSync(artifact, { recursive: true });
     writeFileSync(
       path.join(artifact, "runner.json"),
@@ -379,17 +368,14 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
   }
   for (const missing of [false, true]) {
     if (missing)
-      rmSync(path.join(dir, "artifacts", "103", "tier1-evidence-2"), { recursive: true });
-    const result = run(["--tier", "1"], "41", true);
+      rmSync(path.join(dir, "artifacts", "103", "tier0-evidence-2"), { recursive: true });
+    const result = run(["--tier", "0"], "41", true);
     expect(result.status).toBe(0);
     expect(
       result.calls
         .filter((call) => call[0] === "run")
         .map((call) => call.filter((_, index) => call[index - 1] === "--pattern")),
-    ).toEqual([
-      ["tier1-evidence-3", "tier1-evidence-3-*"],
-      ["tier1-evidence-2", "tier1-evidence-2-*"],
-    ]);
+    ).toEqual([["tier0-evidence-3"], ["tier0-evidence-2"]]);
     expect(
       result.calls.find((call) => call[0] === "api" && call.includes("--jq")).at(-1),
     ).toContain("run_attempt");
@@ -401,31 +387,4 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
     );
     if (missing) expect(body).toContain("last green run artifact or lookup unavailable");
   }
-});
-
-it("reports every share's failures once and names a share stopped before its results or lost", () => {
-  const share = (index, file) => {
-    const artifact = path.join(dir, "artifacts", "104", `tier1-evidence-3-${index}`);
-    mkdirSync(artifact, { recursive: true });
-    const versions = { root: "/repo", versions: {}, share: { index, count: 4 } };
-    writeFileSync(path.join(artifact, "versions.json"), JSON.stringify(versions));
-    if (!file) return;
-    const failed = { fullName: "runs", status: "failed", failureMessages: ["Error: broke"] };
-    const testResults = [{ name: `/repo/${file}`, assertionResults: [failed] }];
-    writeFileSync(path.join(artifact, "runtime.json"), JSON.stringify({ testResults }));
-  };
-  share(1, "test/a.ts");
-  share(2, "test/b.ts");
-  share(3);
-  const { status, calls } = run(["--tier", "1"], "41", true);
-  expect(status).toBe(0);
-  const comments = calls.filter((call) => call[1] === "comment");
-  expect(comments).toHaveLength(1);
-  const body = comments[0].at(-1);
-  expect(body).toContain("- `test/a.ts` — `runs`: `Error: broke`.");
-  expect(body).toContain("- `test/b.ts` — `runs`: `Error: broke`.");
-  expect(body).toContain(
-    "Evidence unavailable: current run: share 3 of 4 left no runtime results.",
-  );
-  expect(body).toContain("Evidence unavailable: current run: share 4 of 4 left no evidence.");
 });
