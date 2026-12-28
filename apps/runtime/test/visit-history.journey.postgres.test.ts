@@ -50,6 +50,8 @@ it("pages back through the hall, upper room and hall after undo and changing app
       },
       visitors: (policy) => {
         policy.sharedGuests = true;
+        policy.spaces.find(({ id }: { id: string }) => id === "beacon.hall").dark = true;
+        policy.entities.find(({ id }: { id: string }) => id === "beacon.lamp").light = true;
       },
       behavior: ({ policy }) => {
         policy.places = [
@@ -72,11 +74,13 @@ it("pages back through the hall, upper room and hall after undo and changing app
       };
       const say = (text: string) => act(speaker, { kind: "say", text });
       const go = (token: string, exit: string) => act(token, { kind: "go", exit });
+      await act(speaker, { kind: "light", target: "beacon.lamp" });
       await say("Before joining");
       let listener = (await call("play_join", { invitation: host.invitation })).value.token;
       for (const word of words) await say(word);
       await call("play_look", { token: listener });
       listener = await go(listener, "north");
+      await act(speaker, { kind: "extinguish", target: "beacon.lamp" });
       await say("Out of earshot");
       speaker = await go(speaker, "north");
       await say("Upstairs");
@@ -124,6 +128,13 @@ it("pages back through the hall, upper room and hall after undo and changing app
       const next = await call("use_pass", { pass, endOld: true });
       expect(next.error, next.value.error).toBe(false);
       await check(call, next.value.token, words);
+      const notebook = await call("play_notebook", { token: next.value.token });
+      expect(notebook.value.entries).toContainEqual(
+        expect.objectContaining({
+          text: expect.stringMatching(/^You come into Darkness\./u),
+          about: expect.arrayContaining([{ kind: "place", id: "beacon.hall", name: "Lighthouse hall" }]),
+        }),
+      );
     });
   });
 });
