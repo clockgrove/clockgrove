@@ -20,6 +20,7 @@ it("leaves a departing player's hammer alone until someone moves it", async () =
     source.resources[path],
   );
   // Keep the keeper on rounds instead of switching to a food search.
+  source.manifest.cognitiveSeeds = [];
   const archetype = "archetypes/keeper.json";
   const actor = decodeResource(source.resources[archetype]!, archetype) as object;
   source.resources[archetype] = encodeResource({ ...actor, traits: [] });
