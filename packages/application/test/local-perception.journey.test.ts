@@ -113,7 +113,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
             policyVersion: "1",
             scopeType: "world",
             scopeId: "world",
-            rules: { pickup: "allow" },
+            rules: { pickup: "allow", moveWithinSpace:"allow" },
           },
         ],
       },
