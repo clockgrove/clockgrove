@@ -37,7 +37,7 @@ async function walk(
     mover("letter", [0n, 0n], { ...object, ...guard }),
     ...(gift ? [mover("secret", [0n, 0n], { ...object, heldBy: donor })] : []),
     mover("lamp", [0n, 0n], { spaceId: "loft" as SpaceId, ...(lit && { burning: true as const }) }),
-    mover("witness", [0n, 0n], { ...character, ...yard }),
+    mover("witness", [0n, 0n], gift ? character : { ...character, ...yard }),
   ]);
   const name = (id: string) => ({
     id,
@@ -94,6 +94,12 @@ async function walk(
     },
     residentRounds: gift
       ? [
+          {
+            actorId: "witness",
+            startSpaceId: "zone",
+            intervalMs: 1500,
+            steps: [{ kind: "take", objectId: "secret" }],
+          },
           {
             actorId: "keeper",
             startSpaceId: "zone",
