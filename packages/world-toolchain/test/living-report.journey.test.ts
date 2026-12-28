@@ -239,7 +239,7 @@ it("explains living paths and their consequences", async () => {
   expect(await replay(look,say,north)).toMatchObject({status:"ok"});
   await pack("shared-note");
   const repeat = {...say,player:2};
-  expect(await replay(read,repeat,north)).toMatchObject({status:"failed",error:{code:"STEP_FAILED"}});
+  expect(await replay(read,repeat,north)).toMatchObject({status:"failed",refusal:{code:"STEP_FAILED"}});
   expect(await replay(read,say,repeat,north)).toMatchObject({status:"ok"});
   await pack("lucky");
   expect(await run()).toMatchObject({
