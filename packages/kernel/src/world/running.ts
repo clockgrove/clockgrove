@@ -3220,7 +3220,7 @@ export function runWorld(
     // The next caller may release a busy resident. An unstarted round can also
     // belong to a character outside this place (one without a decision queue).
     const cursors = new Set<string>();
-    for (const {actorId, nextAt} of declared.residentRounds ?? []) {
+    for (const { actorId, nextAt } of declared.residentRounds ?? []) {
       cursors.add(actorId);
       if (nextAt !== null && nextAt < at) at = nextAt;
     }
@@ -3229,11 +3229,13 @@ export function runWorld(
       const first = BigInt(round.intervalMs);
       if (first < at) at = first as SimTimeMs;
     }
-    for (const {nextAt} of declared.pursuits ?? [])
+    for (const { nextAt } of declared.pursuits ?? [])
       if (nextAt !== null && nextAt < at) at = nextAt;
-    const steady = !environment || environment.weatherSegments.every(
-      (segment) => segment.rainIntensity === declared.weather.rainIntensity,
-    );
+    const steady =
+      !environment ||
+      environment.weatherSegments.every(
+        (segment) => segment.rainIntensity === declared.weather.rainIntensity,
+      );
     if (!steady && declared.environment && declared.environment.nextWeatherBoundary < at)
       at = declared.environment.nextWeatherBoundary;
     if (lifecyclePolicy && declared.lifecycle) {

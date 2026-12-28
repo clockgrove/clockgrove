@@ -1,4 +1,3 @@
-import { idleInputs } from "./idle.js";
 import {
   type AttributionEnvelope,
   decodeAttributionEnvelope,
@@ -27,6 +26,7 @@ import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
 import { actingCharacter } from "./character.js";
 import { executing } from "./executing.js";
+import { idleInputs } from "./idle.js";
 import type {
   WorldCommand,
   WorldContinuation,
@@ -232,10 +232,10 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
   // The completed leg checked these references. The clock-only place deliberately
   // omits their actors, and neither those rows nor their policy has changed.
   if (!idleInputs.has(input)) {
-  const encounterProblem = confrontationDisagreement(policy, state);
-  if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
-  const scriptedProblem = scriptedCognitionDisagreement(policy, state);
-  if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
+    const encounterProblem = confrontationDisagreement(policy, state);
+    if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);
+    const scriptedProblem = scriptedCognitionDisagreement(policy, state);
+    if (scriptedProblem !== undefined) return invalid(`partition.${scriptedProblem}`);
   }
   if (input.learnedCognition !== undefined) {
     try {

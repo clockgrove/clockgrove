@@ -693,11 +693,15 @@ export function executeWorldKernel(
               ? {}
               : {
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
-                    const place = placeOf(window ? { [beforeDeadline]: true } : {
-                      ...seeds,
-                      ...more,
-                      spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
-                    });
+                    const place = placeOf(
+                      window
+                        ? { [beforeDeadline]: true }
+                        : {
+                            ...seeds,
+                            ...more,
+                            spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
+                          },
+                    );
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
                     placeBefore = onPlace ? place.state : undefined;
