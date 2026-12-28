@@ -40,9 +40,7 @@ it("Remembers a visit after undo only for the walker", async ({ onTestFinished }
   }
 });
 
-it("Reports darkness on an undone passage only to its walker", async ({
-  onTestFinished,
-}) => {
+it("Reports darkness on an undone passage only to its walker", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const backTo = "beacon.hall";
   const gallery = "beacon.gallery";

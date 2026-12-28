@@ -89,16 +89,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
           if (previous && previous.obstacles === 0) continue;
           const step = await inspect(name, (request, locked, installed, pack, run) => {
             if (!run) return;
-            const senses = locked.visitorSenses ?? sight.observer.senses;
-            const judge = visitorMoveJudge(
-              request,
-              {
-                ...locked,
-                visitorSenses: { ...senses, crossings: [...senses.crossings, ...crossings] },
-              },
-              installed,
-              pack,
-            );
+            const judge = visitorMoveJudge(request, locked, installed, pack);
             return judge(from, name, projected, {
               knownTo: decodeOpaqueId(to, "SpaceId"),
               step: run,

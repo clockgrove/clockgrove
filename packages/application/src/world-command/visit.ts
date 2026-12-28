@@ -617,7 +617,7 @@ export function visitorMoveJudge(
       possessions,
       amounts: behavior.policy.amounts,
     });
-    if (!move.ok && (move.code === "no-exit" || move.code === "too-dark")) return;
+    if (!move.ok && move.code === "no-exit") return;
     const spaceId = move.ok ? move.spaceId : knownTo;
     if (!spaceId) return;
     const branch = {

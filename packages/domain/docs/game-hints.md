@@ -78,7 +78,7 @@ in order. Prefer the fewest exits the visitor can take now through visited place
 in pack order for ties. If all known routes need help, a change of load or
 a condition met, choose the shortest route, breaking ties by fewer blocked exits
 then pack order. The text gives each known obstacle at its exit in the move's words. A passage held shut counts as blocked.
-Directions remember rooms seen on walks since undone. Asking while busy shows the way for when free. In darkness only lit or remembered passages count.
+Directions remember rooms seen on walks since undone. Asking while busy shows the way for when free. In darkness only lit or remembered passages count. If only an undone walk reveals the passage, directions report the move’s darkness refusal.
 At the destination the list is empty. An unknown or unreachable
 destination gives the same `no-route` refusal. Asking takes no time and moves nobody.
 
