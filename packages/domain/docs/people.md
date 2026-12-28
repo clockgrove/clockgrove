@@ -73,3 +73,18 @@ A character's rules ask by `character.lift`, `character.let-go` and `character.t
 either room perceive one act by all bearers.
 
 [word-budget]: # (158)
+
+## Holding for someone
+
+A visitor asks with `ask-hold`, naming a carried thing and a person here.
+A player answers with `accept-hold` or `decline-hold` and the request’s
+`holdId`. A resident answers at once and waits while holding the thing.
+Either party can use `end-hold`. The asker can also withdraw a pending request.
+
+`WorldState.holdsFor` keeps one request or agreement per root. The helper
+carries it without gaining ownership. The asker can travel, but the helper
+must end the agreement before carrying the thing into another place. The private `visitor.commons` fact
+records the answer or return. Leaving the world, lost grip or forbidden handoff
+ends the agreement in the event that caused it.
+
+[word-budget]: # (100)

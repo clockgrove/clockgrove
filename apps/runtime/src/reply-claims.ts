@@ -27,6 +27,7 @@ export interface PerceivedThing {
 
 /** One recorded thing the actor can say, under the key its model names it by. */
 export interface SayableRecord extends MemorySource {
+  readonly lastClaim?: true;
   readonly key: string;
   readonly text: string;
   readonly words: string;
@@ -85,6 +86,7 @@ export function sayableRecords(inputs: SayableInputs): readonly SayableRecord[] 
     ),
     ...said.map(({ claim, ...source }, index) => ({
       ...source,
+      lastClaim: true as const,
       key: `s${index + 1}`,
       text: claim,
     })),
@@ -124,6 +126,7 @@ export interface ReplyContext {
   readonly actorId: string;
   readonly personaId: string;
   readonly things: readonly PerceivedThing[];
+  readonly ownAnswerKeys?: ReadonlySet<string>;
   readonly records: readonly SayableRecord[];
 }
 
@@ -347,6 +350,15 @@ export async function sourcedReply(
       .trim(),
     ...(source != null && { source: source.trim() }),
   }));
+  // Hearing oneself repeat a claim is not new evidence. Judge an exact repeat
+  // against the original claim only when this session still admits it.
+  for (const sentence of phrased) {
+    if (!sentence.source || !context.ownAnswerKeys?.has(sentence.source)) continue;
+    const original = context.records.find(
+      (record) => record.lastClaim && record.text === sentence.text,
+    );
+    if (original) sentence.source = original.key;
+  }
   const kept = phrased.filter(
     ({ text, source }) => text !== "" && (source === undefined || byKey.has(source)),
   );

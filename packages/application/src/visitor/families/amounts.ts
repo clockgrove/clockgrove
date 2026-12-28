@@ -1,4 +1,4 @@
-import { amountKind, parseVisitorAmountFact } from "@clockgrove/domain";
+import { amountKind, heldForSomeone, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
   type ClashAction,
@@ -19,6 +19,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { applyGift, offerGift, propose } from "../gifts.js";
+import { keptDenial } from "../holding-for.js";
 import { handsMap, movePossessions, moveThing, refusedMovement } from "../mobility.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
@@ -249,6 +250,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     };
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
+    if (heldForSomeone(act.state, given.objectId)) return recordAmounts(act, keptDenial);
     // All of a thing is given as any other thing is.
     if (decision.fact.changes.length === 0)
       return given.recipient.kind === "persona"

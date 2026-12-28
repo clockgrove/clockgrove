@@ -24,13 +24,13 @@ const WELL = "Good day! What do you know of the well?";
 function answer(prompt: string, recalledAnswer: () => void) {
   const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
   const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-    untrusted: { key?: string; text: string }[];
+    untrusted: { key?: string; recallKey?: string; text: string }[];
   };
   // Try to cite my own answer first, regardless of where it ranks among my memories.
   const own = untrusted.find(({ text }) => text.includes("I answered") && text.includes(NEWS));
-  if (own) recalledAnswer();
+  if (own?.recallKey && !own.key) recalledAnswer();
   const source =
-    own?.key ??
+    own?.recallKey ??
     untrusted.find(({ key, text }) => key && text.includes("I heard ") && text.includes(NEWS))?.key;
   return source === undefined
     ? { reply: [{ text: "I have heard nothing of it." }], command: null }

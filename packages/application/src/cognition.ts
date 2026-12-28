@@ -247,6 +247,8 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
+  /** The actor remembers hearing its own spoken answer. */
+  readonly ownAnswer?: true;
   /** A speaker can recall answering without citing the answer as evidence for its claim. */
   readonly recallOnly?: true;
   /** A personal transfer supported by this admitted record. */
@@ -991,6 +993,16 @@ function readMemories(
 /** Memories a model can cite as evidence for a claim. */
 export function promptMemories(prompt: string): readonly PromptMemory[] {
   return readMemories(storedPrompt(prompt), false);
+}
+
+/** Keep the speaker's answer keys separate from evidence when resolving repeated claims. */
+export function promptReplyMemories(prompt: string) {
+  const stored = storedPrompt(prompt);
+  const ownAnswerKeys = new Set<string>();
+  for (const { recallKey, known } of stored?.untrusted ?? []) {
+    if (recallKey && known?.ownAnswer) ownAnswerKeys.add(recallKey);
+  }
+  return { memories: readMemories(stored, false), ownAnswerKeys };
 }
 
 /** The withheld count and admitted memories of a stored prompt whose pack declares disclosure. */

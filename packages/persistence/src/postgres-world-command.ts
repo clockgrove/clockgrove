@@ -947,7 +947,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             const led = [
               ...standing,
               ...roundPlayers(request.command, state),
-              ...visitorsJudged(request.command, state.lifts, visitorsOf(state), state.gifts),
+              ...visitorsJudged(
+                request.command,
+                state.lifts,
+                visitorsOf(state),
+                state.gifts,
+                state.holdsFor,
+              ),
             ];
             if (state.place && request.command.type === VISITOR_MOVE)
               companions = led.filter((body) => body.spaceId).map((body) => body.principalId);

@@ -1,5 +1,6 @@
 import {
   amountKind,
+  heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
   isVisitorTradeOffer,
@@ -20,6 +21,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { keptDenial } from "../holding-for.js";
 import { handsMap } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
@@ -63,7 +65,19 @@ function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
     partyOf: (operand: string) => resolveVisitorParty(act.policy, current, act, operand),
     thingOf: (operand: string) => resolveVisitorSource(act.policy, current, act, operand),
   };
-  return decideVisitorTrade(act.behavior.policy, state, visitor, action);
+  const decision = decideVisitorTrade(act.behavior.policy, state, visitor, action);
+  if (!decision.ok) return decision;
+  const { fact } = decision;
+  const trade =
+    fact.action === "trade-offer"
+      ? fact.offer
+      : fact.action === "trade-accept"
+        ? state.trades?.find((t) => t.tradeId === fact.tradeId)
+        : undefined;
+  return trade &&
+    (heldForSomeone(state, trade.give.objectId) || heldForSomeone(state, trade.want.objectId))
+    ? keptDenial
+    : decision;
 }
 
 export const tradesFamily: VisitorFamily<"trades"> = {

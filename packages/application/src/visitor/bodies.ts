@@ -16,6 +16,7 @@ import {
   type Holder,
   leaveTracks,
   type OwnershipPass,
+  remainingHolds,
   sealedFactOf,
   type VisitorIdentity,
   type WorldEvent,
@@ -71,8 +72,12 @@ function recorded(apply: () => WorldState): WorldState {
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
+    const { forbiddenHolds } = event.payload as { forbiddenHolds?: string[] };
     const placed = placeBody(
-      leaveTracks(state, transition.tracks),
+      leaveTracks(
+        forbiddenHolds ? remainingHolds(state, state, forbiddenHolds) : state,
+        transition.tracks,
+      ),
       visitorOf(event.attribution),
       transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,

@@ -156,6 +156,8 @@ export function crossPlaces(
   if (!left.ok) {
     const { check, code, path } = left.error;
     if (!check?.startsWith("place.")) throw new TypeError(`${code} at ${path}`);
+    if (check === "place.held-by-hold")
+      return leadsOut("End the holding before taking the thing to another place.");
     return leadsOut("Something you carry or lead is bound to this place.");
   }
   const { events, state: changed, schedules: remaining } = left.result;
