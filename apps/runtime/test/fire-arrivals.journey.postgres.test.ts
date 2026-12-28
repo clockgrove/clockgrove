@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 43
-// test-claim: Each guest hears about a fire once on arrival and again only when its direction changes.
+// test-claim: Each guest hears about a fire once on arrival and again when entering a different fire’s room or sensing a new direction.
 // test-reason: The guest cursor and each observer's prior position come from PostgreSQL replay.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -9,9 +9,10 @@ it("locates fire through an exit and tells each arriving or waiting player only 
   onTestFinished,
 }) => {
   const wood = "beacon.axe-01";
-  const { call } = await (await guestWorlds(onTestFinished))("arrivals", true, undefined, {
-    time: "play",
-    steadyWeather: true,
+  const start = await guestWorlds(onTestFinished);
+  const options = {
+    time: "play" as const,
+    steadyWeather: true as const,
     decisionAndTideIntervalMs: 60_000n,
     policy: { game: { fire: true }, actLengths: { move: 0, pickup: 0 } },
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
@@ -19,7 +20,8 @@ it("locates fire through an exit and tells each arriving or waiting player only 
       { subject: wood, fact: "heat", value: "burning", status: "sealed" },
       { subject: wood, fact: "material", value: "oak" },
     ],
-  });
+  };
+  const { call } = await start("arrivals", true, undefined, options);
   const here = "Flames cast a flickering light. You smell smoke. You hear fire crackling.";
   const through = (exit: string) =>
     `Firelight flickers through the ${exit} exit. Smoke drifts in through the ${exit} exit. You hear fire crackling through the ${exit} exit.`;
@@ -64,4 +66,28 @@ it("locates fire through an exit and tells each arriving or waiting player only 
     { cue: "crackling" },
   ]);
   expect(fire(later)).toEqual([]);
+
+  // Leave the desk burning in the hall while the axe burns in the gallery.
+  const pair = await start("two-fires", true, undefined, {
+    ...options,
+    facts: [
+      ...options.facts,
+      { subject: "beacon.desk", fact: "heat", value: "burning", status: "sealed" },
+      { subject: "beacon.desk", fact: "material", value: "oak" },
+    ],
+  });
+  const carrier = (await pair.call("shared_join")).value.token;
+  const walker = (await pair.call("shared_join")).value.token;
+  const move = async (token: string, action: object) => {
+    const { value } = await pair.call("play_act", { token, action });
+    expect(value.outcome).toMatchObject({ status: "committed" });
+    return fire(value);
+  };
+  await move(carrier, { kind: "carry", act: "pickup", thingId: wood });
+  expect(await move(carrier, north)).toEqual([through("south")]);
+  const read = async (token: string) => fire((await pair.call("play_look", { token })).value);
+  expect(await read(walker)).toEqual([through("north")]);
+  expect(await move(walker, north)).toEqual([`${here} ${through("south")}`]);
+  expect(await read(walker)).toEqual([]);
+  expect(await read(carrier)).toEqual([]);
 });
