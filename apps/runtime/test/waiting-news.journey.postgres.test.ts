@@ -172,3 +172,24 @@ it.concurrent("signals speech, visitors, acts and outcomes independently", async
   expect(move.value.outcome.endings, move.text).toHaveLength(1);
   await sent(4, "outcome");
 });
+
+it.concurrent("separates a visitor's knock from the keeper's spoken reply", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 1, undefined, undefined, true);
+  const { ada, bo, call, teller, sweep, sql } = town;
+  const { feed, register } = await teller(URL_);
+  town.answers(feed.createWebhookHandler());
+  await register(ada.token);
+  await call("news", { token: ada.token, kinds: ["act", "speech"], quietHours: null });
+  const knock = await call("shared_attempt", { token: bo.token, text: "Knock." });
+  expect(knock.value.outcome.status, knock.text).toBe("committed");
+  expect(await sweep(HOUR)).toHaveLength(1);
+  expect(
+    await sql(
+      `SELECT string_agg(kind || '=' || event_type, ',' ORDER BY kind)
+       FROM clockgrove.member_news_signals, jsonb_each(told) AS fact(kind, item)
+       JOIN clockgrove.events ON event_id = item->>'eventId'`,
+    ),
+  ).toBe("act=visitor.sound,speech=character.called");
+});

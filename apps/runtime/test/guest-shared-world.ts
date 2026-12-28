@@ -15,7 +15,10 @@ import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import {
+  buildBellWorldSource,
+  buildVisitorWorldSource,
+} from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import type { GuestFixture } from "./guest-background.js";
@@ -122,6 +125,7 @@ export async function startWorld(
     behavior?: object;
     tellDeeds?: boolean;
     dog?: boolean;
+    bell?: boolean;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -142,7 +146,9 @@ export async function startWorld(
     const when = { kind: "moved", spaceId: "beacon.gallery" };
     const source = extra.dog
       ? await (await import("./characters-fixture.js")).charactersSource()
-      : await buildVisitorWorldSource(extra.tellDeeds);
+      : extra.bell
+        ? await buildBellWorldSource()
+        : await buildVisitorWorldSource(extra.tellDeeds);
     if (extra.dog) {
       const senses = await buildVisitorWorldSource(true);
       const path = "policies/perception.json";
