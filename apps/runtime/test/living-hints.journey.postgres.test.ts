@@ -1,10 +1,12 @@
 // test-tier: 0
 // test-seconds: 7
-// test-claim: Guest hints release only cleared words and distinguish a fallback from a game without hints.
+// test-claim: Recaps describe goals without targets and guest hints release only cleared hints and refusals.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
-it("screens each level and gives the author's plain replies", async ({ onTestFinished }) => {
+it("summarizes hidden goals and screens hints and authored refusals", async ({
+  onTestFinished,
+}) => {
   const start = await guestWorlds(onTestFinished);
   const game = {
     about: "Look around.",
@@ -24,9 +26,11 @@ it("screens each level and gives the author's plain replies", async ({ onTestFin
   const nudge = "Look again.";
   const pointer = "Speak to the pilot in the tower.";
   const answer = "Take the hidden key.";
+  const plain = "You are on your own.";
   const host = await start("help", true, undefined, {
     time: "play",
     refereeScript: {
+      [plain]: { kind: "act", act: {}, answers: { first: "no" } },
       [nudge]: { kind: "act", act: {}, answers: { first: "no" } },
       [pointer]: { kind: "act", act: {}, answers: { first: "yes" } },
       [answer]: { kind: "act", act: {}, answers: { first: "unknown" } },
@@ -40,7 +44,29 @@ it("screens each level and gives the author's plain replies", async ({ onTestFin
           hints: [{ nudge, pointer, answer }],
           hintFallback: "Think it over.",
         },
-        { ...game, id: "alone", name: "Alone", noHints: "You are on your own." },
+        { ...game, id: "alone", name: "Alone", noHints: plain },
+        {
+          ...game,
+          id: "secret",
+          name: "Secret",
+          noHints: pointer,
+          endings: [
+            {
+              id: "find",
+              name: "Tower",
+              how: "Bring the Axe to the tower.",
+              says: "Done.",
+              when: {
+                is: "all",
+                of: [
+                  { is: "player-in", space: "beacon.tower" },
+                  { is: "player-holds", thing: "beacon.axe-01" },
+                ],
+              },
+              result: "win",
+            },
+          ],
+        },
       ],
     },
   });
@@ -52,21 +78,39 @@ it("screens each level and gives the author's plain replies", async ({ onTestFin
     const { token } = (await call("play_join")).value;
     const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
+    if (game === "secret") {
+      const recap = (await call("play_recap", { token })).value;
+      expect(recap.games[0].endsWhen[0]).toEqual({
+        by: "goal",
+        who: "any",
+        result: "win",
+        others: "neither",
+        how: "The game ends when all of (a player reaches a place, a player holds an object).",
+      });
+    }
     return async (level: string) => (await call("play_hint", { token, level })).value;
   }
   const ask = await begin("guided");
   expect((await ask("nudge")).hint.text).toBe("Look again.");
   expect((await ask("pointer")).hint.text).toBe("Think it over.");
   expect((await ask("answer")).hint.text).toBe("Think it over.");
-  await journalOf(host).read("SELECT clockgrove.configure_referee($1,$2,false,0)", [
-    scope.tenantId,
-    scope.worldId,
-  ]);
-  expect((await ask("nudge")).hint.text).toBe("Think it over.");
   const alone = await begin("alone");
   expect((await alone("nudge")).outcome).toEqual({
     status: "refused",
     code: "no-hint",
     reason: "You are on your own.",
   });
+  const secret = await begin("secret");
+  const withheld = {
+    status: "refused",
+    code: "no-hint",
+    reason: "Nobody here has a hint to give.",
+  };
+  expect((await secret("nudge")).outcome).toEqual(withheld);
+  await journalOf(host).read("SELECT clockgrove.configure_referee($1,$2,false,0)", [
+    scope.tenantId,
+    scope.worldId,
+  ]);
+  expect((await ask("nudge")).hint.text).toBe("Think it over.");
+  expect((await alone("nudge")).outcome).toEqual(withheld);
 });

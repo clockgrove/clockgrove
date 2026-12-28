@@ -46,7 +46,16 @@ export async function screenedHint(
   candidate: ReturnType<typeof gameHint>,
   model?: () => WordsModel | undefined,
 ) {
-  if (!candidate.ok) return candidate;
+  if (!candidate.ok) {
+    if (!("fallback" in candidate)) return candidate;
+    const { fallback, ...refusal } = candidate;
+    try {
+      if (await safe(read, refusal.reason, model?.())) return refusal;
+    } catch {
+      // A failed check must withhold the author's explanation too.
+    }
+    return { ...refusal, reason: fallback };
+  }
   const { hint, fallback, payment } = candidate;
   if (candidate.incomplete) return { ok: true as const, hint };
   try {
