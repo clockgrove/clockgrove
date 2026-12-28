@@ -10,11 +10,16 @@ import {
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
-import { actingAs, busyWith, heldByCharacter, promisedDenial } from "../visitor/characters.js";
+import {
+  actingAs,
+  busyWith,
+  heldByCharacter,
+  promisedDenial,
+  residentSenses,
+} from "../visitor/characters.js";
 import { type DamageEffects, decideDamage, moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
-import { emptyVisitorSenses } from "../visitor/knowledge.js";
 import { bearingDenial } from "../visitor/lifts.js";
 import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";
@@ -121,14 +126,17 @@ function attempt(
   if (visitors.held().some(({ holder }) => holder.kind === "persona" && holder.personaId === self))
     return;
   // Direct custody is evidence for this walker alone, even in the dark.
+  const known = residentSenses(state, actorId, self, visitors.burning());
   const senses = {
-    ...emptyVisitorSenses,
-    burning: visitors.burning(),
-    discoveries: heldByCharacter(visitors.held(), actorId).map((objectId) => ({
-      kind: "discovered" as const,
-      personaId: self,
-      objectId,
-    })),
+    ...known,
+    discoveries: [
+      ...known.discoveries,
+      ...heldByCharacter(visitors.held(), actorId).map((objectId) => ({
+        kind: "discovered" as const,
+        personaId: self,
+        objectId,
+      })),
+    ],
   };
   // Only completed crossings can be remembered. A blocked walk never advances the index.
   let room = round.startSpaceId;

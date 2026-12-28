@@ -5,6 +5,7 @@ import {
   changeAmounts,
   characterHolder,
   DomainValidationError,
+  findEntity,
   hasCharacter,
   MAX_STALLS,
   ownerOf,
@@ -46,7 +47,7 @@ export type StallAction =
 type Stall = NonNullable<WorldState["stalls"]>[number];
 
 function pile(state: WorldState, id: string, space: string) {
-  const thing = state.entities.find((row) => row.objectId === id);
+  const thing = findEntity(state.entities, id);
   return thing &&
     active(thing) &&
     !hasCharacter(thing) &&
@@ -80,6 +81,27 @@ export function standingStall(
 }
 
 type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
+  fromObjectId: from as ObjectId,
+  toObjectId: to as ObjectId,
+  kind,
+  quantity,
+});
+
+function canTransfer(policy: WorldBehaviorPolicy, state: WorldState, leg: ReturnType<typeof move>) {
+  const transfer = { schemaVersion: 1 as const, ...leg };
+  return (
+    !transferAvailablePath(state, transfer) &&
+    !transferBatchPath(state, transfer) &&
+    !passAmountPath(
+      policy,
+      state,
+      { from: leg.fromObjectId, to: leg.toObjectId, quantity: leg.quantity },
+      { from: "from", to: "to", quantity: "quantity" },
+    )
+  );
+}
+
 type Purchase =
   | Exclude<PaymentFact, { action: "shop-rent" }>
   | Extract<StallFact, { action: "stall-buy" }>;
@@ -93,12 +115,6 @@ function receivingPile(fact: Purchase) {
 }
 
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
-  const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
-    fromObjectId: from as ObjectId,
-    toObjectId: to as ObjectId,
-    kind,
-    quantity,
-  });
   if (fact.action !== "stall-buy") {
     const { purseId, tillId, money, unitPrice } = fact;
     const pays = move(purseId, tillId, money, unitPrice);
@@ -180,9 +196,21 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   return kept.length ? { ...rest, stalls: kept } : rest;
 }
 
-// Match the observed quantity without telling a non-holder the count.
-export const shopStockTag = (salt: string, stockId: string, available: number) =>
-  sha256Hex(canonicalBytes([salt, stockId, available]));
+// A non-holder can prove which quote they saw without learning the count or revision.
+export const shopStockTag = (
+  salt: string,
+  stockId: string,
+  available: number,
+  revisions?: WorldState["quoteRevisions"],
+) =>
+  sha256Hex(
+    canonicalBytes([
+      salt,
+      stockId,
+      available,
+      revisions?.find((row) => row.stockId === stockId)?.revision ?? "0",
+    ]),
+  );
 
 function residentPayment(
   policy: WorldBehaviorPolicy,
@@ -199,8 +227,8 @@ function residentPayment(
     action.kind === "shop-buy"
       ? shops.listings.find((row) => row.stockId === action.stockId)
       : shops.playerOffers?.find((row) => row.id === action.offerId);
-  if (!terms?.tillId) return missing;
-  const { actorId, tillId } = terms;
+  if (!terms) return missing;
+  const { actorId } = terms;
   const resident = state.entities.find((row) => row.objectId === actorId);
   if (
     !resident ||
@@ -210,7 +238,6 @@ function residentPayment(
   )
     return missing;
   const { purseId, unitPrice } = action;
-  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   const usable = (id: string, player: boolean) => {
     const thing = pile(state, id, spaceId);
     if (!thing || thing.useCondition?.consumed || thing.movement?.status === "active") return;
@@ -235,7 +262,8 @@ function residentPayment(
     if (
       !quote.available ||
       quote.unitPrice !== unitPrice ||
-      shopStockTag(shopQuoteSalt, terms.stockId, quote.available) !== action.stockTag
+      shopStockTag(shopQuoteSalt, terms.stockId, quote.available, state.quoteRevisions) !==
+        action.stockTag
     )
       return `The stock or price changed. The posted price is now ${quote.unitPrice} ${shops.money}.${quote.available ? "" : " Sold out."}`;
   } else {
@@ -247,8 +275,22 @@ function residentPayment(
     if (terms.amount !== unitPrice)
       return `The posted amount is now ${terms.amount} ${shops.money}.`;
   }
-  if (usable(purseId, true)?.kind !== shops.money || usable(tillId, false)?.kind !== shops.money)
+  if (usable(purseId, true)?.kind !== shops.money) return "Use a held purse and an available till.";
+  // Permission to use someone else's pile does not make it the seller's account.
+  const tillId =
+    terms.tillId ??
+    policy.ownership?.belongings?.find(({ objectId, owner }) => {
+      if (owner?.kind !== "character" || owner.objectId !== actorId) return false;
+      const money = usable(objectId, false);
+      return (
+        money?.kind === shops.money &&
+        sameOwner(ownerOf(state, policy.ownership, objectId)?.owner ?? null, owner) &&
+        canTransfer(policy, state, move(purseId, objectId, shops.money, unitPrice))
+      );
+    })?.objectId;
+  if (!tillId || usable(tillId, false)?.kind !== shops.money)
     return "Use a held purse and an available till.";
+  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   if (action.kind === "shop-rent") return { ...base, action: action.kind, offerId: action.offerId };
   const residentGoodsId =
     "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;
@@ -279,17 +321,7 @@ export function decideStall(
   if (!shops) return refuse("There are no shops here.");
   function settle(fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) {
     for (const move of legs(fact)) {
-      const transfer = { schemaVersion: 1 as const, ...move };
-      if (
-        transferAvailablePath(state, transfer) ||
-        transferBatchPath(state, transfer) ||
-        passAmountPath(
-          policy,
-          state,
-          { from: move.fromObjectId, to: move.toObjectId, quantity: move.quantity },
-          { from: "from", to: "to", quantity: "quantity" },
-        )
-      )
+      if (!canTransfer(policy, state, move))
         return refuse("The goods or payment cannot be transferred.");
     }
     if (fact.action !== "shop-rent") {

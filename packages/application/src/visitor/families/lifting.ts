@@ -185,7 +185,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   reads({ payload }, { world }) {
     if (world.structure) return;
     const named = [...textsIn(payload)];
-    return { named, personas: named, localOwners: true };
+    return { named, personas: named, localVisitors: true };
   },
   run(act, { lifting }) {
     const { state, current } = act;

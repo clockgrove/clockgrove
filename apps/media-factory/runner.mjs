@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
+import { isReadable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const command = fileURLToPath(new URL("./clockgrove-media", import.meta.url));
@@ -35,6 +37,37 @@ export async function runMedia(job, frame, { signal, gatewayKey, ready } = {}) {
   const env = {};
   if (ready) env.CLOCKGROVE_MEDIA_READY = "1";
   if (job !== "draw" && gatewayKey) env.AI_GATEWAY_API_KEY = gatewayKey;
+  return execute(job, frame, env, signal, ready);
+}
+
+export class FrameTooLarge extends Error {}
+
+/**
+ * Only the world supplies the first line. Pipe the opaque upload after it.
+ * @param {import("node:stream").Readable} input
+ * @param {NodeJS.ProcessEnv} credentials
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
+ */
+export async function runCheck(input, credentials, signal) {
+  signal.throwIfAborted();
+  if (!isReadable(input)) throw new Error("Media input unavailable");
+  const env = {};
+  for (const key of [
+    "AI_GATEWAY_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_REGION",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "OPENAI_API_KEY",
+  ]) {
+    if (credentials[key]) env[key] = credentials[key];
+  }
+  return execute("check", input, env, signal);
+}
+
+function execute(job, frame, env, signal, ready) {
   return new Promise((resolve, reject) => {
     const child = execFile(
       process.execPath,
@@ -61,6 +94,21 @@ export async function runMedia(job, frame, { signal, gatewayKey, ready } = {}) {
     }
     // A child that exits before reading its input also reports a broken pipe.
     child.stdin.on("error", () => child.kill("SIGKILL"));
-    child.stdin.end(frame);
+    if (Buffer.isBuffer(frame)) {
+      child.stdin.end(frame);
+      return;
+    }
+    let size = 0;
+    const bound = new Transform({
+      transform(chunk, _, done) {
+        size += chunk.length;
+        if (size > frameLimit) done(new FrameTooLarge());
+        else done(null, chunk);
+      },
+    });
+    pipeline(frame, bound, child.stdin, { signal }).catch((error) => {
+      reject(error instanceof FrameTooLarge ? error : new Error("Media command failed"));
+      child.kill("SIGKILL");
+    });
   });
 }

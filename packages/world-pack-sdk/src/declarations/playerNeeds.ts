@@ -2,7 +2,7 @@ import type { VisitorDeclaration } from "../declaration.js";
 import { fail } from "../errors.js";
 import { type HarmSteps, readHarmSteps } from "../validation/harm-steps.js";
 import { type PlaceDangerRules, readPlaceDangerRules } from "../validation/place-danger.js";
-import { list, unique } from "../validation/policy-fields.js";
+import { flag, list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
@@ -16,6 +16,7 @@ declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     /** Presence opts players into the world's resident needs rules. */
     readonly playerNeeds?: PlaceDangerRules & {
+      readonly finalDeath?: boolean;
       readonly harmSteps?: HarmSteps;
       /** Things that may be worn for warmth. */
       readonly clothing?: readonly string[];
@@ -34,7 +35,7 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
         const row = exact(
           value,
           [],
-          ["clothing", "diagnosis", "dangers", "setback", "harmSteps"],
+          ["clothing", "diagnosis", "dangers", "setback", "harmSteps", "finalDeath"],
           path,
           "INVALID_POLICY",
         );
@@ -55,6 +56,9 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
         return {
           ...(clothing !== undefined && { clothing }),
           ...(diagnosis !== undefined && { diagnosis }),
+          ...(Object.hasOwn(row, "finalDeath") && {
+            finalDeath: flag(row.finalDeath, path + ".finalDeath"),
+          }),
           ...readPlaceDangerRules(row, path, reading),
           ...(Object.hasOwn(row, "harmSteps") && {
             harmSteps: readHarmSteps(row.harmSteps, path + ".harmSteps", reading),

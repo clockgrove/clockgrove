@@ -1039,6 +1039,30 @@ function scoreCeiling(
   return total + Math.max(0, ...endings.map((ending) => ending.points ?? 0));
 }
 
+/** The caller's current game, or their latest ending, without another player's ledger. */
+export function currentGameScore(
+  declared: readonly GameDeclaration[] = [],
+  games: GamesState | undefined,
+  person: GamePerson,
+) {
+  const mine = (player: GamePerson) => samePerson(player, person);
+  const current =
+    games?.open.findLast((game) => plays(game, person)) ??
+    games?.ended.findLast((game) => game.players.some(mine));
+  if (!current) return;
+  const player = current.players.find(mine)!;
+  const game = declared.find(({ id }) => id === current.game);
+  const maximum =
+    game?.score && (game.score.maximum ?? scoreCeiling(game.score.points, game.endings));
+  return {
+    id: current.gameId,
+    game: current.game,
+    score: player.score,
+    ...(maximum !== undefined && { maximum }),
+    ...("result" in player && { result: player.result }),
+  };
+}
+
 const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
 
 /**

@@ -6,8 +6,10 @@ import {
   parseHoldFact,
   parseStallFact,
   parseVisitorElementFact,
+  parseVisitorTradeFact,
   parseWayFact,
   undoneFactOf,
+  type VisitedPlace,
   type WorldState,
 } from "@clockgrove/domain";
 import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
@@ -32,10 +34,12 @@ export function recordFact(
     | { readonly ok: false; readonly code: string; readonly reason: string }
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
   {
+    places,
     perceive = false,
     acts,
     ...record
   }: Pick<ControlRecord, "holding" | "randomState" | "receipt" | "settlement"> & {
+    readonly places?: readonly VisitedPlace[];
     readonly perceive?: boolean;
     readonly acts?: RecordedActs;
   } = {},
@@ -49,6 +53,7 @@ export function recordFact(
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
+      ...(places && { places }),
       ...acts,
     },
     { ...record, changed: next },
@@ -121,6 +126,17 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     work?: unknown;
     miss?: unknown;
   };
+  const trade = parseVisitorTradeFact(payload.fact);
+  if (trade?.action === "trade-offer" && trade.offer.learnWant) {
+    const { learnWant: _private, ...offer } = trade.offer;
+    const shown = { ...payload, fact: { ...trade, offer } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
+  if (trade?.action === "trade-accept" && trade.moves?.hands.some((hand) => hand.learn)) {
+    const hands = trade.moves.hands.map(({ objectId, to }) => ({ objectId, to }));
+    const shown = { ...payload, fact: { ...trade, moves: { ...trade.moves, hands } } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   const gift = giftFact(payload.fact);
   if (gift) {
     const shown = { ...payload, fact: { kind: "gift", action: gift.action } };

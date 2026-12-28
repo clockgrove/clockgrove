@@ -178,7 +178,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
     expect(await look()).toEqual(dark);
     const map = await owner.request("/v1/runtime/visitors/map", { version: 1, ...owner.scope });
     expect(map.body).toHaveProperty("places", [
-      { spaceId: "beacon.hall", name: "Darkness", exits: [] },
+      { spaceId: "beacon.hall", name: "Darkness", light: "dark", exits: [] },
     ]);
     expect(await submit("lost", "move", { exit: "north" }, 409)).toHaveProperty("value.refusal", {
       code: "too-dark",

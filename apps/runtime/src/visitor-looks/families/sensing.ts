@@ -7,6 +7,7 @@ import {
   hasVisitorLights,
   heardStandingSounds,
   hidesVisitorItems,
+  lookAsVisitor,
   prepareClash,
   standingSoundHeard,
   usesVisitorSenses,
@@ -17,7 +18,8 @@ import {
   visitorItemById,
   visitorNames,
 } from "@clockgrove/kernel";
-import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
+import { type HydratedWorldOwner, type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
+import { describePast, type PastLook } from "../../historical-look.js";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import { readVisitorTurn } from "../../visitor-turn.js";
@@ -30,6 +32,7 @@ declare module "../family.js" {
   }
   interface LookReads {
     /** Where a visitor is, as the media desk draws and sounds it (`turnMedia`). */
+    pastLook(stored: HydratedWorldOwner): Promise<PastLook | undefined>;
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
@@ -155,7 +158,23 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
         : map,
   },
   glanced: ({ observer }) => observer.senses.burning,
-  reads: { visitorTurn: (read) => readVisitorTurn(read) },
+  reads: {
+    visitorTurn: (read) => readVisitorTurn(read),
+    pastLook: {
+      async at(read) {
+        const { state, sight } = read;
+        const view = lookAsVisitor(
+          sight.policy,
+          sight.anchor,
+          state,
+          sight.possessions,
+          sight.observer,
+        );
+        if (!view.ok) return;
+        return describePast({ ...read, view, watching: false, clockPolicy: undefined });
+      },
+    },
+  },
   looks: [
     {
       order: 5,

@@ -70,12 +70,21 @@ export function ownerReads(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     name: string,
+    stored?: SightedRead["stored"],
   ) => Promise<SightedRead>,
 ): OwnerReads {
   const reads: Record<string, unknown> = {};
   for (const { reads: given = {} } of lookFamilies)
     for (const [name, answer] of Object.entries(given)) {
       if (name in reads) throw new Error(`Two families of a look give ${name}`);
+      if (typeof answer !== "function") {
+        reads[name] = async (
+          scope: RuntimeScope,
+          context: TrustedExecutionContext,
+          stored: SightedRead["stored"],
+        ) => answer.at(await sighted(scope, context, name, stored));
+        continue;
+      }
       const answered = answer as (read: SightedRead, ...asked: unknown[]) => unknown;
       reads[name] = async (
         scope: RuntimeScope,

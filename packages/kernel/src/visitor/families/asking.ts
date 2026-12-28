@@ -1,11 +1,4 @@
-import type {
-  EventId,
-  ObjectId,
-  SimTimeMs,
-  SpaceId,
-  SpatialFrameId,
-  WorldPersonaId,
-} from "@clockgrove/contracts";
+import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   characterHolder,
   movementCompletionTime,
@@ -27,13 +20,13 @@ import {
   onLead,
   personName,
   promisedDenial,
+  residentSenses,
   staysInRoom,
 } from "../characters.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
-import type { VisitorSenses } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
 import { visitorDark } from "../light.js";
 import { bodyKind, thingName } from "../loads.js";
@@ -59,14 +52,6 @@ export type AskedAct =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     };
-
-/** `senses` with what `from` has found out known to `to`. */
-const knownTo = (senses: VisitorSenses, from: WorldPersonaId, to: WorldPersonaId) => ({
-  ...senses,
-  discoveries: senses.discoveries.flatMap((found) =>
-    found.personaId === from ? [{ ...found, personaId: to }] : [],
-  ),
-});
 
 /** Why a character could not do an act the world's rules refused it, in words about them. */
 const CANNOT: Readonly<Record<string, string>> = {
@@ -243,6 +228,11 @@ export function decideAskedAct(
     const target = visitorItemById(policy, targetId);
     if (target?.irreversible || target?.irreversibleUses?.includes(use))
       return declined(`${who} will not do what cannot be undone.`);
+    // The asker can point out what they found for this act without teaching it permanently.
+    const known = residentSenses(state, characterId, self, senses?.burning ?? []);
+    const pointed = senses?.discoveries.flatMap((found) =>
+      found.personaId === personaId ? [{ ...found, personaId: self }] : [],
+    );
     const limit = visitorUseLimit(
       policy,
       theirs,
@@ -251,7 +241,11 @@ export function decideAskedAct(
         person,
         spaceId,
         asked: { by: personaId },
-        ...(senses && { senses: knownTo(senses, personaId, self) }),
+        senses: {
+          ...known,
+          discoveries: [...known.discoveries, ...(pointed ?? [])],
+          shown: [...(known.shown ?? []), ...(senses?.shown ?? [])],
+        },
       },
       { toolId, targetId, use },
       eventId,

@@ -25,6 +25,7 @@ import {
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import {
   actingHolder,
@@ -57,6 +58,7 @@ import {
   visitorInventory,
   visitorItem,
   visitorItemById,
+  withAmounts,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
@@ -148,6 +150,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly offered?: NonNullable<WorldState["gifts"]>[number];
   readonly tracks?: readonly Track[];
   readonly recallWitnesses?: readonly string[];
+  readonly seenInside?: readonly (readonly [string, readonly string[]])[];
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
@@ -416,12 +419,22 @@ export function handMoves(
   if (actions.length === 0) return;
 
   const payloads = actions.map((action, index): Movement["payload"] => {
+    const seenBy =
+      action.kind === "pickup" && state.games?.open.length
+        ? recallWitnesses(
+            withAmounts(act.policy, act.behavior.policy.amounts, state),
+            { ...act.current, state },
+            act,
+            action,
+          )
+        : undefined;
     const moving = new Set([action.objectId]);
     for (const id of moving)
       for (const entity of state.entities)
         if (entity.containment?.containerId === id) moving.add(entity.objectId);
     return {
       ...acts?.(action),
+      ...(seenBy && { recallWitnesses: seenBy }),
       action,
       ...mobilityWitnesses(act, state, spaceId, action),
       spaceId,
@@ -630,6 +643,20 @@ export function moveThing(
           .map((round) => round.actorId as ObjectId)
       : undefined;
   const seenBy = recallWitnesses(act.policy, act.current, act, action, mayStart);
+  const seenInside: [string, readonly string[]][] = [];
+  if (seenBy)
+    for (const id of withContents(act.state.entities, [action.objectId])) {
+      if (id === action.objectId) continue;
+      const witnesses = recallWitnesses(
+        act.policy,
+        act.current,
+        act,
+        { ...action, objectId: decodeOpaqueId(id, "ObjectId") },
+        mayStart,
+        true,
+      );
+      if (witnesses) seenInside.push([id, witnesses]);
+    }
   const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
     ...moved,
@@ -639,6 +666,7 @@ export function moveThing(
       ...(accepting && { acceptedGiftId: accepting.giftId }),
       ...(dropWatchers?.length && { dropWatchers }),
       ...(seenBy && { recallWitnesses: seenBy }),
+      ...(seenInside.length && { seenInside }),
       ...(placed && hold),
     },
   };

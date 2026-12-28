@@ -9,11 +9,13 @@
 
 import {
   decodeCanonicalNode,
+  type ObjectId,
   type PrincipalId,
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  applyTradeMoves,
   createWorldState,
   reduceWorldEvent,
   type WorldEvent,
@@ -24,7 +26,10 @@ import {
   createWorldSchedules,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
+  recordDiscovery,
+  sensesOf,
   serializeNamedRandomState,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -244,7 +249,7 @@ async function live(
             revision: state.revision,
             packContentHash: pack.contentHash,
             visitorAnchor: hall,
-            visitorSenses: emptyVisitorSenses,
+            visitorSenses: sensesOf(visitorsOf(state), state.visitors?.[0]),
             // As the journal does, world time is given holdings only where characters want things.
             holdings:
               !type.startsWith("visitor.") && !Object.keys(holds).length
@@ -1092,4 +1097,74 @@ it("offers reading before and after learning and offers every try on lit ways in
     expect(acts).toEqual(
       expect.arrayContaining(["fasten", "unfasten", "force"].map((kind) => ({ kind, target }))),
     );
+});
+
+it("lets the keeper use a hidden tool received by trade or gift without borrowing the asker's discoveries", async () => {
+  const map = {
+    ...policy,
+    entities: policy.entities.map((e) =>
+      e.id === "glass"
+        ? { ...e, discoverBy: "touch", toolUses: ["strike"] }
+        : e.id === "keeper"
+          ? { ...e, manner: { wants: ["glass"], heeds: ["use"] } }
+          : e.id === "stone"
+            ? { ...e, targetUses: ["strike"], visitorUses: ["strike"] }
+            : e,
+    ),
+  };
+  const physical = createWorldState({
+    ...world,
+    entities: world.entities.map((e) =>
+      ["glass", "stone"].includes(e.objectId)
+        ? {
+            ...e,
+            physics: { mass: 100, movable: true, material: "oak", shape: "box", breakable: false },
+          }
+        : e,
+    ),
+  });
+  const objectId = "glass" as ObjectId;
+  const to = { kind: "character", objectId: "keeper" } as const;
+  const given = await live(
+    "visitor.mobility",
+    { action: { kind: "give", objectId: "glass", recipient: to } },
+    recordDiscovery(physical, physical.visitors![0]!, objectId),
+    ["glass"],
+    { map },
+  );
+  expect(given.refusal).toBeUndefined();
+  const traded = applyTradeMoves(physical, {
+    changes: [],
+    hands: [
+      { objectId, to: { ...to, objectId: "keeper" as ObjectId } },
+      { objectId: "lamp" as ObjectId, to: { kind: "persona", personaId: visitor.personaId } },
+    ],
+  });
+  const strike = async (state: WorldState, rules = map) => {
+    const used = await live(
+      "visitor.ask",
+      {
+        characterId: "keeper",
+        action: { kind: "use", toolId: "glass", targetId: "stone", use: "strike" },
+      },
+      state,
+      [],
+      { map: rules, holds: { glass: "keeper" } },
+    );
+    expect(used.answer?.outcome ?? used.refusal).toEqual("done");
+    expect(used.of("stone")?.useCondition?.mark).toBe(1);
+    return used;
+  };
+  await strike(given.state);
+  await strike(traded);
+
+  // The asker can also point out an initially held tool or a hidden target for this act.
+  const found = recordDiscovery(physical, physical.visitors![0]!, objectId);
+  const initial = await strike(found);
+  expect(initial.of("glass")?.carriage?.residents).toBeUndefined();
+  const pointed = await strike(recordDiscovery(traded, traded.visitors![0]!, "stone" as ObjectId), {
+    ...map,
+    entities: map.entities.map((e) => (e.id === "stone" ? { ...e, discoverBy: "touch" } : e)),
+  });
+  expect(pointed.of("stone")?.carriage?.residents).toBeUndefined();
 });

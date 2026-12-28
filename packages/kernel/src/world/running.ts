@@ -139,6 +139,7 @@ import { advanceElements, elementScene, worldElementRules } from "./elements.js"
 import { handlerTypes, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import { tradesEnding } from "./held-trades.js";
+import { idleInputs } from "./idle.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -2373,7 +2374,10 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = nextRound(current(), input.search?.map, target, busy)?.at;
+      const roundTime =
+        idleInputs.get(input)?.named.length === 0
+          ? undefined
+          : nextRound(current(), input.search?.map, target, busy)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;
@@ -3169,7 +3173,10 @@ export function runWorld(
       );
     if (complete && !finished) {
       if (
-        context.eventCount() + perActor * livingActorsOf(current()).length + plantTotal + 1 >
+        context.eventCount() +
+          perActor * (idleInputs.get(input)?.count ?? livingActorsOf(current()).length) +
+          plantTotal +
+          1 >
         payload.maxEvents
       ) {
         complete = false;
@@ -3193,26 +3200,18 @@ export function runWorld(
     if (
       !complete ||
       !executing.place ||
+      idleInputs.has(input) ||
       !run?.residentDeadline ||
       !payload.lazy ||
       spec.type !== "world.advance" ||
-      !schedules.length ||
-      !declared.environment ||
       declared.ecology ||
       declared.surfaces ||
       declared.elements ||
-      declared.processes ||
-      declared.orders ||
-      declared.promises ||
-      declared.pursuits ||
-      declared.residentRounds ||
-      input.search?.map.residentRounds ||
-      declared.trades ||
-      declared.claims ||
-      declared.visitors ||
-      declared.scriptedCognition ||
-      policy.confrontations ||
-      policy.utility ||
+      declared.processes?.length ||
+      declared.orders?.length ||
+      declared.promises?.length ||
+      declared.trades?.length ||
+      declared.claims?.length ||
       schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
     )
       return;
@@ -3225,11 +3224,27 @@ export function runWorld(
         !learned.entries.every((entry) => Object.isFrozen(entry)))
     )
       return;
-    let at = schedules[0]!.dueAt;
-    const steady = environment!.weatherSegments.every(
-      (segment) => segment.rainIntensity === declared.weather.rainIntensity,
-    );
-    if (!steady && declared.environment.nextWeatherBoundary < at)
+    let at = schedules[0]?.dueAt ?? (MAX_TIME as SimTimeMs);
+    // The next caller may release a busy resident. An unstarted round can also
+    // belong to a character outside this place (one without a decision queue).
+    const cursors = new Set<string>();
+    for (const { actorId, nextAt } of declared.residentRounds ?? []) {
+      cursors.add(actorId);
+      if (nextAt !== null && nextAt < at) at = nextAt;
+    }
+    for (const round of input.search?.map.residentRounds ?? []) {
+      if (cursors.has(round.actorId)) continue;
+      const first = BigInt(round.intervalMs);
+      if (first < at) at = first as SimTimeMs;
+    }
+    for (const { nextAt } of declared.pursuits ?? [])
+      if (nextAt !== null && nextAt < at) at = nextAt;
+    const steady =
+      !environment ||
+      environment.weatherSegments.every(
+        (segment) => segment.rainIntensity === declared.weather.rainIntensity,
+      );
+    if (!steady && declared.environment && declared.environment.nextWeatherBoundary < at)
       at = declared.environment.nextWeatherBoundary;
     if (lifecyclePolicy && declared.lifecycle) {
       const life = nextLifecycleTime(

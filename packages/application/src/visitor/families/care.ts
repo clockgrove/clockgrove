@@ -1,15 +1,25 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { findEntity, heldForSomeone } from "@clockgrove/domain";
+import {
+  findEntity,
+  heldForSomeone,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   actingHolder,
   type BodyAction,
   canDressPlayer,
+  canonicalBytes,
   chooseHarm,
   consentDenial,
   decideBodyAction,
+  fallPossessions,
   type HarmChoice,
+  identifiableItem,
   localPlayer,
   mealRelief,
+  observedMove,
   observePlayer,
   PLAIN_FEEDS,
   perceiveVisitorSpeech,
@@ -17,15 +27,18 @@ import {
   playerDangerWarnings,
   replayHarmChoice,
   type Serving,
+  sha256Hex,
   type VisitorMap,
   visitorAudience,
+  visitorDark,
   visitorHandle,
+  visitorInView,
   visitorInventory,
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { refused } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { causedEvents, followed } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
@@ -37,6 +50,7 @@ import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
+import { rememberPlacement } from "../transitions.js";
 
 const CARE = "visitor.care";
 type Care = BodyAction | { readonly kind: "harm-agreement"; readonly choice: HarmChoice };
@@ -119,19 +133,60 @@ function recordedRecovery(payload: Readonly<Record<string, unknown>>, action: Bo
   };
 }
 
-function consequence(policy: VisitorMap, setback?: Setback) {
-  if (!setback) return "This will end your body's life permanently.";
+/** Only the player warned at this journal head should see the receipt again. */
+export function fatalScene(state: WorldState, player: VisitorIdentity, head: bigint) {
+  return sha256Hex(
+    canonicalBytes([
+      state.worldId,
+      state.timelineId,
+      state.partitionId,
+      state.revision,
+      visitorKey(player),
+      head,
+    ]),
+  );
+}
+
+function consequence(act: VisitorAct, setback?: Setback) {
+  const { policy, state, spaceId } = act;
+  const lit = !visitorDark(policy, spaceId, state, act.senses);
+  const here = lit ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name : "here";
+  const history = policy.playerNeeds?.finalDeath
+    ? "Everyone’s saved points will be erased. You cannot undo this death."
+    : "No saved points will be erased.";
+  const ask = "Take the fatal step?";
+  if (!setback)
+    return [
+      "This will end your body's life permanently.",
+      "Your possessions stay with your body " + here + ".",
+      history,
+      ask,
+    ].join(" ");
   const room = policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!;
-  const losses =
-    setback.drop === "all"
-      ? "all your possessions"
-      : setback.drop.length
-        ? "the possessions specified by the game"
-        : "";
+  const { dropped } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
+  const visible = visitorInView(policy, act.current, act, spaceId);
+  const names = [...dropped].sort().flatMap((id) => {
+    const seen = visible?.get(id);
+    const known = seen && identifiableItem(policy, act, id, lit, seen.held, seen.entity);
+    return known ? [known.name] : [];
+  });
   return [
     "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
-    losses && "You will drop " + losses + ".",
+    setback.drop === "all"
+      ? "You will drop everything you carry " +
+        here +
+        (names.length ? ", including " + names.join(", ") : "") +
+        "."
+      : setback.drop.length
+        ? "You will leave " +
+          (names.length ? names.join(", ") : "any designated belongings") +
+          " " +
+          here +
+          " and keep the rest."
+        : "You keep everything you carry.",
     setback.extinguish && "Your lights will go out.",
+    history,
+    ask,
   ]
     .filter(Boolean)
     .join(" ");
@@ -337,6 +392,16 @@ export const careFamily: VisitorFamily<"care"> = {
       setback,
       wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
     };
+    let places: ReturnType<typeof observedMove> | undefined;
+    const payload = (warning?: string) => ({
+      action: care,
+      ...(serving && { serving }),
+      ...recovery,
+      ...(places && { places }),
+      ...witnesses(),
+      ...(warning && { warning, confirmCommandId }),
+      ...(care.kind === "fatal" && policy.playerNeeds?.finalDeath && { finalDeath: true }),
+    });
     const decide = (warning?: string) =>
       decideBodyAction(
         state,
@@ -361,7 +426,10 @@ export const careFamily: VisitorFamily<"care"> = {
       if (!confirmCommandId) {
         const body = visitorsOf(state).body(act)!;
         const texts = playerDangerWarnings(undefined, body, policy.playerNeeds?.dangers);
-        return confirm.warn([...texts, consequence(policy, setback)].join(" "));
+        return confirm.warn(
+          [...texts, consequence(act, setback)].join(" "),
+          fatalScene(state, act, act.locked.coveredHeadSequence),
+        );
       }
       if (!confirm.matches()) return confirm.mismatch();
       warning = result.warning;
@@ -377,10 +445,18 @@ export const careFamily: VisitorFamily<"care"> = {
             { kind: "moved", fromSpaceId, spaceId, exit: "" },
             {
               state: confirmed.state,
-              payload: { action: care, ...witnesses(), ...recovery, warning, confirmCommandId },
+              payload: payload(warning),
             },
           );
         }
+        places = observedMove(
+          policy,
+          act,
+          state,
+          confirmed.state,
+          act.spaceId,
+          recovery.setback.wakeSpaceId as SpaceId,
+        );
       }
     }
     if (care.kind === "observe") {
@@ -400,20 +476,14 @@ export const careFamily: VisitorFamily<"care"> = {
         { receipt: { condition: playerCondition(state, act.behavior.policy, act) } },
       );
     }
-    const payload = {
-      action: care,
-      ...(serving && { serving }),
-      ...recovery,
-      ...witnesses(),
-      ...(warning && { warning, confirmCommandId }),
-    };
+    const recorded = payload(warning);
     const append = act.append(
       CARE,
-      payload,
+      recorded,
       // Fold the fact from the locked state so stock changes publish a delta and death ends offers.
       meal || care.kind === "fatal" ? { changed: state } : {},
     );
-    return payload.fall ? act.perceiveEvents(append) : append;
+    return recorded.fall ? act.perceiveEvents(append) : append;
   },
   recover(event) {
     if (!isRecord(event.payload) || !("fall" in event.payload)) return;
@@ -509,7 +579,9 @@ export const careFamily: VisitorFamily<"care"> = {
       const next =
         !asked.ok && asked.code === "confirm-fatal" && warning ? decide(asked.warning) : asked;
       if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
-      return next.state;
+      return recovery
+        ? rememberPlacement(next.state, visitorOf(event.attribution), payload.places)
+        : next.state;
     },
   },
 };

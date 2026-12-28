@@ -23,7 +23,7 @@ export function hintExport(game: string) {
     record(position: Position, player: number, type: string, payload: object) {
       const { state } = position.document;
       const open = state.games?.open.find((g) => g.game === game);
-      const who = person(player);
+      const who = person(player, position);
       const key = open && hintPosition(state, open, who, sensesOf(visitorsOf(state), who));
       if (!key) return;
       if (route.length === MAX_HINT_ATTEMPTS) {

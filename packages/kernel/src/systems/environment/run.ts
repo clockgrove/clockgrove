@@ -550,12 +550,17 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
       // A repeating weather boundary normally wakes both systems to check the next
       // rate. With constant rain they can predict straight to the next real barrier.
       const residents = states.filter(
-        ({ systemId }) => objects.has(systemId) || wellbeingObjects.has(systemId),
+        ({ systemId }) =>
+          objects.has(systemId) || wellbeingObjects.has(systemId) || moverObjects.has(systemId),
       );
       return boundedCatchUpTarget(
         registry,
         steadyRain
-          ? residents.map((entry) => ({ ...entry, state: { ...entry.state, rainUntil: until } }))
+          ? residents.map((entry) =>
+              moverObjects.has(entry.systemId)
+                ? entry
+                : { ...entry, state: { ...entry.state, rainUntil: until } },
+            )
           : residents,
         until,
         1,

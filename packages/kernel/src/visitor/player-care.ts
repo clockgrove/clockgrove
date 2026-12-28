@@ -1,9 +1,9 @@
-import { findEntity, isCharacter } from "@clockgrove/domain";
-import { actingHolder } from "./game-turns.js";
 // package-export: *
 
 import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
 import {
+  findEntity,
+  isCharacter,
   sha256Hex,
   type VisitorIdentity,
   visitorKey,
@@ -14,10 +14,13 @@ import { canonicalBytes } from "../canonical.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
+import { actingHolder } from "./game-turns.js";
 import { knownTo } from "./know-how.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { recoverPlayer } from "./player-setback.js";
+
+export { fallPossessions } from "./player-setback.js";
 
 /** Where someone can tend a player. A character has no visitor needs or membership. */
 export function caregiverSpace(state: WorldState, actor: VisitorIdentity) {

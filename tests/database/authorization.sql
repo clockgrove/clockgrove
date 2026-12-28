@@ -87,6 +87,7 @@ COMMIT;
 --                   moderation-shadow reservation and completion functions (0047)
 --   operator_read   SELECT only, scoped to command-authorized operator evidence; writes only
 --                   through the wake-triage reservation and completion functions (0041)
+--   player_choices SELECT and INSERT own rows, UPDATE only pictures and sound
 --   registrar       SELECT, INSERT and UPDATE, each row only of the principal who registered it and
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
@@ -103,7 +104,7 @@ CREATE TEMP TABLE attack_surface (
   runtime_privilege text NOT NULL
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
-      'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'registrar',
+      'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'player_choices', 'registrar',
       'ingestion', 'authoring', 'tombstone', 'graph_read', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
@@ -211,6 +212,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'document_change_sets', 'participant'),
   ('clockgrove', 'context_manifests', 'participant'),
   ('clockgrove', 'conversation_turn_fibers', 'participant'),
+  ('clockgrove', 'turn_choices', 'player_choices'),
   ('clockgrove', 'turn_memory_selections', 'none'),
   ('clockgrove', 'media_deletions', 'none'),
   ('clockgrove', 'media_desk_gone', 'none'),
@@ -462,7 +464,7 @@ BEGIN
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
         'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_desk_items',
-        'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets'
+        'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets', 'clockgrove.turn_choices'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -3685,6 +3687,38 @@ BEGIN
   END IF;
 END;
 $$;
+ROLLBACK;
+
+-- A fellow member and the same principal in another tenant cannot use this player's switches.
+BEGIN;
+DO $$
+DECLARE
+  other record;
+BEGIN
+  FOR other IN SELECT * FROM (VALUES ('tenant-a', 'principal-a2'), ('tenant-a%', 'principal-a'))
+    AS contexts(tenant, principal)
+  LOOP
+    PERFORM pg_temp.act_as(other.tenant, other.principal);
+    BEGIN
+      INSERT INTO clockgrove.turn_choices VALUES ('tenant-a', 'world-a', 'timeline-a', 'principal-a', true, false);
+      RAISE EXCEPTION 'another context created turn choices';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  END LOOP;
+
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  INSERT INTO clockgrove.turn_choices VALUES ('tenant-a', 'world-a', 'timeline-a', 'principal-a', true, false);
+  UPDATE clockgrove.turn_choices SET pictures = false, sound = true;
+  IF NOT FOUND THEN RAISE EXCEPTION 'player cannot change own turn choices'; END IF;
+
+  FOR other IN SELECT * FROM (VALUES ('tenant-a', 'principal-a2'), ('tenant-a%', 'principal-a'))
+    AS contexts(tenant, principal)
+  LOOP
+    PERFORM pg_temp.act_as(other.tenant, other.principal);
+    IF EXISTS (SELECT FROM clockgrove.turn_choices) THEN RAISE EXCEPTION 'another context read turn choices'; END IF;
+    UPDATE clockgrove.turn_choices SET pictures = true, sound = false;
+    IF FOUND THEN RAISE EXCEPTION 'another context changed turn choices'; END IF;
+  END LOOP;
+END $$;
 ROLLBACK;
 
 -- Usage webhooks (0083), as the runtime login with no webhook row: a fixture member without the

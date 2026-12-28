@@ -7,6 +7,7 @@
 // resource the world would own; nothing is applied. Without it, it runs the deploy (scripts/ci/deploy.mjs) of the pinned commit
 // for that world and environment, with the evidence and secrets that deploy requires, and reports
 // where the world is served. Secret values and environment contents are never printed.
+
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -30,6 +31,7 @@ import {
   mediaDeskPlan,
   mediaDeskWorldFiles,
 } from "./ci/media-desk-deploy.mjs";
+import { factoryDeployment } from "./ci/media-factory-deploy.mjs";
 import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
@@ -107,6 +109,7 @@ export async function planWorldDeploy({ world: directory, environment }) {
   // The deploy would refuse this pack, a named model gateway without its key, or a media desk
   // missing a secret or with a look file it can't read, before touching an account; the plan says so too.
   modelGatewaySecrets(config, secrets, process.env);
+  const factory = factoryDeployment(config, secrets, process.env, root);
   assertMediaDeskReady(config, secrets, process.env);
   const deskFiles = await mediaDeskWorldFiles(config, world.directory);
   const pack = await assertProvisionableWorld(world.directory);
@@ -132,6 +135,7 @@ export async function planWorldDeploy({ world: directory, environment }) {
     buildDigest: build,
     plan: summarizePlan(environment, proposed),
     // Published by the deploy with Wrangler, after OpenTofu's stages: not in the plan above.
+    ...(factory && { mediaFactory: factory.plan }),
     ...(config.mediaDesk
       ? { mediaDesk: mediaDeskPlan(config, world, environment, deskFiles) }
       : {}),

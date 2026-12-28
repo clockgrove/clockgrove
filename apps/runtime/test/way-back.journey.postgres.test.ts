@@ -7,6 +7,10 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("gives the shortest way back on this visitor's map", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call } = await start("directions", true, undefined, {
+    refereeScript: {
+      "Fly away.": { kind: "none" },
+      "Return to the Lighthouse hall.": { kind: "act", act: { kind: "move", exit: "south" } },
+    },
     policy: ({ spaces }) => ({
       // The store comes first and also leads to the tower. Only the other guest visits it.
       spaces: spaces.map(({ denyEntry, ...room }) => {
@@ -65,7 +69,23 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
     text: "north → up",
   });
   await go("north");
-  expect(await look()).toMatchObject({ light: "dark", moves: 4 });
+  expect(await look()).toMatchObject({
+    light: "dark",
+    moves: 4,
+    exits: [
+      { id: "south", name: "Lighthouse hall", to: "beacon.hall" },
+      { id: "up", name: "Lantern room", to: "beacon.tower" },
+    ],
+  });
+  const attempt = async (words: string) => (await call("play_act", { token, words })).value.outcome;
+  expect((await attempt("Fly away.")).reason).toContain(
+    "take the way called south, to Lighthouse hall",
+  );
+  expect(await attempt("Return to the Lighthouse hall.")).toMatchObject({ status: "committed" });
+  expect((await look()).place.id).toBe("beacon.hall");
+  await go("north");
+  await go("Lantern room");
+  expect((await look()).place.id).toBe("beacon.tower");
   const unknown = (await ask("missing", other)).outcome;
   expect(unknown).toMatchObject({ status: "refused", code: "no-route" });
   expect((await ask("beacon.tower", other)).outcome).toEqual(unknown);

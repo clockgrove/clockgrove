@@ -14,7 +14,10 @@ import {
   type Holder,
   holderSchema,
   type LearningSource,
+  rememberedPlaces,
+  type VisitedPlace,
   type VisitorBody,
+  visitorKey,
 } from "./visitor-body.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
 
@@ -312,6 +315,7 @@ export type PersonEventData =
       type: "lift.carried";
       payload: Readonly<
         Borne & {
+          views?: Readonly<Record<string, readonly VisitedPlace[]>>;
           tracks?: readonly Track[];
           /** Whoever led the way. */
           by: Holder;
@@ -553,7 +557,7 @@ function withPerson(
 }
 
 /** The world after its bearers took `payload`'s thing through a way. */
-function carried(
+export function afterSharedCarry(
   state: WorldState,
   payload: Extract<PersonEventData, { type: "lift.carried" }>["payload"],
 ): WorldState {
@@ -591,6 +595,7 @@ function carried(
       spaceId,
       turn,
       ...(fromSpaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
+      ...rememberedPlaces(body, payload.views?.[visitorKey(body)]),
       crossings: known ? crossings : [...crossings, way],
       ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
     };
@@ -753,7 +758,7 @@ export function reducePersonEvent(
         };
       }
       if (event.type === "lift.carried")
-        return carried(leaveTracks(state, event.payload.tracks), event.payload);
+        return afterSharedCarry(leaveTracks(state, event.payload.tracks), event.payload);
       const released = withLifts(state, others);
       // Only a visitor's placement runs the consent and settlement decision. A resident
       // independently withdrawing from a lift releases the load as loose stock.

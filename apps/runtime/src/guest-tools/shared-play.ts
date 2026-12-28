@@ -583,60 +583,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return { outcome, unobserved: { ok: false, error: "on-the-way" } };
     try {
       const look = await lookAt(token, scope);
-      if (outcome.status === "refused" && typeof outcome.reason === "string") {
-        const action = message(payload?.action);
-        // Match the failed operand. The other thing may have changed in plain sight too.
-        const target = action?.targetId ?? payload?.targetId;
-        const tool = action?.toolId ?? payload?.toolId;
-        const object = action?.objectId ?? payload?.objectId;
-        const way = action?.exit ?? payload?.exit;
-        const container = action?.containerId ?? action?.into;
-        const named = action?.target ?? payload?.target;
-        const operands = () => {
-          switch (outcome.code) {
-            case "not-present":
-              if (
-                action?.help ||
-                ["lift", "hold-for", "steady", "leg-up", "hold-open"].includes(String(action?.kind))
-              )
-                return [action?.personId];
-              return [object, target, tool, way, container, named];
-            case "cannot-help":
-              return [action?.personId];
-            case "full":
-              return [container];
-            case "inaccessible":
-              return [container ?? target ?? object];
-            case "tool-unreachable":
-              return [tool];
-            case "target-unreachable":
-              return [target ?? object];
-            case "not-held":
-            case "wrong-placement":
-              return [object];
-            case "fastened":
-              return [way ?? named ?? container ?? object];
-            case "confirmation-required":
-            case "missing-physics":
-            case "tool-unsupported":
-            case "target-unsupported":
-              return [];
-            default:
-              return [object, target, tool, way, container, named];
-          }
-        };
-        const changedThings = operands().filter(
-          (id): id is string => typeof id === "string" && !!id,
-        );
-        if (changedThings.length) {
-          // The refusal and the look stand even when its explanation cannot be read.
-          const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
-            changedThings,
-          }).catch(() => ({ change: undefined }));
-          if (typeof change === "string")
-            outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
-        }
-      }
       if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
         return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
@@ -1083,7 +1029,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   )
                 : opened;
             const turn = await visitorTurn(context.shared, String(given.token), result, {
-              turnMedia: clip ? "radio" : turnMedia,
+              turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
               clip,
               presents,
             });

@@ -318,7 +318,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       refusal: { code: "TRAP" },
       result: {
         complete: true,
-        positions: 6,
+        positions: 4,
         traps: [{ how: { stranded: "no path to a win" }, lasting: "rest of game" }],
         walkthrough: [solo[0]],
         loss: [{ player: 1, kind: "move", exit: "east" }],
@@ -399,11 +399,21 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     refusal: { code: "UNREACHABLE" },
     result: { complete: true, walkthrough: null, reached: [], unreachable: ["light"] },
   });
-  // Four crossing histories per player. The same pair can have different busy players.
+  // Lit crossings no longer matter. The same pair of rooms can have different busy players.
   await pack(2, "disconnected");
-  expect(check("--max-positions", "16")).toMatchObject({
+  // Departures and returns add 14 positions to the 13 with both players present.
+  expect(check()).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: {
+      complete: true,
+      positions: 27,
+      unreachable: ["light"],
+      stranded: { position: 0, walk: [] },
+    },
+  });
+  expect(check("--max-positions", "12")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },
-    result: { complete: false, positions: 16, stopped: "max-positions" },
+    result: { complete: false, positions: 12, stopped: "max-positions" },
   });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
@@ -479,8 +489,10 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
-    status: "ok",
+    status: "failed",
+    refusal: { code: "UNREACHABLE" },
     result: {
+      missingPoints: [{ goal: "tool", requires: { is: "player-holds", thing: "beacon.hammer" } }],
       walkthrough: solo,
       elapsedMs: "2468",
       // Either player can earn charts, but reaching the tower always passes the gallery.

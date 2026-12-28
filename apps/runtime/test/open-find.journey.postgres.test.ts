@@ -48,6 +48,13 @@ it("reveals a drop to everyone in light but gives no sight with a dark gift", as
   await act(a, { kind: "light", target: lamp });
   const axe = { id: handle, name: "Axe", description: "A blue blade." };
   expect((await look(c)).things).toContainEqual(axe);
-  await carry(c, "pickup");
+  // The gift stays Bo's after the drop, so a third player needs Bo's leave.
+  const taking = { kind: "carry", act: "pickup", thingId: handle };
+  expect((await call("play_act", { token: c.token, action: taking })).value.outcome).toMatchObject({
+    status: "refused",
+    code: "not-yours",
+  });
+  await act(b, { kind: "own-allow", objectId: handle, to: c.personaId });
+  await act(c, taking);
   expect((await look(c)).carried).toEqual([axe]);
 });

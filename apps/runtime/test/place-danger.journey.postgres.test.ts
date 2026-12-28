@@ -94,14 +94,21 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
       `SELECT result#>>'{value,refusal,reason}' FROM clockgrove.command_receipts WHERE command_id='${stale}'`,
     ),
   ).toBe(
-    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
+    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will leave Hammer in Lighthouse hall and keep the rest. Your lights will go out. No saved points will be erased. Take the fatal step?",
   );
   expect(await rows()).toEqual(before);
   await confirm(stale);
   expect(await look(mine)).toMatchObject({ moves: 1, light: "dark", place: { id: gallery } });
   const recovered = await rows();
   expect(recovered).toMatchObject({
-    body: { spaceId: gallery, needs: { health: 8300 } },
+    body: {
+      spaceId: gallery,
+      needs: { health: 8300 },
+      places: [
+        { spaceId: hall, name: "Lighthouse hall", light: "daylight" },
+        { spaceId: gallery, name: "Darkness", light: "dark" },
+      ],
+    },
     hammer: { spaceId: hall },
   });
   expect(recovered.hammer).not.toHaveProperty("heldBy");

@@ -28,6 +28,10 @@ GRANT SELECT, INSERT ON clockgrove_birth.pack_births TO clockgrove_runtime;
 ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN birth_key text
   CONSTRAINT world_birth_states_birth_key_check CHECK (birth_key ~ '^[0-9a-f]{64}$');
 
+-- One private deal sequence per town. Birth streams stay fixed when the town deals again.
+ALTER TABLE clockgrove.worlds ADD COLUMN private_deal_cursor text;
+ALTER TABLE clockgrove_birth.world_birth_states ADD COLUMN deal_streams jsonb;
+
 -- The operator's rule for the tenant's kept worlds. No row: nobody may start one. The idle days
 -- default to what private games have (apps/runtime/src/private-game-store.ts).
 CREATE TABLE clockgrove_birth.world_start_rules (
@@ -374,6 +378,7 @@ BEGIN
   d122 AS (DELETE FROM clockgrove.tenant_principals WHERE tenant_id = t AND system_world_id = ANY (doomed)),
   d123 AS (DELETE FROM clockgrove.timeline_partitions WHERE tenant_id = t AND world_id = ANY (doomed)),
   d124 AS (DELETE FROM clockgrove.timelines WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d124_choices AS (DELETE FROM clockgrove.turn_choices WHERE tenant_id = t AND world_id = ANY (doomed)),
   d125 AS (DELETE FROM clockgrove.turn_memory_selections WHERE tenant_id = t AND (session_id, message_id) IN (SELECT session_id, message_id FROM clockgrove.conversation_turn_fibers WHERE tenant_id = t AND world_id = ANY (doomed))),
   d126 AS (DELETE FROM clockgrove.usage_admission_hooks WHERE tenant_id = t AND world_id = ANY (doomed)),
   d127 AS (DELETE FROM clockgrove.usage_budgets WHERE tenant_id = t AND world_id = ANY (doomed)),

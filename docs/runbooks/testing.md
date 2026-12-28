@@ -37,7 +37,7 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, in four shares of 10 min each. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut separately, never split or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, in five shares of 10 min each. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut separately, never split or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - A new test opens with `// test-tier: 0`, `// test-seconds: 1.2`, `// test-claim: …` and, above tier 0, `// test-reason: …`; `//` plus two spaces continues a line. Some packages' older files stay in `test-tiers.json`.
 - Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and reports one over its tier's budget (`scripts/test-file-limit.json`) in the log and GitHub's step summary. Config timeouts run 4× as hang guards, polls 2×; a test's own stays exact. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
@@ -70,7 +70,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Deal runtime files longest first by `test-seconds` to the lightest share. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4}/timings.json` or pass a single unsharded artifact from the same test inventory.
+`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Deal runtime files longest first by `test-seconds` to the lightest share. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4,5}/timings.json` or pass a single unsharded artifact from the same test inventory.
 
 [word-budget]: # (81)
 
@@ -128,7 +128,7 @@ Package tasks in `turbo.json` follow these rules.
 
 ## Budget, checked by `pnpm check`
 
-`scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
+`scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. A push to `main` skips it: each change passed it before its merge. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
 
 - Net test lines (added minus deleted) must not exceed half the added production lines, beyond `testLineAllowance` for test-only fixes. A change shrinking the tests always passes.
 - A new unit-test file outside `unitTestAreas` is refused.

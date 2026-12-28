@@ -9,6 +9,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { passageHeld } from "./fastenings.js";
+import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
@@ -57,6 +58,23 @@ export function actingAs({ state, possessions }: MobilityState, characterId: Obj
     ),
   };
   return { self, theirs };
+}
+
+export function residentSenses(
+  state: WorldState,
+  actor: ObjectId,
+  personaId: WorldPersonaId,
+  burning: VisitorSenses["burning"],
+): VisitorSenses {
+  const shown = state.entities
+    .filter((e) => e.carriage?.residents?.includes(actor))
+    .map((e) => e.objectId);
+  return {
+    burning,
+    crossings: [],
+    shown,
+    discoveries: shown.map((objectId) => ({ kind: "discovered", objectId, personaId })),
+  };
 }
 
 /** What a character holds, in stable identity order. */

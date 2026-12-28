@@ -44,7 +44,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           "stall-post",
           "stall-buy",
           "stall-withdraw",
-          ...(policy.shops?.listings.some((row) => row.tillId) ? ["shop-buy"] : []),
+          ...(policy.shops?.listings.length ? ["shop-buy"] : []),
           ...new Set(
             policy.shops?.playerOffers?.map(
               (row) =>
@@ -120,10 +120,14 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           return [
             {
               stockId,
-              ...(listing.tillId &&
-                shopQuoteSalt && {
-                  stockTag: shopStockTag(shopQuoteSalt, listing.stockId, quote.available),
-                }),
+              ...(shopQuoteSalt && {
+                stockTag: shopStockTag(
+                  shopQuoteSalt,
+                  listing.stockId,
+                  quote.available,
+                  state.quoteRevisions,
+                ),
+              }),
               money: shops.money,
               unitPrice: quote.unitPrice,
               speakers,

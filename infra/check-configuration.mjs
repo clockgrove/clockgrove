@@ -295,13 +295,14 @@ export const requiredSecrets = Object.fromEntries([
 /**
  * The secrets an environment declares: the catalog, plus the key of the model gateway its manifest
  * names (consumer `runtime/model-gateway`) and the media desk's secrets its parts use (consumer
- * `media-desk`). A manifest naming none declares no gateway key.
- * @param {{ modelGateway?: keyof typeof modelGatewayCredentials, mediaSearch?: string, mediaDesk?: { parts: ("pictures" | "uploads" | "making")[] } }} manifest
+ * `media-desk`). Paid world media uses the same Vercel credential.
+ * @param {{ modelGateway?: keyof typeof modelGatewayCredentials, mediaFactory?: {paid?: object}, mediaSearch?: string, mediaDesk?: { parts: ("pictures" | "uploads" | "making")[] } }} manifest
  */
 export function declaredSecrets(manifest) {
   return {
     ...requiredSecrets,
     ...(manifest.mediaSearch ? { MEDIA_SEARCH_KEY: "runtime/media-search" } : {}),
+    ...(manifest.mediaFactory?.paid ? { [modelGatewayCredentials.vercel]: "runtime/model-gateway" } : {}),
     ...(manifest.modelGateway === undefined
       ? {}
       : { [modelGatewayCredentials[manifest.modelGateway]]: "runtime/model-gateway" }),

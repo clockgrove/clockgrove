@@ -163,7 +163,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const { learnedBy, recallWitnesses: witnesses, leftOnDeparture } = payload as MobilityPayload;
+      const {
+        learnedBy,
+        recallWitnesses: witnesses,
+        seenInside,
+        leftOnDeparture,
+      } = payload as MobilityPayload;
       const { dropWatchers, spaceId, simulationTime } = payload as MobilityPayload;
       if (action.kind === "drop" && dropWatchers?.length) {
         state = {
@@ -181,6 +186,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           gift: action.kind === "give" && !!learnedBy,
           ...(action.kind === "drop" && leftOnDeparture && { leftOnDeparture }),
           witnesses,
+          seenInside,
         }),
         payload,
       );

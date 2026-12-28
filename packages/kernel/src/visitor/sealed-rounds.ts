@@ -107,7 +107,14 @@ export function settleRound(
   const { remindAt, ...rest } = turn;
   if (turn.seats.every(({ done }) => done)) {
     // The deadline is now, so the world's alarm settles it as soon as this act is kept.
-    turned({ turn: { ...rest, closed: "everyone", deadline: String(wallTime?.() ?? 0n) } });
+    turned({
+      turn: {
+        ...rest,
+        closed: "everyone",
+        ...(turn.deadline && { announcedDeadline: turn.deadline }),
+        deadline: String(wallTime?.() ?? 0n),
+      },
+    });
     return;
   }
   if (wallTime && remindAt !== undefined && wallTime() >= BigInt(remindAt)) {
@@ -260,20 +267,19 @@ export function settleChoice(
   );
 }
 
-/** A sealed round as one player reads it: how many have given theirs, never who, and their own. */
+/** A sealed round as one player reads it: only their own submission is visible. */
 export function sealedView(open: OpenGame, phase: SealedPhase, viewer: GamePerson) {
   const { turn } = open;
   const seats = turn?.seats ?? [];
   const is = (one: GamePerson) => samePerson(one, viewer);
   const yours = open.sealed?.find(is);
+  const deadline = turn?.closed === "everyone" ? turn.announcedDeadline : turn?.deadline;
   return {
     ...phase,
     round: turn?.round ?? 1,
-    ...(turn?.deadline && { deadline: turn.deadline }),
-    ...(turn?.closed && { closed: turn.closed }),
+    ...(deadline && { deadline }),
     asked: seats.some(is),
     done: seats.some((seat) => seat.done && is(seat)),
-    given: seats.filter(({ done }) => done).length,
     of: seats.length,
     ...(yours && {
       yours: {

@@ -12,11 +12,28 @@ import type {
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { SPATIAL_MAX_TIME } from "./spatial/parse.js";
+import type { WorldEntity } from "./world.js";
 
 /** Who holds a thing: a visitor, by the persona they use, or a character. */
 export type Holder =
   | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
   | { readonly kind: "character"; readonly objectId: ObjectId };
+
+/** Keep the first placement, even when a resident moves a thing before a visitor does. */
+export function carriedFrom(
+  thing: WorldEntity,
+  holder?: Holder,
+  containerId?: ObjectId,
+): NonNullable<WorldEntity["carriage"]> {
+  const { gift: _gift, ...home } = thing.carriage ?? {
+    spaceId: thing.spaceId,
+    pose: thing.pose,
+    ...(containerId && { containerId }),
+  };
+  if (holder?.kind === "persona") return { ...home, last: holder.personaId };
+  if (holder?.kind !== "character" || home.residents?.includes(holder.objectId)) return home;
+  return { ...home, residents: [...(home.residents ?? []), holder.objectId] };
+}
 
 /** The visitor a body is of: one member of the world, using one persona. */
 export interface VisitorIdentity {
@@ -72,6 +89,8 @@ export interface VisitorBody extends VisitorIdentity {
   readonly discoveries: readonly ObjectId[];
   /** The last instruction, or why it ended. */
   readonly standing?: StandingAct;
+  /** Local views in first-entry order. */
+  readonly places?: readonly VisitedPlace[];
   /** Ways they went, in the order first gone. */
   readonly crossings: readonly VisitorCrossing[];
 }
@@ -251,6 +270,24 @@ export function guestLabel(personaId: string) {
   return guest && `Guest ${guest}`;
 }
 
+/** The last local observation. Exit targets stay private until both places are known. */
+export const visitedPlace = z.strictObject({
+  spaceId: id,
+  name: id,
+  proper: z.literal(true).optional(),
+  article: z.string().optional(),
+  light: z.enum(["dark", "lantern", "daylight"]),
+  exits: z.array(z.strictObject({ name: id, to: id })),
+});
+export type VisitedPlace = z.infer<typeof visitedPlace>;
+
+/** Replace a local view without changing first-visit order. */
+export function rememberedPlaces(body: VisitorBody | undefined, views?: readonly VisitedPlace[]) {
+  const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
+  for (const place of views ?? []) places.set(place.spaceId, place);
+  return places.size ? { places: [...places.values()] } : {};
+}
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
@@ -271,6 +308,7 @@ const visitorBodySchema = z.strictObject({
   turn: z.number().int().positive(),
   moves: z.number().int().positive().optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
+  places: z.array(visitedPlace).optional(),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
   lessons: z.array(z.strictObject({ id, source: learningSource })).optional(),

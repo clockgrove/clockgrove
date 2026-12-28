@@ -1,6 +1,13 @@
-import type { WorldBehaviorPolicy } from "@clockgrove/domain";
+import type { HoldingDeclaration, WorldBehaviorPolicy } from "@clockgrove/domain";
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
-import { canonicalBytes, DWELL_SCHEDULE_KIND, sha256Hex } from "@clockgrove/kernel";
+import {
+  canonicalBytes,
+  DWELL_SCHEDULE_KIND,
+  jumpNamedRandomStream,
+  restoreNamedRandomState,
+  serializeNamedRandomState,
+  sha256Hex,
+} from "@clockgrove/kernel";
 
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import type { JournalExecuteRequest } from "./journal.js";
@@ -15,6 +22,7 @@ import type {
 } from "./world-birth.js";
 import {
   birthRandomState,
+  randomStreamRows,
   reconstructBirthState,
   reconstructSeedProjectionHash,
   seedProjectionHash,
@@ -49,6 +57,7 @@ export interface SharedBirth {
 
 /** A seeded pack, ready for any number of births. */
 export interface PackBirth {
+  readonly decks?: readonly HoldingDeclaration[];
   readonly opening?: ReturnType<typeof openingRecord>;
   readonly genesis: GenesisBirth;
   readonly shared: SharedBirth;
@@ -179,12 +188,18 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
   const cited = JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED);
   if (cited?.some((id) => minted.includes(id)))
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
-  const places = placesPolicyOf(
-    genesis.resources.filter(({ kind }) => kind === "policies"),
-    decode,
-  );
+  const policies = genesis.resources.filter(({ kind }) => kind === "policies");
+  const places = placesPolicyOf(policies, decode);
+  const decks = policies.flatMap(({ bytes, path }) => {
+    const policy = decode(bytes, path) as {
+      type?: string;
+      holdings?: readonly HoldingDeclaration[];
+    } | null;
+    return policy?.type === "clockgrove.visitor-policy" ? (policy.holdings ?? []) : [];
+  });
   return {
     genesis,
+    ...(decks.length && { decks }),
     ...(places && { places }),
     ...(record && { opening: record }),
     shared: { birth, tenantId: world.tenantId, minted },
@@ -317,6 +332,9 @@ export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" 
 
 /** Everything one birth stores. */
 export interface WorldStart extends Omit<StartWorldRequest, "pack" | "time"> {
+  /** Called once under the town lock, after admission has ruled out a repeated case. */
+  readonly deal?: (cursor: string | null) => { next: string; start: WorldStart };
+  readonly dealStreams?: BirthState["randomStreams"];
   readonly pack: PackBirth;
   /** The pack's clock policy, with the starter's choice of `time` where the pack leaves it to them. */
   readonly clock: GenesisClockPolicy;
@@ -443,7 +461,7 @@ export function startWorld(
     "events" | "schedules" | "state"
   >;
   const { state } = pack.genesis;
-  const randomState =
+  const initial =
     pack.genesis.authoringDeclarations?.openingRun === undefined
       ? pack.genesis.randomState
       : birthRandomState(pack.shared.birth);
@@ -452,39 +470,69 @@ export function startWorld(
     ...renamed,
     state: { ...renamed.state, ...(scriptedCognition === undefined ? {} : { scriptedCognition }) },
   };
-  const projection = seedProjectionHash({ ...seeded, randomState });
-  const birth: GenesisBirth = {
-    ...pack.genesis,
-    ...seeded,
-    clock,
-    world: own.world,
-    genesisCommandId: own.genesisCommandId,
-    seedCommands: own.seedCommands,
-    expectedSeedProjectionHash: projection,
+  const build = (randomState: string): WorldStart => {
+    const projection = seedProjectionHash({ ...seeded, randomState });
+    const birth: GenesisBirth = {
+      ...pack.genesis,
+      ...seeded,
+      randomState,
+      clock,
+      world: own.world,
+      genesisCommandId: own.genesisCommandId,
+      seedCommands: own.seedCommands,
+      expectedSeedProjectionHash: projection,
+    };
+    const [partition, partitions] = firstOf(birth);
+    const installationId = `installation:${caseId}`;
+    return {
+      ...asked,
+      ...(pack.opening && { opening: openingEvidence(pack.opening, birth.world) }),
+      clock,
+      requestHash: sha256Hex(
+        canonicalBytes({
+          kind: "clockgrove.world-start-request",
+          version: 1,
+          tenantId,
+          keeper,
+          artifact: pack.genesis.artifact,
+          ...(asked.from && { from: asked.from }),
+          ...(clock.time !== undefined && { time: clock.time }),
+        }),
+      ),
+      birthKey,
+      installationId,
+      world: { worldId: birth.world.worldId, timelineId: birth.world.timelineId },
+      partitions,
+      header: { ...own.header, seedProjectionHash: projection },
+      journal: worldBornRequest(
+        authorization,
+        birth,
+        partitions,
+        caseId,
+        partition,
+        installationId,
+      ),
+      live: liveHandoffs(pack.places, birth, partitions),
+    };
   };
-  const [partition, partitions] = firstOf(birth);
-  const installationId = `installation:${caseId}`;
+  const start = build(initial);
+  const { decks } = pack;
+  if (!asked.from || !decks) return store.start(start);
   return store.start({
-    ...asked,
-    ...(pack.opening && { opening: openingEvidence(pack.opening, birth.world) }),
-    clock,
-    requestHash: sha256Hex(
-      canonicalBytes({
-        kind: "clockgrove.world-start-request",
-        version: 1,
-        tenantId,
-        keeper,
-        artifact: pack.genesis.artifact,
-        ...(asked.from && { from: asked.from }),
-        ...(clock.time !== undefined && { time: clock.time }),
-      }),
-    ),
-    birthKey,
-    installationId,
-    world: { worldId: birth.world.worldId, timelineId: birth.world.timelineId },
-    partitions,
-    header: { ...own.header, seedProjectionHash: projection },
-    journal: worldBornRequest(authorization, birth, partitions, caseId, partition, installationId),
-    live: liveHandoffs(pack.places, { ...birth, randomState }, partitions),
+    ...start,
+    deal(cursor) {
+      const randomState = cursor ?? initial;
+      let next = restoreNamedRandomState(randomState);
+      // A single shuffle would leave the next birth at this world's second game.
+      for (const stream of new Set(decks.map((deck) => deck.stream)))
+        next = jumpNamedRandomStream(next, stream);
+      return {
+        next: serializeNamedRandomState(next),
+        start: {
+          ...(cursor === null ? start : build(randomState)),
+          dealStreams: randomStreamRows(randomState),
+        },
+      };
+    },
   });
 }
