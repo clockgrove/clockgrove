@@ -8,6 +8,7 @@ import {
   hasCharacter,
   isBorne,
   type OutstandingBreak,
+  placedMaterials,
   severTies,
   trackBreaks,
   type VisitorIdentity,
@@ -21,6 +22,7 @@ import {
   withEntities,
   withoutChoicesOf,
   withoutLiftsOf,
+  withoutMaterials,
   withoutThing,
 } from "@clockgrove/domain";
 import { holdersOf, nextFall, settlingOrder } from "../structures.js";
@@ -114,6 +116,7 @@ export interface RestoreEffect extends Attachments {
   readonly severedTies?: readonly string[];
   readonly thing: WorldEntity;
   readonly removed: readonly ObjectId[];
+  readonly material?: NonNullable<OutstandingBreak["material"]>;
   readonly claim?: WorldClaim;
 }
 
@@ -146,15 +149,24 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
         (a, b) => (a.id < b.id ? -1 : 1),
       ),
     };
-  if (from === "ash" && state.elements) {
-    const { elements } = state;
-    state = {
-      ...state,
-      elements: {
-        ...elements,
-        things: { ...elements.things, [objectId]: { heat: "cold", wetness: "dry" } },
-      },
-    };
+  if (state.elements) {
+    const elements = state.elements;
+    let fuels = elements.fuels;
+    const things = { ...elements.things };
+    if (effect.material) {
+      const { fuel, reading } = effect.material;
+      fuels = [...fuels, fuel];
+      things[objectId] =
+        reading.heat === "burning"
+          ? { wetness: reading.wetness, heat: reading.was ?? "cold" }
+          : reading;
+    }
+    if (from === "ash") things[objectId] = { heat: "cold", wetness: "dry" };
+    state = withoutMaterials(
+      { ...state, elements: { ...elements, things, fuels } },
+      new Set(removed),
+    );
+    state = placedMaterials(state, new Set([objectId]), "persona:" + effect.personaId);
   }
   const updates = new Map<string, WorldEntity>([[objectId, thing]]);
   const moved = new Set<string>();
@@ -235,6 +247,10 @@ export function decideRestore(
   let effect: RestoreEffect;
   if (!live) {
     if (!loss || loss.thing.objectId !== objectId || hasCharacter(loss.thing)) return unavailable;
+    // The initiating record can precede exposure settlement. Its matching loss has the readings at impact.
+    const material =
+      state.breaks?.find((b) => b.thing.objectId === objectId && b.cause === loss.cause)
+        ?.material ?? loss.material;
     const roots = new Set<string>(loss.pieces);
     const fragment = (t: WorldEntity) => {
       const part = t.damage?.piece;
@@ -287,6 +303,7 @@ export function decideRestore(
       personaId,
       from: "broken",
       lostAt: loss.cause,
+      ...(material && { material }),
       thing,
       removed,
       ...(bindings?.length && { bindings }),

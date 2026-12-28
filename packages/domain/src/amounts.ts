@@ -11,6 +11,7 @@ import {
   resourceKindSchema,
 } from "./components/catalog/index.js";
 import { settleArrivals } from "./ecology/ecology.js";
+import { spillContents, withoutMaterials } from "./elements.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { ContainmentEventData } from "./events/containment-events.js";
@@ -408,7 +409,11 @@ export function withoutSpent(state: WorldState, ids: readonly string[]): WorldSt
   let next = state;
   for (const id of ids) {
     const thing = findEntity(next.entities, id);
-    if (thing?.made && thing.resource?.quantity === 0) next = withoutThing(next, thing.objectId);
+    if (thing?.made && thing.resource?.quantity === 0) {
+      if (next.elements?.things[id])
+        next = withoutMaterials(spillContents(next, id, thing.spaceId), new Set([id]));
+      next = withoutThing(next, thing.objectId);
+    }
   }
   return next;
 }

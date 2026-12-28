@@ -6,6 +6,7 @@ import {
   type Elements,
   type Heat,
   type Pourable,
+  spill,
   type ThingElements,
   FACT_WETNESS as WET,
   type Wetness,
@@ -321,17 +322,6 @@ function scorch(
   } else if (now.heat !== "charred") draft[id] = { ...now, heat: "hot" };
 }
 
-function spill(
-  spilled: Elements["spilled"][number][],
-  spaceId: string,
-  substance: Pourable,
-  amount: number,
-) {
-  const index = spilled.findIndex((s) => s.spaceId === spaceId && s.substance === substance);
-  if (index < 0) spilled.push({ spaceId, substance, amount });
-  else spilled[index] = { ...spilled[index]!, amount: spilled[index]!.amount + amount };
-}
-
 /** Empty a holder onto the ground at `spaceId`, on record. */
 function empty(
   draft: Draft,
@@ -618,6 +608,7 @@ export function stepElements(
     }
     if (world.burnThrough && !world.burnThrough(id, thing.by, world.placedBy(id))) continue;
     const { burnt: _, by, ...rest } = thing;
+    const responsible = setter(id);
     // The turn game remembers the heat to restore. Living ash is always dry and cold on return.
     const remains = exposure === "turn" ? rest : { ...unlit(thing), wetness: "dry" as const };
     draft[id] = { ...remains, heat: "charred", ash: true };
@@ -626,6 +617,7 @@ export function stepElements(
     burned.push({ objectId: id, ...(by && { by }), ...(ash !== undefined && { ashGrams: ash }) });
     changes.push({
       kind: "burned",
+      ...(exposure !== "turn" && responsible && { setter: responsible }),
       objectId: id,
       ...(grams !== undefined && { ashGrams: ash!, goneGrams: grams - ash! }),
     });
