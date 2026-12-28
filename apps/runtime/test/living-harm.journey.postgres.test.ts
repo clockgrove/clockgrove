@@ -18,6 +18,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     modelsOff: true,
     time: "play",
     steadyWeather: true,
+    ...(mode==="guard" && {decisionAndTideIntervalMs:600000n}),
     tellDeeds: mode==="resident",
     behavior:{wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
@@ -91,7 +92,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
           {
             actorId: keeper,
             startSpaceId: "beacon.hall",
-            intervalMs: 45000,
+            intervalMs: 105000,
             steps: [
               { kind: "take", objectId: toolId },
               { kind: "strike", objectId: toolId },
@@ -184,8 +185,9 @@ it("entry 2 perceives blows, falling things, collapse, battle loss and deep wate
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
   const { ada, play, state, sql } = await game(onTestFinished, "guard");
   await play(ada.token, present);
-  const rest=await play(ada.token, { kind: "rest", minutes: 1 });
+  const rest=await play(ada.token, { kind: "rest", minutes: 2 });
   const world=await state();
+  expect(world.entities.find(e=>e.objectId===keeper)?.selectedAction?.kind ?? "").not.toMatch(/rest|seek/u);
   expect(world.residentRounds).toMatchObject([{actorId:keeper,nextAt:null}]);
   expect(world.visitors?.[0]?.spaceId).toBe("beacon.hall");
   expect(world.entities.find(e=>e.objectId===keeper)?.spaceId).toBe("beacon.hall");
