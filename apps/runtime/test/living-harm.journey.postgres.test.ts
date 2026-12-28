@@ -20,7 +20,7 @@ async function game(finish: (handler: OnTestFinishedHandler)=>void, mode = "norm
     steadyWeather: true,
     ...(mode==="guard" && {decisionAndTideIntervalMs:600000n}),
     tellDeeds: mode==="resident",
-    behavior:{wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
+    behavior:{...(mode==="guard" && {hungerWeight:0,utility:{schemaVersion:1,scorer:"clockgrove.routine-utility",scorerVersion:1,biteQuantity:1,expectationWeight:0,hungerReliefPerUnit:1000,perceptionRange:5000n,thirstReliefPerUnit:1000,thirstWeight:0,travelWeight:2000,unitsPerSecond:1000n}}),wellbeing:{schemaVersion:1,criticalHealth:2000,healthLossPerInterval:100,healthRecoveryPerInterval:0,thirstPerInterval:50,urgentHunger:7000,urgentThirst:7000}},
     facts: [
       ["beacon.axe-01", 1500, "wood"],
       [chest, 2000, "glass"],
