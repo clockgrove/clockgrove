@@ -346,46 +346,45 @@ export async function readNotebook(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
   artifacts: ArtifactStore | undefined,
-  scope: RuntimeScope,
-  context: TrustedExecutionContext,
+  original: RuntimeScope,
+  requester: TrustedExecutionContext,
   { about, before, thing, damage }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
-  let { personaId, worldMembershipId } = context;
-  const { principalId } = context;
-  if (!personaId || !worldMembershipId)
+  const { principalId } = requester;
+  if (!requester.personaId || !requester.worldMembershipId)
     throw new AuthorizationRefusedError("only a visitor has a notebook");
-  const authorization = worldAuthorization(context);
-  const installed = await reader.installedResources(authorization, scope, "policies");
+  const authorization = worldAuthorization(requester);
+  const installed = await reader.installedResources(authorization, original, "policies");
   const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
   const policy = visitorPolicyOf(policies);
   if (
     !policy ||
     (!damage &&
       thing === undefined &&
-      !(await keepsNotebook(client, authorization, scope, policy.notebook)))
+      !(await keepsNotebook(client, authorization, original, policy.notebook)))
   )
     return NO_NOTEBOOK;
   const behavior = behaviorPolicyOf(policies);
-  const original = scope;
-  let stored = await reader.hydrate(authorization, scope);
+  const current = await reader.hydrate(authorization, original);
   const stays =
     behavior?.places && thing === undefined && !damage
       ? await playerStays(client, authorization, {
-          ...scope,
-          partitionId: stored.partitionId,
-          personaId,
-          worldMembershipId,
+          ...original,
+          partitionId: current.partitionId,
+          personaId: requester.personaId,
+          worldMembershipId: requester.worldMembershipId,
         })
       : [];
   const index = before?.stay ?? Math.max(0, stays.length - 1);
   const stay = stays[index];
   if (before?.stay !== undefined && !stay) return { version: 1, entries: [] };
-  if (stay) {
-    scope = { ...scope, spaceId: stay.spaceId };
-    ({ worldMembershipId, personaId } = stay);
-    context = { ...context, spaceId: stay.spaceId, worldMembershipId, personaId };
-    if (scope.spaceId !== original.spaceId) stored = await reader.hydrate(authorization, scope);
-  }
+  const personaId = stay?.personaId ?? requester.personaId;
+  const worldMembershipId = stay?.worldMembershipId ?? requester.worldMembershipId;
+  const spaceId = stay?.spaceId ?? original.spaceId;
+  const scope = { ...original, spaceId };
+  const context = { ...requester, spaceId, worldMembershipId, personaId };
+  const stored =
+    spaceId === original.spaceId ? current : await reader.hydrate(authorization, scope);
   const head = stay?.through ?? stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const caller = {

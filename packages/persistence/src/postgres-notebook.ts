@@ -28,7 +28,9 @@ export function keepsNotebook(
 }
 
 /** Consecutive stays in a player's own record. A crossing commits the departure before
- * the arrival, even when neither clock advances. Only the last stay can still be open. */
+ * the arrival, even when neither clock advances. Leaving closes a stay too, since
+ * rejoining takes the player back to the entry place. Match the attributed membership
+ * rather than its room: visitor_authorized checks that it reaches the partition. */
 export function playerStays(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -39,16 +41,15 @@ export function playerStays(
     if (cut) return [];
     const { rows } = await client.query(
       `SELECT e.space_id, m.membership_id, m.persona_id, e.partition_sequence::text AS sequence,
-              e.payload->>'crossing' AS crossing
+              (e.payload->>'kind'='left' OR coalesce(e.payload->>'crossing'='departs',false)) AS leaving
          FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id()) m
-         JOIN clockgrove.events e ON e.space_id=m.space_id
-          AND e.attribution->>'worldMembershipId'=m.membership_id
+         JOIN clockgrove.events e ON e.attribution->>'worldMembershipId'=m.membership_id
           AND e.attribution->>'personaId'=m.persona_id
         WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3)
           AND e.principal_id=clockgrove.runtime_principal_id()
           AND e.event_type='VisitorTransition'
           AND clockgrove.visitor_authorized($1,$2,$3,e.partition_id,e.space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
-          AND (e.payload->>'kind'='joined' OR e.payload->>'crossing' IS NOT NULL)
+          AND (e.payload->>'kind' IN ('joined','left') OR e.payload->>'crossing' IS NOT NULL)
         ORDER BY e.journal_position`,
       [scope.tenantId, scope.worldId, scope.timelineId],
     );
@@ -64,10 +65,10 @@ export function playerStays(
       membership_id: string;
       persona_id: string;
       sequence: string;
-      crossing: string | null;
+      leaving: boolean;
     }[]) {
       const previous = stays.at(-1);
-      if (row.crossing === "departs") {
+      if (row.leaving) {
         if (previous?.spaceId === row.space_id) previous.through = BigInt(row.sequence);
       } else if (!previous || previous.through !== undefined || previous.spaceId !== row.space_id) {
         stays.push({
