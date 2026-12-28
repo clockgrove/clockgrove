@@ -61,14 +61,14 @@ it("answers each act of a visitor by the rule for that act alone", async () => {
         "leave beacon.master-put-down committed",
       ].join(),
     );
-    // One perception of each act, the keeper's own; and an episode and a belief of each deed.
+    // One perception of each act, the keeper's own; and an episode of each act and a belief of each deed.
     expect(
       await owner.sql(`SELECT string_agg(concat_ws(' ',actor_id,event_type,acts),',' ORDER BY event_type)
         FROM (SELECT actor_id,event_type,count(*) AS acts FROM clockgrove.cognitive_events
           WHERE event_type='BeliefRevised' OR payload->>'sourceEventType'='visitor.mobility'
           GROUP BY actor_id,event_type) AS kept`),
     ).toBe(
-      "beacon.master BeliefRevised 3,beacon.master EpisodeRecorded 3,beacon.master PerceptionRecorded 10",
+      "beacon.master BeliefRevised 3,beacon.master EpisodeRecorded 10,beacon.master PerceptionRecorded 10",
     );
     await expectHistoryReplayInert(owner);
   });

@@ -3,6 +3,7 @@ import { heldBy } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { exchange } from "../handling.js";
 import { handsMap } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
@@ -40,15 +41,17 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   run(act, { recall }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
+    const decision = decideRecall(
+      handsMap(act.installed),
+      act.state,
+      act,
+      act.request.authorityDecision.inputs.roles,
+      recall,
+    );
     return recordFact(
       act,
-      decideRecall(
-        handsMap(act.installed),
-        act.state,
-        act,
-        act.request.authorityDecision.inputs.roles,
-        recall,
-      ),
+      decision,
+      decision.ok ? { acts: exchange(act, decision.fact.objectId) } : {},
     );
   },
   replay: {

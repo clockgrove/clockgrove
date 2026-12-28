@@ -17,6 +17,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { type Held, refused, type VisitorAct } from "./act.js";
 import { VISITOR_MOBILITY } from "./events.js";
 import { recordFact } from "./facts.js";
+import { exchange } from "./handling.js";
 import { movePossessions, moveThing, publicVisitorInventory, refusedMovement } from "./mobility.js";
 import { offer, type VisitorScene } from "./offers.js";
 
@@ -88,6 +89,7 @@ function tell(
     act,
     { ok: true, state: applyGift(act.state, fact), fact },
     {
+      ...(action === "offer" && { acts: exchange(act, gift.objectId, gift.to) }),
       receipt: {
         giftId: gift.id,
         inventory: publicVisitorInventory(act.policy, act.current, act.spaceId, act),

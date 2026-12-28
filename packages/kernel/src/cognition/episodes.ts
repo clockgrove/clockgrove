@@ -213,7 +213,11 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
   const policy = episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion);
   if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
   const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
-  if (perception.perceived?.wayHelp || perception.perceived?.releasedWays)
+  if (
+    perception.perceived?.handling ||
+    perception.perceived?.wayHelp ||
+    perception.perceived?.releasedWays
+  )
     return {
       score: policy.threshold,
       reason: perception.perceived.wayHelp ? "participant" : "witness",
@@ -403,9 +407,12 @@ function episodeDraft(
   const seen = perceived.perceived!;
   const actorId = perception.actorId;
   const episodeId = episodeIdOf(perceived.sourceEventId, actorId);
-  const participants = [seen.actorId, ...(seen.actorIds ?? []), seen.targetId].filter(
-    (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
-  );
+  const participants = [
+    seen.actorId,
+    ...(seen.actorIds ?? []),
+    // Handling uses its perceived label at recall. A target id in indexed text could name a hidden thing.
+    seen.handling ? undefined : seen.targetId,
+  ].filter((id, index, all): id is string => id !== undefined && all.indexOf(id) === index);
   const testimony =
     perceived.sourceEventType === "social.told" ||
     perceived.sourceEventType === "social.taught" ||

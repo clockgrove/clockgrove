@@ -16,6 +16,7 @@ import {
   isPlaced,
   piecesAsked,
   settleGames,
+  settleHarm,
   thingsOf,
   type VisitorMap,
   versionOf,
@@ -216,12 +217,13 @@ export function withGames(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   append: WorldCommandAppend,
-  policy: Pick<VisitorMap, "games" | "holdings"> | undefined,
+  policy: Pick<VisitorMap, "games" | "holdings" | "playerNeeds"> | undefined,
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
   wallTime?: () => bigint,
   response?: GameResponse,
+  criticalHealth?: number,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, gameMoves, gameEvidence, ...act } = append;
@@ -390,6 +392,7 @@ export function withGames(
       }),
     );
   let { revision } = state;
+  let injured: WorldState | undefined;
   for (const fact of settled.facts) {
     revision += 1n;
     add(VISITOR_COMMONS, {
@@ -398,6 +401,38 @@ export function withGames(
       fact,
       ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
     });
+    if (
+      fact.action !== "game-ended" ||
+      !policy.playerNeeds?.harmSteps?.battles?.some((b) => b.gameId === fact.game)
+    )
+      continue;
+    if (!after || live || criticalHealth === undefined)
+      throw new TypeError("A battle needs the full partition and its wellbeing policy.");
+    const event = added.at(-1)!;
+    const contact = settleHarm(
+      injured ?? { ...after.state, simulationTime: time },
+      policy,
+      { kind: "battle", ending: fact },
+      event.eventId,
+      criticalHealth,
+    );
+    if (contact.ok) {
+      if (!contact.changes.length) continue;
+      injured = contact.state;
+    } else if (!response && isVisitorCommand(type)) {
+      return { ...refused(contact), visitorDenial: "policy-denied" };
+    }
+    // A deadline or resident response still ends the game when harm is withheld.
+    // Keep the private evidence outside the game fact read by participants.
+    const battleHarm = contact.ok
+      ? { changes: contact.changes, criticalHealth }
+      : { refusal: contact.reason };
+    const recorded = { ...(event.payload as object), battleHarm };
+    added[added.length - 1] = {
+      ...event,
+      payload: recorded,
+      payloadHash: computePayloadHash(recorded),
+    };
   }
   const games: unknown = settled.games;
   validateGamesState(games);
@@ -437,7 +472,9 @@ export function withGames(
     simulationTime: time,
   };
   const commit = live?.amend(header);
-  const left = commit ? undefined : { ...after!, state: { ...after!.state, ...header } };
+  const left = commit
+    ? undefined
+    : { ...after!, state: { ...(injured ?? after!.state), ...header } };
   const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
