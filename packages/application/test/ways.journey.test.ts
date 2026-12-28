@@ -183,7 +183,15 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
   await ok(brace(second));
   await ok(hand("pickup", "beacon.glass"));
   expect((await move("north")).code).toBe("too-heavy-for-way");
-  await ok(hand("drop", "beacon.glass"));
+  const drop = await hand("drop", "beacon.glass");
+  expect(drop.code).toBe("confirmation-required");
+  expect(drop.events).toEqual([]);
+  await ok(
+    act("mobility", {
+      action: { kind: "drop", objectId: "beacon.glass" },
+      confirmCommandId: drop.commandId,
+    }),
+  );
   await ok(act("use", { use: "lead", toolId: hammer, targetId: dog }));
   await ok(move("north"));
   expect(world.thing(dog)?.spaceId).toBe("beacon.gallery");

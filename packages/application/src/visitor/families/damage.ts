@@ -203,6 +203,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
       act.eventId,
     );
     if (!result.ok) return refused(result);
+    const paid =
+      action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
+    if (paid && !paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" };
     const notices = damageNotices(map, act.state, result.state, result.changes, act.senses, act);
     // A held tool can give way even when the target survives the blow.
     const toolBreaks = result.changes.some((c) => c.objectId === toolId && c.to === "broken");
@@ -220,9 +223,6 @@ export const damageFamily: VisitorFamily<"damage"> = {
               notices,
             );
     if (warning) return warning;
-    const paid =
-      action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
-    if (paid && !paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" };
     const next = createWorldState({
       ...(paid?.state ?? result.state),
       revision: act.state.revision + 1n,
