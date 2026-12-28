@@ -4,7 +4,11 @@
 //   retires them with the session
 
 import { createHash } from "node:crypto";
-import { encodeCanonicalNode, MODERATION_CATEGORY_CODES, type ShadowDecider } from "@clockgrove/application";
+import {
+  encodeCanonicalNode,
+  MODERATION_CATEGORY_CODES,
+  type ShadowDecider,
+} from "@clockgrove/application";
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { visitorKey } from "@clockgrove/domain";
 import { expect, it, vi } from "vitest";

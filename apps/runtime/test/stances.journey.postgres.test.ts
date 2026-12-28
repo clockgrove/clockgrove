@@ -218,7 +218,10 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(readings.at(-1)).toMatch(/(Player_[a-f0-9]{32}) heard \1 says It was already tilled/u);
 
       expect(
-        await talk(await join(), "It was tilled already according to Hazel Pippin. It was tilled already according to Player."),
+        await talk(
+          await join(),
+          "It was tilled already according to Hazel Pippin. It was tilled already according to Player.",
+        ),
       ).toBe(DONE);
 
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
