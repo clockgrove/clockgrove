@@ -62,7 +62,7 @@ BEGIN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
   END IF;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.require_media_account FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.require_media_account(text,text) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.begin_player_media(t text,w text,player text,medium text,policy text,
   allowance bigint,reserve bigint) RETURNS uuid
@@ -138,7 +138,7 @@ BEGIN
     VALUES(OLD.tenant_id,clockgrove.media_world_digest(OLD.tenant_id,OLD.world_id),OLD.job);
   RETURN OLD;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.queue_player_media_removal FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.queue_player_media_removal() FROM PUBLIC;
 CREATE TRIGGER player_media_removal AFTER DELETE ON clockgrove.player_media_checks
   FOR EACH ROW WHEN (OLD.state IN ('pending','file')) EXECUTE FUNCTION clockgrove.queue_player_media_removal();
 
@@ -213,14 +213,28 @@ BEGIN
         ORDER BY next_at,job LIMIT 20) page),'[]'));
 END $$;
 
-REVOKE ALL ON FUNCTION clockgrove.begin_player_media, clockgrove.lock_player_media,
-  clockgrove.finish_player_media, clockgrove.drop_player_media, clockgrove.claim_player_media_removals,
-  clockgrove.confirm_player_media_removal, clockgrove.player_media_appeal,
-  clockgrove.decide_player_media, clockgrove.player_media_report FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.begin_player_media, clockgrove.lock_player_media,
-  clockgrove.finish_player_media, clockgrove.drop_player_media, clockgrove.claim_player_media_removals,
-  clockgrove.confirm_player_media_removal, clockgrove.player_media_appeal,
-  clockgrove.decide_player_media, clockgrove.player_media_report TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION
+  clockgrove.begin_player_media(text,text,text,text,text,bigint,bigint),
+  clockgrove.lock_player_media(text,text,uuid,text),
+  clockgrove.finish_player_media(text,text,uuid,text,bigint,text,text,boolean),
+  clockgrove.drop_player_media(text,text,uuid,text),
+  clockgrove.claim_player_media_removals(),
+  clockgrove.confirm_player_media_removal(uuid),
+  clockgrove.player_media_appeal(text,text,uuid,text,boolean),
+  clockgrove.decide_player_media(text,text,uuid,text),
+  clockgrove.player_media_report(text,text)
+FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION
+  clockgrove.begin_player_media(text,text,text,text,text,bigint,bigint),
+  clockgrove.lock_player_media(text,text,uuid,text),
+  clockgrove.finish_player_media(text,text,uuid,text,bigint,text,text,boolean),
+  clockgrove.drop_player_media(text,text,uuid,text),
+  clockgrove.claim_player_media_removals(),
+  clockgrove.confirm_player_media_removal(uuid),
+  clockgrove.player_media_appeal(text,text,uuid,text,boolean),
+  clockgrove.decide_player_media(text,text,uuid,text),
+  clockgrove.player_media_report(text,text)
+TO clockgrove_runtime;
 
 CREATE OR REPLACE FUNCTION clockgrove.delete_kept_worlds(t text, doomed text[]) RETURNS void
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
