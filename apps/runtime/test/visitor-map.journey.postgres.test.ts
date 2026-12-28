@@ -2,7 +2,7 @@
 // test-seconds: 4
 // test-claim: Carrying the only light away leaves the hall as last seen on the visitor's map.
 import { VISITOR_SENSE } from "@clockgrove/application";
-import { decodeVisitorMap } from "@clockgrove/contracts";
+import { decodeVisitorMap } from "@clockgrove/contracts/client";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.

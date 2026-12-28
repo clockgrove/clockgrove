@@ -88,11 +88,12 @@ export function observedPlace(
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
   for (const { name, to } of dark ? darkWays(policy, room, visitor) : room.exits)
     exits.set(name, { name, to });
-  const title = dark ? prior || { name: isSightless(policy) ? "Somewhere" : "Darkness" } : room;
+  const title = dark ? prior : room;
   return {
     spaceId,
-    name: title.name,
-    ...nameReading(title),
+    name: title?.name ?? (isSightless(policy) ? "Somewhere" : "Darkness"),
+    ...(title?.proper && {proper:title.proper}),
+    ...(title?.article !== undefined && {article:title.article}),
     light: dark ? "dark" : room.dark ? "lantern" : "daylight",
     exits: [...exits.values()],
   };
@@ -197,7 +198,7 @@ function look(
             remembered && !showsDestination && to !== anchor
               ? remembered
               : visitorSpace(policy, to)!;
-          const { proper, article } = nameReading(destination);
+          const { proper, article } = destination;
           return {
             name,
             to: decodeOpaqueId(to, "SpaceId"),
