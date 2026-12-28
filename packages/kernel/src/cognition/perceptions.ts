@@ -727,11 +727,17 @@ function ordinaryObservations(
     policy.knownSounds !== undefined &&
     Object.hasOwn(policy.knownSounds, observerId) &&
     policy.knownSounds[observerId]!.includes(sounded);
-  const saleAudience = lapsed?.type === "shop.paid" && lapsed.payload.purpose === "sale"
-    ? new Set<string>([lapsed.payload.actorId, lapsed.payload.payeeId, ...(lapsed.payload.witnesses ?? [])])
-    : undefined;
+  const saleAudience =
+    lapsed?.type === "shop.paid" && lapsed.payload.purpose === "sale"
+      ? new Set<string>([
+          lapsed.payload.actorId,
+          lapsed.payload.payeeId,
+          ...(lapsed.payload.witnesses ?? []),
+        ])
+      : undefined;
   for (const reason of reasons) {
-    if (saleAudience && (reason.detailLevel !== "full" || !saleAudience.has(reason.observerId))) continue;
+    if (saleAudience && (reason.detailLevel !== "full" || !saleAudience.has(reason.observerId)))
+      continue;
     if (lapsed?.type === "way.released") {
       const observer = findEntity(state.entities, reason.observerId);
       if (

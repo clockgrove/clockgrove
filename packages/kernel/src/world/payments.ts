@@ -8,9 +8,9 @@ import {
   type WorldState,
   withheldFrom,
 } from "@clockgrove/domain";
+import { thingsScope } from "../scopes.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { handlingAudience } from "../visitor/witnesses.js";
-import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
 import { carries } from "./held-trades.js";
@@ -160,12 +160,21 @@ export const paymentActs: WorldActs = {
           emit({ type: "shop.paid", payload: paid });
           return;
         }
-        const buyer = state.entities.find(row => row.objectId === paid.actorId)!;
-        const map = input.people?.policy ?? input.search?.map ?? { entrySpaceId: buyer.spaceId, spaces: [], entities: [] };
-        const {seen} = handlingAudience(state, buyer.spaceId, map, sensesOf(visitorsOf(state), undefined),
-          input.salePerception ?? input.search?.perception, paid.payeeId, undefined, paid.actorId);
-        const witnesses = seen.filter(id => id !== paid.actorId && id !== paid.payeeId);
-        emit({ type: "shop.paid", payload: {...paid, witnesses} });
+        const buyer = state.entities.find((row) => row.objectId === paid.actorId)!;
+        const map = input.people?.policy ??
+          input.search?.map ?? { entrySpaceId: buyer.spaceId, spaces: [], entities: [] };
+        const { seen } = handlingAudience(
+          state,
+          buyer.spaceId,
+          map,
+          sensesOf(visitorsOf(state), undefined),
+          input.salePerception ?? input.search?.perception,
+          paid.payeeId,
+          undefined,
+          paid.actorId,
+        );
+        const witnesses = seen.filter((id) => id !== paid.actorId && id !== paid.payeeId);
+        emit({ type: "shop.paid", payload: { ...paid, witnesses } });
       },
     },
   },

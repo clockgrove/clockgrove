@@ -967,11 +967,11 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
     }
   }
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
-  const {saleStories, ...remaining} = withPromisesOf(state, (id) => !gone.has(id));
-  const stories = saleStories?.filter(row => !gone.has(row.actorId));
+  const { saleStories, ...remaining } = withPromisesOf(state, (id) => !gone.has(id));
+  const stories = saleStories?.filter((row) => !gone.has(row.actorId));
   let next: WorldState = {
     ...remaining,
-    ...(stories?.length && {saleStories: stories}),
+    ...(stories?.length && { saleStories: stories }),
     entities: withEntities(state.entities, changed),
     ...(ecology && {
       ecology: {

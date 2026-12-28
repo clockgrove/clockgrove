@@ -191,7 +191,10 @@ type Payment = Readonly<{
       actorId: ObjectId;
       payeeId: ObjectId;
       money: Transfer;
-    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number; witnesses?: readonly ObjectId[] } | { purpose: "wages" | "rent" })
+    } & (
+      | { purpose: "sale"; goods: Transfer; unitPrice: number; witnesses?: readonly ObjectId[] }
+      | { purpose: "wages" | "rent" }
+    )
   >;
 }>;
 
@@ -266,13 +269,25 @@ export const shopsSection: WorldSection<"shops"> = {
     const audience = new Set<string>(participants);
     if (audience.size !== participants.length)
       throw new DomainValidationError("event.payload.witnesses", "duplicate sale observer");
-    const stories = participants.map(actorId => ({
-      actorId, kind: p.goods.kind, money: p.money.kind, unitPrice: p.unitPrice, quantity: p.goods.quantity,
-      side: actorId === p.actorId ? "bought" as const : actorId === p.payeeId ? "sold" as const : "saw" as const,
+    const stories = participants.map((actorId) => ({
+      actorId,
+      kind: p.goods.kind,
+      money: p.money.kind,
+      unitPrice: p.unitPrice,
+      quantity: p.goods.quantity,
+      side:
+        actorId === p.actorId
+          ? ("bought" as const)
+          : actorId === p.payeeId
+            ? ("sold" as const)
+            : ("saw" as const),
     }));
     return {
       ...changeAmounts(paid, { type: "resource.transferred", payload: p.goods }),
-      saleStories: [...(paid.saleStories ?? []).filter(row => !audience.has(row.actorId)), ...stories],
+      saleStories: [
+        ...(paid.saleStories ?? []).filter((row) => !audience.has(row.actorId)),
+        ...stories,
+      ],
     };
   },
   policy: {
