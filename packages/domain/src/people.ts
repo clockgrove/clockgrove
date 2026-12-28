@@ -275,12 +275,12 @@ export function standsIn(
 export function openLifts(
   state: Pick<WorldState, "entities" | "visitors" | "lifts">,
 ): readonly Lift[] {
-  return (state.lifts ?? []).filter(({ objectId, bearers }) => {
+  return (state.lifts ?? []).filter(({ objectId, bearers, up }) => {
     const thing = findEntity(state.entities, objectId);
     return (
       thing !== undefined &&
       thing.heldBy === undefined &&
-      thing.containment?.containerId === undefined &&
+      (!up || thing.containment?.containerId === undefined) &&
       bearers.every((person) => standsIn(state, person, thing.spaceId))
     );
   });
@@ -587,7 +587,16 @@ export function reducePersonEvent(
         !lift.bearers.every((one) => includes(bearers, one))
       )
         return fail("objectId", "is not borne by them");
-      if (event.type === "lift.raised") return fitPart(state, objectId, false);
+      if (event.type === "lift.raised") {
+        const raised = fitPart(state, objectId, false);
+        const thing = findEntity(raised.entities, objectId);
+        if (!thing?.containment?.containerId) return raised;
+        const { containerId: _from, ...containment } = thing.containment;
+        return {
+          ...raised,
+          entities: withEntities(raised.entities, [[objectId, { ...thing, containment }]]),
+        };
+      }
       if (event.type === "lift.carried")
         return carried(leaveTracks(state, event.payload.tracks), event.payload);
       const released = withLifts(state, others);

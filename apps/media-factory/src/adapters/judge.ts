@@ -25,6 +25,8 @@ export function gatewayJudge(
      * states no maximum, and a desk with a budget never calls it.
      */
     readonly maxCostMicrousd?: number;
+    /** A one-shot caller distinguishes the bill from the reservation it must keep. */
+    readonly actualOnly?: boolean;
   } = {},
 ): Judge {
   const { maxCostMicrousd } = options;
@@ -61,7 +63,14 @@ export function gatewayJudge(
         // A call the provider took but whose cost is unknown (a timeout) is charged its whole
         // reservation by the gateway, so the desk's budget counts that too.
         costMicrousd:
-          record.costMicrousd ?? (record.providerCalled ? (record.reservedMicrousd ?? null) : null),
+          record.costMicrousd ??
+          (options.actualOnly
+            ? record.providerCalled
+              ? null
+              : 0
+            : record.providerCalled
+              ? (record.reservedMicrousd ?? null)
+              : null),
         reservedMicrousd: record.reservedMicrousd,
         usage: {
           calls: record.providerCalled ? (1 as const) : (0 as const),

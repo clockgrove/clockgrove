@@ -3,7 +3,7 @@
 // chooses what goes in; Assetgrove's library speaks, checks and mixes. The place's sound can also
 // play alone.
 import { createHash } from "node:crypto";
-import type { Desk, PassHolder } from "../desk.js";
+import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { Look, LookRadio } from "../picture/look.js";
 import { MIXES_AT_ONCE } from "../picture/sounds.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";

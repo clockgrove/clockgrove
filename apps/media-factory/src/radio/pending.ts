@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { PassHolder } from "../desk.js";
+import type { PassHolder } from "../making.js";
 import { type Played, RADIO_DEADLINE_MS, type Radio } from "./play.js";
 
 interface Pending extends PassHolder {

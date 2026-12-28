@@ -1,10 +1,29 @@
 import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { type BlobStore, type CredentialSource, openBlobStore } from "@clockgrove/grovestore";
-import { noKnownImageMatcher } from "./adapters/none.js";
-import type { TranscriptionBilling } from "./adapters/openai.js";
+import { noKnownImageMatcher } from "@clockgrove/media-factory/adapters/none.js";
+import type { UploadChecks, UploadsConfig } from "@clockgrove/media-factory/checks.js";
+import {
+  createPaintings,
+  createSounds,
+  createWhyStrips,
+  loadPictures,
+  type Pictures,
+  type Sounds,
+} from "@clockgrove/media-factory/picture/index.js";
+import type { Look } from "@clockgrove/media-factory/picture/look.js";
+import type { Maker } from "@clockgrove/media-factory/ports.js";
+import { createRadio, type Radio } from "@clockgrove/media-factory/radio/play.js";
+import {
+  billing,
+  ConfigError,
+  exactKeys,
+  json,
+  type MakingConfig,
+  price,
+  readMaking,
+} from "@clockgrove/media-factory/settings.js";
 import { readAuthored } from "./authored.js";
-import type { UploadChecks } from "./checks.js";
 import { createDesk, type Desk } from "./desk.js";
 import {
   groveAnswers,
@@ -14,49 +33,18 @@ import {
   groveUsedTokens,
   storesOverlap,
 } from "./keep.js";
-import {
-  createPaintings,
-  createSounds,
-  createWhyStrips,
-  loadPictures,
-  type Pictures,
-  type Sounds,
-} from "./picture/index.js";
-import type { Look } from "./picture/look.js";
-import { DEFAULT_READER, type Maker } from "./ports.js";
-import { createRadio, type Radio } from "./radio/play.js";
 import { createDeskServer, DESK_PARTS, type DeskPart, MIN_OWNER_TOKEN_LENGTH } from "./server.js";
 import { type TellWorld, tellWorld, worldUrl } from "./tell.js";
 import { createTicketBook } from "./tickets.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-interface TokenPrice {
-  readonly inputMicrousdPerToken: number;
-  readonly outputMicrousdPerToken: number;
-}
-
-/** The upload part's checks: every one of them, each with its provider's key. */
-export interface UploadsConfig {
-  readonly allowUnmatchedPhotos?: boolean;
-  readonly aws: {
-    readonly region: string;
-    readonly accessKeyId: string;
-    readonly secretAccessKey: string;
-    readonly sessionToken?: string;
-  };
-  readonly describe: { readonly apiKey: string; readonly model: string } & TokenPrice;
-  readonly transcribe: {
-    readonly apiKey: string;
-    readonly model: string;
-    readonly billing: TranscriptionBilling;
-  };
-  readonly judge: {
-    readonly apiKey: string;
-    readonly model: string;
-    readonly priceUsdPerMTok: { readonly input: number; readonly output: number };
-  };
-}
+export type { UploadsConfig } from "@clockgrove/media-factory/checks.js";
+export {
+  ConfigError,
+  type MakingConfig,
+  MIN_CHECK_MICROUSD,
+} from "@clockgrove/media-factory/settings.js";
 
 /**
  * Everything the desk reads from its environment, checked at start. Each part asks only for what
@@ -89,121 +77,6 @@ export interface DeskConfig {
   readonly making?: MakingConfig & { readonly apiKey: string };
   /** The owner's own sound set, replacing the ready-made one; only with making. */
   readonly soundSetDir?: string;
-}
-
-interface MakingRoute {
-  readonly model: string;
-  readonly maxCostMicrousd: number;
-}
-export interface MakingConfig {
-  readonly painter: MakingRoute;
-  readonly sound: MakingRoute;
-  readonly reader: MakingRoute;
-  /** The radio play's speech and line check: the most per line, both or neither. */
-  readonly speech?: { readonly maxCostMicrousd: number };
-  readonly check?: { readonly maxCostMicrousd: number };
-}
-
-export class ConfigError extends Error {}
-
-/**
- * What Assetgrove's `checkSpeech` reserves for the longest line it checks: $0.000256 and $0.0000096
- * for each of 30 seconds. A lower most would refuse a long line's check, and so its whole play.
- */
-export const MIN_CHECK_MICROUSD = 544;
-
-function json(text: string, name: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new ConfigError(`${name} is not JSON`);
-  }
-}
-
-function price(value: unknown, name: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
-    throw new ConfigError(`${name} is a price of zero or more`);
-  return value;
-}
-
-function exactKeys(value: unknown, keys: readonly string[], name: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new ConfigError(`${name} is a JSON object`);
-  const present = Object.keys(value);
-  if (present.length !== keys.length || present.some((key) => !keys.includes(key)))
-    throw new ConfigError(`${name} has exactly ${keys.join(", ")}`);
-  return value as Record<string, unknown>;
-}
-
-function billing(text: string): TranscriptionBilling {
-  const name = "MEDIA_DESK_TRANSCRIBE_BILLING";
-  const value = json(text, name) as { kind?: unknown };
-  if (value?.kind === "duration") {
-    const { microusdPerMinute } = exactKeys(value, ["kind", "microusdPerMinute"], name);
-    return { kind: "duration", microusdPerMinute: price(microusdPerMinute, name) };
-  }
-  if (value?.kind === "tokens") {
-    const fields = exactKeys(
-      value,
-      ["kind", "inputMicrousdPerToken", "outputMicrousdPerToken"],
-      name,
-    );
-    return {
-      kind: "tokens",
-      inputMicrousdPerToken: price(fields.inputMicrousdPerToken, name),
-      outputMicrousdPerToken: price(fields.outputMicrousdPerToken, name),
-    };
-  }
-  throw new ConfigError(`${name} states its kind: "duration" or "tokens"`);
-}
-
-function makingRoute(value: unknown, part: string, defaultModel?: string): MakingRoute {
-  const name = `MEDIA_DESK_MAKING ${part}`;
-  const named =
-    defaultModel === undefined ||
-    (typeof value === "object" && value !== null && Object.hasOwn(value, "model"));
-  const route = exactKeys(value, named ? ["model", "maxMicrousd"] : ["maxMicrousd"], name);
-  const chosen = named ? route.model : defaultModel;
-  if (typeof chosen !== "string" || chosen.trim() === "")
-    throw new ConfigError(`${name} names its model`);
-  if (!Number.isSafeInteger(route.maxMicrousd) || (route.maxMicrousd as number) <= 0)
-    throw new ConfigError(`${name} states maxMicrousd, a whole positive number of µUSD`);
-  return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
-}
-
-/** Reads `MEDIA_DESK_MAKING`; the reader defaults to `DEFAULT_READER` and is never the painter. */
-function readMaking(text: string): MakingConfig {
-  const given = json(text, "MEDIA_DESK_MAKING");
-  const speaks = typeof given === "object" && given !== null && Object.hasOwn(given, "speech");
-  const parts = exactKeys(
-    given,
-    ["painter", "sound", "reader", ...(speaks ? ["speech", "check"] : [])],
-    "MEDIA_DESK_MAKING",
-  );
-  // The look file's voices name the speech model, so a route here states only its most per line.
-  const perLine = (value: unknown, part: string) => {
-    const { maxMicrousd } = exactKeys(value, ["maxMicrousd"], `MEDIA_DESK_MAKING ${part}`);
-    if (!Number.isSafeInteger(maxMicrousd) || (maxMicrousd as number) <= 0)
-      throw new ConfigError(
-        `MEDIA_DESK_MAKING ${part} states maxMicrousd, a whole positive number of µUSD`,
-      );
-    if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
-      throw new ConfigError(
-        `MEDIA_DESK_MAKING check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much for a 30-second line`,
-      );
-    return { maxCostMicrousd: maxMicrousd as number };
-  };
-  const config = {
-    painter: makingRoute(parts.painter, "painter"),
-    sound: makingRoute(parts.sound, "sound"),
-    reader: makingRoute(parts.reader, "reader", DEFAULT_READER),
-    ...(parts.speech === undefined
-      ? {}
-      : { speech: perLine(parts.speech, "speech"), check: perLine(parts.check, "check") }),
-  };
-  if (config.reader.model === config.painter.model)
-    throw new ConfigError("MEDIA_DESK_MAKING reader must be a different model from the painter");
-  return config;
 }
 
 function jwk(text: string, name: string, secret: boolean): Record<string, unknown> {
@@ -469,14 +342,14 @@ export async function openDeskStore(uri: string, key?: NonNullable<DeskConfig["s
 /** Loads Assetgrove's library for sounds only when the world's look file gives some. */
 async function loadSounds(pictures: Pictures): Promise<Sounds | undefined> {
   if (pictures.look === undefined || pictures.look.sounds.size === 0) return undefined;
-  const { assetgroveMixer } = await import("./adapters/assetgrove.js");
+  const { assetgroveMixer } = await import("@clockgrove/media-factory/adapters/assetgrove.js");
   return createSounds(pictures.look, assetgroveMixer());
 }
 
 /** Loads Assetgrove's library only for a desk with making turned on. */
 async function loadMaker(config: DeskConfig): Promise<Maker | undefined> {
   if (config.making === undefined) return undefined;
-  const { assetgroveMaker } = await import("./adapters/assetgrove.js");
+  const { assetgroveMaker } = await import("@clockgrove/media-factory/adapters/assetgrove.js");
   return assetgroveMaker(config.making);
 }
 
@@ -497,8 +370,8 @@ async function loadRadio(
 ): Promise<Radio | undefined> {
   if (config.making === undefined || look?.radio === undefined) return undefined;
   const [{ assetgroveMixer }, set] = await Promise.all([
-    import("./adapters/assetgrove.js"),
-    import("./radio/set.js"),
+    import("@clockgrove/media-factory/adapters/assetgrove.js"),
+    import("@clockgrove/media-factory/radio/set.js"),
   ]);
   const sounds =
     config.soundSetDir === undefined ? set.readySet() : await set.readSet(config.soundSetDir);
@@ -523,7 +396,7 @@ const offChecks: UploadChecks = {
 /** Loads the upload checks and their providers only for a desk with uploads turned on. */
 async function loadChecks(config: DeskConfig): Promise<UploadChecks> {
   if (config.uploads === undefined) return offChecks;
-  const { uploadChecks } = await import("./checks.js");
+  const { uploadChecks } = await import("@clockgrove/media-factory/checks.js");
   return uploadChecks(config.uploads, config.worldId);
 }
 

@@ -8,6 +8,7 @@ import {
   borneBy,
   type CharacterEventData,
   characterHolder,
+  findEntity,
   type Holder,
   handsOnWays,
   isCharacter,
@@ -178,6 +179,14 @@ function judge(
 const liftOf = (state: WorldState, person: Holder): Lift | undefined =>
   openLifts(state).find(({ bearers }) => bearers.some((one) => sameHolder(one, person)));
 
+/** Each bearer must be allowed to take the load from where it is at the time of the act. */
+function taking(state: WorldState, objectId: ObjectId): MobilityAction {
+  const containerId = findEntity(state.entities, objectId)?.containment?.containerId;
+  return containerId
+    ? { kind: "removeFromContainer", objectId, containerId }
+    : { kind: "pickup", objectId };
+}
+
 /** Why someone cannot lift their share of a thing now, in words to them. */
 function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, objectId: ObjectId) {
   const { state } = current;
@@ -191,38 +200,40 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
   const promised =
     lifter.person.kind === "character" && promisedDenial(policy, state, lifter.person.objectId);
   if (promised) return refuse("declined", promised);
-  const share = judge(policy, current, lifter, objectId, { kind: "pickup", objectId });
+  const share = judge(policy, current, lifter, objectId, taking(state, objectId));
   if (!share.ok) return refuse(share.code, share.reason);
   return tiredDenial(policy, state, lifter.person);
 }
 
 const lifterOf = (person: Holder, spaceId: SpaceId): Lifter => ({ person, spaceId, roles: [] });
 
-/**
- * Someone who has agreed to lift a thing `beside` another, or a character that one asks: they know of
- * it though it was hidden, since nobody agrees to lift what they have not found or been shown.
- */
-const knowing = (
+/** Recheck a shown load along the same path without recording discoveries for the helper. */
+function knowing(
+  state: WorldState,
   person: Holder,
   { spaceId, senses }: Lifter,
   objectId: ObjectId,
-): Lifter & Required<Pick<Lifter, "senses">> => ({
-  ...lifterOf(person, spaceId),
-  senses: {
-    burning: senses?.burning ?? [],
-    crossings: [],
-    discoveries: [
-      {
-        kind: "discovered",
-        personaId:
-          person.kind === "persona"
-            ? person.personaId
-            : (person.objectId as string as WorldPersonaId),
+): Lifter & Required<Pick<Lifter, "senses">> {
+  const shown = new Set([objectId]);
+  for (const id of shown) {
+    const parent = findEntity(state.entities, id)?.containment?.containerId;
+    if (parent) shown.add(parent);
+  }
+  const personaId =
+    person.kind === "persona" ? person.personaId : (person.objectId as string as WorldPersonaId);
+  return {
+    ...lifterOf(person, spaceId),
+    senses: {
+      burning: senses?.burning ?? [],
+      crossings: [],
+      discoveries: Array.from(shown, (objectId) => ({
+        kind: "discovered" as const,
+        personaId,
         objectId,
-      },
-    ],
-  },
-});
+      })),
+    },
+  };
+}
 
 /**
  * Whether someone who agreed before can still lift. A visitor's agreement is their persona's, so it
@@ -237,7 +248,12 @@ function stillAble(
   rolesOf: VisitorRoles | undefined,
 ) {
   const able = (roles: readonly string[]) =>
-    !unable(policy, current, { ...knowing(other, lifter, objectId), roles }, objectId);
+    !unable(
+      policy,
+      current,
+      { ...knowing(current.state, other, lifter, objectId), roles },
+      objectId,
+    );
   if (other.kind === "character" || rolesOf === undefined) return able([]);
   return bodiesIn(current.state, other, lifter.spaceId).some((body) => {
     const roles = rolesOf[visitorKey(body)];
@@ -344,7 +360,9 @@ export function decideLiftAsk(
       "already-asked",
       "Others are about to lift that. If they asked you, you could agree.",
     );
-  const asker = theirs ? { ...lifter, ...knowing(by, lifter, objectId), roles } : lifter;
+  const asker = theirs
+    ? { ...lifter, ...knowing(current.state, by, lifter, objectId), roles }
+    : lifter;
   const denied = unable(policy, current, asker, objectId);
   if (denied) return denied;
   const people = peopleToLift(policy, objectId);
@@ -377,7 +395,7 @@ export function decideLiftAsk(
   };
   if (person.kind === "persona") return accepted([asked]);
   const character = thingIn(state, person.objectId)!;
-  const shown = knowing(person, lifter, objectId);
+  const shown = knowing(current.state, person, lifter, objectId);
   const declined = characterDeclines(policy, current, character, shown, objectId);
   if (declined) return declined;
   const agreed = agreeing(policy, current, { objectId, people, bearers }, shown, rolesOf, by);
@@ -408,7 +426,7 @@ function aloneLifts(
       ...(character && { asked: { by: self, body: bodyKind(character) } }),
       ...(senses && { senses }),
     },
-    { kind: "pickup", objectId },
+    taking(current.state, objectId),
   ).ok;
 }
 
@@ -440,7 +458,7 @@ export function decideLiftAccept(
   // A named reply still requires discovery. An unnamed invitation guides the helper by touch.
   const helper =
     reply === PENDING_LIFT
-      ? { ...lifter, senses: knowing(lifter.person, lifter, objectId).senses }
+      ? { ...lifter, senses: knowing(current.state, lifter.person, lifter, objectId).senses }
       : lifter;
   const denied = unable(policy, current, helper, objectId);
   return denied ?? agreeing(policy, current, lift, helper, rolesOf);
