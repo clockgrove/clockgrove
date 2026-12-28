@@ -18,6 +18,8 @@ it("refuses unchanged lights, ineffective contacts and uncarried sources without
     undefined,
     {
       time: "play",
+      // Keep the whole sequence within one exposure so weather cannot change the target.
+      decisionAndTideIntervalMs: 3_600_000n,
       steadyWeather: true,
       policy: ({ entities }) => ({
         entities: entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
