@@ -32,7 +32,7 @@ Set only the listed environment variables for each run. The caller supplies trus
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":5000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":20000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
