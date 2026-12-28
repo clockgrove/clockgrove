@@ -6,7 +6,17 @@ import { files, ink } from "../../media-factory/test/fixture.mjs";
 import type { LocalWorldOptions } from "../local/world.js";
 import type { Body } from "./lighthouse-world.js";
 
-export function recordedFactory(radio: object = RADIO, readings?: string[], allowance = 2000000) {
+export function recordedFactory({
+  radio = RADIO,
+  readings,
+  allowance = 2000000,
+  clips = false,
+}: {
+  radio?: object;
+  readings?: string[];
+  allowance?: number;
+  clips?: boolean;
+} = {}) {
   const inputs: Body[] = [];
   const results: Body[] = [];
   const mixes: Body[] = [];
@@ -47,13 +57,16 @@ export function recordedFactory(radio: object = RADIO, readings?: string[], allo
   const sounds = Object.fromEntries(
     ["dark", "daylight", "lantern"].map((light) => ["light." + light, "place.wav"]),
   );
-  const wav = Buffer.from(tone(10, 300)).toString("base64");
+
   const factory = {
     mediaCommand,
     spendCapMicrousd: allowance,
     mediaFactory: {
-      look: { ...ink, radio, sounds },
-      files: { ...files, ...Object.fromEntries(Object.values(sounds).map((path) => [path, wav])) },
+      look: { ...ink, radio, ...(clips && { sounds }) },
+      files: {
+        ...files,
+        ...(clips && { "place.wav": Buffer.from(tone(10, 300)).toString("base64") }),
+      },
       paid: { allowanceMicrousd: allowance, limitMicrousd: 100000, making },
     },
   };

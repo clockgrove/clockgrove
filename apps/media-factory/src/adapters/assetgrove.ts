@@ -23,6 +23,8 @@ import {
 import { atOnce, LINES_PER_CALL } from "../radio/at-once.js";
 import type { StockVoice } from "../radio/voices.js";
 
+export { assetgroveMixer } from "./mixer.js";
+
 export interface AssetgroveRoute {
   readonly model: string;
   /** The most one call may cost: the desk reserves it and the library caps the call at it. */

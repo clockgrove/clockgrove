@@ -11,10 +11,12 @@ import { recordedFactory } from "./recorded-factory.js";
 it("speaks the change and sounds only the visitor's performed acts", async () => {
   const target = "beacon.lamp";
   const { factory, inputs, results, mixes } = recordedFactory({
-    ...RADIO,
-    places: { "Lighthouse hall": { floor: "stone" } },
-    things: { [target]: "glass" },
-    acts: { light: { [target]: "water" }, extinguish: { [target]: "wind" } },
+    radio: {
+      ...RADIO,
+      places: { "Lighthouse hall": { floor: "stone" } },
+      things: { [target]: "glass" },
+      acts: { light: { [target]: "water" }, extinguish: { [target]: "wind" } },
+    },
   });
   await lighthouseWorld(
     "",
@@ -115,9 +117,11 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
 
 it("keeps the world's effects and background out of a sight-only visitor's clip", async () => {
   const { factory, inputs, mixes } = recordedFactory({
-    ...RADIO,
-    places: { "Lighthouse hall": { ambience: "water" } },
-    acts: { light: { "beacon.lamp": "wind" } },
+    radio: {
+      ...RADIO,
+      places: { "Lighthouse hall": { ambience: "water" } },
+      acts: { light: { "beacon.lamp": "wind" } },
+    },
   });
   await lighthouseWorld(
     "",

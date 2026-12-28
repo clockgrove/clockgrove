@@ -1,4 +1,5 @@
 import { type Fields, list, message } from "./guest-tools/schema.js";
+
 /** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
 export interface GuestTurn {
   view: object;
@@ -45,6 +46,43 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   const look = message(result.look);
   const outcome = message(result.outcome);
   if (!look) return;
+  const place = message(look.place);
+  const radio = radioRecord(look, result);
+  const residents = list(look.residents);
+  const ids = new Set(residents.map(({ id }) => id));
+  return {
+    view: {
+      look: {
+        ok: true,
+        spaceId: place?.id,
+        name: place?.name,
+        description: place?.description,
+        exits: list(look.exits).map(({ id, name, to }) => ({ name: id, destination: name, to })),
+        entities: [...list(look.things).filter(({ id }) => !ids.has(id)), ...list(look.made)],
+      },
+      inventory: look.carried ?? [],
+      light: look.light,
+      people: [
+        ...list(look.people).map(({ id, name, kind }) => ({ id, name, kind })),
+        ...residents.map(({ id, name }) => ({ id, name, kind: "inhabitant" })),
+      ],
+    },
+    radio,
+    ...(outcome && {
+      moments: list(result.items)
+        .slice(-6)
+        .flatMap<object>((item) => {
+          const speech = message(item.speech);
+          if (speech) return [{ caption: speech.text, speaker: message(speech.speaker)?.name }];
+          return typeof item.text === "string" ? [{ caption: item.text }] : [];
+        }),
+    }),
+  };
+}
+
+/** HTTP observations and MCP responses with the same audible facts share a recording. */
+export function radioRecord(look: Fields, result: Fields = {}) {
+  const outcome = message(result.outcome);
   const spoken = narrator(look);
   const outcomeText = outcome?.text ?? outcome?.reason;
   const told = typeof outcomeText === "string" && spoken(outcomeText);
@@ -87,37 +125,8 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   };
   // A stationary act need not read the place aloud again. Never infer a prior
   // room or inventory from another request.
-  const residents = list(look.residents);
-  const ids = new Set(residents.map(({ id }) => id));
   return {
-    view: {
-      look: {
-        ok: true,
-        spaceId: place?.id,
-        name: place?.name,
-        description: place?.description,
-        exits: list(look.exits).map(({ id, name, to }) => ({ name: id, destination: name, to })),
-        entities: [...list(look.things).filter(({ id }) => !ids.has(id)), ...list(look.made)],
-      },
-      inventory: look.carried ?? [],
-      light: look.light,
-      people: [
-        ...list(look.people).map(({ id, name, kind }) => ({ id, name, kind })),
-        ...residents.map(({ id, name }) => ({ id, name, kind: "inhabitant" })),
-      ],
-    },
-    radio: {
-      world,
-      ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
-    },
-    ...(outcome && {
-      moments: list(result.items)
-        .slice(-6)
-        .flatMap<object>((item) => {
-          const speech = message(item.speech);
-          if (speech) return [{ caption: speech.text, speaker: message(speech.speaker)?.name }];
-          return typeof item.text === "string" ? [{ caption: item.text }] : [];
-        }),
-    }),
+    world,
+    ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
   };
 }

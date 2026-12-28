@@ -50,16 +50,27 @@ it("paints the visitor's look and only their recent perceptions through the budg
       ],
     }),
   ];
-  const { factory, inputs } = recordedFactory(undefined, artReadings, 188000);
+  const { factory, inputs } = recordedFactory({ readings: artReadings, allowance: 188000 });
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last, post, live }) => {
+    async ({ tool, answers, last, post, live, sql }) => {
       const ada = await tool("play_join", { name: "Ada" });
       const { token } = ada;
       const content = () => (JSON.parse(answers.at(-1)!) as Body).content.slice(1);
       const image = { type: "image", mimeType: "image/png", data: expect.any(String) };
       const painting = { token, turnMedia: "painting", presents: "pictures" };
-      await tool("play_look", painting);
+      const madeArt = async (ask: typeof painting) => {
+        await tool("play_look", ask);
+        if (content()[0].text.endsWith("The world took too long.")) {
+          await expect
+            .poll(() => sql("SELECT count(*) FROM clockgrove.world_media WHERE pending"))
+            .toBe("0");
+          const jobs = inputs.length;
+          await tool("play_look", ask);
+          expect(inputs).toHaveLength(jobs);
+        }
+      };
+      await madeArt(painting);
       expect(content()[0].text).toContain("Picture description: Made by AI.");
       expect(content()[0].text).toContain("Ways out: north, east.");
       expect(last.carried).toEqual(image);
@@ -80,7 +91,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       expect(whispered.outcome.status).toBe("committed");
       await tool("play_look", { token: di.token });
       const strip = { ...painting, turnMedia: "strip" };
-      await tool("play_look", strip);
+      await madeArt(strip);
       expect(content()[0].text).toEqual(
         "Picture description: Made by AI. A comic strip of 6 panels. 1. Two. 2. Three. 3. Four. 4. Five. 5. Six. 6. Bo whispers to Cy.",
       );

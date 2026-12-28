@@ -8,7 +8,7 @@ import {
   visitorBodySenses,
 } from "@clockgrove/kernel";
 
-import { turnSnapshot } from "./turn-radio.js";
+import { radioRecord } from "./turn-radio.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
@@ -38,28 +38,26 @@ export async function readVisitorTurn(
   const { policy, observer } = sight;
   const hearing = visitorBodySenses(policy).includes("hearing");
   const visitors = people.map(read.person);
-  const snapshot = turnSnapshot({
-    look: {
-      place: { id: view.spaceId, name: view.name, description: view.description },
-      people: visitors,
-      things: view.entities,
-      made,
-      inventory: carried.map(({ id }) => id),
-      ...(hearing
-        ? {
-            heard: heardStandingSounds(
-              policy,
-              view.spaceId,
-              new Set(burningSpaces(state, observer.senses, policy)),
-              state,
-            ),
-          }
-        : { withoutHearing: true }),
-    },
+  const radio = radioRecord({
+    place: { id: view.spaceId, name: view.name, description: view.description },
+    people: visitors,
+    things: view.entities,
+    made,
+    inventory: carried.map(({ id }) => id),
+    ...(hearing
+      ? {
+          heard: heardStandingSounds(
+            policy,
+            view.spaceId,
+            new Set(burningSpaces(state, observer.senses, policy)),
+            state,
+          ),
+        }
+      : { withoutHearing: true }),
   });
   return {
     ok: true,
-    radio: snapshot!.radio,
+    radio,
     answer: {
       gameId: visitor.worldId,
       guestId: personaId,

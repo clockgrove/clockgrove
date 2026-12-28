@@ -11,7 +11,7 @@ import { recordedFactory } from "./recorded-factory.js";
 const IMAGE = { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) };
 
 it("ends an answer with the turn's picture and clip, or why there is none", async () => {
-  const { inputs, factory } = recordedFactory();
+  const { inputs, factory } = recordedFactory({ clips: true });
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
   factory.mediaCommand = async (...args) => {
