@@ -53,7 +53,9 @@ bar or brace releases what it held. Restoration leaves the spills in place.
 
 A joined visitor uses `visitor.commons` with an action of kind `pour` or `hold`. The
 `objectId` must be in hand. A pour takes an optional `into` (otherwise the ground).
-A hold takes a `targetId`. Both use reachable public handles. The world checks permission
+A hold takes a `targetId`. A hold that changes neither wetness nor heat is refused
+as `no-effect`. Lighting a lit lamp or extinguishing an unlit one is refused as
+`light-unchanged`. Refusals spend no play time. Both use reachable public handles. The world checks permission
 on both things and takes the flame from the actual light or a burning material. Each
 act defaults to the same ten seconds of play time as pickup. Its commons fact records
 the resolved contact and setter. Replay applies that contact without consuming an exposure.
