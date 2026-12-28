@@ -1,6 +1,6 @@
 // test-tier: 0
-// test-seconds: 3
-// test-claim: Living winnability finds a paid barrel and walkthrough buys it again in a fresh world.
+// test-seconds: 8
+// test-claim: Living search and fresh walkthroughs settle purchases, wages, sales and accepted exchanges.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,10 +17,13 @@ it("earns the barrel price by working for the cooper", () => market("shop-work")
 it("funds the purchase by selling oak", () => market("shop-sell"));
 it("wins by accepting another player's exchange", () => market("trade"));
 
-async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
-  const trade = mode === "trade";
+it("exchanges a coin for a barrel by quantity", () => market("amount"));
+
+async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amount") {
+  const whole = mode === "trade";
+  const trade = whole || mode === "amount";
   const earn = mode === "shop-work" || mode === "shop-sell";
-  const price = earn ? (mode === "shop-work" ? 6 : 5) : 1;
+  const price = 1;
   const players = trade ? 2 : 1;
   const cwd = await mkdtemp(join(tmpdir(), "purchase-win-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
@@ -32,7 +35,7 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
   for (const { path } of manifest.cognitiveSeeds) delete resources[path];
   manifest.cognitiveSeeds = [];
   // A single log pays for exactly one barrel. Trade whole objects in the swap game.
-  for (const entry of [...manifest.policies, ...manifest.actors]) {
+  for (const entry of [...manifest.policies, ...manifest.actors, ...manifest.archetypes]) {
     const path = entry.path;
     const doc = decodeResource(resources[path]!, path) as Json;
     if (path === "policies/clock.json") doc.time = "play";
@@ -40,16 +43,33 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
       const listing = doc.policy.shops.listings[0];
       delete listing.pricing;
       listing.unitPrice = price;
+      if (earn) {
+        const terms = doc.policy.shops.playerOffers[mode === "shop-work" ? 0 : 1];
+        doc.policy.shops.playerOffers = [{ ...terms, amount: price }];
+      }
       if (trade) {
         delete doc.policy.shops;
-
-        doc.policy.trading = {schemaVersion: 1};
+        doc.policy.trading = { schemaVersion: 1 };
       }
-    } else if (trade && ["actors/purse.json","actors/hamper.json"].includes(path)) {
+    } else if (whole && path === "archetypes/bell.json") {
+      doc.components = {
+        "clockgrove.containment": {
+          type: "clockgrove.containment",
+          version: 1,
+          state: { kind: "object", capacity: 1 },
+        },
+      };
+    } else if (whole && ["actors/purse.json", "actors/hamper.json"].includes(path)) {
       doc.archetype.id = "tallowmere.bell-kind";
       doc.overrides = [];
-    } else if (path === "actors/purse.json") doc.overrides[0].state.quantity = earn ? 0 : 1;
-    else if (path === "actors/oak.json" && earn) doc.overrides = [{type:"clockgrove.resource", version:1, state:{kind:"oak",quantity:1}}];
+    } else if (mode === "amount" && path === "actors/hamper.json")
+      doc.overrides[0].state.quantity = 1;
+    else if (path === "actors/purse.json") doc.overrides[0].state.quantity = earn ? 0 : 1;
+    else if (path === "actors/oak.json" && earn)
+      doc.overrides = [
+        { type: "clockgrove.resource", version: 1, state: { kind: "oak", quantity: 1 } },
+        { type: "clockgrove.containment", version: 1, state: { kind: "object", capacity: 1 } },
+      ];
     else continue;
     resources[path] = encodeResource(doc);
     entry.sha256 = await sha256Hex(resources[path]);
@@ -64,13 +84,22 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
       entrySpaceId: "tallowmere.yard",
       spaces: policy.spaces.map((space) => ({ ...space, exits: [] })),
       maximumPlayers: players,
-      entities: policy.entities.filter((item) => earn || item.id !== "tallowmere.oak"),
+      entities: policy.entities
+        .filter((item) => earn || item.id !== "tallowmere.oak")
+        .map((item) =>
+          whole && [goodsId, purseId].includes(item.id)
+            ? { ...item, discoverBy: "touch" as const }
+            : item,
+        ),
       mobility: {
         ...policy.mobility,
-        archetypes: [...policy.mobility!.archetypes, ...(trade ? [{id:"tallowmere.bell-kind", mobility:"space" as const}] : [])],
+        archetypes: [
+          ...policy.mobility!.archetypes,
+          ...(whole ? [{ id: "tallowmere.bell-kind", mobility: "space" as const }] : []),
+        ],
         bindings: policy.mobility!.bindings!.map((binding) => ({
           ...binding,
-          rules: { ...binding.rules, drop: "deny" },
+          rules: { ...binding.rules, ...(trade && { give: "allow" as const }), drop: "deny" },
         })),
       },
       games: [
@@ -80,21 +109,32 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
           about: trade ? "Swap the purse and hamper." : "Buy a barrel.",
           players: { min: players, max: players },
           start: { on: trade ? "players" : "world" },
-          ...(trade && { starts: { allocation: {by:"order" as const}, initial: [{id:"buyer",held:[purseId]}, {id:"seller",held:[goodsId]}], late:{refuse:"Full."} } }),
+          ...(trade && {
+            starts: {
+              allocation: { by: "order" as const },
+              initial: [purseId, goodsId].map((thing) => ({
+                id: thing,
+                ...(whole ? { held: [thing] } : { amounts: [{ thing, quantity: 1 }] }),
+              })),
+              late: { refuse: "Full." },
+            },
+          }),
           endings: [
             {
               id: "paid",
               name: "Paid",
-              how: "Pay the cooper.",
+              how: trade ? "Accept the exchange." : "Pay the cooper.",
               says: "Sold.",
               result: "win",
-              when: trade ? {is:"acted",act:"trade-accept"} : {
-                is: "all",
-                of: [
-                  { is: "amount", thing: goodsId, atLeast: 1 },
-                  { is: "amount", thing: purseId, atMost: 0 },
-                ],
-              },
+              when: trade
+                ? { is: "acted", act: "trade-accept" }
+                : {
+                    is: "all",
+                    of: [
+                      { is: "amount", thing: goodsId, atLeast: 1 },
+                      { is: "amount", thing: purseId, atMost: 0 },
+                    ],
+                  },
             },
           ],
         },
@@ -105,9 +145,11 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
     throw Error("Expected flat steps");
   });
   const options = { "--pack": cwd, "--game": "market" };
-  const found = await commands.get("pack winnability")!.run({...options,...(trade && {"--max-positions":"60"})});
+  const found = await commands
+    .get("pack winnability")!
+    .run({ ...options, ...(trade && { "--max-positions": "150" }) });
   if (!trade) expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
-  else expect(found.result,JSON.stringify(found).slice(0,600)).toMatchObject({reached:["paid"]});
+  else expect(found.result).toMatchObject({ reached: ["paid"] });
   const route = (found.result as { walkthrough: object[] }).walkthrough;
   const purchase = {
     player: 1,
@@ -120,12 +162,26 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade") {
   expect(await replay(route)).toMatchObject({ status: "ok", result: { ending: "paid" } });
   const pickup = route.slice(0, -1);
   if (trade) {
-    expect(route.slice(-2)).toMatchObject([{act:{kind:"trade-offer"}},{act:{kind:"trade-accept"}}]);
-    expect(await replay(pickup)).toMatchObject({refusal:{code:"NOT_WON"}});
+    expect(route.slice(-2)).toMatchObject([
+      { act: { kind: "trade-offer", ...(!whole && { giveQuantity: 1, wantQuantity: 1 }) } },
+      { act: { kind: "trade-accept" } },
+    ]);
+    expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });
     return;
   }
   expect(route.at(-1)).toEqual(purchase);
-  if (earn) expect(pickup).toContainEqual({player:1,kind:"offer",act:{kind:mode,offerId: mode==="shop-work"?"cut":"log",goodsId:"tallowmere.oak",purseId,unitPrice:price}});
+  if (earn)
+    expect(pickup).toContainEqual({
+      player: 1,
+      kind: "offer",
+      act: {
+        kind: mode,
+        offerId: mode === "shop-work" ? "cut" : "log",
+        goodsId: "tallowmere.oak",
+        purseId,
+        unitPrice: price,
+      },
+    });
   const changed = { ...purchase, act: { ...purchase.act, unitPrice: 2 } };
   expect(await replay([...pickup, changed])).toMatchObject({ refusal: { code: "STEP_FAILED" } });
   expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });

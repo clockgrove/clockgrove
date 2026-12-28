@@ -95,6 +95,9 @@ choice explores at most the position limit, even when the count is hidden.
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. Search tries resident purchases
 when the player can see the offer and holds a purse and a matching receiving pile.
+The player can first earn the price by delivering work or selling goods. Search
+also tries trade offers and replies. For an open-ended request it asks for one
+unit and reports incomplete coverage. A walkthrough can specify both quantities.
 A saved `shop-buy` offer records the stock, purse, receiving pile and unit price.
 Replay uses the current menu's stock tag and fails if the price or any of those
 identifiers no longer match. For a lift the helper cannot identify,

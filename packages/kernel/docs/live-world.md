@@ -138,7 +138,7 @@ cues) looks up only the things it needs. The visit's own rules read a place too
 (`live.place(seeds)`): the visitor's room, the things the act names, what they hold, and what sounds
 or perceives, and for an act on an open plot or an offer the plants, cans and baskets of everyone it
 is between (`visitorGoods`). Bringing something in, withdrawing it, the referee's acts, acts on
-amounts and accepting an offer of a declared kind still read the whole state.
+amounts and making or accepting an offer of whole things or declared amounts read the whole state.
 
 ## The state hash
 

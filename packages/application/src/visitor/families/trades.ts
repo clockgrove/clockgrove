@@ -279,6 +279,17 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   },
   reads({ payload }, { behavior, world, personaId }) {
     const action = payload.action as VisitorTradeAction;
+    // A carried item may be named by a handle that only the full scene can resolve.
+    if (
+      action.kind === "trade-offer" &&
+      !(
+        isBuiltInKind(action.give) &&
+        isBuiltInKind(action.want) &&
+        action.giveQuantity !== undefined &&
+        action.wantQuantity !== undefined
+      )
+    )
+      return undefined;
     const open =
       action.kind === "trade-accept"
         ? world.trades?.find(({ tradeId }) => tradeId === action.tradeId)

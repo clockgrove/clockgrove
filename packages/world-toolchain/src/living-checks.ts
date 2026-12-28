@@ -318,6 +318,7 @@ async function check(
     return index;
   }
   let stopped: string | undefined;
+  let partial: string | undefined;
   if (!uncertain) await admit(initial);
   else {
     // One involuntary choice before the first act. All openings are at the
@@ -379,6 +380,11 @@ async function check(
       (player) => world.menu(position, player, roles),
     )) {
       if (typeof group === "string") {
+        // Finish exploring the bounded exchange choices, including acceptance.
+        if (group === "amount limit: trade-offer") {
+          partial = group;
+          continue;
+        }
         stopped = group;
         break search;
       }
@@ -510,6 +516,7 @@ async function check(
     stopped = `event not observed: ${game.start.type}`;
   if (plan && !stopped && (visits.length !== plan.minimum + 1 || !visits.at(-1)?.won))
     stopped = "retrieval bound not attained";
+  stopped ??= partial;
   const exhaustive = !plan && !stopped;
   const forced = outcomes.forced(visits, exhaustive);
   const summary = report.finish(exhaustive, forced);
