@@ -7,9 +7,9 @@ import {
   chooseHarm,
   consentDenial,
   decideBodyAction,
-  fed,
   type HarmChoice,
   localPlayer,
+  mealRelief,
   observePlayer,
   PLAIN_FEEDS,
   perceiveVisitorSpeech,
@@ -289,7 +289,7 @@ export const careFamily: VisitorFamily<"care"> = {
         consentDenial(policy, state, { ...act, resident: true }, [care.objectId])
       )
         return unavailable("unreachable");
-      const events = fed(
+      const events = mealRelief(
         state,
         act.behavior.policy,
         eater,

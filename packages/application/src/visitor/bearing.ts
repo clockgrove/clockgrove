@@ -2,16 +2,17 @@ import type { SpaceId } from "@clockgrove/contracts";
 import {
   carriedAlong,
   type PersonEventData,
-  personaHolder,
   type ResidentHoldFact,
   withContents,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideLiftCarried,
   exchangesLeft,
   neededUntilNow,
   settleHarm,
   type VisitorTransition,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
@@ -102,13 +103,14 @@ export function carryTogether(
 ): WorldCommandAppend {
   const held = heldBy(act);
   if (!held.ok) return held.refusal;
-  const { installed, state, current, senses, personaId, spaceId: to } = act;
+  const { installed, state, current, senses, spaceId: to } = act;
   const { anchor: from } = held;
   const { roles } = act.request.authorityDecision.inputs;
+  const person = actingHolder(act);
   const carried = decideLiftCarried(
     installedMap(installed),
-    current,
-    { person: personaHolder(personaId), spaceId: from, roles, senses },
+    person.kind === "character" ? { state, possessions: visitorsOf(state).held() } : current,
+    { person, spaceId: from, roles, senses },
     { spaceId: to, frameId: frameOf(installed, to), exit: moved.exit },
     act.locked.visitorRoles ?? {},
   );

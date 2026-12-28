@@ -361,11 +361,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
     }
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
-    if (moved && borneBy(state, person, moved.fromSpaceId)) {
-      if (resident)
-        return refused({ code: "policy-denied", reason: "You are carrying something together." });
-      return carryTogether(act, moved);
-    }
+    if (moved && borneBy(state, person, moved.fromSpaceId)) return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && (resident || inventory.length > 0)) {
       const held = heldBy(act);
