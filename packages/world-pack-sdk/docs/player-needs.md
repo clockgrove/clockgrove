@@ -55,8 +55,8 @@ Each space may appear once. Count continuous exposure in whole world millisecond
 Give at least one warning, in increasing order, before fatal risk. Zero means on
 entry. The threshold cannot confirm a death for the player.
 
-Set `playerNeeds.finalDeath` to true to erase everyone's saved points and prevent
-undo across a confirmed death, even with a setback. By default death leaves
+With `playerNeeds.finalDeath` true, confirmed death clears that timeline's saves
+and blocks undo, even with a setback. By default death leaves
 history intact. At zero health, ask with `fatal`. A fresh look repeats the
 private question and both answers in `condition.fatalQuestion` while it applies.
 
