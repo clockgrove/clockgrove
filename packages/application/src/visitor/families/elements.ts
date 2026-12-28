@@ -106,7 +106,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
           act.policy.secretElements?.has(contact.objectId)
         )
           return [];
-        const inHand = held.includes(result.subject);
+        const inHand = held.some((id) => id === result.subject);
         const item = identifiableItem(act.policy, act, result.subject, sight, inHand);
         if (item && sight && !result.touchOnly) return [result.words(item.name)];
         if (item && inHand && senses.includes("touch") && result.touch)

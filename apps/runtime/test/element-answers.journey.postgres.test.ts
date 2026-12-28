@@ -84,6 +84,27 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
     ]),
   );
   expect((await seen(away.token)).join(" ")).not.toMatch(/Hammer|Desk|Chair|Chest|spilled/);
+  const listening = await start("listening", true, undefined, {
+    time: "play",
+    steadyWeather: true,
+    facts: [
+      { subject: jug, fact: "amount", value: 2 },
+      { subject: jug, fact: "capacity", value: 2 },
+      { subject: jug, fact: "holds", value: "water" },
+      { subject: "visitor", fact: "senses", value: ["hearing"] },
+    ],
+  });
+  const listener = (await listening.call("shared_join")).value.token;
+  const pourer = (await listening.call("shared_join")).value.token;
+  const listenAct = async (action: object) =>
+    (await listening.call("play_act", { token: pourer, action })).value.outcome;
+  await listenAct({ kind: "carry", act: "pickup", thingId: jug });
+  expect((await listenAct({ kind: "pour", objectId: jug })).elementOutcomes).toEqual([
+    "You hear a splash.",
+  ]);
+  expect((await listening.call("play_look", { token: listener })).value.perceived).toEqual([
+    "You hear a splash.",
+  ]);
   const solo = (await call("start_world", { entry: "one", time: "play" })).value.token;
   await play({ kind: "carry", act: "pickup", thingId: hammer }, solo);
   await play({ kind: "light", target: hammer }, solo);
