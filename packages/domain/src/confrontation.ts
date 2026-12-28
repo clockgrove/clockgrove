@@ -161,9 +161,7 @@ export function confrontationDisagreement(
   state: WorldState,
   index?: {
     hasNeeds(id: ObjectId): boolean;
-    site(
-      id: ObjectId,
-    ):
+    site(id: ObjectId):
       | {
           spaceId: WorldEntity["spaceId"];
           pose: Pick<WorldEntity["pose"], "frameId" | "frameVersion">;
