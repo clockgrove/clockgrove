@@ -71,6 +71,7 @@ import {
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import { placedDetail } from "./handling.js";
 import { heldSkillTarget } from "./skill.js";
 
 export interface VisitorHoldings {
@@ -525,7 +526,9 @@ export function moveThing(
   act: VisitorAct,
   held: Held,
   action: LocalAction,
-  hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
+  hold?:
+    | { readonly barTarget: string }
+    | ({ readonly bracedAt: string } & Pick<MobilityPayload, "support">),
   accepting?: { recipient: VisitorAct; giftId: string },
 ): WorldCommandAppend {
   const target =
@@ -576,7 +579,14 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
-  const payload = { ...moved.payload, ...acts };
+  const payload = {
+    ...moved.payload,
+    ...acts,
+    ...(placed &&
+      acts.handling && {
+        handling: placedDetail(act, acts.handling, hold),
+      }),
+  };
   const mayStart = act.policy.games?.some(
     ({ players, space, start }) =>
       players.max > 1 &&
@@ -604,7 +614,7 @@ export function moveThing(
     ...(moved.notices && { notices: moved.notices }),
     ...(examined && { receipt: { examined } }),
     ...(fell && { receipt: { fallen: true } }),
-    ...(placed && hold.barTarget && { receipt: { fastening: "barred" } }),
+    ...(placed && "barTarget" in hold && { receipt: { fastening: "barred" } }),
     settlement: {
       ...settling(accepting?.recipient ?? act),
       action: { kind: action.kind, after: movement.next },

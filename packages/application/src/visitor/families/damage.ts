@@ -24,6 +24,7 @@ import {
 import { VISITOR_USE } from "../events.js";
 import type { PerceiveRecorded, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { witnessedWork, work } from "../handling.js";
 import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
@@ -211,8 +212,16 @@ export const damageFamily: VisitorFamily<"damage"> = {
           );
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
+    // Resident blows use hit on the wire but have their own injury witnesses.
+    const residentBlow =
+      action.kind === "hit" &&
+      map.playerNeeds?.harmSteps?.blow &&
+      isCharacter(act.state.entities.find((entity) => entity.objectId === targetId));
     const payload = {
       ...action,
+      ...(action.kind !== "strike" &&
+        !residentBlow &&
+        work(act, action.kind === "hit" ? "struck" : "mended", targetId, action.toolId)),
       use: action.kind,
       spaceId: act.spaceId,
       personaId: act.personaId,
@@ -275,7 +284,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         );
       return notice.cascade ? witnessedInjuries(event, notice.cascade, observe) : observe;
     }
-    if (damage) return witnessedInjuries(event, damage) ?? (() => []);
+    if (damage) return witnessedInjuries(event, damage, witnessedWork(event)) ?? (() => []);
     return undefined;
   },
 };
