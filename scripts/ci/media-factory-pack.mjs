@@ -45,12 +45,13 @@ try {
       js: 'import { createRequire as mediaRequire } from "node:module"; const require = mediaRequire(import.meta.url);',
     },
   });
-  await copyFile(
-    path.join(directory, "release/clockgrove-media.mjs"),
-    path.join(stage, "clockgrove-media.mjs"),
-  );
+  for (const file of [
+    "apps/media-factory/README.md",
+    "apps/media-factory/release/clockgrove-media.mjs",
+  ]) {
+    await copyFile(path.join(root, file), path.join(stage, path.basename(file)));
+  }
   await chmod(path.join(stage, "clockgrove-media.mjs"), 0o755);
-  await copyFile(path.join(root, "apps/media-factory/README.md"), path.join(stage, "README.md"));
   await copyFile(path.join(root, "LICENSES/MIT.txt"), path.join(stage, "LICENSE"));
   await writeFile(
     path.join(stage, "THIRD_PARTY_NOTICES.txt"),
