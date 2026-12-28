@@ -29,6 +29,7 @@ import { visitorInventory } from "../visitor/possessions.js";
 import { visitorTargetDenial } from "../visitor/reach.js";
 import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
 import { handlingAudience, residentUses } from "../visitor/witnesses.js";
+import { roundDeadline } from "./idle.js";
 import type { WorldContext, WorldKernelInput, WorldKernelResult } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { harmsAnother, sharedWorld } from "./ownership.js";
@@ -60,14 +61,13 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
-    if (cursor?.waitForPlaceId !== undefined) continue;
     const site = round?.learnFromDrops
       ? state.entities.find((entity) => entity.objectId === actorId)?.dropSite
       : undefined;
     if (round?.learnFromDrops && (site?.spaceId !== round.startSpaceId || !site.learnedAt))
       continue;
     let at = cursor
-      ? (cursor.retryAt ?? cursor.nextAt)
+      ? roundDeadline(cursor)
       : round && BigInt(round.intervalMs) + BigInt(site?.learnedAt ?? 0);
     if (at == null || at > through) continue;
     const last = blocked.get(actorId);

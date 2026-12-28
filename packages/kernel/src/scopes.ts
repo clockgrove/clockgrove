@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
-import { beforeDeadline, idleInputs } from "./world/idle.js";
+import { beforeDeadline, idleInputs, roundDeadline } from "./world/idle.js";
 import type { OrderFacts, WorldKernelInput } from "./world/input.js";
 
 /**
@@ -105,8 +105,7 @@ function roundThings(input: WorldKernelInput, through: unknown) {
   if (typeof through !== "bigint") return [];
   return (input.search?.map.residentRounds ?? []).flatMap((round) => {
     const cursor = headerOf(input).residentRounds?.find((row) => row.actorId === round.actorId);
-    if (cursor?.waitForPlaceId !== undefined) return [];
-    const at = cursor ? (cursor.retryAt ?? cursor.nextAt) : BigInt(round.intervalMs);
+    const at = cursor ? roundDeadline(cursor) : BigInt(round.intervalMs);
     if (at === null || at > through) return [];
 
     return [
