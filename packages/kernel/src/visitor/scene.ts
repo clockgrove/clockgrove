@@ -24,13 +24,11 @@ import {
 } from "./rooms.js";
 import {
   ASH_DESCRIPTION,
-  hidesVisitorItems,
+  indexedItems,
   knownVisitorItem,
   nameReading,
   visitorHandle,
   visitorItem,
-  visitorItemById,
-  visitorItemsOf,
 } from "./things.js";
 
 type Look =
@@ -80,6 +78,7 @@ function look(
   possessions: readonly Possession[],
   holders: HolderLookup | undefined,
   visitor: VisitorObserver | undefined,
+  prepared?: ReturnType<typeof indexedItems>,
 ): Look {
   if (anchor === null) return notJoined;
   const current = visitorSpace(policy, anchor);
@@ -113,23 +112,24 @@ function look(
       : undefined;
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
+  const items = prepared ?? indexedItems(policy);
   const visible = visitorInView(
     policy,
     { state, possessions },
     visitor,
     anchor,
     holders,
-    !sightless && hidesVisitorItems(policy),
+    !sightless && items.hides,
   );
   for (const [id, seen] of visible ?? [])
     if (
       seen.carriedOpenly
-        ? visitorItemById(policy, id)?.discoverBy
+        ? items.itemsOf(id)[0]?.discoverBy
         : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
     )
       local.set(id, seen.entity);
   const nameOf = (id: string) => {
-    const item = visible?.has(id) && visitorItemById(policy, id);
+    const item = visible?.has(id) && items.itemsOf(id)[0];
     return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
@@ -167,7 +167,7 @@ function look(
           };
         }),
     // Only the items describing the things here, in pack order.
-    entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
+    entities: items.inPackOrder(local.keys()).flatMap((item) => {
       const entity = local.get(item.id)!;
       const view = visitorItem(
         policy,
@@ -248,19 +248,18 @@ export function lookAsVisitorOnLiveWorld(
   holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
 ): Look {
-  const place =
-    anchor === null
-      ? undefined
-      : live.place({
-          spaces: lookSpaces(policy, anchor),
-          fastenings: policy.fastenings,
-          ...(hidesVisitorItems(policy) && {
-            personas: live.visitors.standing(anchor).map((body) => body.personaId),
-          }),
-        });
-  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
+  if (anchor === null) return notJoined;
+  const items = indexedItems(policy);
+  const place = live.place({
+    spaces: lookSpaces(policy, anchor),
+    fastenings: policy.fastenings,
+    ...(items.hides && {
+      personas: live.visitors.standing(anchor).map((body) => body.personaId),
+    }),
+  });
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor, items);
   try {
-    return look(policy, anchor, place.state, [], holders, visitor);
+    return look(policy, anchor, place.state, [], holders, visitor, items);
   } finally {
     place.release();
   }

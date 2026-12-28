@@ -56,6 +56,14 @@ class ItemIndex {
     const under = this.base?.itemsOf(id) ?? [];
     return under.length ? [...under, ...own] : own;
   }
+  inPackOrder(ids: Iterable<string>): readonly Item[] {
+    const items: Item[] = [];
+    for (const id of ids) {
+      visit();
+      for (const item of this.itemsOf(id)) items.push(item);
+    }
+    return items.sort((left, right) => this.position(left)! - this.position(right)!);
+  }
   position(item: Item): number | undefined {
     return this.base?.position(item) ?? op(this.#positions.get(item));
   }
@@ -219,13 +227,7 @@ export function usesVisitorSenses(
  */
 // package-export
 export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): readonly Item[] {
-  const index = indexedItems(policy);
-  const items: Item[] = [];
-  for (const id of ids) {
-    visit();
-    for (const item of index.itemsOf(id)) items.push(item);
-  }
-  return items.sort((left, right) => index.position(left)! - index.position(right)!);
+  return indexedItems(policy).inPackOrder(ids);
 }
 
 /**
