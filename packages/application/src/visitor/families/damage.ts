@@ -212,9 +212,15 @@ export const damageFamily: VisitorFamily<"damage"> = {
           );
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
+    // Resident blows use hit on the wire but have their own injury witnesses.
+    const residentBlow =
+      action.kind === "hit" &&
+      map.playerNeeds?.harmSteps?.blow &&
+      isCharacter(act.state.entities.find((entity) => entity.objectId === targetId));
     const payload = {
       ...action,
       ...(action.kind !== "strike" &&
+        !residentBlow &&
         work(act, action.kind === "hit" ? "struck" : "mended", targetId, action.toolId)),
       use: action.kind,
       spaceId: act.spaceId,
