@@ -219,9 +219,12 @@ function look(
         : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
     )
       local.set(id, seen.entity);
+  const named = (view: { name: string; article?: string }) =>
+    view.article ? `${view.article} ${view.name}` : view.name;
   const nameOf = (id: string) => {
     const item = visible?.has(id) && items.itemsOf(id)[0];
-    return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
+    const known = item && knownVisitorItem(policy, visitor, item);
+    return known ? named(known) : "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {
@@ -281,13 +284,13 @@ function look(
       }
       if (!sightless && state.elements?.things[item.id]?.ash)
         return [{ ...view, description: ASH_DESCRIPTION }];
-      // Its article may count an amount, and its condition is told by sight.
+      // A made amount’s article can reveal a count. Keep only its proper name without sight.
       if (sightless)
         return [
           {
             id: view.id,
             name: view.name,
-            ...("proper" in view && view.proper ? { proper: true as const } : {}),
+            ...(entity.made ? item.proper && { proper: true as const } : nameReading(item)),
             description:
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
@@ -303,7 +306,7 @@ function look(
             describeUseCondition(condition) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
-              view.name,
+              named(view),
               nameOf,
             ) +
             (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),

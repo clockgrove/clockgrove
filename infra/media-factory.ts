@@ -3,11 +3,21 @@ import { z } from "zod";
 const amount = z.number().int().positive();
 const model = z.string().trim().min(1);
 const route = z.strictObject({ model, maxMicrousd: amount });
+// Mirror MIN_READER_MICROUSD in the factory for both world and desk deployments.
+const minReaderMicrousd = 13_389;
+const readerMessage = `reader.maxMicrousd must be at least ${minReaderMicrousd} for each painting read`;
+export function readerBudget(reader: { model?: string | undefined; maxMicrousd: number }) {
+  const model = reader.model?.trim() ?? "google/gemini-3-flash";
+  return !["google/gemini-3-flash", "google/gemini-3-flash-preview"].includes(model) ||
+    reader.maxMicrousd >= minReaderMicrousd;
+}
+export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage };
+
 const making = z
   .strictObject({
     painter: route,
     sound: route,
-    reader: route.partial({ model: true }),
+    reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
     // The factory's MIN_CHECK_MICROUSD for a 30 second line.
     check: z.strictObject({ maxMicrousd: amount.min(544) }).optional(),
@@ -33,7 +43,9 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
   let settings;
   try {
     settings = factorySettings.parse(JSON.parse(raw));
-  } catch {
+  } catch (error) {
+    if (error instanceof z.ZodError && error.issues.some(issue => issue.message === readerMessage))
+      throw new Error(`WORLD_MEDIA ${readerMessage}`);
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if (settings.paid && !key?.trim())

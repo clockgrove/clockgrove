@@ -108,9 +108,9 @@ describe("the desk's configuration is checked before it starts", () => {
           reader,
         }),
       }).making;
-    expect(making({ maxMicrousd: 5_000 })?.reader).toEqual({
+    expect(making({ maxMicrousd: 20_000 })?.reader).toEqual({
       model: "google/gemini-3-flash",
-      maxCostMicrousd: 5_000,
+      maxCostMicrousd: 20_000,
     });
     expect(() => making(route("openai/gpt-image-2.6-sunburst"))).toThrow(/different model/);
   });

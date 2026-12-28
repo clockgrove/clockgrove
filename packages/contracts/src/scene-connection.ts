@@ -403,10 +403,20 @@ export interface SceneSpaceDescription {
   readonly spaceId: string;
   readonly name: string;
   readonly description: string;
-  readonly exits: readonly { readonly name: string; readonly to?: string }[];
+  readonly proper?: true;
+  readonly article?: string;
+  readonly exits: readonly {
+    readonly name: string;
+    readonly to?: string;
+    readonly destination?: string;
+    readonly destinationProper?: true;
+    readonly destinationArticle?: string;
+  }[];
   readonly entities: readonly {
     readonly id: string;
     readonly name: string;
+    readonly proper?: true;
+    readonly article?: string;
     readonly description: string;
     readonly visibleState: readonly string[];
   }[];

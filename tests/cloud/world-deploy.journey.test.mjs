@@ -77,7 +77,7 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
       making: {
         painter: route("openai/gpt-image-2.6-sunburst"),
         sound: route("elevenlabs/eleven-text-to-sound-v3"),
-        reader: { maxMicrousd: 5_000 },
+        reader: { maxMicrousd: 20000 },
       },
     },
   };

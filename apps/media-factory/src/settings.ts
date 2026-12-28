@@ -21,6 +21,10 @@ export class ConfigError extends Error {}
  */
 export const MIN_CHECK_MICROUSD = 544;
 
+// Assetgrove readPicture uses the same Gemini forecast for the fact board and the painting.
+// 1,082 UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
+export const MIN_READER_MICROUSD = Math.ceil((1082 + 1120) * 0.5 + 4096 * 3);
+
 export function json(text: string, name: string): unknown {
   try {
     return JSON.parse(text);
@@ -88,6 +92,14 @@ function makingRoute(
     throw new ConfigError(`${name} names its model`);
   if (!Number.isSafeInteger(route.maxMicrousd) || (route.maxMicrousd as number) <= 0)
     throw new ConfigError(`${name} states maxMicrousd, a whole positive number of µUSD`);
+  if (
+    part === "reader" &&
+    [DEFAULT_READER, `${DEFAULT_READER}-preview`].includes(chosen.trim()) &&
+    (route.maxMicrousd as number) < MIN_READER_MICROUSD
+  )
+    throw new ConfigError(
+      `${name} states maxMicrousd of at least ${MIN_READER_MICROUSD} for each of qualification and the painting check`,
+    );
   return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
 }
 

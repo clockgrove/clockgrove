@@ -22,7 +22,7 @@ const plainly = {
   talkId: expect.any(String),
   text: `You said: ${HELLO}`,
   reply: {
-    speaker: { id: "wick.bettany", name: "Bettany Crake" },
+    speaker: { id: "wick.bettany", name: "Bettany Crake", proper: true },
     text: PLAIN,
     sources: [
       {
@@ -124,7 +124,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       // What else she would have said was never heard, so it is not what she is asked about.
       expect(declined.outcome.reply.sources).toBeUndefined();
       expect((await talk("How do you know?")).outcome.reply).toEqual({
-        speaker: { id: "wick.bettany", name: "Bettany Crake" },
+        speaker: { id: "wick.bettany", name: "Bettany Crake", proper: true },
         text: "And to you.",
       });
       // Of more than fits aloud she says the first sentences, and answers for those alone.

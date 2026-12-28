@@ -30,5 +30,26 @@
   },
   "devDependencies": {
     "vitest": "5.1.2"
-  }
+  },
+  "author": "Kirk Marple",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clockgrove/clockgrove.git",
+    "directory": "apps/media-factory"
+  },
+  "homepage": "https://github.com/clockgrove/clockgrove/tree/main/apps/media-factory#readme",
+  "bugs": {
+    "url": "https://github.com/clockgrove/clockgrove/issues"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "description": "Draw places, mix sound and check player uploads for Clockgrove worlds.",
+  "keywords": [
+    "clockgrove",
+    "world-building",
+    "media",
+    "audio",
+    "game-development"
+  ]
 }
