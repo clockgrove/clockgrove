@@ -98,9 +98,7 @@ declare module "../games.js" {
       readonly action: "game-turn";
       readonly beginsTurn?: true;
       readonly turn: z.infer<typeof turn>;
-      /** What accounts say of a sealed round: it opened, its reminder is due, or it now asks `to` too. */
-      readonly news?: "opened" | "reminder" | "asked";
-      readonly to?: readonly GamePerson[];
+      readonly news?: "opened" | "reminder";
     };
   }
   interface GameDeclaration {
@@ -283,8 +281,7 @@ export const option: GameOption = {
         ...person,
         beginsTurn: z.literal(true).optional(),
         turn,
-        news: z.enum(["opened", "reminder", "asked"]).optional(),
-        to: z.array(z.strictObject(personFields)).min(1).max(MAX_GAME_PLAYERS).optional(),
+        news: z.enum(["opened", "reminder"]).optional(),
       }),
       apply({ fact, changed }) {
         if (fact.action !== "game-turn") throw new TypeError("expected a game turn");

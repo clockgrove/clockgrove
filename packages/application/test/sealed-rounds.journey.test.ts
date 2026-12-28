@@ -52,7 +52,7 @@ async function table(
           name: "Valleys",
           about: "One set of orders a day.",
           start: { on: "world" },
-          players: { min: 1, max: 3 },
+          players: { min: players.length, max: 3 },
           turns: {
             acts: ["drop", "take", "move"],
             pieces: [HAMMER, AXE],
@@ -186,15 +186,23 @@ it("lets a player change or withdraw until the close, and says what a closed rou
 });
 
 it("waits its whole deadline for a player who is away, reminds once, and then settles", async () => {
-  const { world, clock, give, view, act, holder } = await table({ ...night, missing: "leave" });
+  const { world, clock, give, view, act, holder } = await table(
+    { ...night, missing: "leave" },
+    never,
+    ["ada", "bo", "cal"],
+    { game: { players: { min: 2, max: 3 } } },
+  );
+  await give("ada", []);
+  await give("bo", []);
+  await world.alarm(clock, NOW);
   world.stepOut();
-  await give("ada", [take(HAMMER)]);
-  await give("cal", []);
+  await give("ada", [take(HAMMER)], 2);
+  await give("cal", [], 2);
   expect(news(await world.alarm(clock, NOW + BigInt(DAY)))).toEqual([]);
   expect(news(await world.alarm(clock, NOW + BigInt(2 * DAY)))).toEqual(["reminder"]);
   expect(news(await world.alarm(clock, CLOSES - 1n))).toEqual([]);
-  expect(view("ada").turn).toMatchObject({ round: 1, deadline: String(CLOSES), given: 2 });
-  expect((await give("ada", [], 1, CLOSES)).code).toBe("round-closed");
+  expect(view("ada").turn).toMatchObject({ round: 2, deadline: String(CLOSES), given: 2 });
+  expect((await give("ada", [], 2, CLOSES)).code).toBe("round-closed");
   await world.alarm(clock, CLOSES);
   expect(holder(HAMMER)).toBe(PLAYERS.ada);
   expect(view("ada").players.map(({ status }) => status)).toEqual([
@@ -203,8 +211,8 @@ it("waits its whole deadline for a player who is away, reminds once, and then se
     "playing",
   ]);
   const second = CLOSES + BigInt(3 * DAY);
-  expect(view("ada").turn).toMatchObject({ round: 2, deadline: String(second) });
-  expect((await act("bo", { kind: "game-withdraw", round: 2 })).code).toBe("not-playing");
+  expect(view("ada").turn).toMatchObject({ round: 3, deadline: String(second) });
+  expect((await act("bo", { kind: "game-withdraw", round: 3 })).code).toBe("not-playing");
 });
 
 it("times and reminds of the round after one nobody gave anything for", async () => {
@@ -431,19 +439,20 @@ it("breaks a tied vote by the declared rule, and ends a game on what was chosen"
 });
 
 it("takes one side's or one table's orders from its longest player alone", async () => {
-  const { give, act, view } = await table({ ...night, from: "leader" });
+  const { world, clock, give, act, view } = await table(
+    { ...night, from: "leader" },
+    never,
+    ["ada", "bo", "cal"],
+    { game: { players: { min: 1, max: 3 } } },
+  );
   expect((await give("bo", [])).code).toBe("not-ordering");
   expect(view("bo").turn).toMatchObject({ asked: false, of: 1 });
   const left = await act("ada", { kind: "game-give-up" });
   expect(left.refusal).toBeUndefined();
-  // Bo leads now, and is told that the open round is theirs.
-  expect(left.events.map(({ payload }) => (payload as any).fact)).toContainEqual(
-    expect.objectContaining({
-      news: "asked",
-      to: [expect.objectContaining({ personaId: PLAYERS.bo })],
-    }),
-  );
-  expect((await give("bo", [])).refusal).toBeUndefined();
+  expect(view("cal").turn).toMatchObject({ round: 1, closed: "everyone", of: 0 });
+  await world.alarm(clock, NOW);
+  expect(view("bo").turn).toMatchObject({ round: 2, asked: true, of: 1 });
+  expect((await give("bo", [], 2)).refusal).toBeUndefined();
   expect(view("cal").turn).toMatchObject({ closed: "everyone" });
 });
 
@@ -472,10 +481,14 @@ it.each([
     await act("ada", { kind: "game-invite", personaId: PLAYERS[who], sideId });
     expect((await act(who, { kind: "game-join" })).refusal).toBeUndefined();
   }
-  await choose("cal", "n");
-  // Cal is asked from the start, and Bo, who joined before them, only now.
+  // Bo succeeds Ada only at the next opening, even though Cal has yet to choose.
   await act("ada", { kind: "game-give-up" });
-  expect((await choose("bo", bos)).refusal).toBeUndefined();
+  expect((await choose("bo", bos)).code).toBe("not-ordering");
+  await choose("cal", "n");
+  await world.alarm(clock, NOW);
+  expect(view("bo").turn).toMatchObject({ round: 2, asked: true });
+  await choose("cal", "n", 2);
+  expect((await choose("bo", bos, 2)).refusal).toBeUndefined();
   await world.alarm(clock, NOW);
   expect(view("cal").chosen).toMatchObject([{ results: won }]);
 });
@@ -490,6 +503,15 @@ it("settles what a closed round holds though its players give the game up before
   await world.alarm(clock, NOW);
   expect([holder(HAMMER), holder(AXE)]).toEqual([PLAYERS.ada, PLAYERS.bo]);
   expect(games("ada").ended).toMatchObject([{ ending: "gave-up" }]);
+
+  // After the only leader leaves, the empty round can outlive the other players too.
+  const empty = await table({ ...night, from: "leader" }, never, ["ada", "bo"], {
+    game: { players: { min: 1, max: 2 } },
+  });
+  for (const who of ["ada", "bo"] as const)
+    expect((await empty.act(who, { kind: "game-give-up" })).refusal).toBeUndefined();
+  await empty.world.alarm(empty.clock, NOW);
+  expect(empty.games("bo").ended).toMatchObject([{ ending: "gave-up" }]);
 
   // Between its deadline and its settlement the round is closed too.
   const late = await table(night);
@@ -658,14 +680,19 @@ it("puts whoever an order takes out of another game's space out of that game for
 
 it("settles all of a round whose own player leaves its space, and then goes on without them", async () => {
   const { world, clock, give } = await table(night, never, ["ada", "bo"], {
-    ...{ game: { space: "beacon.hall" }, turns: { leaveOnExit: true } },
+    ...{
+      game: { space: "beacon.hall", players: { min: 1, max: 3 } },
+      turns: { leaveOnExit: true },
+    },
   });
-  await give("ada", [north, south]);
-  await give("bo", [take(AXE)]);
+  await give("ada", []);
+  await world.alarm(clock, NOW);
+  await give("ada", [north, south], 2);
+  await give("bo", [take(AXE)], 2);
   await world.alarm(clock, NOW);
   const [open] = world.state().games!.open;
   expect(open!.players.map((one) => one.status)).toEqual(["gave-up", "playing"]);
-  expect(open!.turn).toMatchObject({ round: 2, waits: true, seats: [{ personaId: PLAYERS.bo }] });
+  expect(open!.turn).toMatchObject({ round: 3, waits: true, seats: [{ personaId: PLAYERS.bo }] });
   expect(open!.told!.map(({ outcomes }) => outcomes.map(({ result }) => result))).toEqual([
     ["done"],
   ]);
@@ -677,7 +704,13 @@ it("ends a game whose closed round takes everyone out with the loss of each of t
       game: { space: "beacon.hall", players: { min: 2, max: 3 } },
       turns: { leaveOnExit: true },
     });
-    for (const who of ["ada", "bo"] as const) await give(who, [north]);
+    if (players.length === 3) {
+      await give("ada", []);
+      await give("bo", []);
+      await world.alarm(clock, NOW);
+    }
+    for (const who of ["ada", "bo"] as const)
+      await give(who, [north], players.length === 3 ? 2 : 1);
     await world.alarm(clock, CLOSES);
     return world
       .state()

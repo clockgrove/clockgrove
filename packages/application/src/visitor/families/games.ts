@@ -79,7 +79,7 @@ export function gameEndingOf(
 export function roundNewsOf(payload: unknown):
   | Extract<GameFact, { readonly action: "game-closed" }>
   | (Extract<GameFact, { readonly action: "game-turn" }> & {
-      readonly news: "opened" | "reminder" | "asked";
+      readonly news: "opened" | "reminder";
     })
   | undefined {
   const fact = isRecord(payload) ? gameFactOf(payload.fact) : undefined;

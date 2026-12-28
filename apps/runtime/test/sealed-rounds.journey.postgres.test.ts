@@ -25,7 +25,12 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
 }) => {
   const directory = await mkdtemp(join(tmpdir(), "sealed-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const games = [roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY })];
+  const games = [
+    {
+      ...roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY }),
+      players: { min: 2, max: 2 },
+    },
+  ];
   const source = await lighthouseSource((policy) => ({ ...policy, games }));
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
@@ -64,7 +69,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
       return town.sql("SELECT clockgrove.expire_idle_worlds(10)");
     };
     const before = await events();
-    expect(await news()).toBe("opened,asked");
+    expect(await news()).toBe("opened");
     await town.clock.advance(9 * DAY);
     await town.stop();
     await town.start();
@@ -77,9 +82,9 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(await games()).toMatchObject({ turn: { round: 1, given: 1, of: 2, done: true } });
 
     await town.clock.advance(DAY + 60_000);
-    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder");
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder");
     await town.clock.advance(2 * DAY);
-    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder,opened");
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder,opened");
     expect(await games()).toMatchObject({
       turn: { round: 2, given: 0, done: false },
       lastRound: { private: true, round: 1, closed: "time", outcomes: [{ result: "done" }] },
@@ -113,7 +118,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect((await asked()).named).toContain("persona-");
     // PERSON closes the round. Its settling did the owner's orders too, so the owner has to agree.
     await order(PERSON);
-    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder,opened,opened");
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder,opened,opened");
     const { named, undoId } = await asked();
     expect(named).toBe('["array",[]]');
     expect(await undo({ kind: "undo-agree", undoId })).toContain('"undone"');
@@ -138,13 +143,12 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(players.join()).not.toContain(asker);
     expect(await games()).toMatchObject({ turn: { round: 3, given: 0 } });
 
-    // Once its players have given the game up, nothing waits, and the idle world goes.
-    for (const credential of [PERSON, undefined])
-      await committed(
-        "visitor.commons",
-        { action: { kind: "game-give-up", gameId: "game-1" } },
-        credential,
-      );
+    // One departure leaves too few players. Nothing waits and the idle world goes.
+    await committed(
+      "visitor.commons",
+      { action: { kind: "game-give-up", gameId: "game-1" } },
+      PERSON,
+    );
     expect(await swept(17)).toBe("1");
   });
 }, 90_000);
