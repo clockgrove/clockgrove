@@ -237,6 +237,7 @@ class Place {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
               document: live.document,
+              ...(this.state.games && { visitorListeners: this.state.visitors }),
               brought,
               ...(type === "visitor.bring" && {
                 bringing: {
@@ -698,6 +699,15 @@ it("calls a brought photograph and a bag's contents back independently", async (
   expect(
     (await place.act("visitor.commons", { action: { kind: "game-start", game: "race" } }, ada))
       .outcome,
+  ).toBe("committed");
+  expect(
+    (
+      await place.act(
+        "visitor.commons",
+        { action: { kind: "game-invite", gameId: "game-1", personaId: bob.personaId } },
+        ada,
+      )
+    ).outcome,
   ).toBe("committed");
   expect(
     (await place.act("visitor.commons", { action: { kind: "game-join", gameId: "game-1" } }, bob))
