@@ -19,7 +19,7 @@ it("holds for friends in a town and undoes a resident handoff in private", async
       entities: entities.map((e) => (e.id === keeper ? { ...e, manner: { heeds: ["hold"] } } : e)),
     }),
   });
-  const run = async (tool: string, args: object) => {
+  const run = async (tool: string, args: Record<string, unknown>) => {
     const { error, text, value } = await world.call(tool, args);
     expect(error, text).toBe(false);
     return value;
@@ -45,8 +45,8 @@ it("holds for friends in a town and undoes a resident handoff in private", async
       expect.objectContaining({ category: "holding", private: true, text }),
     );
   const first = await act(a, pickup);
-  expect(first.may.act).toContainEqual(ask);
   await act(a, "Ask Bo to hold Hammer for me.");
+  expect(first.may.act).toContainEqual(ask);
   const pending = await look(b);
   expect(pending.look.holdsFor).toMatchObject([
     { name: "Hammer", asker: { name: "Ada" }, agreed: false },

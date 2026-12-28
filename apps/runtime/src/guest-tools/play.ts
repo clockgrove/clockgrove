@@ -118,7 +118,7 @@ async function tell(
     return {
       ...told,
       ...(seen && {
-        look: { ...look, ...(world.holdChoices && { holdChoices: world.holdChoices }) },
+        look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
       time: world.time,
       may: { act, ...(inputs.length && { inputs }), undo: world.undo === true },

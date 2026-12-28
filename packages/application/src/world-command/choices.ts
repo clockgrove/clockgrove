@@ -56,6 +56,11 @@ export function visitorChoices(
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
   });
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
+  // The preview locks a move, so no recipient is named. Only preview helpers on the authorised roster.
+  const presentPersonas =
+    state.visitors
+      ?.filter((body) => view.people.some((p) => p.id === body.personaId))
+      .map((b) => b.personaId) ?? [];
   const candidates: Candidate[] = [...view.extra];
   const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
     const asked = {
@@ -72,7 +77,9 @@ export function visitorChoices(
       return runVisit(
         { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
         asked,
-        snapshot,
+        snapshot.holdings && (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
+          ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
+          : snapshot,
         attribution,
         behavior,
         state,
