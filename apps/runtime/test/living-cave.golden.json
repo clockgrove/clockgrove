@@ -137,6 +137,13 @@
           "lit": true
         }
       ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
       "inventory": ["cave.key"],
       "elements": [
         {
@@ -197,6 +204,13 @@
           "description": "pin"
         }
       ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
       "inventory": ["cave.key"],
       "people": []
     },
@@ -245,6 +259,18 @@
           "description": "pin"
         }
       ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        },
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
+        }
+      ],
       "inventory": ["cave.key", "cave.stone"],
       "people": []
     },
@@ -283,6 +309,18 @@
           "name": "lantern",
           "description": "lantern",
           "lit": true
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        },
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
         }
       ],
       "inventory": ["cave.key", "cave.stone"],
@@ -335,6 +373,13 @@
           "id": "cave.stone",
           "name": "singing stone",
           "description": "stone"
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
         }
       ],
       "inventory": ["cave.key"],
