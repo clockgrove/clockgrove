@@ -562,17 +562,18 @@ export function runWorld(
     }
     return true;
   }
+  const blockedRounds = new Map<ObjectId, { at: bigint; revision: bigint }>();
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
     for (
-      let due = nextRound(current(), map, at, busy);
+      let due = nextRound(current(), map, at, busy, blockedRounds);
       due;
-      due = nextRound(current(), map, at, busy)
+      due = nextRound(current(), map, at, busy, blockedRounds)
     ) {
       const step = due;
       const plan = () =>
         roundStep(context, { ...current(), simulationTime: at }, map, step, schedules, mover);
-      let { moves, actions } = plan();
+      let { moves, actions, blocked, mutations } = plan();
       // Close each victim's elapsed interval before contact. A continuation
       // must have room for both the integration and the entire round step.
       const injured = new Set<ObjectId>();
@@ -588,7 +589,7 @@ export function runWorld(
       }
       if (integrations) {
         for (const actor of victims) integrateActor(actor, at);
-        ({ moves, actions } = plan());
+        ({ moves, actions, blocked, mutations } = plan());
       }
       for (const move of moves) emit(move);
       for (const action of actions) {
@@ -597,6 +598,14 @@ export function runWorld(
           ...planned,
           attribution: { ...planned.attribution, effectiveActorId: due.actorId },
         });
+      }
+      if (blocked) blockedRounds.set(step.actorId, { at, revision: current().revision });
+      else blockedRounds.delete(step.actorId);
+      for (const change of mutations ?? []) {
+        if (change.kind === "cancel") {
+          schedules = cancelSchedule(schedules, change.scheduleId);
+          scheduleMutations.push(change);
+        }
       }
       if (injured.size || moves.length || actions.length > 1) shelterChanged = true;
     }
@@ -2373,7 +2382,7 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = nextRound(current(), input.search?.map, target, busy)?.at;
+      const roundTime = nextRound(current(), input.search?.map, target, busy, blockedRounds)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;

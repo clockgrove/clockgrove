@@ -4422,13 +4422,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeWorldOwnerReader(env, client),
             ).structuralRelationships(scope, context),
           ),
-        select: (input, context) =>
+        select: (input, context, guestRoom) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlEntitySelectionReader(
               client,
               composeWorldOwnerReader(env, client),
               composeBranchTimelines(env, client),
-            ).select(input, context, BigInt(now())),
+            ).select(input, context, BigInt(now()), guestRoom),
           ),
         observe: (scope, context) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>

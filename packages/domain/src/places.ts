@@ -424,6 +424,9 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly residentRounds?: WorldState["residentRounds"];
+  /** A refused round crossing resumes at the exit it tried. */
+  readonly roundReturn?: NonNullable<WorldState["residentRounds"]>[number];
   readonly keptPromises?: readonly string[];
   readonly entities: readonly WorldEntity[];
   readonly wellbeing?: readonly WellbeingEntry[];
@@ -627,6 +630,7 @@ export function cargoOf(
     masses: elements?.masses?.filter(([id]) => moving.has(id)) ?? [],
     ties: theirs(elements?.ties),
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
+    residentRounds: state.residentRounds?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     decisions: theirs(decisions),
   };
   const latches = Object.entries(state.fastenings?.latches ?? {}).filter(([id]) =>
@@ -679,6 +683,12 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
   });
   return {
     ...cargo,
+    ...(cargo.residentRounds && {
+      residentRounds: cargo.residentRounds.map((cursor) => ({
+        ...cursor,
+        nextAt: on(cursor.nextAt),
+      })),
+    }),
     ...(visitor && { visitor: rested(visitor) }),
     ...(cargo.companions && {
       companions: cargo.companions.map((one) => ({ ...one, body: rested(one.body) })),
@@ -819,6 +829,14 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.residentRounds && {
+      residentRounds: joined(
+        state.residentRounds ?? [],
+        cargo.residentRounds,
+        (a, b) => compare(a.actorId, b.actorId),
+        at + ".residentRounds",
+      ),
+    }),
     ...(cargo.keptPromises && {
       keptPromises: joined(
         state.keptPromises ?? [],
@@ -1027,7 +1045,18 @@ export function reducePlaceCrossing(
   }
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");
-  const settled = settledAt(cargo, elapsed);
+  const retry = event.type === "place.returned" && cargo.roundReturn;
+  const settled = settledAt(
+    retry
+      ? {
+          ...cargo,
+          residentRounds: cargo.residentRounds?.map((row) =>
+            row.actorId === retry.actorId ? retry : row,
+          ),
+        }
+      : cargo,
+    elapsed,
+  );
   const placeParty = (next: WorldState, party: PlaceCargo) => {
     const threshold = event.payload.fromSpaceId;
     let placed = withVisitor(next, party.visitor, threshold);

@@ -2,7 +2,7 @@
 
 In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orders
 and searches in resident id order. Blocked walks retry the named exit next
-interval. Missed handling steps pass silently. Completed rounds stop unless repeated.
+interval. The first refusal records the retry deadline. Later attempts use that cadence without writing another step until something succeeds. Missed handling steps pass silently. Completed rounds stop unless repeated.
 
 An agreed lift, way or temporary hold pauses the helper’s round. Release
 runs an overdue step once at the next opportunity, even within the same advance,
@@ -13,7 +13,7 @@ body, inventory and sight. Both swap actions must pass in order and fit the
 advance budget before either commits.
 
 Only successful contacts and transfers produce perceptions. Ordinary steps
-record progress and deadline privately. Departure removes local progress.
+record progress and deadline privately. Departure moves progress with the walker. Arrival resumes after the crossing, return retries the exit. Both pause the deadline in transit.
 A missing actor or step clears a due deadline through a private step.
 
 Include the walker in the perception policy. Full personal handling forms a direct

@@ -33,6 +33,7 @@ interface Due {
   round: ResidentRound | undefined;
   index: number;
   completedLap: boolean;
+  retry: boolean;
   at: SimTimeMs;
 }
 export function nextRound(
@@ -40,6 +41,7 @@ export function nextRound(
   map: InstalledMap | undefined,
   through: bigint,
   busy: (id: string) => boolean,
+  blocked: ReadonlyMap<ObjectId, { at: bigint; revision: bigint }>,
 ) {
   let due: Due | undefined;
   if (!map?.residentRounds && !state.residentRounds?.length) return;
@@ -51,8 +53,18 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
-    const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
+    let at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
     if (at == null || at > through) continue;
+    const last = blocked.get(actorId);
+    if (last?.revision === state.revision) continue;
+    // The first refusal anchors the retry cadence. Skip intervals in which nothing changed.
+    if (round && cursor?.retry) {
+      const interval = BigInt(round.intervalMs);
+      if (last) at = last.at + interval;
+      if (at < state.simulationTime)
+        at += ((state.simulationTime - at + interval - 1n) / interval) * interval;
+      if (at > through) continue;
+    }
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
     if (round?.steps[cursor?.index ?? 0] && busy(actorId)) continue;
     const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
@@ -61,6 +73,7 @@ export function nextRound(
         actorId,
         round,
         index: cursor?.index ?? 0,
+        retry: !!cursor?.retry,
         completedLap: !!cursor?.completedLap,
         at: time,
       };
@@ -171,8 +184,10 @@ function attempt(
       )
     )
       return;
-    const moves = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
-    return moves?.length ? { moves, actions: [] } : undefined;
+    const walk = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
+    return walk?.events.length
+      ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations }
+      : undefined;
   }
   const person = characterHolder(actorId);
   const wellbeing = context.input.pack.pack.policy.wellbeing;
@@ -352,22 +367,50 @@ export function roundStep(
     return { moves: [], actions };
   }
   const result = attempt(context, state, map, round, due, schedules, mover);
-  const next = !result && round.steps[index]?.kind === "go" ? index : index + 1;
+  const blocked = !result && round.steps[index]?.kind === "go";
+  if (blocked && due.retry) return { moves: [], actions, blocked };
+  const next = blocked ? index : index + 1;
   const when = at + BigInt(round.intervalMs);
   if (result) actions.push(...result.actions);
-  actions.push({
-    type: "resident.stepped",
-    payload: {
+  const cursor = {
+    actorId,
+    ...(blocked && { retry: true as const }),
+    ...(result && "contact" in result && result.contact),
+    index: next % round.steps.length,
+    ...(round.repeat &&
+      (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
+    nextAt:
+      when > MAX_TIME || (!round.repeat && next === round.steps.length)
+        ? null
+        : (when as SimTimeMs),
+  };
+  const departure = result?.moves.find((move) => move.type === "place.departed");
+  if (departure) {
+    const { cargo } = departure.payload;
+    const residentRounds = [
+      ...(cargo.residentRounds ?? []).filter((row) => row.actorId !== actorId),
+      cursor,
+    ];
+    const roundReturn = {
       actorId,
-      ...(result && "contact" in result && result.contact),
-      index: next % round.steps.length,
-      ...(round.repeat &&
-        (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
-      nextAt:
-        when > MAX_TIME || (!round.repeat && next === round.steps.length)
-          ? null
-          : (when as SimTimeMs),
-    },
-  });
-  return { moves: result?.moves ?? [], actions };
+      index,
+      ...(due.completedLap && { completedLap: true as const }),
+      nextAt: when > MAX_TIME ? null : (when as SimTimeMs),
+    };
+    const moves = result!.moves.map((move) =>
+      move === departure
+        ? {
+            ...departure,
+            payload: { ...departure.payload, cargo: { ...cargo, residentRounds, roundReturn } },
+          }
+        : move,
+    );
+    return {
+      moves,
+      actions,
+      mutations: result && "mutations" in result ? result.mutations : undefined,
+    };
+  }
+  actions.push({ type: "resident.stepped", payload: cursor });
+  return { moves: result?.moves ?? [], actions, blocked };
 }

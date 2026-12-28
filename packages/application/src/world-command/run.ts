@@ -563,7 +563,10 @@ export async function runWorldCommand(
             timedMap && spaces
               ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
               : undefined,
-            { spaces: leaves ? spaces : undefined, message: placeMessage },
+            {
+              spaces: leaves || placementPolicy?.residentRounds?.length ? spaces : undefined,
+              message: placeMessage,
+            },
           );
         if (
           visit &&
