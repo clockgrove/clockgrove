@@ -63,7 +63,11 @@ it("keeps clean files only with their records and retries unconfirmed removals",
     expect(await store.appeal(refused, "principal-outsider", false)).toBe("upheld");
     expect(await store.appeal(refused, "bob", false)).toBeNull();
     expect(
-      await playerMediaStore(connect, owner.scope, 100).appeal(refused, "principal-outsider", false),
+      await playerMediaStore(connect, owner.scope, 100).appeal(
+        refused,
+        "principal-outsider",
+        false,
+      ),
     ).toBeNull();
     const root = await mkdtemp(join(tmpdir(), "checked-"));
     const directory = join(root, "player-media");
@@ -98,7 +102,13 @@ it("keeps clean files only with their records and retries unconfirmed removals",
         counts: { held: 5, passed: 2, violence: 1 },
         chargedMicrousd: 54,
         appeals: [
-          { id: refused, sender: "principal-outsider", category: "violence", mode: "invited", status: "upheld" },
+          {
+            id: refused,
+            sender: "principal-outsider",
+            category: "violence",
+            mode: "invited",
+            status: "upheld",
+          },
         ],
         removals: [],
       });
@@ -106,16 +116,26 @@ it("keeps clean files only with their records and retries unconfirmed removals",
         `SELECT coalesce(json_agg(item_id ORDER BY item_id),'[]') FROM clockgrove.media_desk_items
            WHERE world_id='${scope.worldId}'`,
       );
-      expect(JSON.parse(items)).toEqual([kept,retired].sort());
-      expect(await owner.sql(
-        `SELECT principal_id || '/' || words FROM clockgrove.media_desk_items WHERE item_id='${kept}'`,
-      )).toBe("principal-outsider/a garden");
+      expect(JSON.parse(items)).toEqual([kept, retired].sort());
+      expect(
+        await owner.sql(
+          `SELECT principal_id || '/' || words FROM clockgrove.media_desk_items WHERE item_id='${kept}'`,
+        ),
+      ).toBe("principal-outsider/a garden");
       const stopped = await begin();
-      expect(await store.finish(stopped,"principal-outsider",0,{
-        result:"refused", reason:"budget", appealable:true,
-      })).toBe(true);
-      expect(await store.appeal(stopped,"principal-outsider",true)).toBeNull();
-      expect(await owner.sql(`SELECT count(*) FROM clockgrove.player_media_checks WHERE job='${stopped}'`)).toBe("0");
+      expect(
+        await store.finish(stopped, "principal-outsider", 0, {
+          result: "refused",
+          reason: "budget",
+          appealable: true,
+        }),
+      ).toBe(true);
+      expect(await store.appeal(stopped, "principal-outsider", true)).toBeNull();
+      expect(
+        await owner.sql(
+          `SELECT count(*) FROM clockgrove.player_media_checks WHERE job='${stopped}'`,
+        ),
+      ).toBe("0");
       await sweep();
       expect((await readdir(directory)).sort()).toEqual([kept, orphan, retired].sort());
       await owner.sql(
