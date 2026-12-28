@@ -49,5 +49,6 @@ an amount, making something of it and handing over a trade both sides agreed to 
 ## What is kept
 
 The act's own event keeps its `deeds`, and as `did` an act that is none, each with whether the room was
-lit, so a replay perceives the same. Each character has one perception of it. Only a deed forms an episode
-and a belief.
+lit, so a replay perceives the same. Each character has one perception of it. A witnessed move of a thing
+forms an episode even when it did no deed. Reduced sight keeps the act alone. Full sight
+of the visitor and the handling keeps visible names. Only deeds form beliefs.

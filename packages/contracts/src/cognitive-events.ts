@@ -208,6 +208,13 @@ export interface PerceivedEvent {
     readonly beneficiary: string;
     readonly state: "helping" | "ended";
   }[];
+  readonly handling?: {
+    readonly act: (typeof HANDLING_ACTS)[number];
+    readonly name?: string;
+    readonly thing?: string;
+    readonly container?: string;
+    readonly recipient?: string;
+  };
   readonly passage?: {
     readonly direction: "arrival" | "departure";
     readonly way?: string;
@@ -289,6 +296,15 @@ export function decodePerceptionRecorded(
   )
     throw new ContractDecodeError(path, "expected a standing sound hearing");
   if (
+    perceived?.handling &&
+    (input.modality !== "sight" ||
+      input.sourceEventType !==
+        (["offered", "called back"].includes(perceived.handling.act)
+          ? "visitor.commons"
+          : "visitor.mobility"))
+  )
+    throw new ContractDecodeError(path, "expected witnessed handling");
+  if (
     perceived?.passage &&
     (input.sourceEventType !== "VisitorTransition" ||
       (input.modality !== "sight" && input.modality !== "sound") ||
@@ -338,6 +354,40 @@ export function decodePerceptionRecorded(
   });
 }
 
+const HANDLING_ACTS = [
+  "picked up",
+  "dropped",
+  "put into",
+  "took out of",
+  "offered",
+  "gave",
+  "called back",
+] as const;
+function decodeHandling(value: unknown, parent: string, reduced: boolean) {
+  const path = `${parent}.handling`;
+  const input = record(value, path);
+  const act = literal(input.act, HANDLING_ACTS, `${path}.act`);
+  if (reduced) {
+    exactKeys(input, ["act"], [], path);
+    return freeze({ act });
+  }
+  const container = act === "put into" || act === "took out of";
+  const recipient = act === "gave" || act === "offered";
+  exactKeys(
+    input,
+    ["act", "name", "thing", ...(container ? ["container"] : recipient ? ["recipient"] : [])],
+    [],
+    path,
+  );
+  return freeze({
+    act,
+    name: string(input.name, `${path}.name`),
+    thing: string(input.thing, `${path}.thing`),
+    ...(container && { container: string(input.container, `${path}.container`) }),
+    ...(recipient && { recipient: string(input.recipient, `${path}.recipient`) }),
+  });
+}
+
 function decodePassage(value: unknown, parent: string) {
   const path = `${parent}.passage`;
   const input = record(value, path);
@@ -367,6 +417,7 @@ function decodePerceived(
           "injury",
           "wayHelp",
           "releasedWays",
+          "handling",
           "passage",
           "lightAction",
           "lightActor",
@@ -375,7 +426,7 @@ function decodePerceived(
           "sound",
           "standingSound",
         ]
-      : ["recognizedId", "sound", "standingSound"],
+      : ["recognizedId", "sound", "standingSound", "handling"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
@@ -423,6 +474,9 @@ function decodePerceived(
             });
           }),
         }),
+    ...(input.handling !== undefined && {
+      handling: decodeHandling(input.handling, path, detailLevel === "reduced"),
+    }),
     ...(input.passage === undefined ? {} : { passage: decodePassage(input.passage, path) }),
     ...(input.lightActor === undefined
       ? {}

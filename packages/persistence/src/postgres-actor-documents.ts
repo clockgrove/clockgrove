@@ -1310,6 +1310,24 @@ export class PostgreSqlActorDocuments {
     );
   }
 
+  /** Apply the live episode selectors without adding event IDs to recalled words. */
+  async episodeRules(
+    tenantId: string,
+    sessionId: string,
+    ids: readonly string[],
+    historical: boolean,
+    disclosure?: ActorDisclosure,
+  ): Promise<ReadonlyMap<string, string>> {
+    if (!ids.length || !disclosure?.withhold.length) return new Map();
+    const result = await this.client.query(
+      "SELECT * FROM clockgrove.actor_episode_rules($1,$2,$3::text[],$4,$5::jsonb)",
+      [tenantId, sessionId, ids, historical, JSON.stringify(disclosure.withhold)],
+    );
+    return new Map(
+      (result.rows as Row[]).map((row) => [String(row.source_id), String(row.rule_id)]),
+    );
+  }
+
   /**
    * The newest revision its evidence made of each belief revision asked for, by ID and revision, with
    * the episode that caused it unless `disclosure` withholds that.
@@ -1336,16 +1354,24 @@ export class PostgreSqlActorDocuments {
         historical,
       ],
     );
+    const rows = found.rows as (Row & {
+      grounds: { episode: BeliefGround["episode"]; perception: unknown }[];
+    })[];
+    const withheld = await this.episodeRules(
+      tenantId,
+      sessionId,
+      rows.flatMap((row) => row.grounds.map(({ episode }) => episode.episodeId)),
+      historical,
+      disclosure,
+    );
     return new Map(
-      (found.rows as Row[]).map((row) => {
-        // The database accepts only decoded cognition, and drops a missing perception as null.
-        const [cause] = (
-          row.grounds as { episode: BeliefGround["episode"]; perception: unknown }[]
-        ).filter(
+      rows.map((row) => {
+        const cause = row.grounds.find(
           ({ episode }) =>
-            disclosure === undefined ||
-            withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
-              undefined,
+            !withheld.has(episode.episodeId) &&
+            (disclosure === undefined ||
+              withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
+                undefined),
         );
         return [
           `${row.source_id}@${row.revision}`,
