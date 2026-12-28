@@ -6,6 +6,7 @@ declare module "../family.js" {
     lifting: true;
   }
   interface GuestLook {
+    readonly holdsFor?: unknown;
     readonly wayHelp?: readonly {
       readonly exit: unknown;
       readonly help: unknown;
@@ -32,6 +33,7 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
   id: "lifting",
   look: {
     fields: {
+      holdsFor: { order: 39, value: (seen) => seen.holdsFor },
       wayHelp: {
         order: 39,
         value: ({ wayHelp }) =>
