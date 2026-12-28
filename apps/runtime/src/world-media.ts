@@ -49,6 +49,8 @@ type Turn = {
   presents: ClientPresents;
   answer: object;
   radio?: object;
+  board?: object;
+  memory?: object;
   clip?: string;
   pending?(id: string): void;
   story(): Promise<readonly object[] | undefined>;
@@ -71,7 +73,7 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   });
 }
 
-function unpack(frame: Uint8Array, audio: boolean) {
+function unpack(frame: Uint8Array, audio: boolean, clip: boolean) {
   const end = frame.indexOf(10);
   if (end < 0) throw new Error("Missing command header");
   const header = JSON.parse(new TextDecoder().decode(frame.subarray(0, end))) as Record<
@@ -99,7 +101,7 @@ function unpack(frame: Uint8Array, audio: boolean) {
       return blocks;
     });
     if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
-  } else content = blocksFor(header, bytes, audio);
+  } else content = blocksFor(header, bytes, audio, clip);
   return {
     spentMicrousd,
     why: header.why ?? header.error,
@@ -107,16 +109,38 @@ function unpack(frame: Uint8Array, audio: boolean) {
   };
 }
 
-function blocksFor(header: Record<string, unknown>, bytes: Uint8Array, audio: boolean) {
+// Authored clips carry timed words. A performed line must also identify its speaker.
+function transcriptWords(lines: unknown, clip: boolean) {
+  if (!Array.isArray(lines)) return;
+  const text: string[] = [];
+  for (const line of lines) {
+    if (
+      !line ||
+      !Number.isFinite(line.start) ||
+      !Number.isFinite(line.end) ||
+      line.start < 0 ||
+      line.end < line.start
+    )
+      return;
+    if (typeof line.name === "string" && line.name.trim()) text.push(line.name);
+    else if (typeof line.words === "string" && line.words.trim()) {
+      if (clip) text.push(line.words);
+      else if (typeof line.speaker === "string" && line.speaker.trim())
+        text.push(line.speaker + ": " + line.words);
+      else return;
+    } else return;
+  }
+  return text.join(" ");
+}
+
+function blocksFor(
+  header: Record<string, unknown>,
+  bytes: Uint8Array,
+  audio: boolean,
+  clip = false,
+) {
   const mimeType = header.type;
-  const words =
-    audio && Array.isArray(header.transcript)
-      ? header.transcript
-          .map(({ speaker, words, name }) =>
-            typeof words === "string" ? (speaker ? speaker + ": " + words : words) : name,
-          )
-          .join(" ")
-      : header.alt;
+  const words = audio ? transcriptWords(header.transcript, clip) : header.alt;
   const valid =
     typeof mimeType === "string" &&
     (audio ? mimeType === "audio/mpeg" : /^image\/(png|jpeg|webp)$/u.test(mimeType)) &&
@@ -143,7 +167,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
   const missing = (why = "It isn't available just now.") => [
     text(labels[form] + " unavailable. " + why),
   ];
-  const entitlement = gate(form, await turn.grant());
+  const entitlement = gate(turn.memory ? "sound" : form, await turn.grant());
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
   const { look, files, paid } = factory.settings;
@@ -166,13 +190,16 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
       look,
       files,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
-      ...(moments
-        ? turn.privateGame
-          ? { panels: moments }
-          : { chain: { world: scope.worldId, visitor: holder, moments } }
-        : form === "radio" && turn.radio
-          ? turn.radio
-          : { answer }),
+      ...(turn.board ??
+        (turn.memory
+          ? { kind: "memory", memory: turn.memory }
+          : moments
+            ? turn.privateGame
+              ? { panels: moments }
+              : { chain: { world: scope.worldId, visitor: holder, moments } }
+            : form === "radio" && turn.radio
+              ? turn.radio
+              : { answer })),
       ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
     }) + "\n";
   let failure: string | undefined;
@@ -209,13 +236,14 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
       return { spentMicrousd: 0 };
     }
     if (!frame) throw new Error("Incomplete command");
-    const { content, spentMicrousd, why } = unpack(frame, audio);
+    const { content, spentMicrousd, why } = unpack(frame, audio, form === "sound");
     if (why === "budget") failure = MEDIA_REFUSAL_SENTENCES.budget_spent;
     else if (why) failure = "The world couldn't verify the result.";
     return { spentMicrousd, ...(content && !why && { frame }) };
   }
   let frame: Uint8Array | undefined;
-  const allowed = async () => !signal.aborted && gate(form, await turn.grant()).allowed;
+  const allowed = async () =>
+    !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
     frame = (await run()).frame;
     if (frame && !(await allowed())) return missing();
@@ -232,7 +260,8 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
     const result = await factory.store(scope)(
       {
         holder,
-        moment,
+        // A radio collection id must never collect a hearing under the voice grant.
+        moment: turn.memory ? "memory:" + moment : moment,
         medium: audio ? "sound" : "picture",
         limitMicrousd: paid.limitMicrousd,
         automatic,
@@ -240,7 +269,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
         allowed,
       },
       async () => {
-        if (form === "radio" && !signal.aborted) turn.pending?.(moment);
+        if (form === "radio" && !turn.memory && !signal.aborted) turn.pending?.(moment);
         return run();
       },
     );
@@ -254,7 +283,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
     if (result.status === "attempted") return missing("This job was already attempted.");
     if ("frame" in result) frame = result.frame;
   }
-  const content = frame && unpack(frame, audio).content;
+  const content = frame && unpack(frame, audio, form === "sound").content;
   if (!content) return missing(failure);
   if (turn.clip && !show) return content.slice(0, 1);
   return show

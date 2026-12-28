@@ -422,7 +422,13 @@ to `both`. The world supplies the visitor's `answer` and ordered `content` with
 descriptions, transcripts, inline files or notices. Collect a pending radio play
 with `{turnMedia: "radio", clip}`. Collection returns content without a fresh answer.
 
-[word-budget]: # (80)
+Shared visitors may also select a notebook `board` with optional `before` and
+`gameId`, a `memory` by `sessionId`, reply `sequence` and zero-based `source`, or a
+`review` by ended `gameId`, `actor`, `from` and `until` (exclusive, in simulation
+milliseconds). These reads return content alone. Only the participant's released
+records supply words and sounds. A silent window returns empty content.
+
+[word-budget]: # (140)
 
 ### Recovery and disconnect
 

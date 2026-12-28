@@ -83,7 +83,7 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
-import { type TurnMediaRequest, turnDecoder, turnRequest } from "./turn-media.js";
+import { turnDecoder, turnRequest, type VisitorMediaRequest } from "./turn-media.js";
 import {
   decodeVisitorCommandResult,
   decodeVisitorPreview,
@@ -641,7 +641,7 @@ export class WorldClient {
   readTurnMedia(
     credential: CredentialProvider,
     scope: BrowserScope,
-    request: TurnMediaRequest,
+    request: VisitorMediaRequest,
     signal: AbortSignal,
     options?: TraceOptions,
   ) {

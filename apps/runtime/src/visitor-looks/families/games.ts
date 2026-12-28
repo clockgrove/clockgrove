@@ -116,7 +116,7 @@ declare module "../family.js" {
   }
   interface LookReads {
     /** The world's games as this visitor may read them (`shared_games`). */
-    visitorGames(): Promise<ReturnType<typeof gamesView>>;
+    visitorGames(): ReturnType<typeof withGameKnowledge>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
     visitorHint(
       level: GameHintLevel | undefined,

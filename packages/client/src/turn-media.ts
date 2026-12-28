@@ -1,12 +1,8 @@
-import {
-  type ClientPresents,
-  ContractDecodeError,
-  literalVersion,
-  record,
-  type SoundCue,
-  string,
-} from "@clockgrove/contracts/client";
+import { type ClientPresents, literalVersion, record, string } from "@clockgrove/contracts/client";
 import { choice, type Decode, fieldsAt, list } from "./decode.js";
+import { type BoardRequest, image } from "./media-pictures.js";
+import { clip, type HearingRequest } from "./media-radio.js";
+import { audio } from "./media-sounds.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
 const form = choice("pictures", "painting", "strip", "sound", "radio");
@@ -18,12 +14,6 @@ export type TurnMediaRequest = { readonly presents?: ClientPresents } & (
 
 const fields = fieldsAt("turn");
 const words = fields({ type: choice("text"), text: string });
-const image = fields({
-  type: choice("image"),
-  mimeType: choice("image/png", "image/jpeg", "image/webp"),
-  data: string,
-});
-const audio = fields({ type: choice("audio"), mimeType: choice("audio/mpeg"), data: string });
 function part(value: unknown, path: string) {
   switch (record(value, path).type) {
     case "image":
@@ -39,11 +29,9 @@ const version = (value: unknown, path: string) => {
   literalVersion(value, 1, path);
   return 1 as const;
 };
-function clip(value: unknown, path: string) {
-  const id = string(value, path);
-  if (!/^[0-9a-f]{64}$/u.test(id)) throw new ContractDecodeError(path, "expected a radio id");
-  return id;
-}
+export type VisitorMediaRequest =
+  | TurnMediaRequest
+  | ((BoardRequest | HearingRequest) & { readonly presents?: ClientPresents });
 
 export interface TurnMediaResult {
   readonly version: 1;
@@ -54,8 +42,27 @@ export interface TurnMediaResult {
 }
 
 /** Select only presentation fields, even when a caller supplies a wider object. */
-export function turnRequest(request: TurnMediaRequest) {
+export function turnRequest(request: VisitorMediaRequest) {
   const { turnMedia, presents = "both" } = request;
+  if (turnMedia === "board")
+    return { turnMedia, presents, before: request.before, gameId: request.gameId };
+  if (turnMedia === "memory")
+    return {
+      turnMedia,
+      presents,
+      sessionId: request.sessionId,
+      sequence: request.sequence,
+      source: request.source,
+    };
+  if (turnMedia === "review")
+    return {
+      turnMedia,
+      presents,
+      gameId: request.gameId,
+      actor: request.actor,
+      from: request.from,
+      until: request.until,
+    };
   return {
     turnMedia,
     presents,
@@ -64,16 +71,18 @@ export function turnRequest(request: TurnMediaRequest) {
 }
 
 export function turnDecoder(
-  request: TurnMediaRequest,
+  request: VisitorMediaRequest,
   answer: Decode<PrivateGameAnswer>,
 ): (value: unknown) => TurnMediaResult {
   if (request.turnMedia === "available") return fields({ version, available: list(form), content });
+  if (
+    request.turnMedia === "board" ||
+    request.turnMedia === "memory" ||
+    request.turnMedia === "review"
+  )
+    return fields({ version, content });
   const pending = request.turnMedia === "radio" ? { clip } : {};
   if (request.turnMedia === "radio" && request.clip !== undefined)
     return fields({ version, content }, pending);
   return fields({ version, answer, content }, pending);
-}
-
-export function memoryWords(witness: string, cue: SoundCue) {
-  return `${witness}’s memory of ${cue.effect}${cue.distance > 0 ? ", faintly" : ""}${cue.bearing ? `, from ${cue.bearing}` : ""}.`;
 }

@@ -2,7 +2,11 @@
 // test-seconds: 30
 // test-claim: The shared SDK discovers media and receives captions and files from the player's world alone.
 import { expect, it } from "vitest";
-import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import {
+  decodeBrowserScope,
+  SoundVisits,
+  WorldClient,
+} from "../../../packages/client/src/index.js";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -24,6 +28,13 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         content: [],
       });
       expect(inputs).toHaveLength(0);
+      let now = 0;
+      const visits = new SoundVisits({ now: () => now });
+      expect(visits.returning()).toBe(true);
+      now += 1799999;
+      expect(visits.returning()).toBe(false);
+      now += 1800000;
+      expect(visits.returning()).toBe(true);
       const request = {
         turnMedia: "both" as const,
         answer: { guestId: "another" },
