@@ -53,8 +53,14 @@ async function available(look: Look) {
   };
   const tired = tiredDenial(map, state, personaHolder(observer.personaId));
   const heldTools: { objectId: string; id: string }[] = [];
+  const visible = [];
   for (const [objectId, thing] of shown) {
-    if (inView.get(objectId)?.held && !state.elements?.things[objectId]?.ash)
+    const item = visitorItemById(policy, objectId);
+    if (state.elements?.things[objectId]?.ash || !item || thing.id !== visitorHandle(policy, item))
+      continue;
+    const seen = inView.get(objectId)!;
+    visible.push({ id: objectId, thing, seen });
+    if (seen.held && !policy.secretElements?.has(objectId))
       heldTools.push({ objectId, id: thing.id });
   }
   function offer(
@@ -78,14 +84,9 @@ async function available(look: Look) {
   let brace = false;
   const boards = new Set<string>();
   const targets = new Set<string>();
-  const tools = new Set<string>();
-  const solid = new Set<string>();
   const matterThings: InView[] = [];
-  for (const [id, thing] of shown) {
-    const item = visitorItemById(policy, id);
-    if (state.elements?.things[id]?.ash || !item || thing.id !== visitorHandle(policy, item))
-      continue;
-    const { entity, held, loose } = inView.get(id)!;
+  for (const { id, thing, seen } of visible) {
+    const { entity, held, loose } = seen;
     if (policy.carrying && visitorFact(map, id, "propulsion")) {
       if (loose || held) {
         const authority = {
@@ -94,16 +95,7 @@ async function available(look: Look) {
         };
         for (const { name: exit } of exits) {
           const action = { kind: "brace", objectId: thing.id, exit } as const;
-          if (
-            decideFastening(
-              map,
-              { state, possessions: look.sight.possessions },
-              { ...observer, spaceId },
-              action,
-              authority,
-            ).ok
-          )
-            actions.push(action);
+          if (decideFastening(map, current, visitor, action, authority).ok) actions.push(action);
         }
         if (containerOpen(policy.mobility, entity))
           actions.push({ kind: "put", containerId: thing.id });
@@ -127,33 +119,24 @@ async function available(look: Look) {
     if (policy.secretElements?.has(id)) continue;
     const matter = substance(map, entity);
     if (!matter) continue;
-    solid.add(id);
-    if (held) tools.add(id);
-    matterThings.push({ entity, held, loose });
+    matterThings.push(seen);
   }
   const pair = (a: Set<string>, b: Set<string>) =>
     a.size && b.size && (a.size > 1 || b.size > 1 || !b.has([...a][0]!));
   if (brace && exits.length) actions.push({ kind: "brace" });
   if (pair(boards, targets)) actions.push({ kind: "bar" });
-  if (tools.size && policy.playerNeeds?.harmSteps?.blow && (await peopleHere(look, true)).length)
+  const tools = matterThings.filter((t) => t.held);
+  if (tools.length && policy.playerNeeds?.harmSteps?.blow && (await peopleHere(look, true)).length)
     actions.push({ kind: "strike" });
-  if (pair(tools, solid)) actions.push({ kind: "hit" });
+  if (tools.length && matterThings.length > 1) actions.push({ kind: "hit" });
   if (
     !tired &&
-    matterThings.some(
-      (tool) =>
-        tool.held &&
-        matterThings.some(
-          (target) =>
-            !mendingMaterials(
-              map,
-              current,
-              visitor,
-              tool.entity,
-              target.entity,
-              matterThings,
-            ).next().done,
-        ),
+    tools.some((tool) =>
+      matterThings.some(
+        (target) =>
+          !mendingMaterials(map, current, visitor, tool.entity, target.entity, matterThings).next()
+            .done,
+      ),
     )
   )
     actions.push({ kind: "mend" });

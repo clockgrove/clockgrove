@@ -44,6 +44,9 @@ it("pries up a cover and mends a marked desk, then a cracked repair, until the w
       { subject: chair, fact: "material", value: "oak" },
       { subject: desk, fact: "mass", value: 5000 },
       { subject: desk, fact: "material", value: "wood" },
+      { subject: "beacon.glass", fact: "condition", value: "cracked" },
+      { subject: "beacon.glass", fact: "mass", value: 200 },
+      { subject: "beacon.glass", fact: "material", value: "glass" },
       { subject: hammer, fact: "mass", value: 1000 },
       { subject: hammer, fact: "material", value: "iron" },
       { subject: "visitor", fact: "mends", value: ["wood"] },
@@ -60,7 +63,9 @@ it("pries up a cover and mends a marked desk, then a cracked repair, until the w
   const force = expect.objectContaining({ kind: "force", target: "north" });
   expect((await call("play_look", { token })).value.may.act).not.toContainEqual(force);
   const { may: held } = await play({ kind: "carry", act: "pickup", thingId: hammer });
-  expect(held.inputs).not.toContainEqual({ kind: "mend" });
+  // The glass is cracked, but the visitor can only mend wood.
+  expect(held.act).toContainEqual({ kind: "hit", toolId: hammer, targetId: "beacon.glass" });
+  expect.soft(held.inputs).not.toContainEqual({ kind: "mend" });
   expect.soft(held.act).toContainEqual(pry);
   expect(held.act).not.toContainEqual({ kind: "force", target: "north" });
   const lifted = await play(pry);
@@ -71,7 +76,7 @@ it("pries up a cover and mends a marked desk, then a cracked repair, until the w
   const patch = { ...mend, materialId: axe };
   expect.soft(marked.act).toContainEqual(patch);
   expect(marked.act).not.toContainEqual({ ...mend, materialId: hammer });
-  expect((await play(patch)).may.inputs).not.toContainEqual({ kind: "mend" });
+  expect.soft((await play(patch)).may.inputs).not.toContainEqual({ kind: "mend" });
   const hit = { kind: "hit", ...tools };
   const { may: cracked } = await play(hit);
   expect.soft(cracked.act).toContainEqual({ ...mend, materialId: chair });
