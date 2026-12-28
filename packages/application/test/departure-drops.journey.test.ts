@@ -49,11 +49,12 @@ async function onRounds() {
 it("leaves a lone player's claimed hammer until allowed to take it", async () => {
   const world = await onRounds();
   await world.join("ada");
-  const round = () => world.act("ada", "world.advance", {
-    targetTime: world.now() + 1000n,
-    maxInputs: 64,
-    maxEvents: 1024,
-  });
+  const round = () =>
+    world.act("ada", "world.advance", {
+      targetTime: world.now() + 1000n,
+      maxInputs: 64,
+      maxEvents: 1024,
+    });
   const claim = { kind: "own-claim", objectId: hammer };
   expect((await world.act("ada", "visitor.commons", { action: claim })).refusal).toBeUndefined();
   expect((await round()).types).toContain("resident.stepped");

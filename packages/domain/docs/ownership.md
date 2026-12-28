@@ -35,9 +35,10 @@ optional:
 
 ## Consent
 
-The rule holds once two different players have ever been in the world (`sharedWorld`), in whichever
-of its [places](../../../docs/protocols/places.md). Before that
-nobody is asked, and every act does what it always did.
+Residents need a player's leave to take or harm that player's things even in solo play. The player
+can use `own-allow`, give the thing or ask the resident to take it. The lone player needs no leave
+for residents' or households' things. Once two different players have been in any of the world's
+[places](../../../docs/protocols/places.md) (`sharedWorld`), the rule applies to everyone.
 
 Taking, giving away, putting in something, leading, feeding from, breaking, tearing, forcing and using
 up or trading away what is another's are refused `not-yours`, naming the thing and its owner only as

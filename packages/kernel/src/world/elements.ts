@@ -20,7 +20,7 @@ import {
   stepElements,
   type Where,
 } from "../elements.js";
-import { sharedWorld } from "./ownership.js";
+import { sharedWorld, withheldFromCharacter } from "./ownership.js";
 import { active, containmentPath, entitiesById } from "./things.js";
 import { floatingLevels } from "./waters.js";
 
@@ -152,7 +152,11 @@ export function elementScene(
 ): ElementWorld {
   const shared = sharedWorld(state);
   const spared = (id: string, by?: string) => {
-    if (!shared) return false;
+    if (!shared)
+      return (
+        by?.startsWith("character:") === true &&
+        withheldFromCharacter(state, policy, id, by.slice("character:".length)) !== undefined
+      );
     const who: Holder | null = by?.startsWith("persona:")
       ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
       : by?.startsWith("character:")
