@@ -44,19 +44,24 @@ export async function services() {
   const free = { maxCostMicrousd: () => 0 };
   const desk = await startDesk("clear", {
     describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    // Synthetic gateway response with unpunctuated timing labels.
+    // What the gateway answered for a spoken "Red lantern. Yellow cat." with 5 s of silence between,
+    // recorded on 2026-12-28 without its routing and cost metadata.
     transcriber: gatewayTranscriber({
       apiKey: "recorded",
       model: "deepgram/nova-3",
       billing: { kind: "duration", microusdPerMinute: 0 },
       fetch: async () =>
         Response.json({
-          text: "Red lantern. Yellow cat.",
-          durationInSeconds: 8.1,
+          text: "red lantern yellow cat",
           segments: [
-            { text: "red lantern", startSecond: 1, endSecond: 2 },
-            { text: "yellow cat", startSecond: 6.1, endSecond: 8.1 },
+            { text: "red", startSecond: 0.16, endSecond: 0.79999995 },
+            { text: "lantern", startSecond: 0.79999995, endSecond: 1.76 },
+            { text: "yellow", startSecond: 7.3599997, endSecond: 7.9199996 },
+            { text: "cat", startSecond: 7.9199996, endSecond: 8.4 },
           ],
+          language: "en",
+          durationInSeconds: 8.68,
+          warnings: [],
         }),
     }),
     tellWorld: async () => false,
