@@ -10,7 +10,9 @@ import {
   gameActs,
   gameFactOf,
   gamePhase,
+  type HarmChange,
   personOf,
+  replayHarm,
   type SealedFact,
   samePerson,
   sealedOrders,
@@ -305,6 +307,13 @@ export const gamesFamily: VisitorFamily<"games"> = {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, gameFactOf, (at, fact) => {
         const next = { ...at, games: applyGameFact(at.games, fact, at.simulationTime) };
+        if (fact.action === "game-ended" && isRecord(payload) && isRecord(payload.battleHarm)) {
+          const { changes, criticalHealth } = payload.battleHarm;
+          if (Array.isArray(changes) && typeof criticalHealth === "number")
+            return replayHarm(next, changes as HarmChange[], criticalHealth);
+          if (typeof payload.battleHarm.refusal !== "string")
+            throw new DomainValidationError("battleHarm", "invalid battle outcome");
+        }
         if ((fact.action !== "game-start" && fact.action !== "game-join") || !fact.placement)
           return next;
         const by = fact.action === "game-start" ? fact.players[0] : fact;

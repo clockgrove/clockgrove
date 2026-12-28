@@ -28,6 +28,16 @@ and the words it is told in, so a later pack never rewrites it.
 
 [word-budget]: # (161)
 
+## Battle losses
+
+A declared battle charges each losing body once at the ending. Missing agreement
+refuses the visitor act. An automatic ending still settles but withholds harm.
+Private `battleHarm` beside the ending fact records the refusal or the health
+changes and critical threshold for replay. Only the affected player learns
+their own injury.
+
+[word-budget]: # (60)
+
 ## Knowledge after play
 
 Set `revealKnowledge: true` on a game to allow its players to review character knowledge after any

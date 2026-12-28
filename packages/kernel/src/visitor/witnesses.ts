@@ -16,10 +16,12 @@ import {
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
+  type DetailLevel,
   PERCEPTION_EVENT_VERSION,
   resolveDelivery,
   resolveResidentSpeechAudience,
   resolveVisitorSpeechAudience,
+  visitorSight,
 } from "../perception/resolver.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
@@ -113,14 +115,16 @@ export function handlingAudience(
   const visible =
     !visitorDark(map, spaceId, state, senses) &&
     (!visitor || !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId));
-  const audience = (sense: "sight" | "sound") =>
-    visitor &&
-    perception &&
-    resolveVisitorSpeechAudience(state, spaceId, visitor.personaId, sense, perception.policy);
-  const eyes = visible && audience("sight");
-  const ears = targetId === undefined ? audience("sound") : undefined;
+  const eyes =
+    visible && visitor && perception
+      ? visitorSight(state, spaceId, visitor.personaId, perception.policy)
+      : undefined;
+  const ears =
+    !targetId && visitor && perception
+      ? resolveVisitorSpeechAudience(state, spaceId, visitor.personaId, "sound", perception.policy)
+      : undefined;
   const declared = perception && new Set(perception.actors);
-  let target: Set<string> | undefined;
+  let target: Map<string, DetailLevel> | undefined;
   if (visible && perception && targetId) {
     const event = {
       version: PERCEPTION_EVENT_VERSION,
@@ -134,14 +138,11 @@ export function handlingAudience(
       regionIds: [],
     };
     const delivery = resolveDelivery(event, state, perception.policy);
-    target = new Set(
-      delivery.ok
-        ? delivery.value.perceptions
-            .filter((one) => one.detailLevel === "full")
-            .map((one) => one.observerId)
-        : [],
+    target = new Map(
+      delivery.ok ? delivery.value.perceptions.map((one) => [one.observerId, one.detailLevel]) : [],
     );
   }
+  const reduced: ObjectId[] = [];
   const seen: ObjectId[] = [],
     heard: ObjectId[] = [];
   for (const actor of state.entities) {
@@ -158,15 +159,17 @@ export function handlingAudience(
     )
       continue;
     if (
-      eyes !== false &&
+      visible &&
       (!eyes || eyes.has(id)) &&
       (!target || target.has(id)) &&
       residentUses(map, actor, "sight")
-    )
-      seen.push(id);
+    ) {
+      if (eyes?.get(id) === "reduced" || target?.get(id) === "reduced") reduced.push(id);
+      else seen.push(id);
+    }
     if (!targetId && (!ears || ears.has(id)) && residentUses(map, actor, "hearing")) heard.push(id);
   }
-  return { seen: seen.sort(), heard: heard.sort() };
+  return { seen: seen.sort(), heard: heard.sort(), reduced: reduced.sort() };
 }
 
 /** Active local characters, before resolving any particular sense. */

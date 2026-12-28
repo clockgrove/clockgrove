@@ -389,6 +389,8 @@ function deedIsIn(
 }
 
 export interface UseSource {
+  readonly handling?: PerceivedEvent["handling"];
+  readonly witnesses?: readonly string[];
   readonly eventId: string;
   readonly commandId: string;
   readonly targetId: string;
@@ -746,6 +748,17 @@ function ordinaryObservations(
       spaceId,
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
+      ...("handling" in source &&
+        source.handling &&
+        sense === "sight" && {
+          handling: source.witnesses?.includes(reason.observerId)
+            ? source.handling
+            : {
+                ...source.handling,
+                name: "someone",
+                ...(source.handling.recipient && { recipient: "someone" }),
+              },
+        }),
       ...(bearers && { actorIds: bearers }),
       ...(lapsed?.type === "way.released" &&
         sense === "sight" && { releasedWays: lapsed.payload.exits }),
@@ -879,6 +892,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly reducedSight?: boolean;
   readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly observerId: string;
@@ -890,6 +904,7 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly handling?: PerceivedEvent["handling"];
   readonly passage?: PerceivedEvent["passage"];
   readonly lightActor?: PerceivedEvent["lightActor"];
   readonly lightAction?: PerceivedEvent["lightAction"];
@@ -925,7 +940,15 @@ export function perceiveRecordedSpeech(
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
   const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
-  for (const { observerId, modality, reasonCode, faintlyIn, sound, standingSound } of observers) {
+  for (const {
+    observerId,
+    modality,
+    reasonCode,
+    faintlyIn,
+    reducedSight,
+    sound,
+    standingSound,
+  } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -935,7 +958,7 @@ export function perceiveRecordedSpeech(
       reason: {
         observerId,
         code: reasonCode,
-        detailLevel: faintlyIn === undefined ? "full" : "reduced",
+        detailLevel: faintlyIn === undefined && !reducedSight ? "full" : "reduced",
       },
       modality,
       ...(standingSound && { standingSound }),
@@ -953,6 +976,7 @@ export function perceiveRecordedSpeech(
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
         actorId: source.actorId ?? null,
+        handling: source.handling,
         passage: source.passage,
         lightAction: source.lightAction,
         injury: source.injury,
@@ -1125,6 +1149,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly handling?: PerceivedEvent["handling"];
     readonly passage?: PerceivedEvent["passage"];
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
@@ -1154,6 +1179,10 @@ function perceptionDraft(input: {
             }),
           ...(reason.detailLevel === "full" &&
             perceived.releasedWays && { releasedWays: perceived.releasedWays }),
+          ...(perceived.handling && {
+            handling:
+              reason.detailLevel === "full" ? perceived.handling : { act: perceived.handling.act },
+          }),
           ...(reason.detailLevel === "full" && perceived.passage && { passage: perceived.passage }),
           ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),

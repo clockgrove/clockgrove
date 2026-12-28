@@ -39,12 +39,13 @@ export function damageReceipt<
     notice?: unknown;
     barTarget?: string;
     kind?: string;
+    handling?: unknown;
     learnedBy?: unknown;
     offered?: unknown;
   };
   if (!record.restoration && !record.damage && !record.notice && !record.barTarget) {
-    if (!record.learnedBy && !record.offered) return event;
-    const { learnedBy: _, offered: _offered, ...payload } = record;
+    if (!record.handling && !record.learnedBy && !record.offered) return event;
+    const { handling: _handling, learnedBy: _, offered: _offered, ...payload } = record;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   const payload = event.type === VISITOR_MOBILITY ? { kind: record.kind } : {};

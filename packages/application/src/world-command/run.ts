@@ -176,6 +176,13 @@ export async function runWorldCommand(
     visit || behavior || installed?.games?.length || installed?.holdings?.length
       ? installed
       : undefined;
+  // Controls can end battles too. Read their threshold before taking the command lock.
+  const battles = games?.playerNeeds?.harmSteps?.battles?.length;
+  const criticalHealth =
+    battles && authorityDecision.outcome === "allow"
+      ? (behavior ?? (await ports.behavior.behaviorFor(worldScope))).policy.wellbeing
+          ?.criticalHealth
+      : undefined;
   // A control of the clock or the rules is an event of the world too, and may start a game or end
   // one. It reads no pack, so its step asks for the games of a world that has any.
   const unread =
@@ -317,7 +324,10 @@ export async function runWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
-        if ((decision || residents || locked.encounters?.beliefs.length) && locked.live) {
+        if (
+          (decision || residents || battles || locked.encounters?.beliefs.length) &&
+          locked.live
+        ) {
           // Trials share the same immutable document, as with standing acts.
           const { live: _, ...snapshot } = locked;
           locked = snapshot;
@@ -375,6 +385,7 @@ export async function runWorldCommand(
                 began,
                 wallTime,
                 response,
+                criticalHealth,
               ),
               games,
               !!residents,
@@ -573,6 +584,8 @@ export async function runWorldCommand(
               undefined,
               began,
               wallTime,
+              undefined,
+              criticalHealth,
             );
             return { settled, tried: step.tried };
           });
