@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: A refusal and a preview explain the perceived change that blocked the visitor since their look.
+import { join } from "node:path";
 import { expect, it } from "vitest";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds } from "./guest-shared-world.js";
@@ -49,4 +50,34 @@ it("explains a newly blocked way until the next look", async ({ onTestFinished }
     refusal: { code: "fastened", reason: expect.not.stringContaining("Bo") },
   });
   expect((await call("play_look", { token })).value.perceived).toContain("Bo takes Hammer.");
+});
+
+it("explains a private lantern burning out without crediting a player", async ({
+  onTestFinished,
+}) => {
+  const { world, call } = await (await guestWorlds(onTestFinished))(
+    "lantern",
+    false,
+    join(import.meta.dirname, "../../../packages/simulator/test/fixtures/expedition"),
+  );
+  const { token, invitation } = (await call("play_start")).value;
+  const friend = (await call("play_join", { invitation })).value.token;
+  const target = "cave.lantern";
+  const act = async (token: string, action: object) =>
+    (await call("play_act", { token, action })).value.outcome;
+  expect(await act(token, { kind: "light", target })).toMatchObject({ status: "committed" });
+  const scope = decodeBrowserScope(await guestScope(world.origin, token));
+  const client = new WorldClient(world.origin);
+  const action = { kind: "extinguish", target } as const;
+  const preview = () =>
+    client.previewVisitor({ scope, credential: async () => token }, { kind: "sense", action });
+  expect(await preview()).toEqual({ status: "accepted" });
+  expect(await act(friend, { kind: "sleep", minutes: 6 })).toMatchObject({ status: "committed" });
+  const blocked = await preview();
+  expect(blocked).toMatchObject({
+    status: "refused",
+    refusal: { reason: expect.stringMatching(/\. The lantern goes out\.$/u) },
+  });
+  if (blocked.status === "refused")
+    expect(await act(token, action)).toMatchObject({ status: "refused", ...blocked.refusal });
 });

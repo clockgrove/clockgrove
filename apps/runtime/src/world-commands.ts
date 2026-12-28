@@ -1245,9 +1245,7 @@ export class PostgreSqlCommandOwner {
     remember = false,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    const read = glanced?.read ?? (await this.visitorRead(scope, context, "look"));
-    const sight = glanced?.sight ?? (await this.visitorSight(read));
-    if (!glanced) kept?.looked(scope, read.state, sight.brought);
+    const { read, sight } = glanced ?? (await this.fullLook(scope, context, kept));
     const answer = await this.projectLook(read, context, sight, play);
     if (answer.ok && remember && !read.watching)
       await rememberVisitorLook(
@@ -1257,6 +1255,13 @@ export class PostgreSqlCommandOwner {
         read.state.coveredHeadSequence,
       );
     return answer;
+  }
+
+  private async fullLook(scope: RuntimeScope, context: TrustedExecutionContext, kept?: KeptLooks) {
+    const read = await this.visitorRead(scope, context, "look");
+    const sight = await this.visitorSight(read);
+    kept?.looked(scope, read.state, sight.brought);
+    return { read, sight };
   }
 
   /**

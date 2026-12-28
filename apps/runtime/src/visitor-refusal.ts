@@ -57,10 +57,11 @@ export function refusalHistory(
           joined() {},
           transition(before, state, event) {
             if (before === state) return;
-            if (possible(state) || possible(before)) {
+            const remainsPossible = possible(state);
+            if (remainsPossible || possible(before)) {
               words = undefined;
               cause =
-                event.attribution.personaId === personaId || possible(state)
+                event.attribution.personaId === personaId || remainsPossible
                   ? undefined
                   : event.partitionSequence;
             }
