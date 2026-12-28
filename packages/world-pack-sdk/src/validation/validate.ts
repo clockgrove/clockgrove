@@ -1919,6 +1919,15 @@ export async function validateWorldPackSource(
   const unavailable = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
   const accounts = new Map<string, { placement: ActorPlacement; room: number }>();
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
+  const backgrounds = new Map<string, string>();
+  visitorPolicy?.entities.forEach(({ id, manner }, i) => {
+    if (!manner?.home && !manner?.knew && !manner?.trusts) return;
+    const at = `${visitorPolicyLoc}.entities[${i}].manner`;
+    backgrounds.set(id, at);
+    manner.trusts?.forEach(({ resident }, j) =>
+      backgrounds.set(resident, `${at}.trusts[${j}].resident`),
+    );
+  });
   const rounds = new Map(
     visitorPolicy?.residentRounds?.map((round, i) => [round.actorId, { round, i }]),
   );
@@ -1930,16 +1939,17 @@ export async function validateWorldPackSource(
       item.traitRefs,
       item.overrides,
     );
+    const background = backgrounds.get(item.located.entry.id);
     const point = deciding.get(item.located.entry.id);
     if (
-      point &&
+      (point || background) &&
       (!item.placement ||
         (!resolved.state.components["clockgrove.needs"] &&
           !resolved.state.components["clockgrove.conversation-mode"]))
     )
       fail(
         "INVALID_POLICY",
-        point + ".actorId",
+        background ?? point + ".actorId",
         "expected a placed character with needs or conversation",
       );
     const assigned = rounds.get(item.located.entry.id);

@@ -69,6 +69,7 @@ import {
   relationshipIdOf,
   relationshipsOn,
   reviseRelationship,
+  startingTrust,
 } from "./relationships.js";
 
 /** What the belief fold needs: the policy, the world and timeline, and the revisions already visible. */
@@ -671,7 +672,7 @@ function speakerTrust(
         )
         .sort((left, right) => right.payload.revision - left.payload.revision)[0];
   return edge === undefined
-    ? policy.strangerTrust
+    ? startingTrust(policy, owner, speakerId)
     : relationshipMagnitude(edge.payload, episode.simulationTime, policy);
 }
 

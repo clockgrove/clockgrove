@@ -43,3 +43,24 @@ Optional `unfasten` names an exit fastening without a key or word. The resident
 opens it by hand from the declared side at handover. An open latch needs no
 action. On the wrong side or with a broken latch, the resident declines the
 exchange and the player keeps the gift. Braces remain in place.
+
+## Before the story
+
+Each field is optional on a resident's `manner`.
+
+```json
+{
+  "home": "beacon.hall",
+  "knew": [{"question": "Who lit the first lamp?", "answer": "My sister did."}],
+  "trusts": [{"resident": "beacon.pilot", "amount": 8000}]
+}
+```
+
+Give up to 16 distinct questions with answers fit to say aloud. Talk matches the
+whole question ignoring case and surrounding whitespace. A raised stance takes
+priority, then a matching answer, then the usual promise or conversation.
+Trust runs from this resident to another in basis points (0–10000). Set both
+directions for mutual trust. Each home names one visitor space with a single
+resident owner. Declare an exit fastening on the home's side to make breaking
+it a deed against them under the deed policy. The resident must still learn
+what happened.

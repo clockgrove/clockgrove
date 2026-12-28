@@ -61,9 +61,10 @@ export function scenarioContext(
       error.message,
     );
   }
+  const visitorPolicy = visitors === undefined ? undefined : parseVisitorPolicy(visitors);
   let relationship: ReturnType<typeof relationshipPolicyOf>;
   try {
-    relationship = relationshipPolicyOf(installed);
+    relationship = relationshipPolicyOf(installed, visitorPolicy);
   } catch (error) {
     if (!(error instanceof RelationshipPolicyError)) throw error;
     refuse("MALFORMED_INPUT", `pack.policies.${error.path}`, error.message);
@@ -85,11 +86,11 @@ export function scenarioContext(
     behaviorPack,
     sha256,
     cognition,
-    ...(visitors === undefined
+    ...(visitorPolicy === undefined
       ? {}
       : {
           visitorMap: {
-            ...parseVisitorPolicy(visitors),
+            ...visitorPolicy,
             ...(pack.facts && { facts: pack.facts }),
             spaceDefinitions: pack.spaces,
           },

@@ -4169,7 +4169,7 @@ export class PostgreSqlCommandOwner {
       },
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
-      relationships: worldRelationshipPolicy(perception, resources),
+      relationships: worldRelationshipPolicy(perception, resources, visitorPolicy),
     };
   }
 }
@@ -4198,8 +4198,9 @@ export function worldBeliefPolicy(
 export function worldRelationshipPolicy(
   perception: WorldPerceptionPolicy | undefined,
   resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
+  visitors?: ReturnType<typeof visitorPolicyOf>,
 ): RelationshipPolicy | undefined {
-  return perception !== undefined ? relationshipPolicyOf(resources) : undefined;
+  return perception !== undefined ? relationshipPolicyOf(resources, visitors) : undefined;
 }
 
 /** Commands handled by the physical kernel and timeline controls, excluding commerce. */

@@ -9,7 +9,7 @@ import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import type { TellPayload } from "../world/input.js";
 import { tellOfDeed } from "./deeds.js";
 import { holdsDeed, type RegardInput, regardFor } from "./regard.js";
-import { relationshipsOn } from "./relationships.js";
+import { relationshipsOn, startingTrust } from "./relationships.js";
 
 // The trust floor for telling and fetching in the reference game (docs/deeds.md).
 const TRUSTED = 5000;
@@ -59,15 +59,20 @@ function willing(
   incoming: RelationshipRevisedPayload[],
   accounts: BeliefRevisedPayload[],
 ) {
-  if (!incoming.length) return [];
+  const candidates = new Map<string, RelationshipRevisedPayload | undefined>(
+    incoming.map((edge) => [edge.fromActorId, edge]),
+  );
+  for (const id of input.away)
+    if (input.policy.initialTrust?.get(id)?.has(input.holderId) && !candidates.has(id))
+      candidates.set(id, undefined);
+  if (!candidates.size) return [];
   const beliefs = Map.groupBy(accounts, (b) => b.provenance.ownerActorId);
-  const ranked = incoming.map((edge) => {
-    const holderId = edge.fromActorId;
+  const ranked = Array.from(candidates, ([holderId, edge]) => {
     const { trust } = regardFor({
       ...input,
       holderId,
       personId: input.holderId,
-      relationships: [edge],
+      relationships: edge ? [edge] : [],
       beliefs: beliefs.get(holderId) ?? [],
     });
     return { holderId, trust };
@@ -124,7 +129,7 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
   }
   const warnings = new Set<string>();
   let frightened = false;
-  let listenerTrust = policy.strangerTrust;
+  let listenerTrust = startingTrust(policy, holderId, listenerId ?? "");
   for (const personId of new Set([...byPerson.keys(), ...directed.keys()])) {
     const relationships = directed.get(personId) ?? [];
     const regard = regardFor({
