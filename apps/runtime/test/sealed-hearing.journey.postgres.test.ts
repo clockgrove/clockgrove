@@ -42,16 +42,24 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
     expect(value.outcome, JSON.stringify(value)).toMatchObject({ status: "committed" });
     return value.items;
   };
-  await give(actor, [{ type: "visitor.sense", payload: { action: { kind: "light", target } } }]);
-  const last = await give(token, []);
+  // Let the listener take a fresh look after settlement, outside the final order’s response.
+  const first = await give(token, []);
+  const last = await give(actor, [
+    { type: "visitor.sense", payload: { action: { kind: "light", target } } },
+  ]);
   await expect
     .poll(async () => (await call("play_games", { token })).value.playing[0].turn.round)
     .toBe(2);
   const hearing = ({ category }: { category: string }) => category === "hearing";
-  const answer = [...last, ...(await call("play_look", { token })).value.items].filter(hearing);
+  const answer = [...first, ...(await call("play_look", { token })).value.items].filter(hearing);
   const text = "The hum stops.";
   expect(answer).toEqual([
-    { category: "hearing", text, eventIds: [expect.stringMatching(/^hearing:\d+$/)] },
+    {
+      category: "hearing",
+      text,
+      eventIds: [expect.stringMatching(/^hearing:\d+$/)],
+      change: { kind: "sound-stopped", sound: "A low hum." },
+    },
   ]);
   const { eventIds } = answer[0];
   const why = await call("play_why", { token, eventIds });
@@ -67,8 +75,10 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
   expect(notes.filter((entry: { eventId: string }) => entry.eventId === eventIds[0])).toMatchObject(
     [{ kind: "perceived", heard: true, text, about: [{ kind: "place", id: "beacon.hall" }] }],
   );
-  expect((await call("play_recap", { token })).value.latest.filter(hearing)).toEqual(answer);
-  expect((await call("play_look", { token: actor })).value.items.filter(hearing)).toMatchObject([
-    { text: expect.stringMatching(/^The hum stops\. Why\? light /) },
+  expect((await call("play_recap", { token })).value.latest.filter(hearing)).toEqual([
+    { category: "hearing", text, eventIds },
   ]);
+  expect(
+    [...last, ...(await call("play_look", { token: actor })).value.items].filter(hearing),
+  ).toMatchObject([{ text: expect.stringMatching(/^The hum stops\. Why\? light /) }]);
 });
