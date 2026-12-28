@@ -39,7 +39,7 @@ export function nextRound(
   state: WorldState,
   map: InstalledMap | undefined,
   through: bigint,
-  busy: ReadonlySet<string>,
+  busy: (id: string) => boolean,
 ) {
   let due: Due | undefined;
   if (!map?.residentRounds && !state.residentRounds?.length) return;
@@ -54,7 +54,7 @@ export function nextRound(
     const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
     if (at == null || at > through) continue;
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
-    if (round?.steps[cursor?.index ?? 0] && busy.has(actorId)) continue;
+    if (round?.steps[cursor?.index ?? 0] && busy(actorId)) continue;
     const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
     if (!due || time < due.at || (time === due.at && actorId < due.actorId))
       due = {

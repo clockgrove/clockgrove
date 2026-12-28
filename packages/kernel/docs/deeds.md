@@ -152,28 +152,29 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
 
 ## Encounter choices
 
-A pack can add `"encounters": ["tell", "forgive", "fetch", "guard", "warn"]` to its
-deed policy. Each choice is independent. An absent or empty list enables none.
+In a deed policy, `encounters` enables any subset of these independent choices.
+`deedChoices` proposes them from current evidence. The application checks and executes them.
 
-`deedChoices` proposes actions for one resident from its latest beliefs and outgoing
-relationships. The caller supplies residents eligible to meet or help. No choice itself
-moves anyone, grants access or records a belief.
+- **Tell** shares the holder’s account with a listener it trusts at least 5000.
+- **Forgive** sets aside wrongs preceding a known kindness by the same person
+  (positive trust weight without added fear). Compare deed times, then known
+  revisions on a tie. Its bonus fades normally. Forgiven deeds remain tellable.
+- **Fetch** at `avoidAtFear` calls for help over a wrong. Respondents with a trust edge
+  toward the caller rank by their own current trust in the caller (at least 5000),
+  then smaller actor ID. Only a free resident who recognizes the voice and can walk
+  the exit can answer. Agreed help and open conversations take priority. One arrival
+  suffices. If the caller still fears a pre-arrival wrong at command start,
+  the respondent pauses rounds, searches and routines and declines competing
+  summons, orders and requests to go. Death or separation ends attendance
+  even within a single advance.
+- **Guard** protects property taken, forced or broken even by an unnamed doer.
+  It lasts while that belief stands, regardless of forgiveness or fading distrust.
+  Permission rules it out.
+- **Warn** at `refuseAtDistrust` replaces telling with a warning about the wrong,
+  regardless of listener trust.
 
-- **Tell** proposes the holder's account to a listener it trusts at least 5000.
-- **Forgive** makes `regardFor` set aside wrongs before a known kindness by the same
-  person (positive trust weight without added fear). Compare deed times, then known
-  world revisions on a tie. The kindness's bonus fades normally. Forgiven deeds remain
-  memories and can still be told.
-- **Fetch** at `avoidAtFear` over a wrong selects the most trusted eligible friend
-  elsewhere with a trust edge and current trust at least 5000. Smaller actor ID breaks ties.
-- **Guard** applies to a wrong involving the holder's property taken, forced or broken,
-  even when it cannot name the doer. It lasts while that belief stands, regardless of
-  forgiveness or fading distrust. Permission rules it out.
-- **Warn** at `refuseAtDistrust` proposes telling the listener the wrong even without
-  trusting the listener. It replaces a telling of the same deed.
-
-Both kinds of speech respect promises about the named doer. The trust floor follows
-the reference game's telling and fetching rules. All choices use simulation time.
+Speech respects promises of silence. Trust floors follow the reference game.
+Choices use simulation time.
 
 [word-budget]: # (235)
 

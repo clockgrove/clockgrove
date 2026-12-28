@@ -2,6 +2,7 @@ import type {
   AttributionEnvelope,
   CommandId,
   EventId,
+  ObjectId,
   PrincipalId,
   SpaceId,
   WorldMembershipId,
@@ -9,7 +10,9 @@ import type {
 } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
+  attendingCalls,
   cognitionTime,
+  DEFAULT_RELATIONSHIP_POLICY,
   type MobilityState,
   type PerceivedCognition,
   type VisitorMap,
@@ -136,6 +139,26 @@ export function answeredNo(
       },
     },
   };
+}
+
+/** Asking or sending a respondent away cannot interrupt an active summons. */
+export function stayingToHelp(
+  act: VisitorAct,
+  id: ObjectId,
+  name: string,
+): WorldCommandAppend | undefined {
+  const evidence = act.locked.encounters;
+  const deeds = act.perception?.policy.deeds;
+  if (!evidence?.beliefs.length || !deeds?.encounters?.includes("fetch")) return;
+  if (
+    attendingCalls(act.state, [id], {
+      ...evidence,
+      deeds,
+      policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+    }).has(id)
+  )
+    return answeredNo(act, name, { code: "declined", reason: "I need to stay here and help." });
+  return undefined;
 }
 
 /** A refusal that names the part of the command it is about. */

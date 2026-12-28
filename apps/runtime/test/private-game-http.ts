@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect } from "vitest";
-import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 export const browser = "https://play.example";
 
@@ -8,7 +8,9 @@ export async function serve<T>(
   pack: string,
   play: (line: LocalWorldReady) => Promise<T>,
   privateGameNow = Date.now,
-  gateway?: { gatewayOrigin: string; spendCapMicrousd: number },
+  gateway?: Pick<LocalWorldOptions, "gatewayOrigin" | "mediaFactory" | "mediaCommand"> & {
+    spendCapMicrousd: number;
+  },
   /** Empty: the world runs with models off. */
   gatewayKey = "fixture-gateway-key",
 ) {

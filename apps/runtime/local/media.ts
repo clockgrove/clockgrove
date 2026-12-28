@@ -21,7 +21,12 @@ export function localMedia(
     if (busy) return refuse(503);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
     const deadline = new AbortController();
+    let streaming = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function release() {
+      clearTimeout(timer);
+      busy = false;
+    }
     busy = true;
     try {
       const reader = request.body
@@ -59,28 +64,53 @@ export function localMedia(
         }),
         ...(paid && account && { gatewayKey: account.key }),
       });
-      const output = paid
-        ? await running
-        : await Promise.race([
+      const result = paid
+        ? running
+        : Promise.race([
             running,
             new Promise<never>((_, reject) => {
+              commandSignal.throwIfAborted();
               commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
                 once: true,
               });
             }),
           ]);
+      const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+      // Direct private games can receive headers before the command starts.
+      // The Worker bridge buffers the body, so it uses the completed response below.
+      if (!paid && request.headers.get("Prefer") === "respond-async") {
+        let cancelled = false;
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              controller.enqueue(new Uint8Array(await result));
+              controller.close();
+            } catch (error) {
+              if (cancelled) return;
+              if (deadline.signal.aborted) controller.close();
+              else controller.error(error);
+            } finally {
+              release();
+            }
+          },
+          cancel() {
+            cancelled = true;
+            deadline.abort();
+          },
+        });
+        streaming = true;
+        return new Response(body, { headers });
+      }
+      const output = await result;
       const end = output.indexOf(10);
       if (end < 0) return refuse(502);
       if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
-      return new Response(new Uint8Array(output), {
-        headers: { "content-type": "application/octet-stream", "cache-control": "no-store" },
-      });
+      return new Response(new Uint8Array(output), { headers });
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
       return refuse(deadline.signal.aborted ? 504 : 502);
     } finally {
-      clearTimeout(timer);
-      busy = false;
+      if (!streaming) release();
     }
   };
 }

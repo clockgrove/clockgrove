@@ -2,9 +2,10 @@
 // test-seconds: 13
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
-import { advanceDueWork } from "@clockgrove/application";
+import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";
 import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
 import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { previewSeedProjection } from "@clockgrove/simulator";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
@@ -21,17 +22,21 @@ import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 
 const keeper = "beacon.master";
 const pilot = "beacon.pilot";
+const mate = "beacon.mate";
+const porter = "beacon.porter";
 const objectId = "beacon.hammer";
 const take = { kind: "pickup", objectId };
 
 function configure(mode: string) {
-  return async ({ manifest, resources }: FixtureSource) => {
+  return async (source: FixtureSource) => {
+    const { manifest, resources } = source;
     const read = (path: string) => decodeResource(resources[path]!, path) as Json;
     const put = async (path: string, value: object) => {
       const bytes = encodeResource(value);
       resources[path] = bytes;
-      [...manifest.policies, ...manifest.archetypes].find((e) => e.path === path).sha256 =
-        await sha256Hex(bytes);
+      [...manifest.policies, ...manifest.archetypes, ...manifest.actors].find(
+        (e) => e.path === path,
+      ).sha256 = await sha256Hex(bytes);
     };
     const behavior = read("policies/behavior.json");
     behavior.policy.ownership = {
@@ -49,6 +54,30 @@ function configure(mode: string) {
     const perception = read("policies/perception.json");
     perception.policy.modalities.push({ modality: "sound", range: 20000 });
     if (mode !== "unknown") perception.knownSounds = { [pilot]: [keeper] };
+    if (mode === "rank") {
+      const visitors = read("policies/visitors.json");
+      visitors.entities.find((item: Json) => item.id === pilot).manner = { heeds: ["go"] };
+      visitors.carrying = true;
+      visitors.livingOnly = true;
+      visitors.mobility.archetypes.push(
+        { id: "beacon.keeper-kind", mobility: "world" },
+        { id: "beacon.pilot-kind", mobility: "world" },
+      );
+      for (const id of [mate, porter]) {
+        const path = "actors/" + id + ".json";
+        manifest.actors.push({ id, path, version: 1 });
+        await put(path, { ...read("actors/pilot.json"), id });
+        visitors.entities.push({
+          id,
+          name: id,
+          description: "A sailor.",
+          manner: { heeds: ["hold"] },
+        });
+        perception.actors.push(id);
+        perception.knownSounds[id] = [keeper];
+      }
+      await put("policies/visitors.json", visitors);
+    }
     await put("policies/perception.json", perception);
     const path = "policies/deeds.json";
     manifest.policies.push({ id: "beacon.deeds", path, version: 1 });
@@ -58,6 +87,11 @@ function configure(mode: string) {
       encounters: ["fetch", "forgive", mode === "tell" ? "tell" : "warn"],
       regard: { took: { fear: 6667, trust: -6667, fadesOverMs: null } },
     });
+    if (mode === "rank") {
+      const seed = await previewSeedProjection(source, { sha256: sha256Hex });
+      if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+      manifest.expectedSeedProjectionHash = seed.value.actual;
+    }
   };
 }
 
@@ -65,14 +99,17 @@ function configure(mode: string) {
 async function friendship(
   sql: (query: string) => Promise<string>,
   scope: { worldId: string; timelineId: string },
+  fromActorId: string,
+  toActorId: string,
+  trust = 8000,
 ) {
   const policy = DEFAULT_RELATIONSHIP_POLICY;
   const edge = reviseRelationship(
     [],
     {
       kind: "presence",
-      fromActorId: keeper,
-      toActorId: pilot,
+      fromActorId,
+      toActorId,
       simulationTime: 0,
       perceptionId: "perception:friend",
       sourceEventId: "event:friend",
@@ -84,16 +121,16 @@ async function friendship(
     "trust",
     {
       ...policy,
-      evidence: { ...policy.evidence, presence: { ...policy.evidence.presence, trust: 8000 } },
+      evidence: { ...policy.evidence, presence: { ...policy.evidence.presence, trust } },
     },
     scope,
   )!;
   await sql(`WITH friend AS (
  INSERT INTO clockgrove.cognitive_events (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
- SELECT tenant_id,world_id,timeline_id,actor_id,actor_sequence+1,'${edge.eventId}','RelationshipRevised',1,0,'private_cognition','${JSON.stringify(edge.payload)}','${edge.payloadHash}',principal_id,command_id,authority_decision_id
+ SELECT tenant_id,world_id,timeline_id,'${fromActorId}',(SELECT coalesce(max(actor_sequence),0)+1 FROM clockgrove.cognitive_events WHERE actor_id='${fromActorId}'),'${edge.eventId}','RelationshipRevised',1,0,'private_cognition','${JSON.stringify(edge.payload)}','${edge.payloadHash}',principal_id,command_id,authority_decision_id
  FROM clockgrove.cognitive_events WHERE actor_id='${keeper}' ORDER BY actor_sequence DESC LIMIT 1 RETURNING *)
  INSERT INTO clockgrove.actor_relationships (tenant_id,world_id,timeline_id,actor_id,relationship_id,to_actor_id,relationship_type,revision,revision_event_id,magnitude,payload,principal_id)
- SELECT tenant_id,world_id,timeline_id,actor_id,payload->>'relationshipId','${pilot}','trust',1,event_id,8000,payload,principal_id FROM friend`);
+ SELECT tenant_id,world_id,timeline_id,actor_id,payload->>'relationshipId','${toActorId}','trust',1,event_id,${trust},payload,principal_id FROM friend`);
 }
 
 it.each(["tell", "warn", "quiet", "unknown", "continued"])(
@@ -126,7 +163,8 @@ it.each(["tell", "warn", "quiet", "unknown", "continued"])(
           `SELECT payload->'deed'->>'source',payload->'deed'->>'tellerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE actor_id='${pilot}' AND payload->'proposition'->>'relation'='took'`,
         );
       expect(await account()).toBe("");
-      await friendship(sql, target);
+      await friendship(sql, target, keeper, pilot);
+      await friendship(sql, target, pilot, keeper);
       if (mode === "continued") {
         const { partition, authorization } = provisioned;
         // Both routines fall due together. One input per chunk leaves the second to resume.
@@ -208,3 +246,108 @@ it.each(["tell", "warn", "quiet", "unknown", "continued"])(
     });
   },
 );
+
+it("brings the free resident who trusts the caller most and keeps them until forgiveness", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, sql, target, route, provisioned, visitors } = await visitorFixture(
+      fixture,
+      "sight",
+      undefined,
+      true,
+      configure("rank"),
+    );
+    let revision = 0n;
+    async function play(key: string, input?: string | object, type?: string) {
+      const { value } = await submit(
+        key,
+        input,
+        input === undefined ? null : revision,
+        undefined,
+        type,
+      );
+      if (value.status !== "committed") throw new Error(key + ":" + JSON.stringify(value));
+      revision = BigInt(value.revision);
+    }
+    await play("join");
+    const axe = "beacon.axe-01";
+    await play("axe", { kind: "pickup", objectId: axe });
+    await play("out", "north");
+    await play(
+      "hold",
+      { action: { kind: "hold-for", personId: porter, objectId: axe } },
+      "visitor.commons",
+    );
+    expect(
+      await sql(
+        "SELECT payload->'fact'->>'helper' FROM clockgrove.events WHERE command_id='hold' AND event_type='visitor.commons'",
+      ),
+    ).toBe(porter);
+    await play("back", "south");
+    await play("take", take);
+    // The keeper prefers the mate. The porter is already holding the visitor's axe.
+    await friendship(sql, target, keeper, mate, 9000);
+    await friendship(sql, target, mate, keeper, 6000);
+    await friendship(sql, target, pilot, keeper, 8000);
+    await friendship(sql, target, porter, keeper, 9500);
+    await play("chair", { kind: "pickup", objectId: "beacon.chair" });
+    const events = async (type: string) => {
+      const rows: unknown[] = JSON.parse(
+        await sql(
+          `SELECT coalesce(json_agg(payload->'kernelEvent' ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='${type}'`,
+        ),
+      );
+      return rows.map(
+        (row) => (decodeCanonicalNode(row) as { payload: { objectId: string } }).payload,
+      );
+    };
+    const arrivals = () => events("character.arrived");
+    expect(await arrivals()).toMatchObject([
+      { objectId: pilot, spaceId: "beacon.hall", answeredCall: keeper },
+    ]);
+    const competing = await submit(
+      "leave",
+      { characterId: pilot, action: { kind: "go", exit: "north" } },
+      revision,
+      undefined,
+      "visitor.ask",
+    );
+    expect(competing.value).toMatchObject({
+      status: "refused",
+      refusal: { code: "declined", reason: "I need to stay here and help." },
+    });
+    async function advance(through: bigint) {
+      const advanced = await withClient(fixture.environment, (client) =>
+        advanceDueWork(
+          { ...provisioned.partition, through },
+          {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            dueWork: new PostgreSqlDueWorkReader(client),
+            behavior: provisioned.behavior,
+            visitors,
+            perception: new PostgreSqlCommandOwner(client).behaviorPorts(
+              provisioned.authorization,
+              { ...target, spaceId: route.spaceId },
+            ).perception,
+          },
+        ),
+      );
+      const value = advanced.commands.at(-1)!.value;
+      if (value.status !== "committed") throw new Error(JSON.stringify(value));
+      expect(advanced.status).toBe("advanced");
+      revision = BigInt(value.revision);
+    }
+    const routines = async () =>
+      (await events("routine.selected")).filter((event) => event.objectId === pilot);
+    await advance(100_000n);
+    expect(await routines()).toHaveLength(0);
+    await play("return", { kind: "drop", objectId });
+    await advance(160_000n);
+    expect(await routines()).toHaveLength(1);
+    expect(await arrivals()).toHaveLength(1);
+    await expectHistoryReplayInert({
+      sql,
+      scope: { ...target, ...route },
+      withSqlClient: (read) => withClient(fixture.environment, read),
+    });
+  });
+});

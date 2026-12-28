@@ -1,3 +1,5 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import { z } from "zod";
 import {
   type CharacterEventData,
   type Exchange,
@@ -12,16 +14,23 @@ declare module "../section.js" {
   interface WorldSections {
     exchanges: {
       state: "exchanges";
+      thing: "answeredCall";
       events: CharacterEventData;
     };
   }
 }
 declare module "../world.js" {
+  interface WorldEntity {
+    /** Caller whose summons brought this resident here. Cleared on relocation. */
+    readonly answeredCall?: { readonly callerId: ObjectId; readonly revision: bigint };
+  }
   interface WorldState {
     /** Characters and players talking with each other; absent while nobody is. */
     readonly exchanges?: readonly Exchange[];
   }
 }
+
+const call = z.strictObject({ callerId: z.string().min(1), revision: z.bigint().nonnegative() });
 
 const exchangeChange = listPart(
   "exchanges",
@@ -56,6 +65,12 @@ export const exchangesSection: WorldSection<"exchanges"> = {
       ends: true,
       check: (state) => validateOwnedPart(state.exchanges, validateExchanges),
       change: exchangeChange,
+    },
+  },
+  thing: {
+    answeredCall: {
+      check: (thing) => validateOwnedPart(thing.answeredCall, call.parse),
+      kept: () => true,
     },
   },
   events: {
