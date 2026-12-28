@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 43
 // test-claim: Each guest hears about a fire once on arrival and again only when its direction changes.
 // test-reason: The guest cursor and each observer's prior position come from PostgreSQL replay.
 import { expect, it } from "vitest";

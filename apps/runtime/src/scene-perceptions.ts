@@ -1212,27 +1212,37 @@ export async function readScenePerceptions(
         before.visitors !== at.visitors ||
         before.entities !== at.entities ||
         before.elements !== at.elements ||
-        (policy && before.simulationTime !== at.simulationTime) ||
+        before.commons !== at.commons ||
+        ((policy || visitors?.commons) && before.simulationTime !== at.simulationTime) ||
         before.weather !== at.weather ||
         before.fastenings !== at.fastenings);
-    const present = placeIn(at) || watching;
     const ordinaryScene = request.after === undefined && !request.notebook;
-    if (!media && (boundary || changed) && (present || ordinaryScene)) {
+    if (
+      !media &&
+      (boundary || changed) &&
+      (watching || placeIn(at) || (ordinaryScene && boundary))
+    ) {
       const senses = await bodySensesOf();
-      const listener = { map: visitors, observerId, senses };
+      const listener = (world: WorldState, room: string) => ({
+        map:
+          visitors && world.elements?.fire
+            ? commonsVisitorMap(visitors, world.commons, personaId, world.simulationTime, room)
+            : visitors,
+        observerId,
+        senses,
+        spaceId: room,
+      });
       const previous =
         !entering && at.elements?.fire && (placeIn(before) || watching || ordinaryScene)
           ? elementImpressions(before, policy, [], {
-              ...listener,
-              spaceId: anchorIn(before),
+              ...listener(before, anchorIn(before)),
               dark: false,
               fireOnly: true,
             }).get(observerId)
           : undefined;
       const visitor = observerIn(at, heard !== undefined);
       const impression = elementImpressions(at, policy, boundary ?? [], {
-        ...listener,
-        spaceId,
+        ...listener(at, spaceId),
         previous,
         fireOnly: !boundary,
         dark: !!visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses),
