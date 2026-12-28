@@ -25,7 +25,10 @@ export function personalHarm(
   };
   const damage = record.damage ?? record.notice?.cascade;
   const contact =
-    kernel?.type === "structure.damaged" || kernel?.type === "resident.stepped" || kernel?.type === "resident.dropped" || kernel?.type === "resident.took"
+    kernel?.type === "structure.damaged" ||
+    kernel?.type === "resident.stepped" ||
+    kernel?.type === "resident.dropped" ||
+    kernel?.type === "resident.took"
       ? kernel.payload.damage?.harm
       : Array.isArray(damage)
         ? (decodeCanonicalNode(damage) as DamageEffects).harm

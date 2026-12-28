@@ -18,7 +18,13 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { DANGER, HARM_RESOLVER, HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
+import {
+  DANGER,
+  HARM_RESOLVER,
+  HOLDING_ALONE,
+  ROUND_ALONE,
+  readScenePerceptions,
+} from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import {
