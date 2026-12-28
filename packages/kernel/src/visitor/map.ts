@@ -40,8 +40,6 @@ export interface VisitorEntity extends Description {}
 /** Public fields of a validated pack visitor policy. */
 // package-export
 export interface VisitorMap {
-  /** Per-look overrides for public IDs that would name several things. */
-  readonly handles?: ReadonlyMap<string, string>;
   readonly entrySpaceId: string;
   readonly spaces: readonly VisitorSpace[];
   readonly entities: readonly VisitorEntity[];
