@@ -16,7 +16,16 @@ it("remembers a touch find in darkness only for its finder and offers it again",
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
       entities: entities.map((item) => (item.id === axe ? { ...item, discoverBy: "touch" } : item)),
-      standingSounds: [{ id: "mice", spaceId: hall, radius: 0, description: "Mice scratch." }],
+      standingSounds: [
+        {
+          id: "mice",
+          spaceId: hall,
+          radius: 0,
+          description: "Mice scratch.",
+          stopped: "The scratching stops.",
+          returned: "The scratching resumes.",
+        },
+      ],
     }),
   });
   expect(ada.look.things).toEqual([]);
@@ -43,11 +52,13 @@ it("remembers a touch find in darkness only for its finder and offers it again",
 
 it("points to an offered examination and paints the carried light's actual reading", async (ctx) => {
   const reading = JSON.stringify({
-    light: "dark",
+    light: "lantern",
     pieces: [
-      { kind: "place", words: "Darkness" },
-      { kind: "way", words: "south" },
-      { kind: "carried", words: "Lantern", lit: false },
+      { kind: "place", words: "Chart gallery" },
+      { kind: "way", words: "Lighthouse hall" },
+      { kind: "way", words: "up" },
+      { kind: "person", words: "Pilot" },
+      { kind: "carried", words: "Lantern", lit: true },
       { kind: "gauge", words: "Lantern", number: 3 },
     ],
   });
@@ -72,6 +83,7 @@ it("points to an offered examination and paints the carried light's actual readi
   );
   await act({ kind: "carry", act: "pickup", thingId: hammer });
   await act({ kind: "go", exit: "north" });
+  await act({ kind: "light", target: hammer });
   const look = await run("play_look", {
     token: ada.token,
     turnMedia: "painting",
@@ -81,5 +93,5 @@ it("points to an offered examination and paints the carried light's actual readi
   expect(look.look.lightLeft).toEqual(gauge);
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
   expect(inputs.at(-1)?.answer.lightLeft).toEqual(gauge);
-  expect(results.at(-1)).toMatchObject({ painted: true });
+  expect(results.at(-1), JSON.stringify(inputs.at(-1)?.answer)).toMatchObject({ painted: true });
 });
