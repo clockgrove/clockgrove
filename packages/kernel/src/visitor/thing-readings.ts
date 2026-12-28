@@ -140,7 +140,7 @@ export function readThing(
     description = "",
     sense,
     sounds = [],
-  }: { description?: string; sense?: ExaminationSense; sounds?: readonly string[] },
+  }: { description?: string; sense: ExaminationSense | undefined; sounds?: readonly string[] },
 ) {
   const { objectId } = thing;
   const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
