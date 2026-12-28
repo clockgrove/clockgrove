@@ -2,7 +2,7 @@
 // test-seconds: 13
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
-import { advanceDueWork } from "@clockgrove/application";
+import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";
 import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
 import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { previewSeedProjection } from "@clockgrove/simulator";
@@ -285,11 +285,20 @@ it("brings the free resident who trusts the caller most and keeps them until for
     await friendship(sql, target, pilot, keeper, 8000);
     await friendship(sql, target, porter, keeper, 9500);
     await play("chair", { kind: "pickup", objectId: "beacon.chair" });
-    const arrivals = () =>
-      sql(
-        "SELECT payload->>'objectId', payload->>'spaceId' FROM clockgrove.events WHERE event_type='character.arrived'",
+    const events = async (type: string) => {
+      const rows: unknown[] = JSON.parse(
+        await sql(
+          `SELECT coalesce(json_agg(payload->'kernelEvent' ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='${type}'`,
+        ),
       );
-    expect(await arrivals()).toBe("beacon.pilot|beacon.hall");
+      return rows.map(
+        (row) => (decodeCanonicalNode(row) as { payload: { objectId: string } }).payload,
+      );
+    };
+    const arrivals = () => events("character.arrived");
+    expect(await arrivals()).toMatchObject([
+      { objectId: pilot, spaceId: "beacon.hall", answeredCall: keeper },
+    ]);
     async function advance(through: bigint) {
       const advanced = await withClient(fixture.environment, (client) =>
         advanceDueWork(
@@ -311,16 +320,14 @@ it("brings the free resident who trusts the caller most and keeps them until for
       if (value.status !== "committed") throw new Error("advance refused");
       revision = BigInt(value.revision);
     }
-    const routines = () =>
-      sql(
-        "SELECT count(*) FROM clockgrove.events WHERE event_type='routine.selected' AND payload->>'objectId'='beacon.pilot'",
-      );
+    const routines = async () =>
+      (await events("routine.selected")).filter((event) => event.objectId === pilot);
     await advance(100_000n);
-    expect(await routines()).toBe("0");
+    expect(await routines()).toHaveLength(0);
     await play("return", { kind: "drop", objectId });
     await advance(200_000n);
-    expect(await routines()).toBe("1");
-    expect(await arrivals()).toBe("beacon.pilot|beacon.hall");
+    expect(await routines()).toHaveLength(1);
+    expect(await arrivals()).toHaveLength(1);
     await expectHistoryReplayInert({
       sql,
       scope: { ...target, ...route },
