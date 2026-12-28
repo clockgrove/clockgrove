@@ -199,7 +199,12 @@ function checkPassages(
 
 const NAMED = ["id", "name", "description"];
 
-function readExit(value: unknown, path: string, names: Set<string>): VisitorExit {
+function readExit(
+  value: unknown,
+  path: string,
+  names: Set<string>,
+  spellings: VisitorNames,
+): VisitorExit {
   const raw = exact(
     value,
     ["name", "to"],
@@ -207,6 +212,7 @@ function readExit(value: unknown, path: string, names: Set<string>): VisitorExit
     path,
     "INVALID_POLICY",
   );
+  spellings.add(raw.name, path + ".name");
   const exit: Partial<VisitorExit> = {
     ...(Object.hasOwn(raw, "way") ? { way: way(raw.way, `${path}.way`) } : {}),
   };
@@ -225,6 +231,7 @@ function readSpace(
   value: unknown,
   path: string,
   ids: Set<string>,
+  visitorNames: VisitorNames,
   report: PolicyConflicts["report"],
 ): VisitorSpace {
   const raw = exact(
@@ -234,10 +241,12 @@ function readSpace(
     path,
     "INVALID_POLICY",
   );
+  visitorNames.add(raw.name, path + ".name");
+  const spellings = new VisitorNames();
   const names = new Set<string>();
   const exits = readableEntries(
     list(raw.exits, `${path}.exits`).map((item, i) =>
-      checkGroup(report, () => readExit(item, `${path}.exits[${i}]`, names)),
+      checkGroup(report, () => readExit(item, `${path}.exits[${i}]`, names, spellings)),
     ),
   );
   const space: VisitorSpace = {
@@ -251,7 +260,12 @@ function readSpace(
   return space;
 }
 
-function readEntity(value: unknown, path: string, ids: Set<string>): VisitorEntity {
+function readEntity(
+  value: unknown,
+  path: string,
+  ids: Set<string>,
+  names: VisitorNames,
+): VisitorEntity {
   const raw = exact(
     value,
     NAMED,
@@ -259,6 +273,8 @@ function readEntity(value: unknown, path: string, ids: Set<string>): VisitorEnti
     path,
     "INVALID_POLICY",
   );
+  names.add(raw.name, path + ".name");
+  names.add(raw.group, path + ".group");
   const entity: Partial<VisitorEntity> = {};
   const reading = { id: String(raw.id), entity };
   ENTITY_FIELDS.read(raw, path, entity, reading, true);
@@ -297,7 +313,6 @@ export function readVisitorPolicy(
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");
   if (raw.schemaVersion !== 1)
     fail("INVALID_POLICY", `${path}.schemaVersion`, "expected visitor policy schema version 1");
-  checkGroup(conflicts.report, () => names.checkPolicy(raw, path));
   const entrySpaceId = text(raw.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY");
   const spaceIds = new Set<string>();
   const entityIds = new Set<string>();
@@ -312,7 +327,7 @@ export function readVisitorPolicy(
   // and their original indices for the remaining checks.
   const spaces = readableEntries(
     list(raw.spaces, `${path}.spaces`).map((item, i) =>
-      checkGroup(report, () => readSpace(item, `${path}.spaces[${i}]`, spaceIds, report)),
+      checkGroup(report, () => readSpace(item, `${path}.spaces[${i}]`, spaceIds, names, report)),
     ),
   );
   if (!spaces.some((space) => space.id === entrySpaceId && space.denyEntry === undefined))
@@ -321,7 +336,7 @@ export function readVisitorPolicy(
   policy.spaces = spaces;
   policy.entities = readableEntries(
     list(raw.entities, `${path}.entities`).map((item, i) =>
-      checkGroup(report, () => readEntity(item, `${path}.entities[${i}]`, entityIds)),
+      checkGroup(report, () => readEntity(item, `${path}.entities[${i}]`, entityIds, names)),
     ),
   );
   reading.spaceIds = new Set(spaces.map(({ id }) => id));

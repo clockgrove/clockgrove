@@ -1378,9 +1378,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       );
       behavior.amounts?.kinds.forEach((kind, i) => {
         const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
-        visitorNames.add(kind.one, `${at}.one`);
-        visitorNames.add(kind.many, `${at}.many`);
-        kind.names?.forEach((name, j) => visitorNames.add(name, `${at}.names[${j}]`));
+        checkGroup(conflicts.report, () => visitorNames.add(kind.one, `${at}.one`));
+        checkGroup(conflicts.report, () => visitorNames.add(kind.many, `${at}.many`));
+        kind.names?.forEach((name, j) =>
+          checkGroup(conflicts.report, () => visitorNames.add(name, `${at}.names[${j}]`)),
+        );
       });
       for (const fight of behavior.amounts?.clashes ?? []) {
         if (
@@ -1388,15 +1390,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           !actorIds.has(fight.right.objectId) ||
           !spaces.some(({ entry }) => entry.id === fight.spaceId)
         )
-          fail("INVALID_POLICY", policy.loc, "unknown clash group or ground");
+          conflicts.report("INVALID_POLICY", policy.loc, "unknown clash group or ground");
         if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
-          fail("INVALID_POLICY", policy.loc, "declare the clash random stream for even odds");
+          conflicts.report(
+            "INVALID_POLICY",
+            policy.loc,
+            "declare the clash random stream for even odds",
+          );
       }
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {
           if (!randomStreams.some((stream) => stream.name === repertoire[field]))
-            fail(
+            conflicts.report(
               "INVALID_POLICY",
               `${policy.loc}#policy.utility.repertoire.${field}`,
               "routine stream is not declared in manifest.randomStreams",
@@ -1408,7 +1414,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         space: (id) => spaces.some(({ entry }) => entry.id === id),
       });
       if (unknown !== undefined)
-        fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
+        conflicts.report(
+          "INVALID_POLICY",
+          `${policy.loc}#policy.ownership.${unknown}`,
+          "unknown reference",
+        );
       const absent = stancesDisagreement(behavior.stances, {
         character: (id) => actorIds.has(id),
         thing: (id) =>
@@ -1417,7 +1427,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           behavior.plots?.entries.some((plot) => plot.id === id) === true,
       });
       if (absent !== undefined)
-        fail("INVALID_POLICY", `${policy.loc}#policy.stances.${absent}`, "unknown reference");
+        conflicts.report(
+          "INVALID_POLICY",
+          `${policy.loc}#policy.stances.${absent}`,
+          "unknown reference",
+        );
       behaviors.push(behavior);
       return;
     }
