@@ -62,7 +62,10 @@ export interface Position {
 export function person(player: number, position: Position) {
   return {
     principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
-    personaId: decodeOpaqueId(position.seating?.[player-1]?.persona ?? `guest-${player}`, "WorldPersonaId"),
+    personaId: decodeOpaqueId(
+      position.seating?.[player - 1]?.persona ?? `guest-${player}`,
+      "WorldPersonaId",
+    ),
     worldMembershipId: decodeOpaqueId(`member-${player}`, "WorldMembershipId"),
   };
 }
@@ -154,7 +157,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     warningActHash?: string,
   ) {
     const identity = person(player, before);
-    const memberships = new Map(before.seating?.map(s => [s.persona,s.roles]));
+    const memberships = new Map(before.seating?.map((s) => [s.persona, s.roles]));
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
     const authorization = {
@@ -188,7 +191,9 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       inputs: {
         ...authorization,
         ...identity,
-        roles: (memberships.get(identity.personaId) ?? roles).map((role) => decodeOpaqueId(role, "RoleId")),
+        roles: (memberships.get(identity.personaId) ?? roles).map((role) =>
+          decodeOpaqueId(role, "RoleId"),
+        ),
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
@@ -275,7 +280,9 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             ...(warningActHash && { warningActHash }),
             visitorAnchor: anchor,
             visitorListeners: bodies,
-            visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), memberships.get(body.personaId) ?? roles])),
+            visitorRoles: Object.fromEntries(
+              bodies.map((body) => [visitorKey(body), memberships.get(body.personaId) ?? roles]),
+            ),
             visitorSenses: sensesOf(visitors, identity),
             holdings: {
               possessions: state.entities.flatMap(({ objectId, heldBy }) =>
@@ -375,7 +382,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     return {
       defaultedGame,
       position: {
-        ...(before.seating && {seating:before.seating}),
+        ...(before.seating && { seating: before.seating }),
         document: live.document,
         clock,
         sequence,

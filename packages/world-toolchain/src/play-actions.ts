@@ -188,7 +188,12 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   }
 }
 
-export function command(position: Position, step: Step, gameId: string | undefined, offers: readonly VisitorOffer[]) {
+export function command(
+  position: Position,
+  step: Step,
+  gameId: string | undefined,
+  offers: readonly VisitorOffer[],
+) {
   const { player: _, outcomes: _outcomes, ...action } = step;
   switch (action.kind) {
     case "setup":
@@ -206,7 +211,11 @@ export function command(position: Position, step: Step, gameId: string | undefin
       return {
         type: "visitor.commons",
         payload: {
-          action: { kind: action.kind, gameId, personaId: person(action.guest, position).personaId },
+          action: {
+            kind: action.kind,
+            gameId,
+            personaId: person(action.guest, position).personaId,
+          },
         },
       };
     case "game-pass":
@@ -405,7 +414,9 @@ export async function* choices(
   // Try recipients first so a pending transfer can complete before unrelated floor positions.
   const turnOrder = Array.from({ length: players }, (_, i) => i + 1);
   const offered = (player: number) =>
-    Number(state.gifts?.some((g) => g.to.personaId === person(player, position).personaId) ?? false);
+    Number(
+      state.gifts?.some((g) => g.to.personaId === person(player, position).personaId) ?? false,
+    );
   if (state.gifts) turnOrder.sort((a, b) => offered(b) - offered(a));
   for (const player of turnOrder) {
     const { personaId } = person(player, position);
@@ -495,7 +506,10 @@ export async function* choices(
           yield [{ player, kind: "game-invite", guest }];
       }
   }
-  if (scope.departure && turnOrder.filter(n => spaceOf(n) && !bodyOf(n)?.needs?.diedBy).length > 1)
+  if (
+    scope.departure &&
+    turnOrder.filter((n) => spaceOf(n) && !bodyOf(n)?.needs?.diedBy).length > 1
+  )
     for (let player = 1; player <= players; player++)
       if (spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "leave" }];
 }
