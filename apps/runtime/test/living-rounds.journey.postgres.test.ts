@@ -2,6 +2,7 @@
 // test-seconds: 35
 // test-claim: Resident rounds continue across places, wait quietly and meet guests in the room they reach.
 // test-reason: Requires the live guest tools, PostgreSQL place dispatch and replay.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { gallery, hall, journey, keeper } from "./living-play.js";
 
@@ -11,7 +12,7 @@ const policy = { livingOnly: true, carrying: true, actLengths: { move: 10000 } }
 
 it("continues a round across places with models off and quiet blocked retries", async (ctx) => {
   const tower = "beacon.tower";
-  const { act, read, replays } = await journey(ctx, {
+  const { act, events, replays } = await journey(ctx, {
     policy: {
       ...policy,
       residentRounds: [
@@ -34,22 +35,28 @@ it("continues a round across places with models off and quiet blocked retries", 
       ],
     },
   });
-  const arrivals = () =>
-    read(
-      `SELECT clockgrove.order_told_field(payload,'spaceId') AS room FROM clockgrove.events WHERE event_type='place.arrived' ORDER BY journal_position`,
-    );
+  const records = async (type: string) =>
+    (await events())
+      .filter((e) => e.type === type)
+      .map(
+        (e) =>
+          decodeCanonicalNode(e.payload.kernelEvent) as {
+            simulationTime: bigint;
+            payload: { spaceId?: string; actorId?: string };
+          },
+      );
+  const arrivals = async () => (await records("place.arrived")).map((e) => e.payload.spaceId);
   await act(walk);
   await act({ kind: "go", exit: "south" });
-  await expect.poll(arrivals).toEqual([{ room: tower }]);
+  await expect.poll(arrivals).toEqual([tower]);
   await act(walk);
   await act({ kind: "go", exit: "south" });
-  await act(walk);
-  await expect.poll(arrivals).toEqual([{ room: tower }, { room: gallery }]);
+  await expect.poll(arrivals).toEqual([tower, gallery]);
   expect(
-    await read(
-      `SELECT simulation_time::text AS at FROM clockgrove.events WHERE event_type='resident.stepped' AND clockgrove.order_told_field(payload,'actorId')='beacon.pilot' ORDER BY simulation_time`,
-    ),
-  ).toEqual([{ at: "100000" }, { at: "110000" }]);
+    (await records("resident.stepped"))
+      .filter((e) => e.payload.actorId === "beacon.pilot")
+      .map((e) => e.simulationTime),
+  ).toEqual([100000n, 110000n]);
   await replays(gallery);
   await replays(tower);
 });
