@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 28
 // test-claim: Explicit rest explains missing or exhausted fatigue and still passes time for work and care.
 // test-reason: Guest words, locked fatigue and the resulting clock cross MCP, the Worker and PostgreSQL.
 import { expect, it } from "vitest";

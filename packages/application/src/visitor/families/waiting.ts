@@ -8,7 +8,7 @@ import {
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
-import { refused } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { joined } from "../reading.js";
@@ -27,6 +27,13 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   ...refused(refusal),
   visitorDenial: "policy-denied",
 });
+
+function restFeedback({ policy, state, personaId }: VisitorAct) {
+  if (!policy.tiredness) return { code: "policy-denied", reason: "Nothing here tires you." };
+  if (tirednessOf(policy, state, personaHolder(personaId)) === 0)
+    return { code: "not-tired", reason: "You are not tired." };
+  return undefined;
+}
 
 /** Only players whose word is needed perceive a wait request. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
@@ -93,22 +100,14 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
   run(act, { wait, rest }) {
     const { behavior, commandId, locked, policy, spaceId, state } = act;
     const { clockPolicy, visitorListeners } = locked;
-    const feedback = !rest
-      ? undefined
-      : !policy.tiredness
-        ? { code: "policy-denied", reason: "Nothing here tires you." }
-        : tirednessOf(policy, state, personaHolder(act.personaId)) === 0
-          ? { code: "not-tired", reason: "You are not tired." }
-          : undefined;
+    const feedback = rest ? restFeedback(act) : undefined;
     // A timed care break also advances hunger, exposure and treatment.
-    if (
-      feedback &&
-      (!policy.playerNeeds ||
-        typeof wait === "boolean" ||
-        wait.minutes === undefined ||
-        clockPolicy?.time !== "play")
-    )
-      return denied(feedback);
+    const careBreak =
+      policy.playerNeeds &&
+      typeof wait !== "boolean" &&
+      wait.minutes !== undefined &&
+      clockPolicy?.time === "play";
+    if (feedback && !careBreak) return denied(feedback);
     if (clockPolicy?.time !== "play")
       return denied({
         code: "time-runs-on",
