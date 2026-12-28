@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: A play_* answer keeps the act's outcome whatever the reads after it do, says how time moves while the
-//   world is still catching up, and offers the acts the world would take, trades without a plot too.
+//   world is still catching up, and offers the acts the world would take, one it never judged and trades without a
+//   plot too.
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
@@ -87,6 +88,24 @@ it("keeps an act's outcome when the world can't be read after it, and time while
     unobserved: { ok: false, error: "observation_failed" },
   });
   expect(done).not.toHaveProperty("may");
+});
+
+it("offers a complete act the look opens that the world never judged, and none it refused", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const open = [
+    { kind: "harm-agreement", choice: "present" },
+    { kind: "rest" },
+    { kind: "drink", objectId: "well" },
+  ];
+  const look = () =>
+    Response.json({ ok: true, spaceId: "hall", care: open.map((act) => ({ act })) });
+  const acts = [{ kind: "claim" }, { kind: "let-go" }, { kind: "make" }];
+  const ready = [{ kind: "rest", minutes: 1 }];
+  const refused = [{ kind: "drink", objectId: "well" }, { kind: "claim" }];
+  const world = () => Response.json({ time, acts, ready, refused });
+  const { may } = (await act({ look, world })) as { may: { act: object[]; inputs: object[] } };
+  expect(may.act).toEqual([{ kind: "wait" }, ...ready, open[0], { kind: "let-go" }]);
+  expect(may.inputs).toContainEqual({ kind: "make" });
 });
 
 it("offers trades wherever the world has trading, though it has no plots", async () => {

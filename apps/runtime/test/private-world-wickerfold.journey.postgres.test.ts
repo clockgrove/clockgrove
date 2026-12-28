@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 120
+// test-seconds: 140
 // test-claim: The same acts in the shared Wickerfold and in a private one get the same answers and refusals, and leave the same events and state, apart from identity.
 // test-reason: Sameness must hold from the guest's tool to the database, through routes, authority, rules and storage.
 import { mkdtemp, rm } from "node:fs/promises";

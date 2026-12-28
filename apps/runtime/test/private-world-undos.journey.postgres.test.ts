@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 45
 // test-claim: In a private Tallowmere, fifty acts taken back one at a time leave the next look as quick as before; what the pack
 //  keeps stays and the player is told; a look says an act may be taken back exactly when it is, and only to its player; a player still busy with an act taken back is free again, and what waited behind it is never done; and a world whose time runs on its own and anyone may enter refuses.
 // test-reason: The work of a look is counted by the database under the whole engine.

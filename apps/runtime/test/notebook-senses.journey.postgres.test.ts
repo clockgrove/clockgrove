@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 8
 // test-claim: A player's notebook has what their own acts told them in and out of the dark: what they heard
 //  by listening, found by touch and brought about, and a sound that stopped; it calls a dark place only
 //  Darkness and has nothing said in a room they had left; a body that only hears is not told what a place looks like.

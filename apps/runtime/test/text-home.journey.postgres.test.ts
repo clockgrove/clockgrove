@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 23.44
+// test-seconds: 7.2
 // test-claim: The plain-text Home command returns the player-authorized directory and current world
 //   status through dev:world, and handles a real read refusal without leaking partial results.
 // test-reason: Real-stack product text-parity journey provisions PostgreSQL and the production

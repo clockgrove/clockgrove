@@ -143,9 +143,9 @@
   },
   "test/cli/scenario.test.ts": {
     "tier": 1,
-    "seconds": 7.8,
+    "seconds": 20,
     "claim": "The scenario command replays every small-pack scenario in Node and workerd and refuses unknown or ambiguous names",
-    "reason": "Measured 7.8 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "reason": "Measured 7.8 s locally and 20 s on a CI runner, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/cli/simulate.test.ts": {
     "tier": 0,
@@ -265,9 +265,9 @@
   },
   "test/scenario/summarised.test.ts": {
     "tier": 1,
-    "seconds": 13.4,
+    "seconds": 22,
     "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
-    "reason": "Measured 13.4 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
+    "reason": "Measured 13.4 s locally and 22 s on a CI runner, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/visitor-leave.journey.test.ts": {
     "tier": 0,

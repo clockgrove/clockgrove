@@ -95,7 +95,7 @@ it("reads who gives sealed orders, how many, what they contain, how long they wa
       games: [
         {
           ...game,
-          turns: { ...turns, acts: [...turns.acts, "say", "game-agree"], phases: [phase] },
+          turns: { ...turns, acts: [...turns.acts, "say", "emote", "game-agree"], phases: [phase] },
           endings: [{ ...game.endings[0], when }],
         },
       ],
@@ -106,6 +106,8 @@ it("reads who gives sealed orders, how many, what they contain, how long they wa
   const bid = { ...choosing, choose: { by: "bid", most: 10 } };
   expect(parse(bid, { is: "chosen", phase: "night" }).turns?.phases).toStrictEqual([bid]);
   const orders = (changes: object) => ({ ...sealed, orders: { ...sealed.orders, ...changes } });
+  const speech = orders({ kinds: ["say"] });
+  expect(parse(speech).turns?.phases).toStrictEqual([speech]);
   for (const [phase, path, when] of [
     [choosing, "turns.phases[0]"],
     [{ ...sealed, choose: vote.choose }, "turns.phases[0]"],
@@ -115,7 +117,7 @@ it("reads who gives sealed orders, how many, what they contain, how long they wa
       { ...choosing, choose: { by: "vote", options: [{ id: "north", name: "N".repeat(449) }] } },
       "turns.phases[0].choose.options[0].name",
     ],
-    [orders({ kinds: ["say"] }), "turns.phases[0].orders.kinds[0]"],
+    [orders({ kinds: ["emote"] }), "turns.phases[0].orders.kinds[0]"],
     [orders({ kinds: ["game-agree"] }), "turns.phases[0].orders.kinds[0]"],
     [{ ...sealed, conflicts: "all" }, "turns.phases[0].conflicts"],
     [{ ...sealed, missing: "wait" }, "turns.phases[0].missing"],

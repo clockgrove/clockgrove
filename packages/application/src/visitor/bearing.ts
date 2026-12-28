@@ -3,6 +3,7 @@ import {
   carriedAlong,
   type PersonEventData,
   personaHolder,
+  type ResidentHoldFact,
   withContents,
 } from "@clockgrove/domain";
 import {
@@ -17,7 +18,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 import { confirmFalls } from "./confirming.js";
-import { VISITOR_TRANSITION } from "./events.js";
+import { VISITOR_COMMONS, VISITOR_TRANSITION } from "./events.js";
 import { afterSupportChange, frameOf, installedMap, settlingGone } from "./mobility.js";
 
 type Told = Parameters<typeof causedEvents>[2][number];
@@ -51,6 +52,7 @@ export function recordTold(
   act: VisitorAct,
   events: readonly (PersonEventData | Told)[],
   record: ControlRecord = {},
+  released?: Extract<ResidentHoldFact, { action: "release-holds" }>,
 ): WorldCommandAppend {
   let lifecycle = causedEvents(act, act.state, events);
   let after = followed(act.state, lifecycle);
@@ -77,7 +79,17 @@ export function recordTold(
   if (!result.ok) return refused(result);
   const warning = confirmFalls(act, result.record.notices);
   if (warning) return warning;
-  return act.perceiveEvents(act.append(VISITOR_TRANSITION, null, { ...result.record, ...record }));
+  const payload = released && {
+    revision: act.state.revision.toString(),
+    simulationTime: act.state.simulationTime.toString(),
+    fact: released,
+  };
+  return act.perceiveEvents(
+    act.append(released ? VISITOR_COMMONS : VISITOR_TRANSITION, payload ?? null, {
+      ...result.record,
+      ...record,
+    }),
+  );
 }
 
 /**

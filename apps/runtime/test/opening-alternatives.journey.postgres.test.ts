@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 4.8
 // test-claim: Only players after the reveal get the recorded opening alternatives.
 // test-reason: Requires installed birth, PostgreSQL and MCP guest authorization.
 import { createHash } from "node:crypto";

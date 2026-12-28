@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 50
+// test-seconds: 90
 // test-claim: In one town a game is won, one lost, one given up and one agreed to end, two at once
 //  apart; a grower remembers an ending, a score carries over, only a private world stops, and a
 //  client's claim of a test of skill comes to the same in a town and in a private world.

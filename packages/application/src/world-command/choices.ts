@@ -6,7 +6,8 @@ import { admitVisitorAct } from "../visitor-command.js";
 import { VisitorBusyError } from "./play-time.js";
 import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
 
-type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
+  Partial<Pick<VisitorOffer, "says">>;
 
 /** Bind the finite choices of a perceived scene. Words, quantities and reports stay with the player. */
 function* bound(offer: VisitorOffer): Generator<Candidate> {
@@ -38,7 +39,11 @@ function* bound(offer: VisitorOffer): Generator<Candidate> {
   }
 }
 
-/** Judge each proposal independently against the same head. No live partition or provider is shared. */
+/**
+ * Judge each proposal independently against the same head: `ready` would be accepted or ask to
+ * confirm, `refused` would not. One that names too little to judge is in neither. No live partition
+ * or provider is shared.
+ */
 export function visitorChoices(
   [request, locked, installed, behavior]: Parameters<typeof visitorMoveJudge>,
   view: {
@@ -56,6 +61,10 @@ export function visitorChoices(
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
   });
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
+  // The preview locks a move, so no recipient is named. Only preview helpers on the authorised roster.
+  const nearby = new Set(view.people.map((p) => p.id));
+  const presentPersonas =
+    state.visitors?.flatMap((b) => (nearby.has(b.personaId) ? [b.personaId] : [])) ?? [];
   const candidates: Candidate[] = [...view.extra];
   const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
     const asked = {
@@ -72,7 +81,9 @@ export function visitorChoices(
       return runVisit(
         { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
         asked,
-        snapshot,
+        snapshot.holdings && (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
+          ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
+          : snapshot,
         attribution,
         behavior,
         state,
@@ -94,17 +105,17 @@ export function visitorChoices(
       }
     }
   });
-  return candidates.filter((candidate) => {
-    if (!view.available(candidate)) return false;
+  const accepted = (candidate: Candidate) => {
+    const { type, payload } = candidate;
     try {
-      const result = judge(candidate.type, candidate.payload);
+      const result = judge(type, payload);
       if (!result) return false;
       const answer = result.stableResult as {
         refusal?: { code?: string; reason?: string };
         found?: readonly unknown[];
         sounds?: readonly string[];
       };
-      if (candidate.type === "visitor.sense" && !("target" in candidate.act)) {
+      if (type === "visitor.sense" && !("target" in candidate.act)) {
         if (result.outcome === "committed")
           return !!(answer.found?.length || answer.sounds?.length);
         if (answer.refusal?.code === "state-condition" && answer.refusal.reason)
@@ -113,9 +124,22 @@ export function visitorChoices(
       if (result.outcome === "committed") return true;
       return answer.refusal?.code === "confirmation-required";
     } catch (error) {
-      if (error instanceof ContractDecodeError || error instanceof AuthorizationRefusedError)
-        return false;
+      if (error instanceof ContractDecodeError) return undefined;
+      if (error instanceof AuthorizationRefusedError) return false;
       throw error;
     }
-  });
+  };
+  const ready: Candidate[] = [];
+  const refused: Candidate[] = [];
+  const judged = new Set<string>();
+  for (const candidate of candidates) {
+    const { act, type, payload } = candidate;
+    // The caller may propose what the scene offers too.
+    const key = JSON.stringify([type, act, payload]);
+    if (judged.has(key) || !view.available(candidate)) continue;
+    judged.add(key);
+    const answer = accepted(candidate);
+    if (answer !== undefined) (answer ? ready : refused).push(candidate);
+  }
+  return { ready, refused };
 }

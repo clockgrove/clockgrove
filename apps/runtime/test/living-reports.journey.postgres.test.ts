@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 10
+// test-seconds: 3.8
 // test-claim: A storyteller reports a living act and misunderstood words beside engine calls without charging the engine or exposing conversation.
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
 import { expect, it } from "vitest";

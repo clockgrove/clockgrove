@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 9.7
 // test-claim: Walking to the stairs and lighting the hut lantern still wins Quiet for both guests.
 // test-reason: The lamp, the sound and the two players' results must agree after the runtime restarts.
 import { mkdtemp, rm } from "node:fs/promises";

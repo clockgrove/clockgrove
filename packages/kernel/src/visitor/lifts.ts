@@ -11,6 +11,7 @@ import {
   findEntity,
   type Holder,
   handsOnWays,
+  helpingResidents,
   invitation,
   isCharacter,
   type Lift,
@@ -676,11 +677,13 @@ export function decideLiftCarried(
   return { ok: true, events: [carried] as const } as const;
 }
 
-/** Why a character asked something else will not: its hands are on what it bears with others. */
+/** An errand or another request must not interrupt agreed help. */
 export function bearingDenial(policy: InstalledMap, state: WorldState, character: ObjectId) {
-  return liftOf(state, characterHolder(character)) === undefined
-    ? undefined
-    : `${personName(policy, character)} is lifting something with others.`;
+  if (liftOf(state, characterHolder(character)))
+    return `${personName(policy, character)} is lifting something with others.`;
+  return helpingResidents(state).has(character)
+    ? `${personName(policy, character)} is already helping someone.`
+    : undefined;
 }
 
 /** Whoever `id` names in the room `spaceId`: a character there, or else a visitor by their persona. */

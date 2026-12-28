@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 5
 // test-claim: A join completed by play_act retry gives the authored opening before the first look and in recap.
 // test-reason: Lose command replies at the transport boundary after a real runtime commit and replay its receipt.
 import { randomUUID } from "node:crypto";

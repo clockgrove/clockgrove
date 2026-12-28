@@ -183,11 +183,12 @@ it("entry 1 asks on start and join before entry 2 blows, falls, collapse, battle
   for (const player of [ada, ben]) {
     expect(player.howTo).toContain("a blow from a player or resident costs 1500");
     expect(player.howTo).toContain("Do you agree");
-    expect(player.may.act).toContainEqual(present);
+    for (const choice of ["present", "including-away", "withdraw"])
+      expect(player.may.act).toContainEqual({ ...present, choice });
   }
   await play(ben.token, "agree to harm while present only");
   const held = await play(ada.token, pickup);
-  expect(held.may.act).toContainEqual({ kind: "strike" });
+  expect(held.may.inputs).toContainEqual({ kind: "strike" });
   expect((await act(ada.token, strike(ben.personaId))).outcome.code).toBe("no-harm");
   expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(10000);
   const { token } = ada;

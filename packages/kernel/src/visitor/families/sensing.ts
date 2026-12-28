@@ -112,7 +112,16 @@ export function decideLivingSense(
   visitor: Here,
   action: SensoryAction | { readonly kind: "hide"; readonly target: string },
 ) {
-  if (action.kind !== "hide") return decideVisitorSense(policy, current, visitor, action);
+  if (action.kind !== "hide") {
+    const decision = decideVisitorSense(policy, current, visitor, action);
+    if (decision.ok && "target" in action && !decision.facts.length)
+      return {
+        ok: false,
+        code: "light-unchanged",
+        reason: action.kind === "light" ? "It is already lit." : "It is already out.",
+      } as const;
+    return decision;
+  }
   const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
   if (!resolved.ok) return resolved;
   const { objectId } = resolved;

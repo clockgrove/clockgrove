@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 90
 // test-claim: over /mcp, a visitor to Wickerfold finds a plot its grower watered that morning, is
 //  helped by a willing grower asked in its own words, has its offers taken or declined, and takes
 //  one a grower made in its own words

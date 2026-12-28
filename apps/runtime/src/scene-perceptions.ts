@@ -147,6 +147,7 @@ import {
   describeHandling,
   giftChanges,
   handlingName,
+  holdChanges,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
@@ -1310,6 +1311,40 @@ export async function readScenePerceptions(
     if ((request.notebook || request.mediaHistory) && !placeIn(at)) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
+    if (!media && visitors && placeIn(at) && entry.before.holdsFor !== at.holdsFor) {
+      for (const { action, hold } of holdChanges(event, entry.before, at)) {
+        const mine = visitorKey(hold.asker) === visitorKey(identity);
+        if (!mine && (!hold.player || visitorKey(hold.player) !== visitorKey(identity))) continue;
+        const asker = publicVisitor(entry.before, hold.asker.personaId).name;
+        const helper =
+          hold.helper.kind === "persona"
+            ? publicVisitor(entry.before, hold.helper.personaId).name
+            : ((await shownThing(entry.before, visitor, hold.helper.objectId))?.name ?? "Someone");
+        const thing = handlingName(await shownThing(entry.before, visitor, hold.objectId));
+        const description = {
+          asked: mine
+            ? `You ask ${helper} to hold ${thing}.`
+            : `${asker} asks you to hold ${thing}. You can accept or decline.`,
+          accepted: `${helper} is holding ${thing} for ${asker}.`,
+          declined: `${helper} declines to hold ${thing} for ${asker}.`,
+          withdrawn: `${asker} withdraws the request to hold ${thing}.`,
+          returned: `${helper} gives ${thing} back to ${asker}.`,
+          "set-down": `${thing} is set down where ${helper} stands.`,
+        }[action];
+        await emit(event.partitionSequence, event, HOLDING_ALONE, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-hold@1",
+          reasonCode: "direct-target",
+          modality: "social",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: clipped(description),
+        });
+      }
+    }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
     const doer: WorldPersonaId | undefined = actingPersona;
@@ -2372,7 +2407,13 @@ export async function readScenePerceptions(
         "objectId" in kernelEvent.payload &&
         kernelEvent.type.startsWith("lift.") &&
         (!map ||
-          !identifiableItem(map, visitor, kernelEvent.payload.objectId, !dark && (await sees())));
+          !identifiableItem(
+            map,
+            visitor,
+            kernelEvent.payload.objectId,
+            // A load that is itself the light is seen as it leaves the dark behind it.
+            (!dark || !!light) && (await sees()),
+          ));
       const line = describeTogether(kernelEvent, {
         visible: seenPerson,
         invitedBy,

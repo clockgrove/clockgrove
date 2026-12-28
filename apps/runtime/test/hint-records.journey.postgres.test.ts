@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 14
 // test-claim: A player can reread exact private replies and the owner sees all rulings. Undo, replay and restart spend nothing twice.
 // test-reason: Recovery, ownership and durable reservations require the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

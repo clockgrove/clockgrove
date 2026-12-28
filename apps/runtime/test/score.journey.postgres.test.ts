@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 14
 // test-claim: A living game's private score explanations follow acts, perceptions and undo.
 // test-reason: Requires two authenticated guests in a private world, replay and actual command receipts.
 import { expect, it } from "vitest";

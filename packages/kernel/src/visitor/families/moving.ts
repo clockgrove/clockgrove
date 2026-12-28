@@ -60,6 +60,11 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   const called = ({ objectId }: WorldEntity) =>
     knows(objectId) ? personName(policy, objectId) : "What you lead";
   const borne = walkers.flatMap(cargo);
+  if (
+    exit?.way?.emptyHanded &&
+    (inventory.length || shared.length || borne.length || visitor.alongside?.length)
+  )
+    return refuse("policy-denied", "You must carry nothing to go that way.");
   if (policy.carrying && exit) {
     const travel = carrierDenial(
       policy,

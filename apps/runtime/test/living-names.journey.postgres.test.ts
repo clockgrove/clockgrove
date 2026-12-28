@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 27
 // test-claim: Living handles, names and time-free choices agree across looks and acts with and without discovery.
 // test-reason: Exercises guest tools and the command receipts of real PostgreSQL worlds.
 import { expect, it } from "vitest";

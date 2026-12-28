@@ -216,6 +216,8 @@ export function visitorUseLimit(
     return refuse("target-unsupported", "The target does not support that use.");
   if (!targetPolicy.visitorUses?.includes(use))
     return refuse("policy-denied", "Visitors may not use the target that way.");
+  if (!held && targetPolicy.heldToolUses?.includes(use))
+    return refuse("tool-unreachable", "You need to hold the tool first.");
   const theirs = consentDenial(
     policy,
     state,

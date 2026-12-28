@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 9.5
 // test-claim: Replay preserves force marks and footprints, and successive undos restore each earlier view and state.
 // test-reason: Private play, journal recovery and undo must agree on the same PostgreSQL partition.
 import { verifyPartitionReplay } from "@clockgrove/application";

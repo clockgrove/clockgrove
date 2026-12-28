@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 14
+// test-seconds: 5.8
 // test-claim: A guest's words obey exit restrictions and give repeatable passage with a follower.
 // test-reason: Exercises the Worker, guest tools, referee choice and both PostgreSQL place owners.
 

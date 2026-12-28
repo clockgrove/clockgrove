@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 4
+// test-seconds: 6.4
 // test-claim: Automatically resumes quiet-hour delivery after actor replacement without another
 //   turn or duplicate send
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

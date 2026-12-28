@@ -124,6 +124,7 @@ function takesExit(
 ): boolean {
   // Nobody is there to give a carrier a leg up or a steady hand.
   if (passageHeld(policy, state, from, exit.name)) return false;
+  if (exit.way?.emptyHanded && held.length) return false;
   if (exit.way?.high || exit.way?.steady || climbDenial(policy, body, exit)) return false;
   const ways = { from: from as SpaceId, to: exit.to as SpaceId };
   const kind = bodyOf(policy, bodyKind(body));

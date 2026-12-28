@@ -51,6 +51,32 @@ function missingFields(choice: Fields) {
   );
 }
 
+/** Whether `choice` is `act`, with nothing or more filled in. */
+const fills = (act: Fields) => (choice: Fields) =>
+  Object.entries(act).every(([key, value]) => choice[key] === value);
+
+/** Resolve only a unique offer in this visitor's scene. The command judges it again. */
+export async function holdWords(shared: SharedPlay, token: string, words: string) {
+  const phrase = words
+    .trim()
+    .replace(/[.!?]$/u, "")
+    .toLowerCase();
+  if (
+    !/^(ask .+ to hold |agree to hold |decline to hold |end holding |withdraw the request to hold )/u.test(
+      phrase,
+    )
+  )
+    return;
+  const world = await shared.observe(WORLD_ROUTE, token, await shared.authorizedScope(token));
+  const matches = list(world.holdChoices).filter(
+    ({ says }) =>
+      typeof says === "string" &&
+      (says.toLowerCase() === phrase ||
+        says.toLowerCase().replace(/ for you$/u, " for me") === phrase),
+  );
+  return matches.length === 1 ? message(matches[0]!.act) : undefined;
+}
+
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
@@ -79,7 +105,7 @@ async function tell(
     if (world.steppedOut === true && offered.some((a) => a.kind === "sleep"))
       act.push({ kind: "sleep", minutes: 1 });
     // A player may still need to choose a recipient or supply an external receipt.
-    const refused = offered.length ? list(world.refused) : [];
+    const refused = offered.length ? list(world.refusedSenses) : [];
     const inputs = offered.filter((choice) => missingFields(choice).length > 0);
     if (offered.length)
       for (const choice of list(world.ready)) {
@@ -93,10 +119,25 @@ async function tell(
         if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
         act.push(choice);
       }
+    // What is open and complete, yet was never judged, is still the player's to ask for.
+    if (Array.isArray(world.refused)) {
+      const judged = [...act, ...list(world.ready), ...list(world.refused)];
+      const withheld = Array.isArray(world.withheld) ? world.withheld : [];
+      for (const choice of offered)
+        if (
+          playedActs.has(String(choice.kind)) &&
+          !withheld.includes(choice.kind) &&
+          !missingFields(choice).length &&
+          !judged.some(fills(choice))
+        )
+          act.push(choice);
+    }
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,
-      ...(seen && { look }),
+      ...(seen && {
+        look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
+      }),
       time: world.time,
       may: {
         act,

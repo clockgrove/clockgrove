@@ -35,7 +35,12 @@ interface Due {
   completedLap: boolean;
   at: SimTimeMs;
 }
-export function nextRound(state: WorldState, map: InstalledMap | undefined, through: bigint) {
+export function nextRound(
+  state: WorldState,
+  map: InstalledMap | undefined,
+  through: bigint,
+  busy: ReadonlySet<string>,
+) {
   let due: Due | undefined;
   if (!map?.residentRounds && !state.residentRounds?.length) return;
   const cursors = new Map(state.residentRounds?.map((row) => [row.actorId, row]));
@@ -49,6 +54,7 @@ export function nextRound(state: WorldState, map: InstalledMap | undefined, thro
     const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
     if (at == null || at > through) continue;
     if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
+    if (round?.steps[cursor?.index ?? 0] && busy.has(actorId)) continue;
     const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
     if (!due || time < due.at || (time === due.at && actorId < due.actorId))
       due = {

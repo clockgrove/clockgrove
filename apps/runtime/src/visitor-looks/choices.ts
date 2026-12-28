@@ -2,11 +2,16 @@ import { type VisitorOffer, visitorChoices } from "@clockgrove/application";
 import { holdingView, lookAsVisitor } from "@clockgrove/kernel";
 import { livingLook } from "../visitor-look.js";
 import { behaviorPolicy } from "../visitor-plot.js";
+import { harmActs } from "./care-acts.js";
 import type { Look, OpenAct, SightedRead } from "./family.js";
 import { peopleHere } from "./people.js";
 import { withVisitorSnapshot } from "./way-back.js";
 
-type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
+  Partial<Pick<VisitorOffer, "says">>;
+
+/** Attempts the menu leaves out of a dark place: listing one would tell what is fastened there. */
+const darkAttempts = ["force", "fasten", "unfasten"];
 
 const orderActs = new Set(["visitor.question", "visitor.detain", "visitor.hear"]);
 
@@ -37,7 +42,12 @@ function played({ act, type, payload }: Candidate) {
   return act;
 }
 
-/** Proposals made from the same placements and visible roster as this visitor's look. */
+/**
+ * Proposals made from the same placements and visible roster as this visitor's look, by whether the
+ * rules take them now, and the kinds withheld from the menu. When the world moved on since `read`,
+ * none is in either list: what the look opens is then listed unjudged. Undefined when the world
+ * takes no act of theirs.
+ */
 export async function choices(
   read: Pick<
     SightedRead,
@@ -58,11 +68,13 @@ export async function choices(
 ) {
   const { sight, state, visitor, authorization } = read;
   const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
-  const refused: Candidate["act"][] = [];
-  if (!view.ok || state.games?.over) return { ready: [] };
+  if (!view.ok || state.games?.over) return undefined;
+  const refusedSenses: Candidate["act"][] = [];
+  const holdChoices: { act: VisitorOffer["act"]; says: string }[] = [];
   const look: Look = { ...read, view, watching: false, clockPolicy: undefined };
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
+  const withheld = lighting.light === "dark" ? darkAttempts : [];
   const kinds = new Set(acts.map((a) => a.kind));
   const extra: Candidate[] = [];
   const add = (act: Candidate["act"], type: string, fields: object) =>
@@ -88,6 +100,8 @@ export async function choices(
         holdingId: table.holdingId,
         pileId: pile.id,
       });
+  // One that still needs the player's choice, or is no commons act, never decodes, so it is not judged.
+  for (const act of acts) commons(act);
   for (const targetId of restore) {
     const action = { kind: "restore", targetId };
     add(action, "visitor.use", { action });
@@ -99,6 +113,7 @@ export async function choices(
     if (sight.policy.playerNeeds || sight.policy.tiredness?.warm)
       add({ kind: "rest", ...wait }, "visitor.wait", wait);
   }
+  for (const action of harmActs(sight.policy)) add(action, "visitor.care", { action });
   if (sight.policy.playerNeeds)
     add({ kind: "fatal" }, "visitor.care", { action: { kind: "fatal", agree: ["harm", "fatal"] } });
   if (sight.policy.carrying)
@@ -121,8 +136,22 @@ export async function choices(
     : undefined;
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
-    if (typeof act.personId === "string" && !nearby.has(act.personId)) return false;
+    if (
+      typeof act.personId === "string" &&
+      !nearby.has(act.personId) &&
+      !(act.kind === "ask-hold" && visible.has(act.personId))
+    )
+      return false;
     if (typeof act.objectId === "string" && !visible.has(act.objectId)) return false;
+    // Keep the words of visible requests even when the answer will be a refusal.
+    if (
+      type === "visitor.commons" &&
+      candidate.says &&
+      ["ask-hold", "accept-hold", "decline-hold", "end-hold"].includes(act.kind)
+    ) {
+      holdChoices.push({ act, says: candidate.says });
+      return true;
+    }
     if (act.kind === "amount-clash")
       return !!clashes?.some(
         ({ id, left, right }) =>
@@ -130,8 +159,7 @@ export async function choices(
       );
     if (type === "visitor.wait") return extra.includes(candidate);
     if (act.kind === "touch" || act.kind === "listen") return kinds.has(act.kind);
-    if (["force", "fasten", "unfasten"].includes(act.kind) && lighting.light === "dark")
-      return false;
+    if (withheld.includes(act.kind)) return false;
     if (type === "visitor.commons")
       return extra.includes(candidate) || act.kind.startsWith("game-") || kinds.has(act.kind);
     if (orderActs.has(type)) return true;
@@ -159,8 +187,16 @@ export async function choices(
     (request, locked, installed, behavior) =>
       visitorChoices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
-        { people, shown, extra, available, refusedSense: (act) => refused.push(act) },
+        { people, shown, extra, available, refusedSense: (act) => refusedSenses.push(act) },
       ),
+    true,
   );
-  return { ready: (judged ?? []).map(played), ...(refused.length && { refused }) };
+  const { ready = [], refused = [] } = judged ?? {};
+  return {
+    ready: ready.map(played),
+    refused: refused.map(played),
+    refusedSenses,
+    withheld,
+    holdChoices,
+  };
 }

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.3
+// test-seconds: 13
 // test-claim: Authenticates HTTP MCP install, OAuth callback, review, bind, refresh and revoke
 //   through PostgreSQL without exposing credentials
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

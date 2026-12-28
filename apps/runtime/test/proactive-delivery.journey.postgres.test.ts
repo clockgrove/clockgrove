@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9.3
+// test-seconds: 11
 // test-claim: Delivers a canonical proactive reply once with snapshotted intent, consent and
 //   quiet-hour governance
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

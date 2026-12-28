@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 47
 // test-claim: Both walks win after a live swap and speakers recall only personal transfers.
 // test-reason: Private guest actions, possessions and game settlement cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -73,6 +73,13 @@ not be online.
 On return, tell only this player their look's `standing`: the `instruction`, or why it `ended` and what roused
 them.
 
+## Holding a thing for someone
+
+Send `ask-hold` with the `objectId` you carry and the `personId` of someone here.
+A resident answers immediately. A player replies with `accept-hold` or `decline-hold`
+and the request’s `holdId`. Either participant can use `end-hold` with that id.
+If the asker is away or cannot carry the thing, it stays where the helper stands.
+
 ## Helping at a way
 
 Ask someone here for a `leg-up`, to `steady` a way or to `hold-open` a way with

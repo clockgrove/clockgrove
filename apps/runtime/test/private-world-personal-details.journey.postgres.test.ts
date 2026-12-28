@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 9.6
 // test-claim: The same guest-enabled pack asks friends once, refuses strangers and never confirms passwords or IDs.
 // test-reason: Admission, judge calls, signed tickets and committed speech cross the Worker and PostgreSQL.
 import path from "node:path";
