@@ -425,7 +425,11 @@ it("checks resident roles against visitor actions, movement and seeded mobility"
     error: {
       code: "INVALID_POLICY",
       path: "manifest.policies[1].entities[2].manner",
-      message: "a resident cannot be portable",
+      message: [
+        "manifest.policies[1].entities[2].manner: a resident cannot be portable",
+        "manifest.policies[1].residentRounds[0].steps[0].objectId: expected a carryable thing",
+        "manifest.policies[1].residentRounds[0].steps[2].leaveId: expected a carryable thing",
+      ].join("\n"),
     },
   });
 });
