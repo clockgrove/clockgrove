@@ -20,7 +20,7 @@ export function withContents(
 
 /** An entity gone to another space: in no shelter, on no walk; an actor chooses anew there. */
 export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose): WorldEntity {
-  const { locationId: _location, movement: _route, ...body } = entity;
+  const { locationId: _location, movement: _route, answeredCall: _call, ...body } = entity;
   if (!body.needs && !body.conversationMode) return { ...body, spaceId, pose };
   const { selectedAction: _choice, settledDwells: _dwells, ...actor } = body;
   return { ...actor, spaceId, pose };

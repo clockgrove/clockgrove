@@ -39,6 +39,7 @@ export type CharacterEventData =
       payload: Readonly<{
         objectId: ObjectId;
         fromSpaceId: SpaceId;
+        answeredCall?: ObjectId;
         tracks?: readonly Track[];
         /** Local marks available for sight before the arriving walker covers any tracks. */
         marks?: readonly { readonly eventId: string; readonly thingId?: string }[];
@@ -194,7 +195,15 @@ export function reduceCharacterEvent(
       const changed = new Map<string, WorldEntity>();
       for (const id of moved) {
         const entity = findEntity(entities, id);
-        if (entity !== undefined) changed.set(id, goneTo(entity, spaceId, pose));
+        if (entity !== undefined) {
+          const arrived = goneTo(entity, spaceId, pose);
+          changed.set(
+            id,
+            id === objectId && event.payload.answeredCall
+              ? { ...arrived, answeredCall: event.payload.answeredCall }
+              : arrived,
+          );
+        }
         // Nobody left behind can still be about what went: whoever chose to go to it chooses anew.
         for (const naming of entitiesNaming(entities, id)) {
           const { selectedAction, ...left } = findEntity(entities, naming)!;

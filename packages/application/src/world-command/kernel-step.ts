@@ -20,10 +20,12 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  attendingCalls,
   type BeliefPolicy,
   canonicalDocument,
   characterRooms,
   createDeterministicIdSource,
+  DEFAULT_RELATIONSHIP_POLICY,
   emptyVisitorSenses,
   executeWorldKernel,
   goingAlong,
@@ -165,7 +167,11 @@ export function runKernel(
   installed: WorldBehaviorPack,
   kernel: WorldKernel,
   locked: LockedPartitionState,
-  resident?: { readonly offset: number; readonly map: InstalledVisitorPolicy | undefined },
+  resident?: {
+    readonly answeredCall?: WorldKernelInput["answeredCall"];
+    readonly offset: number;
+    readonly map: InstalledVisitorPolicy | undefined;
+  },
   runAt?: bigint,
   perception?: {
     readonly policy: WorldPerceptionPolicy;
@@ -326,6 +332,15 @@ export function runKernel(
         pack: behavior,
       },
       randomState: restoreNamedRandomState(randomState),
+      ...(resident?.answeredCall && { answeredCall: resident.answeredCall }),
+      ...(locked.encounters?.beliefs.length &&
+        perception?.policy.deeds?.encounters?.includes("fetch") && {
+          attending: attendingCalls(state, {
+            ...locked.encounters,
+            deeds: perception.policy.deeds,
+            policy: perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+          }),
+        }),
       ...(locked.exploreOutcome && { exploreOutcome: locked.exploreOutcome }),
       ids: createDeterministicIdSource({
         commandId: kernelCommand.commandId,

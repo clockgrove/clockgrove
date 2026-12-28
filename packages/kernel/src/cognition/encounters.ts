@@ -1,6 +1,7 @@
 // package-export: *
 
 import type { BeliefRevisedPayload, RelationshipRevisedPayload } from "@clockgrove/contracts";
+import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import type { TellPayload } from "../world/input.js";
 import { tellOfDeed } from "./deeds.js";
 import { holdsDeed, type RegardInput, regardFor } from "./regard.js";
@@ -38,15 +39,59 @@ function harmedProperty(belief: BeliefRevisedPayload, holderId: string) {
  * The caller routes words through ordinary Tell and applies physical checks to guard and fetch.
  */
 export function deedChoices(input: DeedEncounterInput): DeedChoices {
+  const { guard, words, respondents } = encounterResponses(input);
+  const fetchId = respondents?.[0];
+  return { guard, words, ...(fetchId && { fetchId }) };
+}
+
+type Responses = Pick<DeedChoices, "guard" | "words"> & {
+  /** Absent when no help is needed. An empty list means nobody can answer. */
+  readonly respondents?: readonly string[];
+};
+
+/** Trust is the respondent’s, never disclosed to the caller. */
+function willing(
+  input: DeedEncounterInput,
+  incoming: RelationshipRevisedPayload[],
+  accounts: BeliefRevisedPayload[],
+) {
+  if (!incoming.length) return [];
+  const beliefs = Map.groupBy(accounts, (b) => b.provenance.ownerActorId);
+  const ranked = incoming.map((edge) => {
+    const holderId = edge.fromActorId;
+    const { trust } = regardFor({
+      ...input,
+      holderId,
+      personId: input.holderId,
+      relationships: [edge],
+      beliefs: beliefs.get(holderId) ?? [],
+    });
+    return { holderId, trust };
+  });
+  return ranked
+    .filter((r) => r.trust >= TRUSTED)
+    .sort(
+      (a, b) =>
+        b.trust - a.trust || (a.holderId < b.holderId ? -1 : a.holderId > b.holderId ? 1 : 0),
+    )
+    .map((r) => r.holderId);
+}
+
+export function encounterResponses(input: DeedEncounterInput): Responses {
   const { holderId, listenerId, deeds, policy } = input;
   const choices = deeds.encounters;
   if (!choices?.length || !relationshipsOn(policy, holderId)) return { guard: false, words: [] };
 
   const byPerson = new Map<string, BeliefRevisedPayload[]>();
   const beliefs: BeliefRevisedPayload[] = [];
+  const accounts: BeliefRevisedPayload[] = [];
   let guard = false;
   for (const belief of input.beliefs) {
-    if (!holdsDeed(belief, holderId)) continue;
+    if (!holdsDeed(belief, holderId)) {
+      const owner = belief.provenance.ownerActorId;
+      if (input.away.has(owner) && holdsDeed(belief, owner)) accounts.push(belief);
+      continue;
+    }
     // Forgiving a person does not change what happened to the holder's property.
     if (harmedProperty(belief, holderId)) guard = true;
     beliefs.push(belief);
@@ -57,7 +102,17 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
     byPerson.set(person, held);
   }
   const directed = new Map<string, RelationshipRevisedPayload[]>();
+  const incoming: RelationshipRevisedPayload[] = [];
   for (const edge of input.relationships) {
+    if (
+      edge.toActorId === holderId &&
+      edge.fromActorId !== holderId &&
+      edge.type === "trust" &&
+      input.away.has(edge.fromActorId) &&
+      relationshipsOn(policy, edge.fromActorId)
+    )
+      incoming.push(edge);
+
     if (edge.fromActorId !== holderId) continue;
     const pair = directed.get(edge.toActorId) ?? [];
     pair.push(edge);
@@ -66,8 +121,6 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
   const warnings = new Set<string>();
   let frightened = false;
   let listenerTrust = policy.strangerTrust;
-  let friend: string | undefined;
-  let strongest = TRUSTED;
   for (const personId of new Set([...byPerson.keys(), ...directed.keys()])) {
     const relationships = directed.get(personId) ?? [];
     const regard = regardFor({
@@ -77,23 +130,13 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
       relationships,
     });
     if (personId === listenerId) listenerTrust = regard.trust;
-    // Default trust alone does not make a stranger a friend.
-    if (
-      personId !== holderId &&
-      input.away.has(personId) &&
-      relationships.some((edge) => edge.type === "trust") &&
-      (regard.trust > strongest ||
-        (regard.trust === strongest && (friend === undefined || personId < friend)))
-    ) {
-      strongest = regard.trust;
-      friend = personId;
-    }
     if (!regard.wrongs.length) continue;
     if (regard.fear >= deeds.responses.avoidAtFear) frightened = true;
     if (choices.includes("warn") && regard.distrust >= deeds.responses.refuseAtDistrust)
       for (const wrong of regard.wrongs) warnings.add(wrong.beliefId);
   }
-  const fetchId = frightened && choices.includes("fetch") ? friend : undefined;
+  const fetch = frightened && choices.includes("fetch");
+
   const tell = choices.includes("tell") && listenerTrust >= TRUSTED;
   const words: Array<DeedChoices["words"][number]> = [];
   if ((tell || warnings.size > 0) && listenerId !== undefined && listenerId !== holderId) {
@@ -109,7 +152,34 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
   }
   return {
     guard: choices.includes("guard") && guard,
-    ...(fetchId === undefined ? {} : { fetchId }),
+    ...(fetch && { respondents: willing(input, incoming, accounts) }),
     words,
   };
+}
+
+/** An arrival is physical history. Whether the caller still needs help depends on current evidence. */
+export function attendingCalls(
+  state: WorldState,
+  evidence: Omit<RegardInput, "personId" | "holderId" | "at">,
+) {
+  const attending = new Set<import("@clockgrove/contracts").ObjectId>();
+  const beliefs = Map.groupBy(Array.from(evidence.beliefs), (b) => b.provenance.ownerActorId);
+  const ties = Map.groupBy(Array.from(evidence.relationships), (edge) => edge.fromActorId);
+  for (const actor of state.entities) {
+    const holderId = actor.answeredCall;
+    if (!holderId || !isCharacter(actor)) continue;
+    const caller = findEntity(state.entities, holderId);
+    if (!isCharacter(caller) || caller.spaceId !== actor.spaceId) continue;
+    const { respondents } = encounterResponses({
+      ...evidence,
+      holderId,
+      at: Number(state.simulationTime),
+      away: new Set(),
+      quiet: new Set(),
+      beliefs: beliefs.get(holderId) ?? [],
+      relationships: ties.get(holderId) ?? [],
+    });
+    if (respondents) attending.add(actor.objectId);
+  }
+  return attending;
 }

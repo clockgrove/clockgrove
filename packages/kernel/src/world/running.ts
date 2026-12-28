@@ -172,7 +172,12 @@ export function runWorld(
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { input } = context;
   const startState = context.state;
-  let helpers: ReadonlySet<string> = helpingResidents(startState);
+  function occupied(state: WorldState) {
+    const busy = helpingResidents(state);
+    for (const id of input.attending ?? []) busy.add(id);
+    return busy;
+  }
+  let helpers: ReadonlySet<string> = occupied(startState);
   const startRevision = startState.revision;
   const pack = input.pack.pack;
   const policy = pack.policy;
@@ -399,7 +404,7 @@ export function runWorld(
       before.waySupport !== after.waySupport ||
       before.holdsFor !== after.holdsFor
     )
-      helpers = helpingResidents(after);
+      helpers = occupied(after);
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }

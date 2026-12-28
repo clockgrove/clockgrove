@@ -1,9 +1,18 @@
-import { decodePerceptionRecorded } from "@clockgrove/contracts";
-import { entityIsActive, findEntity } from "@clockgrove/domain";
+import { decodePerceptionRecorded, type ObjectId } from "@clockgrove/contracts";
 import {
+  entityIsActive,
+  findEntity,
+  helpingResidents,
+  openExchanges,
+  orderCarriedBy,
+  pendingTaskOf,
+} from "@clockgrove/domain";
+import {
+  attendingCalls,
   characterRooms,
   DEFAULT_RELATIONSHIP_POLICY,
   deedChoices,
+  encounterResponses,
   executeWorldKernel,
   holdsDeed,
   visitorsOf,
@@ -59,8 +68,19 @@ export function meetResidents(
     type: "character.call" | "character.go" | "social.tell",
     payload: object,
     cause = step.events[0]!.eventId,
+    answeredCall?: ObjectId,
   ) => {
-    const act = residentResponse(acting, after, state, events.length, id, type, payload, cause);
+    const act = residentResponse(
+      acting,
+      after,
+      state,
+      events.length,
+      id,
+      type,
+      payload,
+      cause,
+      answeredCall,
+    );
     if (!act.after || !act.state || act.continuation || !act.events.length) return;
     after = act.after;
     state = act.state;
@@ -82,40 +102,68 @@ export function meetResidents(
       ...(listenerId && { listenerId }),
     });
   // A helper must recognize the caller through ordinary perception before choosing to move.
-  const called = new Set<string>();
+
   if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch")) {
+    const called = attendingCalls(after.state, { ...evidence, policy, deeds });
+    const answered = new Set(Array.from(called, (id) => resident(id)!.answeredCall));
+    const busy = helpingResidents(after.state);
+    for (const { actorId } of openExchanges(after.state)) busy.add(actorId);
     const rooms = characterRooms(installed.policy, installed.spaceDefinitions, after.state);
     const exits = new Map(rooms.map((room) => [room.id, room.exits]));
     for (const holder of actors) {
       if (!known.get(holder)?.size) continue;
-      const toSpaceId = resident(holder)!.spaceId;
+      const caller = resident(holder)!;
+      if (answered.has(caller.objectId)) continue;
+      const toSpaceId = caller.spaceId;
       const away = new Set(
         actors.filter((id) => {
-          const from = resident(id)!.spaceId;
-          return !called.has(id) && from !== toSpaceId && exits.get(from)?.includes(toSpaceId);
+          const actor = resident(id)!;
+          return (
+            !called.has(actor.objectId) &&
+            !busy.has(actor.objectId) &&
+            !actor.heldBy &&
+            !actor.containment?.containerId &&
+            !actor.useCondition?.lead &&
+            actor.movement?.status !== "active" &&
+            !orderCarriedBy(after.state, id) &&
+            !pendingTaskOf(after.state, id) &&
+            actor.spaceId !== toSpaceId &&
+            exits.get(actor.spaceId)?.includes(toSpaceId)
+          );
         }),
       );
-      const { fetchId } = choices(holder, away);
-      if (!fetchId) continue;
-      called.add(fetchId);
+      if (!away.size) continue;
+      const { respondents } = encounterResponses({
+        ...evidence,
+        holderId: holder,
+        policy,
+        deeds,
+        at: Number(after.state.simulationTime),
+        away,
+        quiet: new Set(),
+      });
+      if (!respondents?.length) continue;
       const call = respond(holder, "character.call", {
         schemaVersion: 1,
         text: "Please come and help!",
       });
       const summons = call?.events.find((event) => event.type === "character.called");
-      if (
-        summons &&
-        call?.perceptions?.perceptions?.some(({ draft }) => {
-          if (draft.type !== "PerceptionRecorded" || draft.actorId !== fetchId) return false;
-          const { sourceEventType, perceived } = decodePerceptionRecorded(draft.payload);
-          return (
-            sourceEventType === "character.called" &&
-            (perceived?.actorId === holder || perceived?.recognizedId === holder)
-          );
-        })
-      )
-        respond(
-          fetchId,
+      if (!summons) continue;
+      const heard = new Set<string>();
+      for (const { draft } of call.perceptions?.perceptions ?? []) {
+        if (draft.type !== "PerceptionRecorded" || !draft.actorId) continue;
+        const { sourceEventType, perceived } = decodePerceptionRecorded(draft.payload);
+        if (
+          sourceEventType === "character.called" &&
+          (perceived?.actorId === holder || perceived?.recognizedId === holder)
+        )
+          heard.add(draft.actorId);
+      }
+      for (const id of respondents) {
+        if (!heard.has(id)) continue;
+        const walker = resident(id)!;
+        const walk = respond(
+          id,
           "character.go",
           {
             schemaVersion: 1,
@@ -123,7 +171,13 @@ export function meetResidents(
             reason: "Answering a call for help",
           },
           summons.eventId,
+          caller.objectId,
         );
+        if (walk?.events.some((event) => event.type === "character.arrived")) {
+          called.add(walker.objectId);
+          break;
+        }
+      }
     }
   }
   const nobody = new Set<string>();
@@ -176,6 +230,7 @@ export function residentResponse(
   type: "character.call" | "character.go" | "social.tell",
   payload: object,
   cause: string,
+  answeredCall?: ObjectId,
 ) {
   const { command } = request;
   const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
@@ -206,7 +261,7 @@ export function residentResponse(
       schedules: state.schedules,
       holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
     },
-    { offset, map: installed },
+    { offset, map: installed, answeredCall },
     undefined,
     perception,
   );
