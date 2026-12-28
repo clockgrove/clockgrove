@@ -1,4 +1,5 @@
 import type { StoredEvent } from "@clockgrove/application";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import { livingLook, visitorsOf } from "@clockgrove/kernel";
 import type { Look } from "./visitor-looks/family.js";
@@ -71,8 +72,24 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
   };
 }
 
+export interface PastLook {
+  place: { id: SpaceId; name: string; description: string };
+  things: readonly {
+    id: string;
+    name: string;
+    description: string;
+    container?: { id: string; name: string } | undefined;
+    lit?: boolean | undefined;
+  }[];
+  people: ReturnType<typeof visiblePeople>;
+  exits: readonly { id: string; name: string | undefined; to: SpaceId | undefined }[];
+  inventory: readonly ObjectId[];
+  light: "dark" | "lantern" | "daylight";
+  burning?: readonly string[];
+}
+
 /** Allow only descriptions. No open acts, current games, leadership, clock or revision. */
-export async function describePast(look: Look) {
+export async function describePast(look: Look): Promise<PastLook> {
   const { view, ways, made, lighting, carried } = livingLook(look);
   const people = visiblePeople(look, await peopleHere(look));
   return {
