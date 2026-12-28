@@ -47,7 +47,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
           name: "visitorTurn",
           scopeApart: true,
           ask: async (read, scope, context, body) => {
-            exactKeys(record(body, "turn"), ["scope", "turnMedia"], ["presents"], "turn");
             const { turnMedia, presents = "text" } = body;
             const asked = literal(
               turnMedia,
@@ -62,6 +61,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const shows = literal(presents, CLIENT_PRESENTS, "presents");
             const factory = server.bindings.worldMedia;
             if (factory) {
+              exactKeys(record(body, "turn"), ["scope", "turnMedia"], ["presents"], "turn");
               const turn = await read(scope, context);
               if (!turn.ok) return { answer: turn, ok: false };
               const content = await worldTurn(
