@@ -6,6 +6,7 @@ import {
   isVisitorTradeOffer,
   parseVisitorTradeFact,
   type TradeSide,
+  visitorKey,
   visitorTradeHolder,
 } from "@clockgrove/domain";
 import {
@@ -23,7 +24,7 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { keptDenial } from "../holding-for.js";
 import { handsMap } from "../mobility.js";
-import { offer } from "../offers.js";
+import { carriedFinds, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -55,15 +56,18 @@ function tradeField(field: string, value: unknown): boolean {
  * Judges a trade by the plot, hands and roles of the visitor whose act it is, naming a grower or a
  * thing by the handle they know it by.
  */
-function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
+function decideTrade(act: VisitorAct, action: VisitorTradeAction, exposed = carriedFinds(act)) {
   const { personaId, spaceId, current, state } = act;
   const visitor = {
+    visitorKey: visitorKey(act),
     personaId,
     spaceId,
     policy: handsMap(act.installed),
     roles: act.request.authorityDecision.inputs.roles,
     partyOf: (operand: string) => resolveVisitorParty(act.policy, current, act, operand),
-    thingOf: (operand: string) => resolveVisitorSource(act.policy, current, act, operand),
+    thingOf: (operand: string) =>
+      resolveVisitorSource(act.policy, current, act, operand) ??
+      [...exposed.values()].find((view) => view.id === operand)?.item.id,
   };
   const decision = decideVisitorTrade(act.behavior.policy, state, visitor, action);
   if (!decision.ok) return decision;
@@ -97,12 +101,16 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   },
   offers({ act, behavior, state, things, people, personaId }) {
     if (!behavior.trading || !state.trades) return [];
+    const exposed = carriedFinds(act);
     const names = new Map([
+      ...[...exposed].map(([id, view]) => [id, view.name] as const),
       ...things.map(({ objectId, name }) => [String(objectId), name] as const),
       ...people.map(({ id, name }) => [id, name] as const),
     ]);
     const open = (action: VisitorTradeAction, says: string) =>
-      decideTrade(act, action).ok ? [offer(action, says, VISITOR_COMMONS, { action })] : [];
+      decideTrade(act, action, exposed).ok
+        ? [offer(action, says, VISITOR_COMMONS, { action })]
+        : [];
     const declared = (kind: string | undefined) => amountKind(behavior, kind);
     const unitsOf = (kind: string, count = 2) => {
       const unit = declared(kind);
@@ -140,7 +148,17 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         const name = nameOf(objectId);
         const theirs = (holder.kind === "persona" ? holder.personaId : holder.objectId) === who;
         const kind = state.entities.find((entity) => entity.objectId === objectId)?.resource?.kind;
-        return theirs && name !== undefined && !declared(kind) ? [{ objectId, name }] : [];
+        return theirs && name !== undefined && !declared(kind)
+          ? [
+              {
+                objectId:
+                  exposed.get(objectId)?.id ??
+                  things.find((thing) => thing.objectId === objectId)?.id ??
+                  objectId,
+                name,
+              },
+            ]
+          : [];
       });
     // Without being named, food or water comes from the plot, so what they carry of it is named.
     const carried = heldAmounts(act.current, personaId).flatMap(({ objectId, resource }) => {
@@ -234,7 +252,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         });
         return [...swaps, ...bought, ...sources].flatMap(({ some, asks, says }) => {
           const least = Object.fromEntries(Object.keys(asks).map((field) => [field, 1]));
-          return decideTrade(act, { ...some, ...least }).ok
+          return decideTrade(act, { ...some, ...least }, exposed).ok
             ? [offer(some, says, VISITOR_COMMONS, { action: some }, asks)]
             : [];
         });

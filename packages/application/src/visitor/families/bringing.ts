@@ -7,6 +7,7 @@ import {
   broughtEntity,
   broughtItem,
   broughtObjectId,
+  recallWitnesses,
   type VisitorMap,
   type WithdrawnPayload,
   withdrawThing,
@@ -164,9 +165,14 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
   // never leaves the thing standing.
   grant: (type) => (type === VISITOR_WITHDRAW ? "runtime:world-observe" : "runtime:world-command"),
   // Check the derived id even if its current holder is in another room.
-  reads: ({ type, payload }) =>
+  reads: ({ type, payload }, { policy }) =>
     type === VISITOR_BRING && typeof payload.item === "string"
-      ? { named: [broughtObjectId(payload.item)] }
+      ? {
+          named: [broughtObjectId(payload.item)],
+          ...(policy.games?.some((game) => game.players.max > 1) && {
+            localVisitors: true as const,
+          }),
+        }
       : undefined,
   decode({ type, payload, installed }) {
     const { item } = payload;
@@ -213,6 +219,12 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     );
     if (!brought.ok) return refused(brought);
     const { payload, next } = brought;
+    const witnesses = recallWitnesses(
+      withBrought(act.policy, [payload]),
+      { ...act.current, state: next },
+      act,
+      { kind: "pickup", objectId: payload.objectId },
+    );
     // The receipt names the new thing, so the player can carry, hide, put down or give it.
     const acts = display(act, {
       act: "brought out",
@@ -222,7 +234,7 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
       act,
       act.append(
         VISITOR_BROUGHT,
-        { ...payload, ...acts },
+        { ...payload, ...acts, ...(witnesses && { recallWitnesses: witnesses }) },
         {
           changed: next,
           receipt: { brought: payload.objectId },
@@ -241,12 +253,18 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
         state,
         decodeOpaqueId((payload as BroughtPayload).objectId, "ObjectId"),
         actorHolding(payload),
+        { witnesses: (payload as BroughtPayload).recallWitnesses },
       ),
   },
 };
 
 export function broughtReceipt(event: import("../../journal-reader.js").StoredEvent) {
   if (event.type !== VISITOR_BROUGHT) return event;
-  const { handling, exchange, ...payload } = event.payload as BroughtPayload & RecordedActs;
+  const {
+    handling,
+    exchange,
+    recallWitnesses: _witnesses,
+    ...payload
+  } = event.payload as BroughtPayload & RecordedActs;
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
