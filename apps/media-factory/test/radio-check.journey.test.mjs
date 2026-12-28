@@ -16,6 +16,9 @@ const play = {
   answer: { ...answer, look: { ...answer.look, description: "The wall is fieldstone." } },
   limitMicrousd: 100000,
   making: {
+    painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
+    reader: { maxMicrousd: 5000 },
+    sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
     speech: { maxMicrousd: 5000 },
     check: { maxMicrousd: 544 },
   },
