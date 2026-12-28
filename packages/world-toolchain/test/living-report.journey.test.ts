@@ -79,6 +79,9 @@ it("explains living paths and their consequences", async () => {
         ...p,
         livingOnly: true,
         maximumPlayers: seats,
+        ...(mode === "shared-note" && {
+          knowHow: [{ id: "note", name: "the inscription", opens: [], writingIn: hammer }],
+        }),
         spaces: p.spaces.map(({ denyEntry: _, ...s }) => ({
           ...s,
           ...(mode === "word" && s.id === hall && { description: "The sign says Mariner." }),
@@ -239,9 +242,9 @@ it("explains living paths and their consequences", async () => {
   expect(written).toMatchObject({ turns: 3, ways: [{ past: "gate", by: "word" }] });
   expect([read, look]).toContainEqual(written.walkthrough[0]);
   const replay = (...steps: object[]) => run({ "--steps": JSON.stringify(steps) });
-  expect(await replay(read, say, north)).toMatchObject({ status: "ok" });
   expect(await replay(look, say, north)).toMatchObject({ status: "ok" });
   await pack("shared-note");
+  expect(await replay(read, say, north)).toMatchObject({ status: "ok" });
   const repeat = { ...say, player: 2 };
   expect(await replay(read, repeat, north)).toMatchObject({
     status: "failed",
