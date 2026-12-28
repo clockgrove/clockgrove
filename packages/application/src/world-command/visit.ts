@@ -26,6 +26,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
+import { decodePartitionState } from "../partition-state.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
@@ -641,7 +642,10 @@ export function visitorMoveJudge(
     // A crossing commits a departure. Continue from the corresponding arrival instead,
     // keeping the party on this private copy of the walker's map.
     if (result.outcome === "committed" && !outOfPlace(behavior.policy, state, spaceId))
-      return { spaceId, state: result.after?.state };
+      return {
+        spaceId,
+        state: result.after?.state ?? (result.state && decodePartitionState(result.state).state),
+      };
     const answer = result.stableResult as { refusal?: { reason?: string } };
     const reason = answer.refusal?.reason;
     if (result.outcome !== "committed" && !reason) return;
