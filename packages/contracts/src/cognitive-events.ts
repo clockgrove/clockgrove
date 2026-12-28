@@ -210,8 +210,8 @@ export interface PerceivedEvent {
   }[];
   readonly handling?: {
     readonly act: (typeof HANDLING_ACTS)[number];
-    readonly name: string;
-    readonly thing: string;
+    readonly name?: string;
+    readonly thing?: string;
     readonly container?: string;
     readonly recipient?: string;
   };
@@ -363,10 +363,14 @@ const HANDLING_ACTS = [
   "gave",
   "called back",
 ] as const;
-function decodeHandling(value: unknown, parent: string) {
+function decodeHandling(value: unknown, parent: string, reduced: boolean) {
   const path = `${parent}.handling`;
   const input = record(value, path);
   const act = literal(input.act, HANDLING_ACTS, `${path}.act`);
+  if (reduced) {
+    exactKeys(input, ["act"], [], path);
+    return freeze({ act });
+  }
   const container = act === "put into" || act === "took out of";
   const recipient = act === "gave" || act === "offered";
   exactKeys(
@@ -422,7 +426,7 @@ function decodePerceived(
           "sound",
           "standingSound",
         ]
-      : ["recognizedId", "sound", "standingSound"],
+      : ["recognizedId", "sound", "standingSound", "handling"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
@@ -470,7 +474,9 @@ function decodePerceived(
             });
           }),
         }),
-    ...(input.handling !== undefined && { handling: decodeHandling(input.handling, path) }),
+    ...(input.handling !== undefined && {
+      handling: decodeHandling(input.handling, path, detailLevel === "reduced"),
+    }),
     ...(input.passage === undefined ? {} : { passage: decodePassage(input.passage, path) }),
     ...(input.lightActor === undefined
       ? {}

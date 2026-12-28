@@ -750,8 +750,15 @@ function ordinaryObservations(
       ...partiesKnownTo(state, event, reason.observerId),
       ...("handling" in source &&
         source.handling &&
-        sense === "sight" &&
-        source.witnesses?.includes(reason.observerId) && { handling: source.handling }),
+        sense === "sight" && {
+          handling: source.witnesses?.includes(reason.observerId)
+            ? source.handling
+            : {
+                ...source.handling,
+                name: "someone",
+                ...(source.handling.recipient && { recipient: "someone" }),
+              },
+        }),
       ...(bearers && { actorIds: bearers }),
       ...(lapsed?.type === "way.released" &&
         sense === "sight" && { releasedWays: lapsed.payload.exits }),
@@ -1163,8 +1170,10 @@ function perceptionDraft(input: {
             }),
           ...(reason.detailLevel === "full" &&
             perceived.releasedWays && { releasedWays: perceived.releasedWays }),
-          ...(reason.detailLevel === "full" &&
-            perceived.handling && { handling: perceived.handling }),
+          ...(perceived.handling && {
+            handling:
+              reason.detailLevel === "full" ? perceived.handling : { act: perceived.handling.act },
+          }),
           ...(reason.detailLevel === "full" && perceived.passage && { passage: perceived.passage }),
           ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),

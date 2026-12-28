@@ -410,6 +410,7 @@ function episodeDraft(
   const participants = [
     seen.actorId,
     ...(seen.actorIds ?? []),
+    // Handling uses its perceived label at recall. A target id in indexed text could name a hidden thing.
     seen.handling ? undefined : seen.targetId,
   ].filter((id, index, all): id is string => id !== undefined && all.indexOf(id) === index);
   const testimony =

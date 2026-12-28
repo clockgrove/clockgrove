@@ -311,6 +311,11 @@ async function lived(
     expect(rebuilt).toEqual(
       revised.perceptions.map(({ draft }) => draft).filter((draft) => draft.actorId === actorId),
     );
+    for (const { type, payload } of rebuilt) {
+      if (type !== "PerceptionRecorded" || payload.detailLevel !== "reduced") continue;
+      const view = payload.perceived as { handling?: object };
+      if (view.handling) expect(Object.keys(view.handling)).toEqual(["act"]);
+    }
     known[actorId] = perceivedRuleEvents(
       rebuilt,
       () => [],
@@ -736,7 +741,7 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     "took",
     "returned",
   ]);
-  expect(lit.episodes).toEqual({ keeper: 12, porter: 0, smith: 3 });
+  expect(lit.episodes).toEqual({ keeper: 12, porter: 0, smith: 11 });
 
   // A rule about a gift to the keeper answers only that, and one about a theft from it only those.
   const answered = (act: string, aboutId: string | null, by = "keeper") =>
