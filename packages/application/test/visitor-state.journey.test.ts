@@ -633,7 +633,7 @@ it("checks same-room recall bindings and remembers the floor before a direct put
     ).outcome,
   ).toBe("committed");
   expect((await move(ada, "recall")).stableResult).toMatchObject({
-    refusal: { code: "not-yours" },
+    refusal: { code: "unavailable" },
   });
   for (const { personaId: to } of [ada, restricted]) {
     expect(
