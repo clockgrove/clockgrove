@@ -75,9 +75,11 @@ asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared end
 (`fewerThan`), and agreeing. `turn` shows the [current phase](game-turns.md) or null for play without turns.
 
 In open and ended games the player's own `score.changes` explains `yours`, with a signed value, the
-author's words, simulation time and act. Only your acts include a command id. Another's act names its
+author's words, simulation time and act. Your own tested act includes `skill` with the test id in `test` and its `result`.
+Only your acts include a command id. Another's act names its
 actor when you perceived them doing it, otherwise it appears as `world`. A shared score lists others'
 perceived contributions in `sharedChanges` and their unexplained balance in `unseenWorth`.
+A multiplayer ending names the triggering `actor` by id and name only to that actor and those who perceived the act.
 A running table names the previous game in `fromGameId`. A change kept through undo into a new game also carries its original `fromGameId`. An ending bonus is a final
 `game-points` fact marked `ending`, separate from the declared points that can survive undo.
 

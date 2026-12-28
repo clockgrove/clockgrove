@@ -109,6 +109,7 @@ for (const resident of [false, true])
             .status,
         ).toBe("committed");
       const { score } = await ask("play_why", { token, gameId });
+      const [ending] = (await ask("play_games", { token })).ended;
       expect(score).toMatchObject({
         yours: 2,
         shared: mixed ? 6 : 7,
@@ -119,6 +120,8 @@ for (const resident of [false, true])
       if (away) {
         expect(score.changes).toEqual([{ ...own, act: "world" }]);
         expect(score.sharedChanges).toEqual([]);
+        expect(ending).not.toHaveProperty("actor");
+        expect(ending).not.toHaveProperty("source");
       } else {
         const actor = resident
           ? { id: "beacon.master", name: "Keeper" }
@@ -129,6 +132,7 @@ for (const resident of [false, true])
           description: expect.stringContaining("takes Hammer"),
         };
         expect(score.changes).toEqual([{ ...own, ...cause }]);
+        expect(ending.actor).toEqual(actor);
         expect(score.sharedChanges).toMatchObject([
           { ...cause, worth: 3 },
           { ...cause, worth: 2 },

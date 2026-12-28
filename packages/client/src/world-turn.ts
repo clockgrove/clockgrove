@@ -63,6 +63,7 @@ const look = lenient(
   },
   {
     opening: string,
+    moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
     /** Public handles of visible flames, including lights in hand. */

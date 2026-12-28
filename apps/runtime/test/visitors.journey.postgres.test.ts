@@ -155,11 +155,15 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         "SELECT outcome FROM clockgrove.authority_decisions WHERE authority_decision_id='authority:north'",
       ),
     ).toBe("allow");
+    expect(
+      (await client.readVisitorLook(owner.token, scope, new AbortController().signal)).moves,
+    ).toBe(1);
     expect((await look()).body).toEqual({
       ok: true,
       inventory: [],
       spaceId: "beacon.gallery",
       light: "daylight",
+      moves: 1,
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
       exits: [{ name: "south", to: "beacon.hall", destination: "Lighthouse hall" }, { name: "up" }],

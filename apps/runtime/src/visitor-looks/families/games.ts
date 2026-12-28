@@ -1,5 +1,6 @@
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import {
+  type EndedGame,
   type GameDeclaration,
   type GameHintLevel,
   gamePhase,
@@ -44,20 +45,21 @@ async function scoreWitnesses(read: SightedRead) {
   let through = 0n;
   const seen = new Map<string, { id: string; name: string; text: string }>();
   if (!state.games) return seen;
+  const request = (source: EndedGame["source"]) => {
+    if (!source || samePerson(source, player)) return;
+    wanted.add(source.eventId);
+    const sequence = BigInt(source.sequence);
+    if (sequence <= after) after = sequence - 1n;
+    if (sequence > through) through = sequence;
+  };
   for (const game of [...state.games.open, ...state.games.ended]) {
     if (!game.players.some((p) => samePerson(player, p))) continue;
+    if ("source" in game) request(game.source);
     const shared = installed.policy.games?.find((g) => g.id === game.game)?.score?.shared;
     for (const p of game.players) {
       const mine = samePerson(player, p);
       if (!mine && !shared) continue;
-      for (const change of p.changes ?? []) {
-        const { source } = change;
-        if (!source || samePerson(source, player)) continue;
-        wanted.add(source.eventId);
-        const sequence = BigInt(source.sequence);
-        if (sequence <= after) after = sequence - 1n;
-        if (sequence > through) through = sequence;
-      }
+      for (const change of p.changes ?? []) request(change.source);
     }
   }
   if (!wanted.size) return seen;

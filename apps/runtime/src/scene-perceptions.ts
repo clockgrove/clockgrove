@@ -316,7 +316,7 @@ function hearsBeyond(
   anchor: PerceptionAnchor,
   origin: SpaceId,
   maker: WorldPersonaId,
-  carries: number,
+  carries: number | "footsteps",
 ) {
   const reach = visitorSoundReach(map, state.commons, origin, carries, state);
   const { observerId, spaceId } = anchor;
@@ -2402,7 +2402,7 @@ export async function readScenePerceptions(
                 anchor,
                 visit.spaceId,
                 event.attribution.personaId,
-                VISITOR_SOUNDS.noise.carries,
+                "footsteps",
               ));
         if (footsteps && (!visible || request.after === undefined)) {
           await emit(event.partitionSequence, event, "footsteps", {
@@ -2537,7 +2537,7 @@ export async function readScenePerceptions(
               anchor,
               carry.spaceId,
               carry.by.personaId,
-              VISITOR_SOUNDS.noise.carries,
+              "footsteps",
             );
         if (heardSteps)
           await tellChange(

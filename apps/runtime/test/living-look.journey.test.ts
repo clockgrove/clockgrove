@@ -116,6 +116,7 @@ async function visitorRead({
     holder: { kind: "persona", personaId },
   });
   const sight = {
+    moves: built ? 2 : 0,
     policy,
     anchor: "hall",
     observer: {
@@ -248,6 +249,7 @@ it("counts only the visitor's own carried names as seen when screening a hint", 
 
 it("shares made things and only identifiable ways with the picture", async () => {
   const seen = await around({ built: true });
+  expect(seen.desk.moves).toBe(2);
   expect(seen.app.made).toEqual([label("pot")]);
   expect(seen.desk.look).toMatchObject({ entities: [...seen.app.entities, label("pot")] });
   expect(altText(buildView(seen.desk)!)).toContain("stone (held by shelf)");

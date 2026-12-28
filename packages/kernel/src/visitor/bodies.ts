@@ -210,7 +210,7 @@ export function placeBody(
   placedBy: EventId,
   policy?: Pick<VisitorMap, "playerNeeds">,
   /** How they were when they left the world from another of its places. */
-  from?: Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil">,
+  from?: Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil" | "moves">,
 ): WorldState {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -236,6 +236,7 @@ export function placeBody(
       spaceId: transition.spaceId,
       exit: transition.exit,
     };
+  const moves = (from?.moves ?? body?.moves ?? 0) + Number(way && way.fromSpaceId !== way.spaceId);
   const gone =
     !way ||
     crossings.some(
@@ -298,6 +299,7 @@ export function placeBody(
       ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
       ...(body?.standing && transition.kind !== "left" && stays && { standing: body.standing }),
       ...(crossing === "returns" && body?.coverId && { coverId: body.coverId }),
+      ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
       crossings: gone ? crossings : [...crossings, way],
