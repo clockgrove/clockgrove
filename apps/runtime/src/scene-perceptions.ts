@@ -1138,16 +1138,11 @@ export async function readScenePerceptions(
     objectId: string,
     individual = false,
   ) {
-    const show = (map: VisitorMap) => {
-      const item = visitorItemById(map, objectId);
-      if (!item) return;
-      return individual
-        ? knownVisitorItem(map, visitor, item)
-        : visitorItem(map, visitor, item, true);
-    };
     if (!visitors) return;
-    const known = show(visitors);
-    if (known) return known;
+    const show = (map: VisitorMap, item: VisitorMap["entities"][number]) =>
+      individual ? knownVisitorItem(map, visitor, item) : visitorItem(map, visitor, item, true);
+    const known = visitorItemById(visitors, objectId);
+    if (known) return show(visitors, known);
     // The thing is named only as this listener's own senses show it.
     let map = visitors;
     const thing = findEntity(at.entities, objectId);
@@ -1159,7 +1154,8 @@ export async function readScenePerceptions(
       broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
       map = withBrought(map, broughtHere ?? []);
     }
-    return map !== visitors ? show(map) : undefined;
+    const item = visitorItemById(map, objectId);
+    return item && show(map, item);
   }
   for await (const entry of sceneHistory(
     client,
