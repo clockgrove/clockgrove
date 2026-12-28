@@ -20,6 +20,8 @@ it("finds and replays a win that requires buying a barrel", async () => {
   const resources = { ...files.resources };
   for (const { path } of manifest.rules) delete resources[path];
   manifest.rules = [];
+  for (const { path } of manifest.cognitiveSeeds) delete resources[path];
+  manifest.cognitiveSeeds = [];
   // One coin buys one barrel. Keep the yard game finite without needing
   // to guess how many coins can be split from an uncounted purse.
   for (const entry of [...manifest.policies, ...manifest.actors]) {
