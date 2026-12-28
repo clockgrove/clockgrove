@@ -55,18 +55,18 @@ talking, putting down and giving are not work.
 
 ## Lifts
 
-A thing's [`people` fact](../../world-pack-sdk/docs/facts.md) says how many lift it.
-Without the fact, it is two.
+The [`people` fact](../../world-pack-sdk/docs/facts.md) sets the team size, otherwise two. A load in an open container stays there until
+`lift.raised`. Each bearer must be able to take it out. Setting it down leaves it loose.
 
-1. Someone here asks others, one at a time, until as many are asked as it takes.
-2. Each agrees or not: a character at once, by its `heeds` and its body, and a player when they will.
+1. Someone asks others here one at a time.
+2. Characters answer immediately by `heeds` and body. Players answer when ready.
 3. The last to agree raises it, if all still may and [its owner](ownership.md#consent) allows. Each bears an equal share, by their own
    [body](../../kernel/docs/carrying.md#bodies) and roles, and has done one act of work.
-4. Any bearer may take it through a way, and all go, or nobody does: each by their own
+4. Any bearer may lead. All cross together under their own
    [commons](commons.md) and roles.
 5. When any of them lets go, leaves or dies, it is set down for all.
 
-A character's rules ask by `character.lift`, `character.let-go` and `character.teach`. Whoever could
-perceive a lift, from the room it leaves or the one it enters, perceives one act by all who did it.
+A character's rules ask by `character.lift`, `character.let-go` and `character.teach`. Observers in
+either room perceive one act by all bearers.
 
 [word-budget]: # (158)

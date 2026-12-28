@@ -178,6 +178,14 @@ function judge(
 const liftOf = (state: WorldState, person: Holder): Lift | undefined =>
   openLifts(state).find(({ bearers }) => bearers.some((one) => sameHolder(one, person)));
 
+/** Each bearer must be allowed to take the load from where it is at the time of the act. */
+function taking(state: WorldState, objectId: ObjectId): MobilityAction {
+  const containerId = thingIn(state, objectId)?.containment?.containerId;
+  return containerId
+    ? { kind: "removeFromContainer", objectId, containerId }
+    : { kind: "pickup", objectId };
+}
+
 /** Why someone cannot lift their share of a thing now, in words to them. */
 function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, objectId: ObjectId) {
   const { state } = current;
@@ -191,7 +199,7 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
   const promised =
     lifter.person.kind === "character" && promisedDenial(policy, state, lifter.person.objectId);
   if (promised) return refuse("declined", promised);
-  const share = judge(policy, current, lifter, objectId, { kind: "pickup", objectId });
+  const share = judge(policy, current, lifter, objectId, taking(state, objectId));
   if (!share.ok) return refuse(share.code, share.reason);
   return tiredDenial(policy, state, lifter.person);
 }
@@ -408,7 +416,7 @@ function aloneLifts(
       ...(character && { asked: { by: self, body: bodyKind(character) } }),
       ...(senses && { senses }),
     },
-    { kind: "pickup", objectId },
+    taking(current.state, objectId),
   ).ok;
 }
 
