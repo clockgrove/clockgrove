@@ -22,7 +22,7 @@ it.for(["visible", "covered", "remote"])(
         time: "play",
         steadyWeather: true,
         modelsOff: true,
-        tellDeeds: scenario !== "remote",
+        tellDeeds: true,
         behavior:
           scenario !== "remote"
             ? {}
@@ -35,12 +35,11 @@ it.for(["visible", "covered", "remote"])(
         policy: ({ entities }) => ({
           livingOnly: true,
           entities: entities.map((e) => (e.id === desk ? { ...e, cover: "behind" } : e)),
-          game: { harm: true },
-          actLengths: { care: 1 },
+          carrying: true,
+          game: { harm: true, visitors: { maximum: 4 } },
+          actLengths: { care: 0, hide: 0, use: 0, pickup: 0 },
           playerNeeds: {
-            dangers: [
-              { spaceId: hall, warnings: [{ afterMs: 0, text: "Smoke." }], fatalAfterMs: 60000 },
-            ],
+            harmSteps: { blow: 10000 },
             setback: {
               wakeSpaceId: scenario === "remote" ? tower : "beacon.gallery",
               drop: [],
@@ -55,15 +54,19 @@ it.for(["visible", "covered", "remote"])(
     const { start, command, look } = undoing(world, call, sql);
     const mine = await start();
     const { scope, token, personaId } = mine;
-    if (hidden)
-      expect(
-        (await call("play_act", { token, action: { kind: "hide", target: desk } })).value.outcome
-          .status,
-      ).toBe("committed");
-    let reply = (await call("shared_sleep", { token, minutes: 1, key: "nap" })).value;
-    if (reply.outcome.status === "pending")
-      reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
     const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+    const play = async (token: string, action: object) => {
+      const { outcome } = (await call("play_act", { token, action })).value;
+      expect(outcome).toMatchObject({ status: "committed" });
+    };
+    // Keep both players and the keeper in place through the confirmed fall.
+    const agree = { kind: "harm-agreement", choice: "present" };
+    await play(token, agree);
+    await play(friend.token, agree);
+    const toolId = "beacon.hammer";
+    await play(friend.token, { kind: "carry", act: "pickup", thingId: toolId });
+    await play(friend.token, { kind: "strike", toolId, targetId: personaId });
+    if (hidden) await play(token, { kind: "hide", target: desk });
     await look(friend);
     const action = { kind: "fatal", agree: ["harm", "fatal"] };
     const confirmCommandId = await command(
