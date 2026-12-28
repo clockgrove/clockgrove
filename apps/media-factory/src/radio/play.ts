@@ -70,7 +70,7 @@ export interface Radio {
 }
 
 export interface RadioDeps {
-  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers">;
+  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
   readonly look: Look & { readonly radio: LookRadio };
   readonly mixer: Mixer;
   readonly sounds: SoundSource;

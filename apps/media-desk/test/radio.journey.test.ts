@@ -665,7 +665,7 @@ it("speaks every line of a long turn, each checked, one after another in one cli
 it("speaks a description longer than a line's check takes in pieces, each checked, with every word", async () => {
   const { post, calls } = await radioDesk();
   // Over 33 seconds in one voice: the check takes 30. The last sentence alone is over a piece.
-  const description = `${"The passage bends and drips. ".repeat(35)}Past it${" and on".repeat(60)}.`;
+  const description = `${"The passage bends and drips. ".repeat(35)}${"Écho ".repeat(32)}fades. Past it${" and on".repeat(60)}.`;
   const look = { ok: true, name: "Cave mouth", description, exits: [], entities: [] };
   const { body } = await post("/radio", { answer: answer(1, "Cave mouth", { look }) });
   expect(body.sent).toBe(true);
