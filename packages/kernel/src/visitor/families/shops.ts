@@ -173,8 +173,8 @@ function residentPayment(
     action.kind === "shop-buy"
       ? shops.listings.find((row) => row.stockId === action.stockId)
       : shops.playerOffers?.find((row) => row.id === action.offerId);
-  if (!terms?.tillId) return missing;
-  const { actorId, tillId } = terms;
+  if (!terms) return missing;
+  const { actorId } = terms;
   const resident = state.entities.find((row) => row.objectId === actorId);
   if (
     !resident ||
@@ -184,7 +184,6 @@ function residentPayment(
   )
     return missing;
   const { purseId, unitPrice } = action;
-  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   const usable = (id: string, player: boolean) => {
     const thing = pile(state, id, spaceId);
     if (!thing || thing.useCondition?.consumed || thing.movement?.status === "active") return;
@@ -221,8 +220,26 @@ function residentPayment(
     if (terms.amount !== unitPrice)
       return `The posted amount is now ${terms.amount} ${shops.money}.`;
   }
-  if (usable(purseId, true)?.kind !== shops.money || usable(tillId, false)?.kind !== shops.money)
+  // A listing without an explicit account pays the seller's own money, even in
+  // a private world where consent alone would allow using another person's pile.
+  const tillId =
+    terms.tillId ??
+    policy.ownership?.belongings?.find(({ objectId, owner }) => {
+      if (owner?.kind !== "character" || owner.objectId !== actorId) return false;
+      const money = usable(objectId, false);
+      return (
+        money?.kind === shops.money &&
+        unitPrice <= (money.capacity ?? Number.MAX_SAFE_INTEGER) - money.quantity &&
+        sameOwner(ownerOf(state, policy.ownership, objectId)?.owner ?? null, owner)
+      );
+    })?.objectId;
+  if (
+    !tillId ||
+    usable(purseId, true)?.kind !== shops.money ||
+    usable(tillId, false)?.kind !== shops.money
+  )
     return "Use a held purse and an available till.";
+  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   if (action.kind === "shop-rent") return { ...base, action: action.kind, offerId: action.offerId };
   const residentGoodsId =
     "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;

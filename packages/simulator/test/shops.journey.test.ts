@@ -1,6 +1,8 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: A pack prices real stock in its own counted money and refuses invalid shop terms.
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { applyStallFact, decideStall, shopStockTag } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, seedGenesis } from "../src/index.js";
@@ -8,10 +10,18 @@ import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { hall } from "./scenario/harness.js";
 
 const listing = { actorId: "sec.parent", stockId: "sec.crate", unitPrice: 6 };
-const shop = (listings: object[], money = "shell", splits = true) =>
+const shop = (listings: object[], money = "shell", splits = true, owner = "sec.parent") =>
   hall({
     edit: ({ docs }) => {
       const policy = (docs["policies/behavior.json"] as Json).policy;
+      const counter = (docs["actors/parent.json"] as Json).placement;
+      (docs["actors/crate.json"] as Json).placement = counter;
+      (docs["actors/pond.json"] as Json).placement = counter;
+      (docs["archetypes/pond.json"] as Json).components["clockgrove.resource"].state.kind = "shell";
+      policy.ownership = {
+        schemaVersion: 1,
+        belongings: [{ objectId: "sec.pond", owner: { kind: "character", objectId: owner } }],
+      };
       policy.amounts = {
         schemaVersion: 1,
         kinds: [
@@ -21,7 +31,7 @@ const shop = (listings: object[], money = "shell", splits = true) =>
             many: "shells",
             mass: 2,
             splits,
-            archetypeId: "sec.crate-kind@1",
+            archetypeId: "sec.pond-kind@1",
           },
         ],
       };
@@ -59,5 +69,66 @@ it("prices a resident's seeded stock in shells", async () => {
   await expect(shop([{ ...listing, actorId: "sec.absent" }])).rejects.toThrow("listings.0.actorId");
   await expect(shop([{ ...listing, stockId: "sec.child" }])).rejects.toThrow(
     "shop stock must be a resource",
+  );
+});
+
+it("pays the seller without a till and rejects a pack with only someone else's money", async () => {
+  const input = await shop([listing]);
+  const ports = { sha256: sha256Hex };
+  const pack = await validateWorldPack(input.source, createSimulatorPackPorts(ports));
+  if (!pack.ok || !pack.value.behaviorPolicy) throw new Error("expected shop policy");
+  const seed = await seedGenesis(input, ports);
+  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+  const initial = seed.value.bundle.state;
+  const personaId = decodeOpaqueId("visitor", "WorldPersonaId");
+  const holder = { kind: "persona", personaId } as const;
+  const held = (id: string, source: string, quantity: number) => {
+    const pile = initial.entities.find((row) => row.objectId === source)!;
+    return {
+      ...pile,
+      objectId: decodeOpaqueId(id, "ObjectId"),
+      heldBy: holder,
+      resource: { ...pile.resource!, quantity },
+    };
+  };
+  const purse = held("purse", "sec.pond", 9);
+  const basket = held("basket", "sec.crate", 0);
+  const map = { entrySpaceId: "sec.hall", spaces: [], entities: [], spaceDefinitions: [] };
+  for (const sharedWorld of [false, true]) {
+    const state = {
+      ...initial,
+      ...(sharedWorld && { sharedWorld: true as const }),
+      entities: [...initial.entities, purse, basket],
+    };
+    const result = decideStall(
+      pack.value.behaviorPolicy,
+      map,
+      { state, possessions: [purse, basket].map(({ objectId }) => ({ objectId, holder })) },
+      { personaId, spaceId: purse.spaceId },
+      {
+        kind: "shop-buy",
+        stockId: "sec.crate",
+        unitPrice: 6,
+        stockTag: shopStockTag("salt", "sec.crate", 3),
+        purseId: "purse",
+        goodsId: "basket",
+      },
+      "salt",
+    );
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.fact).toMatchObject({
+      action: "shop-buy",
+      actorId: "sec.parent",
+      tillId: "sec.pond",
+    });
+    expect(
+      ["purse", "sec.pond", "basket", "sec.crate"].map(
+        (id) => result.state.entities.find((row) => row.objectId === id)?.resource?.quantity,
+      ),
+    ).toEqual([3, 11, 1, 2]);
+    expect(applyStallFact(state, result.fact)).toEqual(result.state);
+  }
+  await expect(shop([listing], "shell", true, "sec.child")).rejects.toThrow(
+    "seller-owned money pile",
   );
 });

@@ -1759,6 +1759,7 @@ export async function validateWorldPackSource(
         offer.purpose === "rent" ? undefined : offer.receiveId,
       );
     for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
+      shopResidents.add(listing.actorId);
       if (listing.tillId !== undefined)
         playerTerms(`policy.shops.listings.${index}`, listing.actorId, listing.tillId);
       const dissent = listing.pricing?.dissent;
@@ -1915,6 +1916,8 @@ export async function validateWorldPackSource(
   const inputs = new Set(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
+  const plants = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
+  const accounts = new Map<string, { placement: ActorPlacement; room: number }>();
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
   const rounds = new Map(
     visitorPolicy?.residentRounds?.map((round, i) => [round.actorId, { round, i }]),
@@ -1967,6 +1970,20 @@ export async function validateWorldPackSource(
         behaviorPolicy?.shops?.money
     )
       fail("INVALID_POLICY", item.located.loc, "shop till must hold the declared money");
+    if (
+      behaviorPolicy?.shops &&
+      item.placement &&
+      !components["clockgrove.needs"] &&
+      !components["clockgrove.conversation-mode"] &&
+      !plants.has(actorId)
+    ) {
+      const pile = resourceSchema.safeParse(components["clockgrove.resource"]?.state).data;
+      if (pile?.kind === behaviorPolicy.shops.money)
+        accounts.set(actorId, {
+          placement: item.placement,
+          room: (pile.capacity ?? Number.MAX_SAFE_INTEGER) - pile.quantity,
+        });
+    }
     if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
       const resource = resourceSchema.safeParse(
         resolved.state.components["clockgrove.resource"]?.state,
@@ -1980,6 +1997,48 @@ export async function validateWorldPackSource(
           "INVALID_POLICY",
           item.located.loc,
           "shop stock must be a resource distinct from money",
+        );
+    }
+  }
+
+  if (behaviorPolicy?.shops) {
+    const positions = new Map(
+      actorDefinitions.map(({ located, placement }) => [located.entry.id, placement]),
+    );
+    for (const [index, listing] of behaviorPolicy.shops.listings.entries()) {
+      if (listing.tillId !== undefined) continue;
+      const seller = positions.get(listing.actorId);
+      const beside = (place: ActorPlacement | null | undefined) =>
+        seller &&
+        place &&
+        seller.space.id === place.space.id &&
+        seller.coordinates.every((value, i) => value === place.coordinates[i]);
+      const path = `policy.shops.listings.${index}`;
+      const owner = behaviorPolicy.ownership?.belongings?.find(
+        (row) => row.objectId === listing.stockId,
+      )?.owner;
+      if (
+        !beside(positions.get(listing.stockId)) ||
+        plants.has(listing.stockId) ||
+        (owner && (owner.kind !== "character" || owner.objectId !== listing.actorId))
+      )
+        fail("INVALID_POLICY", path + ".stockId", "expected available stock beside the seller");
+      if (
+        !behaviorPolicy.ownership?.belongings?.some(({ owner, objectId }) => {
+          const account = accounts.get(objectId);
+          return (
+            owner?.kind === "character" &&
+            owner.objectId === listing.actorId &&
+            account &&
+            beside(account.placement) &&
+            account.room >= listing.unitPrice
+          );
+        })
+      )
+        fail(
+          "INVALID_POLICY",
+          path + ".tillId",
+          "expected a seller-owned money pile beside the seller with room for payment",
         );
     }
   }
