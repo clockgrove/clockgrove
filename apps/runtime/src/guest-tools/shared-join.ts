@@ -1,6 +1,6 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import type { GuestToolContext } from "./registry.js";
-import { text } from "./schema.js";
+import { message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
 /**
@@ -55,6 +55,7 @@ export async function join(
         ...(joined.retry !== undefined && { retry: joined.retry }),
       });
     const look = await lookAt(token, scope);
+    const question = message(look.condition)?.harmQuestion;
     const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });
     return {
       ...(opening !== undefined && { opening }),
@@ -68,7 +69,7 @@ export async function join(
       ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
       narrator: identity.narrator ?? null,
       howTo:
-        "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit.",
+        "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." + (typeof question === "string" ? " " + question : ""),
       suggestions: placeActions(look.place.id),
       look,
       ...unread,

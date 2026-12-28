@@ -222,7 +222,7 @@ export async function readGuestPerceptions(
                   };
             const { eventId, causationId } = source;
             if (eventIds) {
-              evidence.set(eventId, {
+              if (evidence.get(eventId)?.visible.category !== DANGER) evidence.set(eventId, {
                 visible: { ...item, eventId },
                 cause: causationId,
                 reasonCode: frame.reasonCode,
