@@ -171,6 +171,7 @@ import {
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
+import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
@@ -1104,8 +1105,26 @@ export async function readScenePerceptions(
     scope.interest.operator,
     installed.contentHash,
   ]);
-  const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
-  const cursor = position(head);
+  const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
+  const parts = request.cursor && /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  // Only a cursor for this audience, within the partition, can select a replay prefix.
+  const candidate = parts ? BigInt(parts[1]!) : undefined;
+  const resume =
+    candidate !== undefined && candidate <= head && token(candidate) === request.cursor
+      ? candidate
+      : undefined;
+  const positions =
+    state.games &&
+    (await scenePositions(
+      client,
+      authorization,
+      scope,
+      head,
+      request.after === undefined ? resume : 0n,
+    ));
+  const feedHead = positions?.visible(head) ?? head;
+  const position = (n: bigint) => token(positions?.visible(n) ?? n);
+  const cursor = token(feedHead);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
   const readFacts = () => reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
@@ -1134,20 +1153,27 @@ export async function readScenePerceptions(
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
-  const finish = () => ({ cursor, start: { cursor, state }, frames });
-  const requested = request.after === undefined ? request.cursor : position(request.after);
-  if (!requested || requested === cursor) return finish();
-  const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
-  const previous = parts ? BigInt(parts[1]!) : -1n;
-  if (previous < 0n || previous > head || position(previous) !== requested) {
+  const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
+  if (
+    request.after === undefined
+      ? !request.cursor || request.cursor === cursor
+      : request.after === head
+  )
+    return finish();
+  const floor = request.after === undefined && feedHead > windowSize ? feedHead - windowSize : 0n;
+  const previous =
+    request.after ??
+    (resume !== undefined && resume <= feedHead
+      ? (positions?.sequence(resume) ?? resume)
+      : undefined);
+  if (previous === undefined || previous < 0n || previous > head) {
     frames.push(gap);
     return finish();
   }
   let after = previous;
-  if (after < floor) {
+  if (request.after === undefined && resume !== undefined && resume < floor) {
     frames.push(gap);
-    after = floor;
+    after = positions?.sequence(floor) ?? floor;
   }
   const page = request.guestEvidence?.page;
   const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);

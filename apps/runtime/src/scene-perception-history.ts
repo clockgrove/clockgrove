@@ -74,6 +74,7 @@ const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
 export interface SceneFeedStart {
   readonly cursor: string;
+  readonly sequence: bigint;
   readonly state: WorldState;
 }
 
@@ -110,7 +111,7 @@ export async function* sceneHistory(
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
-  if (cached && cached.cursor === request.cursor) {
+  if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     through = after;
     state = cached.state;
   } else {
