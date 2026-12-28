@@ -91,6 +91,7 @@ it("checks ordinary and skill acts and warnings without taking a turn", async ({
 (SELECT count(*) FROM clockgrove.command_receipts WHERE world_id=s.world_id) AS receipts
 FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
     );
+  const other = (await call("play_join")).value.token;
   const before = await state();
   const desk = {
     kind: "use",
@@ -113,6 +114,10 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
     refusal: { code: "confirmation-required", reason: "This will permanently change Desk." },
   });
   expect(await client.previewVisitor(access, attempt)).toEqual({ status: "accepted" });
+  expect(await client.previewVisitor(access, { ...attempt, gameId: "missing" })).toEqual({
+    status: "refused",
+    refusal: { code: "unknown-game", reason: "There is no such game being played." },
+  });
   const gate = { kind: "move", exit: "gate" } as const;
   const no = await client.previewVisitor(access, gate);
   expect(no).toEqual({
@@ -136,6 +141,7 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
   const { body } = visitorRequest(scope, seen, attempt);
   const raw = await post("/v1/runtime/visitors/preview", body, token);
   expect(await raw.json()).toEqual({ status: "accepted" });
+  expect((await post("/v1/runtime/visitors/preview", body, other)).status).toBe(403);
   expect(await state()).toEqual(before);
   expect((await post("/v1/runtime/commands", warning.body, token)).status).toBe(409);
   const warned = await state();
@@ -145,4 +151,11 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
   expect(await state()).toEqual(warned);
   expect((await post("/v1/runtime/commands", body, token)).status).toBe(200);
   expect(await state()).not.toEqual(warned);
+
+  const own = (await call("play_start", { token, key: "own" })).value;
+  const privateScope = decodeBrowserScope(await guestScope(world.origin, own.token));
+  expect(privateScope.worldId).not.toEqual(scope.worldId);
+  expect(
+    await client.previewVisitor({ scope: privateScope, credential: async () => own.token }, gate),
+  ).toEqual(no);
 });

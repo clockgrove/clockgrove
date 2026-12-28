@@ -1093,6 +1093,8 @@ export class RuntimeWorker {
           identified.identity.externalIdentityId,
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
+      // A preview must never enter the receipt replay path, which can finish a turn.
+      if (options.preview && prepared.stored) throw new WorldOwnerUnavailableError();
       const { personalDetails } = this.bindings;
       const { judgement } = prepared;
       if (judgement?.admission?.decision === "admitted") {
