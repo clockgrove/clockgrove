@@ -61,9 +61,13 @@ it("walks to the lantern room and sees it through the running factory", async ({
   expect(await carry(friend, "recall")).toMatchObject({ status: "committed" });
   await expect
     .poll(async () =>
-      (await journal.events())
-        .filter(({ type }) => type.startsWith("place."))
-        .map(({ type }) => type),
+      (await journal.events()).flatMap(({ type, payload }) =>
+        type.startsWith("place.")
+          ? [type]
+          : payload.fact?.kind === "recall-missed"
+            ? [payload.fact]
+            : [],
+      ),
     )
     .toEqual(["place.departed", "place.arrived", "place.departed", "place.arrived"]);
   expect(await carry(friend, "pickup")).toMatchObject({ status: "committed" });
