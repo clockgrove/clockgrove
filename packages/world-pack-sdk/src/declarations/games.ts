@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { forEachEntry } from "../errors.js";
 import { type GameDeclaration, parseGames } from "../games-policy.js";
 
 declare module "../declaration.js" {
@@ -35,8 +35,8 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
   agrees: {
     // After games and know-how have both been read.
     order: 166,
-    check({ path, policy }) {
-      policy.games?.forEach(({ needs }, i) => {
+    check({ path, policy, report }) {
+      forEachEntry(policy.games, ({ needs }, i) => {
         needs?.forEach(({ when }, j) => {
           const at = `${path}.games[${i}].needs[${j}].when`;
           if (when.kind === "use") {
@@ -45,7 +45,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
               (item) => item.id !== when.targetId && item.toolUses?.some((use) => use === when.use),
             );
             if (!tool || !target?.visitorUses?.some((use) => use === when.use))
-              fail(
+              report(
                 "INVALID_POLICY",
                 `${at}.use`,
                 "expected a declared visitor use with a tool and target",
@@ -55,7 +55,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
             when.kind === "moved" &&
             !policy.spaces.some((space) => space.exits.some((exit) => exit.to === when.spaceId))
           )
-            fail(
+            report(
               "INVALID_POLICY",
               `${at}.spaceId`,
               "expected a visitor exit leading to this space",
@@ -69,16 +69,16 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
       const known = new Set(
         policy.knowHow?.filter(({ writingIn }) => !writingIn).map(({ id }) => id),
       );
-      policy.games.forEach(({ starts }, i) => {
+      forEachEntry(policy.games, ({ starts }, i) => {
         if (!starts) return;
         const check = (rows: typeof starts.initial, field: string) => {
           rows.forEach(({ place, knowHow }, j) => {
             const at = `${path}.games[${i}].starts.${field}[${j}]`;
             if (place !== undefined && closed.has(place))
-              fail("INVALID_POLICY", `${at}.place`, "expected an open visitor space");
+              report("INVALID_POLICY", `${at}.place`, "expected an open visitor space");
             knowHow?.forEach((id, k) => {
               if (!known.has(id))
-                fail(
+                report(
                   "INVALID_POLICY",
                   `${at}.knowHow[${k}]`,
                   "expected declared know-how other than a written message",

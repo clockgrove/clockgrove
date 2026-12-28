@@ -26,8 +26,13 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
-import { GUEST_PLAYER_ROLES, gameFactOf, visitorKey } from "../../domain/src/index.js";
-import { perceptionPolicyOf } from "../../kernel/src/index.js";
+import {
+  GUEST_PLAYER_ROLES,
+  gameFactOf,
+  personaHolder,
+  visitorKey,
+} from "../../domain/src/index.js";
+import { knownTo, perceptionPolicyOf } from "../../kernel/src/index.js";
 import {
   readableSdkSource,
   readPackDirectory,
@@ -47,7 +52,10 @@ import type { PlayBranches } from "./play-branches.js";
 
 import { type PlayRuleState, playRules } from "./play-rules.js";
 
+import { hear, remember } from "./play-words.js";
+
 export interface Position {
+  words?: Record<number, string[]>;
   rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -76,7 +84,7 @@ export async function playWorld(directory: string) {
   return seededPlayWorld(source, seed.value);
 }
 
-export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
+export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftSeals = false) {
   const pack = seededPack(seed)!;
   const bundle = seed.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
@@ -106,7 +114,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           "Use a visitor world with behavior and play or either time, without an opening run.",
       },
     } as const;
-  const policy = parseVisitorPolicy(raw);
+  const parsed = parseVisitorPolicy(raw);
+  const policy: typeof parsed =
+    liftSeals && parsed.fastenings
+      ? { ...parsed, fastenings: parsed.fastenings.map(({ sealed, ...item }) => item) }
+      : parsed;
   const { state, randomState, schedules } = bundle;
   const initial: Position = {
     // Genesis has just run the kernel. Its public bundle erases the schedule payload type.
@@ -141,6 +153,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     visitorFactsFor: async () => pack.facts,
   };
 
+  const seats = new Map<string, number>();
+  const words = new Set(policy.fastenings?.flatMap((f) => (f.word ? [f.word] : [])));
   async function submit(
     before: Position,
     player: number,
@@ -151,6 +165,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     warningActHash?: string,
   ) {
     const identity = person(player);
+    const knowledge: Pick<Position, "words"> = before.words ? { words: before.words } : {};
+    if (words.size) seats.set(identity.personaId, player);
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
     const authorization = {
@@ -188,6 +204,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
+    let deedHappened = true;
     let defaultedGame: string | undefined;
     const awards: { gameId: string; points: string }[] = [];
     const rules = pack.rules.length
@@ -257,6 +274,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           const visitors = visitorsOf(state);
           const bodies = visitors.all().filter(isPlaced);
           const anchor = visitors.body(identity)?.spaceId ?? null;
+          const to =
+            type === "visitor.whisper" && "recipient" in payload ? payload.recipient : undefined;
+          const local =
+            to && typeof to === "object" && "personaId" in to
+              ? bodies.filter((body) => body.spaceId === anchor && body.personaId === to.personaId)
+              : [];
+          const recipient = local.length === 1 ? local[0] : undefined;
           const append = step({
             ...(branches && { exploreOutcome: branches.pick }),
             document,
@@ -274,6 +298,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), roles])),
             visitorSenses: sensesOf(visitors, identity),
             holdings: {
+              ...(recipient && {
+                presentRecipient: {
+                  recipientPersonaId: recipient.personaId,
+                  recipientPrincipalId: recipient.principalId,
+                  recipientWorldMembershipId: recipient.worldMembershipId,
+                },
+              }),
               possessions: state.entities.flatMap(({ objectId, heldBy }) =>
                 heldBy ? [{ objectId, holder: heldBy }] : [],
               ),
@@ -286,7 +317,18 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           if (snapshot && append.state)
             live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
-            for (const { type, payload } of append.events) {
+            for (const event of append.events) {
+              if (words.size)
+                hear(
+                  knowledge,
+                  words,
+                  seats,
+                  live.document.state,
+                  perception,
+                  request.command.commandId,
+                  event,
+                );
+              const { type, payload } = event;
               if (
                 type !== VISITOR_COMMONS ||
                 !payload ||
@@ -295,8 +337,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
               )
                 continue;
               const fact = gameFactOf(payload.fact);
-              if (fact?.action === "game-try" && fact.source === "fair-default")
-                defaultedGame = fact.gameId;
+              if (fact?.action === "game-try") {
+                deedHappened = fact.happens;
+                if (fact.source === "fair-default") defaultedGame = fact.gameId;
+              }
               if (fact?.action === "game-points")
                 awards.push({ gameId: fact.gameId, points: fact.points });
             }
@@ -354,6 +398,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
         refusal:
           result.value.status === "refused" ? result.value.refusal.code : result.value.reasonCode,
       } as const;
+    if (words.size && "examined" in result.value) {
+      const seen = result.value.examined;
+      if (seen && typeof seen === "object" && "text" in seen && typeof seen.text === "string")
+        remember(knowledge, player, words, [seen.text]);
+    }
     const due = await advanceDueWork(
       { authorization, target, route, through: clock.simulationAnchor, settle: true },
       runtime,
@@ -369,9 +418,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     if (due.status === "pending" || due.status === "refused")
       return { stopped: due.status } as const;
     return {
+      deedHappened,
       defaultedGame,
       position: {
         document: live.document,
+        ...knowledge,
         clock,
         sequence,
         awards,
@@ -418,7 +469,36 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       await act(position, player, "visitor.referee", { action: "What now?" }, roles);
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
-      const offers = error.prepared.request.menu?.acts;
+      const view = error.prepared.request.menu;
+      let offers = view?.acts;
+      if (words.size && view && offers) {
+        const visible = [view.place, ...view.exits, ...view.things].flatMap((item) => [
+          item.name,
+          item.description,
+        ]);
+        for (const lesson of knownTo(
+          { ...policy, ...(pack.facts && { facts: pack.facts }) },
+          position.document.state,
+          personaHolder(person(player).personaId),
+        )) {
+          if (lesson.writing) visible.push(lesson.writing);
+        }
+        const known = remember(position, player, words, visible);
+        if (known.size) {
+          offers = [
+            ...offers,
+            ...offers.flatMap((offer) => {
+              if (offer.whole !== "text" || !["say", "whisper"].includes(offer.act.kind)) return [];
+              const { whole, ...spoken } = offer;
+              return [...known].map((text) => ({
+                ...spoken,
+                act: { ...offer.act, text },
+                payload: { ...offer.payload, text },
+              }));
+            }),
+          ];
+        }
+      }
       if (offers) {
         cache.set(player, offers);
         menus.set(position, cache);
@@ -430,6 +510,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
   return {
     ok: true,
     initial,
+    hasWords: words.size > 0,
+    genesis: { source, seed },
     act,
     menu,
     policy,

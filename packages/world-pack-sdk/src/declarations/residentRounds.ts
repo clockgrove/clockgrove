@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { checkGroup, fail, readableEntries } from "../errors.js";
 import { flag, list } from "../validation/policy-fields.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -103,7 +103,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       new Map(space.exits.map((exit) => [exit.name, exit.to])),
     ]),
   );
-  return rounds.map((entry, i) => {
+  function readRound(entry: unknown, i: number): ResidentRound {
     const at = path + "[" + i + "]";
     const raw = exact(
       entry,
@@ -129,25 +129,29 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     if (learnFromDrops && !repeat)
       reading.report("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
     let room = startSpaceId;
-    const steps = list(raw.steps, at + ".steps").map((item, j) => {
-      const here = at + ".steps[" + j + "]";
-      const step = readStep(item, here, actorId, reading);
-      if (step.kind === "go") {
-        const to = exits.get(room)?.get(step.exit);
-        if (!to || to === room || !spaceIds.has(to))
-          reading.report(
-            "INVALID_POLICY",
-            here + ".exit",
-            "expected an exit to another visitor space from " + room,
-          );
-        else room = to;
-      }
-      return step;
-    });
-    if (!steps.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
-    if (learnFromDrops && steps[0]?.kind !== "inspect")
+    const items = list(raw.steps, at + ".steps");
+    if (!items.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
+    const parsed = items.map((item, j) =>
+      checkGroup(reading.report, () => {
+        const here = at + ".steps[" + j + "]";
+        const step = readStep(item, here, actorId, reading);
+        if (step.kind === "go") {
+          const to = exits.get(room)?.get(step.exit);
+          if (!to || to === room || !spaceIds.has(to))
+            reading.report(
+              "INVALID_POLICY",
+              here + ".exit",
+              "expected an exit to another visitor space from " + room,
+            );
+          else room = to;
+        }
+        return step;
+      }),
+    );
+    const steps = readableEntries(parsed);
+    if (learnFromDrops && parsed[0] && parsed[0].kind !== "inspect")
       reading.report("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
-    if (repeat && room !== startSpaceId)
+    if (repeat && steps.length === items.length && room !== startSpaceId)
       reading.report(
         "INVALID_POLICY",
         at + ".repeat",
@@ -161,7 +165,10 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       ...(learnFromDrops && { learnFromDrops }),
       steps,
     };
-  });
+  }
+  return readableEntries(
+    rounds.map((entry, i) => checkGroup(reading.report, () => readRound(entry, i))),
+  );
 }
 
 export const residentRoundsDeclaration: VisitorDeclaration<"residentRounds"> = {

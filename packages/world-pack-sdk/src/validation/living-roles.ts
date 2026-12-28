@@ -1,5 +1,5 @@
 import type { GameCondition, WorldBehaviorPolicy } from "@clockgrove/domain";
-import type { PolicyConflicts } from "../errors.js";
+import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
 
@@ -41,7 +41,7 @@ export function checkLivingRoles(
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }
-  policy.residentRounds?.forEach(({ actorId }, i) =>
+  forEachEntry(policy.residentRounds, ({ actorId }, i) =>
     resident(actorId, path + ".residentRounds[" + i + "].actorId"),
   );
   policy.residentDecisions?.forEach(({ actorId, choices }, i) => {
@@ -57,7 +57,7 @@ export function checkLivingRoles(
           );
       });
   });
-  policy.games?.forEach(({ turns }, i) =>
+  forEachEntry(policy.games, ({ turns }, i) =>
     turns?.characters?.forEach(({ actorId }, j) => {
       const at = `${path}.games[${i}].turns.characters[${j}].actorId`;
       resident(actorId, at);
@@ -76,8 +76,8 @@ export function checkLivingRoles(
   });
 
   // A gift permission alone does not identify a resident to the player.
-  policy.residentRounds?.forEach(({ steps }, i) =>
-    steps.forEach((step, j) => {
+  forEachEntry(policy.residentRounds, ({ steps }, i) =>
+    forEachEntry(steps, (step, j) => {
       const at = `${path}.residentRounds[${i}].steps[${j}]`;
       if (step.kind === "give") resident(step.recipientId, at + ".recipientId");
       if (step.kind === "strike" && step.targetId) resident(step.targetId, at + ".targetId");
@@ -121,7 +121,7 @@ export function checkLivingRoles(
     spent.set(id, at);
   }
   const banks = new Map<string, string>();
-  policy.games?.forEach(({ score }, i) =>
+  forEachEntry(policy.games, ({ score }, i) =>
     score?.points.forEach(({ when, bank }, j) => {
       if (bank && when.is === "thing-inside") {
         banks.set(when.thing, when.container);
@@ -163,8 +163,8 @@ export function checkLivingRoles(
         available(requires.entityId, `${path}.spaces[${i}].exits[${j}].requires.entityId`, true);
     }),
   );
-  policy.residentRounds?.forEach(({ steps }, i) =>
-    steps.forEach((step, j) => {
+  forEachEntry(policy.residentRounds, ({ steps }, i) =>
+    forEachEntry(steps, (step, j) => {
       if (!("objectId" in step) || step.kind === "strike") return;
       const at = `${path}.residentRounds[${i}].steps[${j}]`;
       available(step.objectId, at + ".objectId");
@@ -238,7 +238,7 @@ export function checkLivingRoles(
         break;
     }
   }
-  policy.games?.forEach(({ score, endings }, i) => {
+  forEachEntry(policy.games, ({ score, endings }, i) => {
     score?.points.forEach(({ when }, j) =>
       goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
     );

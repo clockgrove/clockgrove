@@ -20,6 +20,42 @@ export function fail(code: string, path: string, message: string): never {
   throw new WorldPackError(code, path, message);
 }
 
+/** A failed read stops checks that need its value. Independent groups still run. */
+export function checkGroup<T>(
+  report: (code: string, path: string, message: string) => void,
+  read: () => T,
+): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof WorldPackError)) throw error;
+    report(error.code, error.path, error.message);
+    return undefined;
+  }
+}
+
+// Keep the author's indices when a malformed entry is omitted from later checks.
+const sourceIndices = new WeakMap<object, number>();
+
+export function readableEntries<T extends object>(entries: (T | undefined)[]): T[] {
+  let skipped = false;
+  return entries.filter((entry, index): entry is T => {
+    if (!entry) {
+      skipped = true;
+      return false;
+    }
+    if (skipped) sourceIndices.set(entry, index);
+    return true;
+  });
+}
+
+export function forEachEntry<T extends object>(
+  entries: readonly T[] | undefined,
+  check: (entry: T, index: number) => void,
+) {
+  entries?.forEach((entry, index) => check(entry, sourceIndices.get(entry) ?? index));
+}
+
 /** Report each field once. Keep the first path for callers and show the whole
  * list in the message, which also travels through the CLI refusal envelope. */
 export class PolicyConflicts {
@@ -27,6 +63,7 @@ export class PolicyConflicts {
 
   readonly report = (code: string, path: string, message: string) => {
     const prior = this.fields.get(path);
+    if (prior?.message === message) return;
     this.fields.set(path, {
       code,
       path,
@@ -34,8 +71,17 @@ export class PolicyConflicts {
     });
   };
 
+  rethrow(error: unknown): never {
+    if (error instanceof WorldPackError && this.fields.size) {
+      this.report(error.code, error.path, error.message);
+      this.refuseIfAny();
+    }
+    throw error;
+  }
+
   refuseIfAny() {
     const issues = [...this.fields.values()];
+    this.fields.clear();
     const first = issues[0];
     if (!first) return;
     const message =

@@ -588,7 +588,18 @@ it("reports together the conflicting fields in a game, round and placed cast", a
     "port.hall",
     "play",
     {
-      games: [game],
+      games: [
+        game,
+        {
+          id: "away",
+          name: "Away",
+          about: "Away.",
+          players: game.players,
+          start: game.start,
+          endings: [],
+          hints: game.hints,
+        },
+      ],
       entities: describeEntity("port.courier", { light: true }),
       spaces: [
         policy.spaces[0],
@@ -601,15 +612,17 @@ it("reports together the conflicting fields in a game, round and placed cast", a
   expect(result.error.code).toBe("INVALID_POLICY");
   const paths = result.error.message.split("\n").map((line) => line.split(": ")[0]);
   expect(result.error.path).toBe(paths[0]);
-  expect(paths.sort()).toEqual(
+  expect(paths).toEqual(
     [
       "games[0].endings[0].when.atLeast",
-      "games[0].hints[0].point",
       "games[0].score.ranks[0].score",
       "games[0].score.ranks[1].score",
-      "residentRounds[0].actorId",
-      "residentRounds[0].repeat",
+      "games[0].hints[0].point",
+      "games[1].endings",
+      "games[1].hints[0].point",
       "residentRounds[0].steps[3].exit",
+      "residentRounds[0].repeat",
+      "residentRounds[0].actorId",
       "residentRounds[0].steps[6].recipientId",
     ].map((field) => "manifest.policies[1]." + field),
   );
