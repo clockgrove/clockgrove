@@ -67,7 +67,9 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
   expect((await call("play_undo", { token })).value.outcome.status).toBe("committed");
   const hit = { kind: "hit", toolId: hammer, targetId: desk };
   expect((await act(hit)).status).toBe("committed");
-  expect((await act(hit)).status).toBe("committed");
+  const warning = await act(hit);
+  expect(warning.reason).toContain("bring down");
+  expect((await act({ ...hit, confirm: warning.confirm })).status).toBe("committed");
   await blocked("held shut");
 });
 
