@@ -6,6 +6,7 @@ import {
   type WorldEntity,
 } from "@clockgrove/domain";
 import { isSought } from "../systems/utility/sought.js";
+import { ResidentIndex } from "./residents.js";
 
 /** What a place index finds things by, and the table and field it reads. */
 const PLACE_INDEXES = Object.freeze({
@@ -178,6 +179,7 @@ const NAMES = Object.keys(PLACE_INDEXES) as PlaceIndexName[];
  * with the rows; an act finds the things of a place without walking the others.
  */
 export class PlaceIndexes {
+  readonly residents = new ResidentIndex();
   readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
     NAMES.map((name) => [name, new Map()]),
   );
@@ -189,6 +191,7 @@ export class PlaceIndexes {
 
   /** The row observer that keeps the indexes; give it to the row store. */
   readonly observe = (table: string, key: string, before: unknown, after: unknown): void => {
+    this.residents.observe(table, key, before, after);
     for (const name of NAMES) {
       const index = PLACE_INDEXES[name];
       if (index.table !== table) continue;

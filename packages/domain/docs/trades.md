@@ -77,6 +77,8 @@ what they perceived.
 
 ## Visitor offers
 
+A hand trade keeps each thing’s first placement and updates its last visitor carrier, including contents. The direct recipient remembers a hidden thing. The offer and settlement retain the receiving visitor’s key privately so another member using that persona learns nothing from the transfer.
+
 A visitor's persona trades for itself, never through an actor, and needs no plot. The offerer's roles are
 checked as they offer, all else again at acceptance. An offer's id is `visitor-offer-<revision>`.
 `isVisitorTradeOffer` tells whose an offer is.

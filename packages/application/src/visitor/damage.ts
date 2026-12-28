@@ -42,6 +42,8 @@ export function damageReceipt<
     handling?: unknown;
     work?: unknown;
     learnedBy?: unknown;
+    seenInside?: unknown;
+    recallWitnesses?: unknown;
     offered?: unknown;
     keptPromise?: true;
   };
@@ -50,6 +52,8 @@ export function damageReceipt<
       !record.work &&
       !record.handling &&
       !record.learnedBy &&
+      !record.recallWitnesses &&
+      !record.seenInside &&
       !record.offered &&
       !record.keptPromise
     )
@@ -58,6 +62,8 @@ export function damageReceipt<
       work: _work,
       handling: _handling,
       learnedBy: _,
+      seenInside: _inside,
+      recallWitnesses: _recall,
       offered: _offered,
       keptPromise: _kept,
       ...payload

@@ -168,8 +168,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly spaces?: readonly SpaceId[];
         /** The visitors it is about, by their personas, wherever they stand. */
         readonly personas?: readonly string[];
-        /** A refusal may name an owner standing in the actor's room. */
-        readonly localOwners?: true;
+        /** Include visitors in the actor’s room for ownership refusals or recall witnesses. */
+        readonly localVisitors?: true;
         /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
         readonly stops?: boolean;
       }

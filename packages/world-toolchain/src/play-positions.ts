@@ -11,14 +11,15 @@ import type { Position } from "./play-world.js";
 // placement event is attribution only. Keep inventory, discoveries and scores.
 function positionParts(
   policy: VisitorPolicy,
-  { document, clock, words }: Position,
+  { document, clock, words, seating }: Position,
   world: Position["document"]["state"],
 ) {
-  const { simulationTime, revision, visitors, gifts, entities, ...state } = world;
+  const { simulationTime, revision, visitors, gifts, lifts, entities, ...state } = world;
   // A solo player always starts the next act at now. With another player,
   // the same move can overlap an earlier act and leave a decision pending.
   const shared = visitors && visitors.length > 1 && clock.shared;
   return {
+    seating,
     state,
     words: words ?? {},
     fastenings: document.state.fastenings ?? null,
@@ -48,6 +49,13 @@ function positionParts(
       }),
     ),
     // Walkthrough replies select a person. Their menu resolves the current offer id.
+    // A lift invitation's revision only selects the request on the current
+    // menu. Keep the people and the request, as for gift ids.
+    lifts:
+      lifts?.map(({ invitations, ...lift }) => ({
+        ...lift,
+        invitations: invitations?.map(({ revision, ...invitation }) => invitation) ?? [],
+      })) ?? [],
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
     // The move count describes the route taken and cannot change the next act.
     visitors:
@@ -140,7 +148,8 @@ export function playPositions(clocks: Set<string>, policy: VisitorPolicy) {
       const { footprints, ...rest } = base;
       compared = rest;
     }
-    if (!canMergePlayState(compared, clocks)) return;
+    const { lifts, ...rest } = compared;
+    if (!canMergePlayState(rest, clocks)) return;
     const parts = positionParts(policy, position, compared);
     const key = digest(parts);
     const found = seen.get(key);

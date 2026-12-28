@@ -401,9 +401,15 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   });
   // Lit crossings no longer matter. The same pair of rooms can have different busy players.
   await pack(2, "disconnected");
-  expect(check("--max-positions", "16")).toMatchObject({
-    refusal: { code: "UNREACHABLE" },
-    result: { complete: true, positions: 13, unreachable: ["light"] },
+  // Departures and returns add 14 positions to the 13 with both players present.
+  expect(check()).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: {
+      complete: true,
+      positions: 27,
+      unreachable: ["light"],
+      stranded: { position: 0, walk: [] },
+    },
   });
   expect(check("--max-positions", "12")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },

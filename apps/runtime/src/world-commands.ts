@@ -116,6 +116,7 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
+  currentGameScore,
   executeWorldKernel,
   indexVisitorMap,
   isCharacterCommand,
@@ -1181,6 +1182,7 @@ export class PostgreSqlCommandOwner {
     return {
       version: 1,
       ...scope,
+      ...(!watching && { gameScore: currentGameScore(installed.policy.games, stored.games, self) }),
       ready: judged?.ready ?? [],
       ...(judged && { refused: judged.refused, withheld: judged.withheld }),
       ...(judged?.refusedSenses.length && { refusedSenses: judged.refusedSenses }),
@@ -4169,7 +4171,7 @@ export class PostgreSqlCommandOwner {
       },
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
-      relationships: worldRelationshipPolicy(perception, resources),
+      relationships: worldRelationshipPolicy(perception, resources, visitorPolicy),
     };
   }
 }
@@ -4198,8 +4200,9 @@ export function worldBeliefPolicy(
 export function worldRelationshipPolicy(
   perception: WorldPerceptionPolicy | undefined,
   resources: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
+  visitors?: ReturnType<typeof visitorPolicyOf>,
 ): RelationshipPolicy | undefined {
-  return perception !== undefined ? relationshipPolicyOf(resources) : undefined;
+  return perception !== undefined ? relationshipPolicyOf(resources, visitors) : undefined;
 }
 
 /** Commands handled by the physical kernel and timeline controls, excluding commerce. */

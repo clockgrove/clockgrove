@@ -74,8 +74,10 @@ async function picture(
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   if (!desk) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
-    const boardModule =
-      body.notebook === undefined ? undefined : await import("./picture/board.js");
+    const [boardModule] = await Promise.all([
+      body.notebook === undefined ? undefined : import("./picture/board.js"),
+      import("sharp"),
+    ]);
     ready?.();
     if (boardModule) {
       const { notebookBoard } = boardModule;

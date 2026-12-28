@@ -24,6 +24,7 @@ import {
   initializeNamedRandomStreams,
   lookAsVisitor,
   makeableFrom,
+  sensesOf,
   serializeNamedRandomState,
   type VisitorMap,
   visitorsOf,
@@ -285,7 +286,10 @@ function theYard({
               revision: state.revision,
               packContentHash: behavior.contentHash,
               visitorAnchor: yard,
-              visitorSenses: emptyVisitorSenses,
+              visitorSenses: sensesOf(
+                visitorsOf(state),
+                state.visitors!.find((b) => b.personaId === personaId),
+              ),
               holdings: {
                 possessions: possessions(),
                 presentPersonas: [personaId === "ada" ? "bob" : "ada"],
@@ -804,4 +808,53 @@ it("finds the most of an amount with the same work whatever the count, and it is
   const divide = { kind: "amount-divide", objectId: "hoard", quantity: 21 };
   expect(await theYard(yard).change("ada", divide)).toBe("too-much");
   expect(await theYard(yard).change("ada", { ...divide, quantity: 20 })).toHaveProperty("made");
+});
+
+it("calls split, manufactured and traded goods back from their new hands", async () => {
+  const world = theYard();
+  const move = (who: "ada" | "bob", kind: string, objectId: string) =>
+    world.act(who, "visitor.mobility", { action: { kind, objectId } });
+  const check = async (objectId: string) => {
+    expect(await move("bob", "recall", objectId)).toBeTypeOf("object");
+    const thing = world.state().entities.find((e) => e.objectId === objectId);
+    expect(thing?.heldBy).toBeUndefined();
+    expect(thing?.spaceId).toBe("yard");
+  };
+  const split = await world.change("ada", { kind: "amount-divide", objectId: "logs", quantity: 2 });
+  await check(split.made);
+  const made = await world.change("ada", { kind: "amount-make", recipeId: "fence", times: 1 });
+  expect(await move("ada", "pickup", made.made)).toBeTypeOf("object");
+  expect(await move("bob", "recall", made.made)).toBe("unavailable");
+  expect(
+    await world.change("ada", { kind: "own-allow", objectId: made.made, to: "bob" }),
+  ).toBeTypeOf("object");
+  await check(made.made);
+  await world.change("ada", { ...offer, giveQuantity: 1 });
+  await world.change("bob", { kind: "trade-accept", tradeId: world.state().trades![0]!.tradeId });
+  const coin = world.state().entities.find((e) => e.resource?.kind === "coin" && e.made)!;
+  expect(coin.carriage?.last).toBe("ada");
+
+  expect(await move("bob", "recall", coin.objectId)).toBe("unavailable");
+  expect(
+    await world.change("ada", { kind: "own-allow", objectId: coin.objectId, to: "bob" }),
+  ).toBeTypeOf("object");
+  await check(coin.objectId);
+});
+
+it("remembers a hidden trade receipt and can divide it", async () => {
+  const map = {
+    ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "logs" ? { ...item, discoverBy: "touch" as const } : item,
+    ),
+  };
+  const world = theYard({ map });
+  expect(await world.change("ada", offer)).toBeTypeOf("object");
+  expect(
+    await world.change("bob", { kind: "trade-accept", tradeId: world.state().trades![0]!.tradeId }),
+  ).toBeTypeOf("object");
+  expect(world.state().visitors!.map((b) => b.discoveries)).toEqual([[], ["logs"]]);
+  expect(
+    await world.change("bob", { kind: "amount-divide", objectId: "logs", quantity: 2 }),
+  ).toHaveProperty("made");
 });

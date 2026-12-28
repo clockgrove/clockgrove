@@ -8,7 +8,7 @@
 
 ## Turn pictures and sound in MCP
 
-Ask the app to turn pictures or sound on or off. It calls `turn_media` with the game's
+The [world’s media settings](../settings.md#turn-media) apply to private games. Ask the app to turn pictures or sound on or off. It calls `turn_media` with the game's
 `gameId` and `token` and either or both booleans `pictures` and `sound`. Each player starts
 with both off. The game remembers them until the player leaves or the game expires.
 

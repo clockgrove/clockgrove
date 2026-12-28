@@ -5,6 +5,7 @@ import {
   resourcePrefix as worldResourcePrefix,
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
+import { deployedFactory } from "./media-factory.ts";
 import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
@@ -243,6 +244,7 @@ const manifestShape = z.strictObject({
       .optional(),
     // The optional media desk the world's deploy runs beside it (docs/runbooks/media-desk-deploy.md);
     // absent deploys nothing for it. Its keys, address and container are the deploy's.
+    mediaFactory: deployedFactory.optional(),
     mediaDesk: z
       .strictObject({
         parts: z

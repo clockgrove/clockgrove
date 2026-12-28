@@ -52,10 +52,12 @@ import type { PlayBranches } from "./play-branches.js";
 
 import { type PlayRuleState, playRules } from "./play-rules.js";
 
+import type { seating } from "./play-starters.js";
 import { hear, remember } from "./play-words.js";
 
 export interface Position {
   words?: Record<number, string[]>;
+  seating: ReturnType<typeof seating>;
   rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -64,10 +66,13 @@ export interface Position {
   awards: readonly { gameId: string; points: string }[];
 }
 
-export function person(player: number) {
+export function person(player: number, position: Position) {
   return {
     principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
-    personaId: decodeOpaqueId(`guest-${player}`, "WorldPersonaId"),
+    personaId: decodeOpaqueId(
+      position.seating[player - 1]?.persona ?? `guest-${player}`,
+      "WorldPersonaId",
+    ),
     worldMembershipId: decodeOpaqueId(`member-${player}`, "WorldMembershipId"),
   };
 }
@@ -128,6 +133,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       state.simulationTime,
       0n,
     ),
+    seating: [],
     sequence: 0,
     awards: [],
   };
@@ -153,7 +159,6 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     visitorFactsFor: async () => pack.facts,
   };
 
-  const seats = new Map<string, number>();
   const words = new Set(policy.fastenings?.flatMap((f) => (f.word ? [f.word] : [])));
   async function submit(
     before: Position,
@@ -164,9 +169,12 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     branches?: PlayBranches,
     warningActHash?: string,
   ) {
-    const identity = person(player);
+    const identity = person(player, before);
+    const memberships = new Map(before.seating.map((s) => [s.persona, s.roles]));
     const knowledge: Pick<Position, "words"> = before.words ? { words: before.words } : {};
-    if (words.size) seats.set(identity.personaId, player);
+    const seats = words.size
+      ? new Map(before.seating.map((seat, index) => [seat.persona, index + 1]))
+      : undefined;
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
     const authorization = {
@@ -200,7 +208,9 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       inputs: {
         ...authorization,
         ...identity,
-        roles: roles.map((role) => decodeOpaqueId(role, "RoleId")),
+        roles: (memberships.get(identity.personaId) ?? roles).map((role) =>
+          decodeOpaqueId(role, "RoleId"),
+        ),
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
@@ -295,7 +305,9 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
             ...(warningActHash && { warningActHash }),
             visitorAnchor: anchor,
             visitorListeners: bodies,
-            visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), roles])),
+            visitorRoles: Object.fromEntries(
+              bodies.map((body) => [visitorKey(body), memberships.get(body.personaId) ?? roles]),
+            ),
             visitorSenses: sensesOf(visitors, identity),
             holdings: {
               ...(recipient && {
@@ -318,7 +330,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
             live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
             for (const event of append.events) {
-              if (words.size)
+              if (seats)
                 hear(
                   knowledge,
                   words,
@@ -421,6 +433,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       deedHappened,
       defaultedGame,
       position: {
+        seating: before.seating,
         document: live.document,
         ...knowledge,
         clock,
@@ -455,6 +468,20 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     return confirmed;
   }
 
+  // Only one request is open per asker/helper pair. Save that anonymous
+  // choice across merged routes, but submit the current menu's exact payload.
+  function routeOffer(offer: VisitorOffer): VisitorOffer {
+    const { kind, help, objectId } = offer.act;
+    if (
+      (kind === "accept" || kind === "decline") &&
+      help === "lift" &&
+      typeof objectId === "string" &&
+      /^pending-lift-\d+$/u.test(objectId)
+    )
+      return { ...offer, act: { ...offer.act, objectId: "pending-lift" } };
+    return offer;
+  }
+
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
@@ -470,7 +497,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
       const view = error.prepared.request.menu;
-      let offers = view?.acts;
+      let offers = view?.acts.map(routeOffer);
       if (words.size && view && offers) {
         const visible = [view.place, ...view.exits, ...view.things].flatMap((item) => [
           item.name,
@@ -479,7 +506,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
         for (const lesson of knownTo(
           { ...policy, ...(pack.facts && { facts: pack.facts }) },
           position.document.state,
-          personaHolder(person(player).personaId),
+          personaHolder(person(player, position).personaId),
         )) {
           if (lesson.writing) visible.push(lesson.writing);
         }

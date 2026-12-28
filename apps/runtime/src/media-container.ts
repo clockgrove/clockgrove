@@ -1,0 +1,127 @@
+import { Buffer } from "node:buffer";
+import { now } from "./clock.js";
+import { mediaBill, type PaidJob, type WorldMedia } from "./world-media.js";
+import type { Outcome } from "./world-media-store.js";
+
+export interface FactoryState {
+  container: {
+    running: boolean;
+    start(options: {
+      entrypoint: string[];
+      enableInternet: boolean;
+      env: Record<string, string>;
+    }): void;
+    setInactivityTimeout(ms: number): Promise<void>;
+    getTcpPort(port: number): { fetch(url: string, init?: RequestInit): Promise<Response> };
+    destroy(): Promise<void>;
+  };
+  retain(work: Promise<unknown>): void;
+}
+
+type Slot = { fetch(request: Request): Promise<Response> };
+
+// Each slot has one owner. Never retry a command on a different instance after dispatch.
+export function containerFactory(slot: () => Slot) {
+  return {
+    service: { fetch: (url, init) => slot().fetch(new Request(url, init)) },
+    async dispatch(job: PaidJob) {
+      const reply = await slot().fetch(
+        new Request("https://factory/paid", { method: "POST", body: JSON.stringify(job) }),
+      );
+      if (!reply.ok) throw new Error("Factory unavailable");
+      const status = reply.headers.get("result");
+      if (status === "made" || status === "kept") {
+        return { result: { status, frame: new Uint8Array(await reply.arrayBuffer()) } };
+      }
+      return (await reply.json()) as { result: Outcome; failure?: string };
+    },
+  } satisfies Pick<WorldMedia, "service" | "dispatch">;
+}
+
+/** Only called through the world's private binding, after authorization in worldTurn. */
+export function mediaSlot(
+  state: FactoryState,
+  key: string | undefined,
+  store: WorldMedia["store"],
+  assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> },
+): Slot["fetch"] {
+  let busy = false;
+  let started = false;
+  const { container } = state;
+  async function run(job: string, body: string) {
+    if (busy) return new Response(null, { status: 503 });
+    busy = true;
+    try {
+      const input = JSON.parse(body);
+      if (input.digest) {
+        const file = await assets?.get("factory/" + input.digest + ".json");
+        if (!file) throw new Error("Missing world media assets");
+        const bytes = await file.arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        if (Buffer.from(digest).toString("hex") !== input.digest)
+          throw new Error("Wrong world media assets");
+        const { look, files } = JSON.parse(new TextDecoder().decode(bytes));
+        body = JSON.stringify({ ...input, look, files }) + "\n";
+      }
+      // A replacement object must not inherit a previous deployment's provider key.
+      if (!started && container.running) await container.destroy();
+      if (!container.running) {
+        container.start({
+          entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs"],
+          enableInternet: !!key,
+          env: key ? { AI_GATEWAY_API_KEY: key } : {},
+        });
+        started = true;
+      }
+      // Five quiet minutes cover the 190 s command plus cold start and settlement.
+      await container.setInactivityTimeout(300_000);
+      const port = container.getTcpPort(8080);
+      // Same 30 s readiness allowance as the upload container. Probe only, never replay POST.
+      const deadline = now() + 30_000;
+      for (let attempt = 0; attempt < 60 && now() < deadline; attempt++) {
+        const ready = await port
+          .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
+          .catch(() => undefined);
+        if (ready?.ok) {
+          // The factory kills the command after 190 s. Leave ten more for the final frame.
+          const reply = await port.fetch("http://factory/" + job, {
+            method: "POST",
+            body,
+            signal: AbortSignal.timeout(200_000),
+          });
+          return new Response(await reply.arrayBuffer(), { status: reply.status });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return new Response(null, { status: 503 });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function paid({ scope, request, input }: PaidJob) {
+    let failure: string | undefined;
+    // The caller checks the live grant on both sides of this internal operation.
+    // The object alone owns the reservation, command and final transaction.
+    const result = await store(scope)({ ...request, allowed: async () => true }, async () => {
+      const audio = request.medium === "sound";
+      return mediaBill(await run(audio ? "sound" : "paint", input), audio, false, false, (why) => {
+        failure = why;
+      });
+    });
+    if ("frame" in result)
+      return new Response(new Uint8Array(result.frame), { headers: { result: result.status } });
+    return Response.json({ result, failure });
+  }
+  return async (request: Request) => {
+    const job = new URL(request.url).pathname.slice(1);
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    if (job === "paid") {
+      const work = paid((await request.json()) as PaidJob);
+      state.retain(work);
+      return work;
+    }
+    if (job !== "draw" && job !== "sound") return new Response(null, { status: 404 });
+    return run(job, await request.text());
+  };
+}

@@ -193,7 +193,7 @@ export const usingFamily: VisitorFamily<"using"> = {
     }),
   ],
   reads: ({ payload }, { world }) =>
-    world.structure ? undefined : { named: textsIn(payload), localOwners: true },
+    world.structure ? undefined : { named: textsIn(payload), localVisitors: true },
   run(act, decided) {
     if ("shove" in decided) {
       const result = decideVisitorShove(act.policy, act.current, act, decided.shove);

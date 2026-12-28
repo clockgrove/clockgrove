@@ -2,6 +2,9 @@ declare module "../map.js" {
   interface VisitorEntity {
     /** A character's own rules for what visitors offer it and ask of it. */
     readonly manner?: {
+      readonly home?: string;
+      readonly knew?: readonly { readonly question: string; readonly answer: string }[];
+      readonly trusts?: readonly { readonly resident: string; readonly amount: number }[];
       readonly promise?: {
         readonly want: string;
         readonly ask: string;
