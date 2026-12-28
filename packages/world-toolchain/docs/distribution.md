@@ -106,7 +106,8 @@ In a danger area the checker can wait to the fatal threshold, in whole minutes.
 `fatalFor` lists the players an act brought to zero health. The affected player can
 confirm a separate `fatal` step. `deaths` lists its edge and whether death is final.
 For a setback, `canWin` and `forcedWin` give the prospects from the waking position.
-A null answer means the search stopped before settling it.
+A null answer means the search stopped before settling it. `fatalByAct` counts transitions
+to zero health by act. `setbackPositions` counts distinct destinations immediately after a setback.
 
 A win means at least one human player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
@@ -115,6 +116,8 @@ including rooms where play can continue forever. Equivalent positions count once
 cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
 state, including the age of each needs update. With several players, the overlap window and each player’s busy time must also match relative to the play clock. Only known time-independent rules and state can merge. Water, processes,
 environment, elapsed conditions and unfamiliar state or rules keep histories distinct.
+The comparison keeps each player’s remembered unlit exits in dark rooms, including paired
+returns. Crossing order, travel through lit passages and discovery order do not count.
 The search keeps full worlds on the pending frontier and compact keys for visited positions.
 `--max-positions` defaults to 1000 to bound that frontier. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
@@ -127,11 +130,28 @@ paths and loops, until an edge index appears in the goal's `targets`. A goal wit
 holds at seating. Each edge gives the player's step, starting space, elapsed `durationMs` and
 point awards, including those on the final act. `routes.blocked` records refused exits and why.
 
+Each goal’s `routes` and the combined `routes.win` show one shortest walkthrough per set of
+methods, written routes first. A subset in as few turns displaces a superset. Each way names
+the obstacle, method, any tool or key and whether it was written. Force comes from the general
+rules. A player can repeat a fastening word from their menu, an examination, writing
+they read or were taught, or speech they heard in full. A whisper reaches only its
+recipient. The walk includes the acts needed to learn the word. For sealed
+fastenings, `routes.sealedRoutes` shows the extra routes found from the same seed without
+the seals and names the seals responsible. The position budget applies separately to route
+labels and unsealed play. `incomplete` identifies which search stopped.
+
+With skill tests, `ordinary.walkthrough` uses fair or default results throughout.
+A full check fails when `ordinary.canWin` is false. It also fails for an unattainable point,
+even if optional. `missingPoints` gives each such point and its required condition.
+
 On completion, `routes.closed` names goals that an edge puts out of reach without earning them.
 Once any player earns a point, later acts cannot close that point goal.
 `result.traps` identifies every edge from which all wins are lost for the rest of the game,
 with the ending or the reason play is stranded. Both lists use zero-based edge indices.
-A partial search omits both lists because unexplored paths could still recover.
+An unfinished position search omits both lists because unexplored paths could still recover.
+`deadEnds` groups traps by starting place and act, with a witness walk, the resulting people
+and things, facts that can never be restored and goals lost on the act. These are author
+diagnostics. Players still choose from their own views.
 
 To turn a search win into hints, run
 `pack walkthrough --pack . --game ID --steps JSON --hints fair` with the flat
