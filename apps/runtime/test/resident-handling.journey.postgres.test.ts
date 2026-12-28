@@ -4,8 +4,21 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeOpaqueId, type TalkReceipt } from "@clockgrove/contracts";
-import { PostgreSqlActorDocuments, withClientTransaction } from "@clockgrove/persistence";
+import { promptDisclosure, renderPrompt } from "@clockgrove/application";
+import {
+  decodeBrowserScope,
+  decodeOpaqueId,
+  type TalkReceipt,
+  withStances,
+} from "@clockgrove/contracts";
+import {
+  PostgreSqlActorDocuments,
+  PostgreSqlArtifactStore,
+  PostgreSqlContextManifests,
+  PostgreSqlConversationStore,
+  WebCryptoKeyring,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -18,6 +31,7 @@ import { advanceCommand, withClient } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
   isNativeWorldOwnerChild,
+  NATIVE_ARTIFACT_KEYRING,
   runNativeWorldOwnerJourney,
 } from "./world-owner/native-harness.js";
 
@@ -202,26 +216,27 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       const { sessionId } = created.body as { sessionId: string };
       // The same visible label finds all eight acts. The container rule takes
       // precedence on stow and fetch, even though neither ID is indexed.
-      await withClient(owner.fixture.environment, async (client) => {
-        const authorization = {
-          tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-          principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
-          privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
-        } as const;
+      const authorization = {
+        tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["conversation", "private_cognition"] },
+      } as const;
+      const disclosure = {
+        actorId: "beacon.master",
+        retrievalScopes: ["actor"],
+        withhold: [
+          { id: "chest", about: ["beacon.chest"] },
+          { id: "hammer", about: ["beacon.hammer"] },
+        ],
+      } as const;
+      const lift = await withClient(owner.fixture.environment, async (client) => {
         const guarded = await withClientTransaction(client, { authorization }, () =>
           new PostgreSqlActorDocuments(client).retrieve(
             scope.tenantId,
             sessionId,
             "Hammer",
             (items) => items,
-            {
-              actorId: "beacon.master",
-              retrievalScopes: ["actor"],
-              withhold: [
-                { id: "chest", about: ["beacon.chest"] },
-                { id: "hammer", about: ["beacon.hammer"] },
-              ],
-            },
+            disclosure,
           ),
         );
         if (guarded === "unavailable") throw new Error("retrieval unavailable");
@@ -251,6 +266,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         ]);
         expect(guarded.candidates).toEqual([]);
         expect(guarded.texts.size).toBe(0);
+        return Object.keys(episodes).find((id) => episodes[id] === "lift")!;
       });
       const reply = await post("talk", {
         sessionId,
@@ -264,6 +280,48 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       );
       expect(answer).toContain(JSON.stringify(name));
       expect(answer).not.toContain("axe-01");
+      await withClient(owner.fixture.environment, async (client) => {
+        const browser = decodeBrowserScope(scope);
+        const recorded = await withClientTransaction(client, { authorization }, () =>
+          new PostgreSqlContextManifests(client).find(browser, {
+            sessionId,
+            turn: (reply.body as TalkReceipt).turn.turn,
+          }),
+        );
+        if (!recorded?.participant) throw new Error("missing Talk manifest");
+        const store = new PostgreSqlConversationStore(
+          client,
+          new PostgreSqlArtifactStore(client, {
+            keyring: await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING),
+          }),
+        );
+        for (const stance of [false, true]) {
+          const replay = await store.replayContext(authorization, browser, recorded.manifest, {
+            style: undefined,
+            disclosure: stance
+              ? withStances(disclosure, "beacon.master", [
+                  { id: "guard", about: ["beacon.hammer"] },
+                ])
+              : disclosure,
+          });
+          if (!replay?.rebuilt) throw new Error("missing rebuilt prompt");
+          expect(replay.context.entries.find((entry) => entry.sourceId === lift)).toMatchObject({
+            decision: "included",
+          });
+          expect(replay.rebuilt.entries.find((entry) => entry.sourceId === lift)).toMatchObject({
+            decision: "excluded",
+            rule: "disclosure_withheld",
+            policyRule: stance ? "stance:guard" : "hammer",
+            tokens: 0,
+          });
+          const prompt = renderPrompt({}, replay.rebuilt);
+          expect(promptDisclosure(prompt)).toMatchObject({
+            withheld: stance ? 0 : 8,
+            memories: [],
+          });
+          expect(prompt).not.toContain("picked up");
+        }
+      });
     },
     { referenceModel: true },
   );
