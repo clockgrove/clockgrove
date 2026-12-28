@@ -26,7 +26,10 @@ function answer(_asked: string, prompt: string) {
   const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
     untrusted: { key?: string; text: string }[];
   };
-  const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
+  // Both the incoming speech and my own later answer can quote the news, in either rank order.
+  const source = untrusted.find(
+    ({ key, text }) => key && text.includes("I heard ") && text.includes(NEWS),
+  )?.key;
   return source === undefined
     ? { reply: [{ text: "I have heard nothing of it." }], command: null }
     : {
@@ -170,6 +173,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         const response = await post("/v1/runtime/guests/talk", message, asker.token);
         return [response.status, await response.json()];
       };
+      await remembers(corwin.id, fromBettany);
       const first = await send();
       expect(first).toEqual([
         200,
