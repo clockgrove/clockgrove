@@ -8,11 +8,8 @@ export async function serve<T>(
   pack: string,
   play: (line: LocalWorldReady) => Promise<T>,
   privateGameNow = Date.now,
-  gateway?: {
-    gatewayOrigin?: string;
+  gateway?: Pick<LocalWorldOptions, "gatewayOrigin" | "mediaFactory" | "mediaCommand"> & {
     spendCapMicrousd: number;
-    mediaFactory?: LocalWorldOptions["mediaFactory"];
-    mediaCommand?: LocalWorldOptions["mediaCommand"];
   },
   /** Empty: the world runs with models off. */
   gatewayKey = "fixture-gateway-key",

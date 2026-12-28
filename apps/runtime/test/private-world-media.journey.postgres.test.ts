@@ -20,7 +20,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
     pack,
     await lighthouseSource((policy) => ({ ...policy, allowedMedia: kinds, guestMedia: kinds })),
   );
-  const { factory, inputs } = recordedFactory({ clips: true });
+  const { factory, inputs, results } = recordedFactory({ clips: true });
   await serve(
     pack,
     async ({ origin }) => {
@@ -58,18 +58,36 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");
       expect(inputs[0]!.answer).toEqual(picture.answer);
-      const painting = await turn("painting");
-      expect(painting.content[1]?.type, painting.content[0].text).toBe("image");
+      const collect = async (form: string) => {
+        const first = await turn(form);
+        if (!first.clip && !first.content[0].text.includes("took too long")) return first;
+        let result = first;
+        await expect
+          .poll(async () => {
+            result = await turn(form, first.clip ? { clip: first.clip } : {});
+            return result.content[0].text;
+          })
+          .not.toMatch(/still making|pending/);
+        return result;
+      };
+      const painting = await collect("painting");
+      expect(
+        painting.content[1]?.type,
+        [picture.content[0].text, painting.content[0].text, JSON.stringify(results.at(-1))].join(
+          " ",
+        ),
+      ).toBe("image");
       expect((await tool("look", { turnMedia: "painting" })).content.slice(1)).toEqual(
         painting.content,
       );
       expect(inputs).toHaveLength(2);
-      const radio = await turn("radio");
+      const radio = await collect("radio");
       expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
       expect((await turn("radio")).content).toEqual(radio.content);
       expect(inputs).toHaveLength(3);
       for (let n = 0; n < 3; n++)
         await call(origin, "/" + gameId + "/act", token, { kind: "wait" });
+      const panels = await collect("strip");
       const strip = await tool("look", { turnMedia: "strip" });
       expect(inputs.at(-1)?.panels?.map((panel: { turn: number }) => panel.turn)).toEqual([
         1, 2, 3,
@@ -83,7 +101,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
         "text",
         "image",
       ]);
-      expect((await turn("strip")).content).toEqual(strip.content.slice(1));
+      expect(panels.content).toEqual(strip.content.slice(1));
       expect(inputs).toHaveLength(4);
     },
     Date.now,
