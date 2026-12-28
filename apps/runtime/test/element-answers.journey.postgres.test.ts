@@ -42,7 +42,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
         { subject, fact: "capacity", value: 2 },
         { subject, fact: "amount", value: 2 },
       ]),
-    ],
+    ].sort((a, b) => a.subject.localeCompare(b.subject) || a.fact.localeCompare(b.fact)),
   });
   const join = async () => (await call("shared_join")).value;
   const actor = await join(),
