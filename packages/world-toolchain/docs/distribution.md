@@ -93,7 +93,11 @@ if the visitor menu is unavailable or a required operand cannot be settled. A qu
 choice explores at most the position limit, even when the count is hidden.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
-must match what that player can do there on replay. For a lift the helper cannot identify,
+must match what that player can do there on replay. Search tries resident purchases
+when the player can see the offer and holds a purse and a matching receiving pile.
+A saved `shop-buy` offer records the stock, purse, receiving pile and unit price.
+Replay uses the current menu's stock tag and fails if the price or any of those
+identifiers no longer match. For a lift the helper cannot identify,
 a flat reply uses `pending-lift` for the current request from that asker. A step with `result` submits a skill claim. The same act without
 a claim remains a separate choice and takes fair when covered. A default fair win alone cannot prove a forced win.
 When the same final act wins the same ending both ways, the walkthrough prefers an explicit winning claim.

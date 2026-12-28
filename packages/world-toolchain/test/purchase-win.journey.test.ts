@@ -50,7 +50,8 @@ it("finds and replays a win that requires buying a barrel", async () => {
       mobility: {
         ...policy.mobility,
         bindings: policy.mobility!.bindings!.map((binding) => ({
-          ...binding, rules: {...binding.rules, drop: "deny"},
+          ...binding,
+          rules: { ...binding.rules, drop: "deny" },
         })),
       },
       games: [
@@ -87,13 +88,17 @@ it("finds and replays a win that requires buying a barrel", async () => {
   const found = await commands.get("pack winnability")!.run(options);
   expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
   const route = (found.result as { walkthrough: object[] }).walkthrough;
-  expect(route.at(-1)).toEqual({
+  const purchase = {
     player: 1,
     kind: "offer",
     act: { kind: "shop-buy", stockId: "tallowmere.barrels", unitPrice: 1, purseId, goodsId },
-  });
+  };
+  expect(route.at(-1)).toEqual(purchase);
   const replay = (steps: object[]) =>
     commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(steps) });
   expect(await replay(route)).toMatchObject({ status: "ok", result: { ending: "paid" } });
-  expect(await replay(route.slice(0, -1))).toMatchObject({ refusal: { code: "NOT_WON" } });
+  const pickup = route.slice(0, -1);
+  const changed = { ...purchase, act: { ...purchase.act, unitPrice: 2 } };
+  expect(await replay([...pickup, changed])).toMatchObject({ refusal: { code: "STEP_FAILED" } });
+  expect(await replay(pickup)).toMatchObject({ refusal: { code: "NOT_WON" } });
 });
