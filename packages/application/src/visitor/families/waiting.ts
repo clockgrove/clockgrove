@@ -1,4 +1,10 @@
-import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrove/kernel";
+import { personaHolder } from "@clockgrove/domain";
+import {
+  decideVisitorWait,
+  MAXIMUM_WAIT_MS,
+  tirednessOf,
+  type VisitorWait,
+} from "@clockgrove/kernel";
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
@@ -12,7 +18,7 @@ export const VISITOR_WAIT = "visitor.wait";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    waiting: { readonly wait: VisitorWait | boolean };
+    waiting: { readonly wait: VisitorWait | boolean; readonly rest?: true };
   }
 }
 
@@ -28,8 +34,10 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
   commands: [VISITOR_WAIT],
   events: [],
   decode({ payload }) {
-    const { schemaVersion: _version, until, minutes, allowSkip, ...rest } = payload;
-    if (Object.keys(rest).length > 0 || (until !== undefined && minutes !== undefined))
+    const { schemaVersion: _version, until, minutes, allowSkip, rest, ...extra } = payload;
+    if (Object.keys(extra).length > 0 || (until !== undefined && minutes !== undefined))
+      return undefined;
+    if (rest !== undefined && (rest !== true || allowSkip !== undefined || until !== undefined))
       return undefined;
     if (allowSkip !== undefined)
       return typeof allowSkip === "boolean" && until === undefined && minutes === undefined
@@ -46,6 +54,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     )
       return undefined;
     return joined({
+      ...(rest === true && { rest: true as const }),
       wait: {
         ...(until === undefined ? {} : { until }),
         ...(minutes === undefined ? {} : { minutes }),
@@ -59,12 +68,12 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
         : [];
     return [
-      ...(policy.playerNeeds || policy.tiredness?.warm ? ["wait", "rest"] : ["wait"]).map((kind) =>
+      ...(policy.playerNeeds || policy.tiredness ? ["wait", "rest"] : ["wait"]).map((kind) =>
         offer(
           { kind },
           kind + " some minutes or hours",
           VISITOR_WAIT,
-          {},
+          kind === "rest" ? { rest: true } : {},
           {
             minutes: {
               kind: "amount",
@@ -81,9 +90,25 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     ];
   },
   reads: () => ({}),
-  run(act, { wait }) {
+  run(act, { wait, rest }) {
     const { behavior, commandId, locked, policy, spaceId, state } = act;
     const { clockPolicy, visitorListeners } = locked;
+    const feedback = !rest
+      ? undefined
+      : !policy.tiredness
+        ? { code: "policy-denied", reason: "Nothing here tires you." }
+        : tirednessOf(policy, state, personaHolder(act.personaId)) === 0
+          ? { code: "not-tired", reason: "You are not tired." }
+          : undefined;
+    // A timed care break also advances hunger, exposure and treatment.
+    if (
+      feedback &&
+      (!policy.playerNeeds ||
+        typeof wait === "boolean" ||
+        wait.minutes === undefined ||
+        clockPolicy?.time !== "play")
+    )
+      return denied(feedback);
     if (clockPolicy?.time !== "play")
       return denied({
         code: "time-runs-on",
@@ -120,7 +145,13 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       afterRest(act, resting, {
         clockPolicy: next,
         visitorSpaceId: spaceId,
-        receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
+        receipt:
+          typeof wait === "boolean"
+            ? { allowSkip: wait }
+            : {
+                ...(waitingFor && { waitingFor }),
+                ...(feedback && { restReason: feedback.reason }),
+              },
       }),
     );
   },
