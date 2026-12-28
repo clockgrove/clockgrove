@@ -38,7 +38,7 @@ it("cites the first arrival after the flood", async (ctx) => {
       ],
     },
   });
-  expect(ada.look.elementCues ?? []).not.toContain("floodwater");
+  expect(ada.look.waterLevels).toEqual([{ level: 0, description: "Dry." }]);
   const citation = (await see("play_notebook")).entries[0].eventId;
   await act(begin);
   const gameId = (await see("play_games")).playing[0].id;
