@@ -52,6 +52,13 @@ const channel = {
 } as const;
 type Reading = Omit<ExaminedFact, "senses"> & { readonly senses: readonly (FactSense | "taste")[] };
 
+function informative(facts: readonly Reading[], description = false, taste = false) {
+  const told = new Set(facts.flatMap((fact) => fact.senses));
+  if (description) told.add("sight");
+  if (taste) told.add("taste");
+  return EXAMINATION_SENSES.filter((choice) => told.has(channel[choice]));
+}
+
 function selected(available: readonly FactSense[], sense?: ExaminationSense) {
   return sense ? available.filter((by) => by === channel[sense]) : available;
 }
@@ -175,6 +182,7 @@ function localMarks(
   const senses = available.filter((by) => by === "sight" || by === "touch");
   if (!senses.length || !policy.fastenings?.length) return [];
   const { state } = current;
+  if (!state.fastenings?.latches) return [];
   const { spaceId } = visitor;
   const before = { ...state.fastenings, spaceId };
   const visible = senses.includes("sight");
@@ -192,8 +200,9 @@ function localMarks(
       mark(visible ? exit.name : "a passage");
   }
   const local = visitorInView(policy, current, visitor, spaceId);
-  for (const { on } of policy.fastenings) {
+  for (const { on, id } of policy.fastenings) {
     if (
+      state.fastenings.latches[id] !== "broken" ||
       !("entityId" in on) ||
       !local?.has(on.entityId) ||
       !forceMarks(thingFasteningHold(policy.fastenings, before, on.entityId, state))
@@ -232,6 +241,7 @@ function surroundings(
   const answer = (targetId: string, name: string, facts: ExaminedFact[]) => ({
     ok: true as const,
     objectId: decodeOpaqueId(targetId, "ObjectId"),
+    choices: informative(facts),
     examined: {
       targetId,
       name,
@@ -356,6 +366,7 @@ export function examineThing(
       readonly ok: true;
       readonly objectId: ObjectId;
       readonly examined: Examined;
+      readonly choices: readonly ExaminationSense[];
       readonly learned?: ReturnType<typeof examinedWriting>["learned"];
     }
   | { readonly ok: false; readonly code: string; readonly reason: string } {
@@ -377,14 +388,18 @@ export function examineThing(
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
   const senses = selected(sensesReaching(policy, thing, lit), sense);
   const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
-  const taste =
-    sense === "taste" && !hasCharacter(thing) && (!Array.isArray(own) || own.includes("taste"));
+  const canTaste =
+    (sense === undefined || sense === "taste") &&
+    !hasCharacter(thing) &&
+    (!Array.isArray(own) || own.includes("taste"));
+  let tasted = false;
   const facts: Reading[] = factsOf(policy, current.state, thing, inHand).flatMap(
     ({ by, fact, value, words }) => {
-      const told =
-        taste && by.includes("smell") && (fact === "material" || fact === "condition")
-          ? ["taste" as const]
-          : senses.filter((sense) => by.includes(sense));
+      const told: (FactSense | "taste")[] = senses.filter((sense) => by.includes(sense));
+      if (canTaste && by.includes("smell") && (fact === "material" || fact === "condition")) {
+        tasted = true;
+        if (sense === "taste") told.push("taste");
+      }
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
@@ -432,6 +447,7 @@ export function examineThing(
   return {
     ok: true,
     objectId,
+    choices: informative(facts, seen && !!view.description, tasted),
     examined: { targetId: view.id, name: view.name, text, facts },
     ...(writing?.learned.length && { learned: writing.learned }),
   };

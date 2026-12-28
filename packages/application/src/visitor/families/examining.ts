@@ -105,23 +105,17 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       ...(visible ? people.filter((person) => person.id !== personaId) : []),
     ];
     const map = { ...policy, ...(act.installed.facts && { facts: act.installed.facts }) };
-    const choices = targets.flatMap(({ id: target, name }) =>
-      EXAMINATION_SENSES.flatMap((sense) => {
-        const result = examineThing(map, act.current, act, target, sense);
-        if (
-          !result.ok ||
-          (!result.examined.facts.length && (sense !== "look" || !visible || target === "here"))
-        )
-          return [];
+    const choices = targets.flatMap(({ id: target, name }) => {
+      const result = examineThing(map, act.current, act, target);
+      if (!result.ok) return [];
+      return result.choices.map((sense) => {
         const verb = sense === "look" ? "look at" : sense === "listen" ? "listen to" : sense;
-        return [
-          offer({ kind: "examine", target, sense }, `${verb} ${name}`, VISITOR_EXAMINE, {
-            target,
-            sense,
-          }),
-        ];
-      }),
-    );
+        return offer({ kind: "examine", target, sense }, `${verb} ${name}`, VISITOR_EXAMINE, {
+          target,
+          sense,
+        });
+      });
+    });
     return [
       {
         ...offer(

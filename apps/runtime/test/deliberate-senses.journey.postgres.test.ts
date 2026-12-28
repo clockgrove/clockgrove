@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 45
 // test-claim: Chosen senses isolate facts and force marks, and laden steps cross one-way passages in either direction.
 // test-reason: Multiple visitors play through the served tools and their separate PostgreSQL projections.
 import { expect, it } from "vitest";
@@ -10,7 +10,7 @@ const hall = "beacon.hall";
 const gallery = "beacon.gallery";
 const examine = (target: string, sense: string) => ({ kind: "examine", target, sense });
 
-it("chooses one sense in town and private play without advancing time", async ({
+it.concurrent("chooses one sense in town and private play without advancing time", async ({
   onTestFinished,
 }) => {
   const game = await (await guestWorlds(onTestFinished))("chosen", true, undefined, {
@@ -62,7 +62,9 @@ it("chooses one sense in town and private play without advancing time", async ({
   ).toEqual([{ times: 1 }]);
 });
 
-it("hears laden steps from both ends of one-way passages", async ({ onTestFinished }) => {
+it.concurrent("hears laden steps from both ends of one-way passages", async ({
+  onTestFinished,
+}) => {
   const { call } = await (await guestWorlds(onTestFinished))("steps", true, undefined, {
     time: "play",
     policy: ({ spaces }) => ({
@@ -103,7 +105,9 @@ it("hears laden steps from both ends of one-way passages", async ({ onTestFinish
     );
 });
 
-it("finds force marks without learning another visitor's discovery", async ({ onTestFinished }) => {
+it.concurrent("finds force marks without learning another visitor's discovery", async ({
+  onTestFinished,
+}) => {
   const { call } = await (await guestWorlds(onTestFinished))("force", true, undefined, {
     time: "play",
     policy: ({ entities }) => ({
