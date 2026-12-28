@@ -17,6 +17,7 @@ import {
   dueSurfaceCrossings,
   exchangesBrokenOff,
   expectedCrossings,
+  helpingResidents,
   isBeliefAct,
   isRegionCrossing,
   isWorkAction,
@@ -171,6 +172,7 @@ export function runWorld(
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { input } = context;
   const startState = context.state;
+  let helpers: ReadonlySet<string> = helpingResidents(startState);
   const startRevision = startState.revision;
   const pack = input.pack.pack;
   const policy = pack.policy;
@@ -391,6 +393,13 @@ export function runWorld(
     const before = current();
     context.emit(event);
     const after = current();
+    // A departure or death can free other bearers before the next deadline in this run.
+    if (
+      before.lifts !== after.lifts ||
+      before.waySupport !== after.waySupport ||
+      before.holdsFor !== after.holdsFor
+    )
+      helpers = helpingResidents(after);
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }
@@ -518,7 +527,11 @@ export function runWorld(
   }
   /** Reserve the whole crossing and its observation before adopting either. */
   function fireSearches(at: SimTimeMs): boolean {
-    for (let due = nextPursuit(current(), at); due; due = nextPursuit(current(), at)) {
+    for (
+      let due = nextPursuit(current(), at, helpers);
+      due;
+      due = nextPursuit(current(), at, helpers)
+    ) {
       const now = { ...current(), simulationTime: at };
       const moves = searchMove(context, now, schedules, due, mover);
       if (context.eventCount() + (moves?.length ?? 0) + 1 > payload.maxEvents) {
@@ -540,7 +553,11 @@ export function runWorld(
   }
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
-    for (let due = nextRound(current(), map, at); due; due = nextRound(current(), map, at)) {
+    for (
+      let due = nextRound(current(), map, at, helpers);
+      due;
+      due = nextRound(current(), map, at, helpers)
+    ) {
       const step = due;
       const plan = () =>
         roundStep(context, { ...current(), simulationTime: at }, map, step, schedules, mover);
@@ -1116,16 +1133,9 @@ export function runWorld(
       }),
     };
   }
-  /**
-   * A conversation, shared lift or agreement to hold something postpones the next decision.
-   */
+  /** Routine decisions wait for the next decision interval during agreed help. */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
-    // As the header says it: who else bears it may stand where this work reads nothing.
-    const bears = current().lifts?.some(
-      ({ up, bearers }) =>
-        up && bearers.some((one) => one.kind === "character" && one.objectId === objectId),
-    );
-    if (bears || waitingToReturn(current(), objectId))
+    if (helpers.has(objectId) || waitingToReturn(current(), objectId))
       return (at + policy.decisionIntervalMs) as SimTimeMs;
     let until: SimTimeMs | undefined;
     for (const exchange of openExchanges(current(), at))
@@ -2344,12 +2354,12 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = nextRound(current(), input.search?.map, target)?.at;
+      const roundTime = nextRound(current(), input.search?.map, target, helpers)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
-      const searchTime = nextPursuit(current(), target)?.nextAt;
+      const searchTime = nextPursuit(current(), target, helpers)?.nextAt;
       if (searchTime != null && (orderTime === undefined || searchTime < orderTime))
-        orderTime = searchTime;
+        orderTime = searchTime < current().simulationTime ? current().simulationTime : searchTime;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2928,7 +2938,7 @@ export function runWorld(
     const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
     if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
       invalid("input.attribution.effectiveActorId");
-    if (waitingToReturn(current(), actor.objectId))
+    if (helpers.has(actor.objectId) || waitingToReturn(current(), actor.objectId))
       throw new RefusalSignal(refusal("precondition-failed", "input.attribution.effectiveActorId"));
     const at = current().simulationTime;
     integrateActor(actor, at);

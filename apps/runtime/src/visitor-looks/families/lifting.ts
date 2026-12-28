@@ -100,7 +100,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           remembersVisitorExit(policy, { personaId, senses }, room, exit)
         );
       }) ?? [];
-    const held = support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
+    const held =
+      state.entities.some((item) => item.heldFor === personaId) ||
+      support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
     return [
       ...(ways.some((e) => e.way?.high) ? actsOf("leg-up") : []),
       ...(ways.some((e) => e.way?.steady) ? actsOf("steady", "hold-open") : []),
@@ -110,6 +112,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           : [],
       ),
       ...(policy.mobility ? actsOf("lift") : []),
+      ...(policy.mobility && policy.entities.some(({ manner }) => manner?.heeds?.includes("hold"))
+        ? actsOf("hold-for")
+        : []),
       ...(lifts.some(({ asked }) => asked.some(isSelf))
         ? ["accept", "decline"].map((kind) => ({ kind, help: "lift" }))
         : []),

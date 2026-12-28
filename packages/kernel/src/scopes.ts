@@ -580,6 +580,17 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   const steps = input.search?.map.playerNeeds?.harmSteps;
   if (steps?.deepWater || steps?.collapse) seeds = { ...seeds, allVisitors: true };
   if (seeds.timed !== true) return { ...seeds, referenced };
+  // A joint load occupies its bearers only while everyone is still there.
+  // visitorStops supplies only the schedule and policy.
+  const lifts = input.partition?.state.lifts;
+  if (lifts?.length) {
+    seeds = { ...seeds, personas: [...(seeds.personas ?? []), ...liftingPersonas({ lifts })] };
+    for (const lift of lifts) {
+      referenced.push(lift.objectId);
+      for (const bearer of lift.bearers)
+        if (bearer.kind === "character") referenced.push(bearer.objectId);
+    }
+  }
   // Where a due actor believes a thing to be, and where it is to have it, are places it may choose.
   const whereabouts: unknown = input.learnedCognition?.whereabouts;
   for (const { placeId } of [

@@ -597,7 +597,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             case "not-present":
               if (
                 action?.help ||
-                ["lift", "steady", "leg-up", "hold-open"].includes(String(action?.kind))
+                ["lift", "hold-for", "steady", "leg-up", "hold-open"].includes(String(action?.kind))
               )
                 return [action?.personId];
               return [object, target, tool, way, container, named];
