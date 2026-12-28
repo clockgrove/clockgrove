@@ -150,10 +150,11 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
   // The undo fact carries every player's retained points for replay. Their own receipt tells them theirs.
   const undo = undoneFactOf(payload.fact);
   if (undo) {
+    const { discarded: _private, ...visible } = undo;
     const shown = {
       ...payload,
       fact: {
-        ...undo,
+        ...visible,
         kept: undo.kept.filter(
           (point) =>
             point.principalId === event.attribution.principalId &&

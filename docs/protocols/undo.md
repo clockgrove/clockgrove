@@ -75,10 +75,11 @@ it was said: whoever acts after must say it again. No timer and no silence count
 yes takes the acts back. Each player appears once under their persona in the room of the reply
 when they have one there. One no ends the question.
 
-In a [sealed round](../../packages/domain/docs/sealed-rounds.md) nobody learns who gave orders. So a player whose
-only act since is orders given or taken back must agree too, but neither `waiting` nor the fact's `players` names them,
-and either may be empty. When the act to take back is such orders itself, a look leaves out `askedBy`. Settling
-does everyone's orders: whoever had given some must agree before a settled round goes back. An undo moves no `deadline`, so a round or turn whose time has passed since ends at once.
+During a [sealed round](../../packages/domain/docs/sealed-rounds.md) every seated player must agree,
+even before anyone orders. A seat alone adds no name to `waiting` or `players`. A seated asker stays
+anonymous. A yes covers further private edits until settlement. Settling needs fresh consent from
+those whose orders it carried out. Private edits never count in `acts`. Undoing an edit clears the
+order, even on return to a save. Deadlines stand, so an overdue round ends at once.
 
 [word-budget]: # (87)
 

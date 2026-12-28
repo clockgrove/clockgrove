@@ -877,6 +877,25 @@ RETURNS text LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_persona(text,text,text,text,text,text) FROM PUBLIC;
 
+-- The same electorate before the first order and after the last edit. Only human
+-- members can answer. The document holds canonical nodes, as in expire_idle_worlds.
+CREATE FUNCTION clockgrove.undo_seats(t text, tl text) RETURNS TABLE(player text)
+LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT DISTINCT m.principal_id FROM clockgrove.partition_states s
+    CROSS JOIN LATERAL jsonb_path_query(s.document,
+      'strict $[1][*] ? (@[0] == "header")[1][1][*]
+        ? (@[0] == "state")[1][1][*]
+        ? (@[0] == "games")[1][1][*]
+        ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1]
+        ? (exists (@[*] ? (@[0] == "waits")))[*]
+        ? (@[0] == "seats")[1][1][*][1][*] ? (@[0] == "principalId")[1][1]') seat
+    JOIN clockgrove.world_memberships m ON (m.tenant_id,m.timeline_id,m.principal_id) = (s.tenant_id,s.timeline_id,seat #>> '{}')
+   WHERE (s.tenant_id,s.timeline_id) = (t,tl) AND 'world-member' = ANY(m.roles)
+     AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))
+     AND clockgrove.membership_in_force(m)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_seats(text,text) FROM PUBLIC;
+
 -- A return also waits for friends who were already here and have done nothing since the save.
 -- Both the question and the final vote use the same electorate.
 CREATE FUNCTION clockgrove.undo_waiting(origin clockgrove.undo_points, agreed jsonb)
@@ -886,6 +905,11 @@ RETURNS TABLE(player text, persona text) LANGUAGE sql STABLE SET search_path TO 
       FROM clockgrove.undo_points p
      WHERE (p.tenant_id, p.timeline_id) = (origin.tenant_id, origin.timeline_id) AND p.point_id >= origin.point_id
        AND p.point_id > coalesce((agreed ->> p.principal_id)::bigint, 0)
+       -- An agreement covers edits to pending orders. Settlement (entry) needs a fresh yes.
+       AND NOT (p.secret AND NOT p.entry AND agreed ? p.principal_id)
+    UNION ALL
+    SELECT seat.player, NULL FROM clockgrove.undo_seats(origin.tenant_id, origin.timeline_id) seat
+      WHERE NOT (agreed ? seat.player)
     UNION ALL
     SELECT m.principal_id, m.persona_id FROM (
       SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id FROM clockgrove.world_memberships m
@@ -1010,7 +1034,7 @@ BEGIN
 
   SELECT jsonb_build_object('acts', coalesce(sum(acts), 0), 'players', coalesce(jsonb_agg(clockgrove.undo_persona(
       t, line.world_id, tl, room, player, persona) ORDER BY player) FILTER (WHERE persona IS NOT NULL), '[]')) INTO taken
-    FROM (SELECT p.principal_id AS player, count(*) AS acts, min(p.persona_id) FILTER (WHERE NOT p.secret) AS persona
+    FROM (SELECT p.principal_id AS player, count(*) FILTER (WHERE NOT p.secret) AS acts, min(p.persona_id) FILTER (WHERE NOT p.secret) AS persona
       FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl)
        AND p.point_id >= point.point_id AND NOT p.entry AND NOT p.saved GROUP BY p.principal_id) players;
   PERFORM set_config('app.taking_back', pg_current_xact_id()::text, true);
@@ -1033,7 +1057,7 @@ BEGIN
       ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
       WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
         AND e.event_type IN ('visitor.commons', 'ClockPolicyChanged')
-        AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'undone')));
+        AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'game-orders', 'undone')));
     WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
       AND b.through_sequence >= held.after RETURNING b.after_sequence)
     INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,
@@ -1225,7 +1249,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.conversation_taken_back(text,text,text) TO 
 -- was given in secret, and whether it waits for them.
 CREATE FUNCTION clockgrove.asked_undo(w text, tl text, room text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean, saved boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT r.request_id, CASE WHEN r.asked_by IS NOT NULL THEN
+  SELECT r.request_id, CASE WHEN r.asked_by IS NOT NULL AND NOT EXISTS (
+    SELECT FROM clockgrove.undo_seats(r.tenant_id,tl) seat WHERE seat.player = origin.principal_id) THEN
     clockgrove.undo_persona(r.tenant_id, w, tl, room, origin.principal_id, r.asked_by) END,
     EXISTS (SELECT FROM clockgrove.undo_waiting(origin, r.agreed) WHERE player = clockgrove.runtime_principal_id()), origin.saved
     FROM clockgrove.undo_requests r JOIN clockgrove.undo_points origin USING (tenant_id, timeline_id, point_id)

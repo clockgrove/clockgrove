@@ -1,6 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: A sealed round waits for days with nobody there and does nothing meanwhile, outlives a restart and the idle limit of its world, reminds whoever still owes orders, settles at its own deadline, and leaves a history that replays to the same state.
+//  An undo asks the same people before and after orders arrive. Rewinds across edits never restore old orders.
 //  Once it has settled, taking back the orders that closed it asks whoever else had given some, and names nobody who only gave orders in secret, not even as the one who asks.
 // test-reason: The place's alarm, its storage across a restart and the database's expiry of idle worlds are what keep a round.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -95,7 +96,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     // The world's object, moved by its id too, starts again by its name.
     await town.stop();
     await town.start();
-    // The owner gives orders in secret, which hold off an undo of what was said before and are named to nobody.
+    // Even before orders arrive the other seat must agree.
     const say = (credential?: string) => committed("visitor.say", { text: "Ready?" }, credential);
     const order = (credential?: string, round = 2) =>
       committed("visitor.commons", { action: { ...action, round } }, credential);
@@ -112,8 +113,13 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
       };
     };
     await say(PERSON);
+    const beforeOrder = await asked();
+    expect(beforeOrder.named).toBe('["array",[]]');
+    const prompt = async () => ((await world.post("visitors/look")).body as any).undo;
+    expect(await prompt()).toEqual({ undoId: beforeOrder.undoId, needsYou: true });
     await order();
-    expect(await asked()).toMatchObject({ named: '["array",[]]' });
+    expect(await asked()).toEqual(beforeOrder);
+    expect(await prompt()).toEqual({ undoId: beforeOrder.undoId, needsYou: true });
     await say();
     expect((await asked()).named).toContain("persona-");
     // PERSON closes the round. Its settling did the owner's orders too, so the owner has to agree.
@@ -157,6 +163,35 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(players.join()).toContain("persona-");
     expect(players.join()).not.toContain(asker);
     expect(await games()).toMatchObject({ turn: { round: 3, done: false } });
+
+    // Save between two versions. Neither undoing the replacement nor returning
+    // through that undo can resurrect the first order.
+    await order(PERSON, 3);
+    await committed("visitor.commons", { action: { kind: "undo-save" } }, PERSON);
+    await committed("visitor.commons", { action: { ...action, round: 3, orders: [] } }, PERSON);
+    expect((await games()).turn.yours.orders).toEqual([]);
+    const replacement = await asked();
+    const restored = await undo({ kind: "undo-agree", undoId: replacement.undoId });
+    expect(restored).not.toContain("discarded");
+    expect(restored).not.toContain(asker);
+    expect(
+      await town.sql(`SELECT payload #>> '{fact,acts}' FROM clockgrove.events
+      WHERE world_id = '${worldId}' AND payload #>> '{fact,action}' = 'undone'
+      ORDER BY partition_sequence DESC LIMIT 1`),
+    ).toBe("0");
+    const emptySeat = async () => {
+      const { turn } = await games();
+      expect(turn).toMatchObject({ round: 3, done: false });
+      expect(turn).not.toHaveProperty("yours");
+    };
+    await emptySeat();
+    const returning = await undo({ kind: "undo-return" }, PERSON, 409);
+    expect(returning).toContain("agreement-needed");
+    const saved = await prompt();
+    expect(saved).toMatchObject({ saved: true, needsYou: true });
+    expect(await undo({ kind: "undo-agree", undoId: saved.undoId })).toContain('"undone"');
+    await emptySeat();
+    await expectHistoryReplayInert({ ...town, scope: world.scope });
 
     // One departure leaves too few players. Nothing waits and the idle world goes.
     await committed(
