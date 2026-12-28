@@ -335,6 +335,7 @@ export function actionScope(
     policy.stateConditions?.some((c) => c.dark !== undefined) ||
     policy.spaces.some((s) => s.dark) ||
     exits.some((e) => e.requires?.state === "burning");
+  const assistance = exits.some((e) => e.way?.high || e.way?.steady);
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure = players > 1;
@@ -350,6 +351,7 @@ export function actionScope(
     policy.playerNeeds
   );
   const needed =
+    assistance ||
     policy.playerNeeds ||
     policy.holdings ||
     handling ||
@@ -357,7 +359,8 @@ export function actionScope(
     light ||
     conditions.has("amount") ||
     policy.carrying;
-  function relevant({ act: { kind, help }, type, unseen, whole, resident }: VisitorOffer) {
+  const words = policy.fastenings?.some((f) => f.word);
+  function relevant({ act: { kind, help }, type, unseen, whole, resident, asks }: VisitorOffer) {
     if (unseen || whole || resident) return false;
     if (
       [
@@ -374,6 +377,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
+    if (words && ["examine", "read", "teach", "whisper"].includes(kind)) return !asks;
     if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
@@ -390,8 +394,10 @@ export function actionScope(
     if (["fasten", "unfasten", "force", "brace"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
+    if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
+    if (assistance && ["steady", "leg-up", "hold-open"].includes(String(help ?? kind))) return true;
     return kind === "lift" || kind === "let-go" || help === "lift";
   }
   return {

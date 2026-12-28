@@ -138,6 +138,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly dropWatchers?: readonly ObjectId[];
   readonly keptPromise?: true;
   readonly leftOnDeparture?: true;
   readonly acceptedGiftId?: string;
@@ -609,6 +610,17 @@ export function moveThing(
       start.type === VISITOR_MOBILITY &&
       (!start.thing || eventRefersTo(start.type, payload, start.thing)),
   );
+  const dropWatchers =
+    action.kind === "drop" && !payload.asked
+      ? act.policy.residentRounds
+          ?.filter(
+            (round) =>
+              round.learnFromDrops &&
+              round.startSpaceId === act.spaceId &&
+              payload.witnesses.includes(round.actorId as ObjectId),
+          )
+          .map((round) => round.actorId as ObjectId)
+      : undefined;
   const seenBy = recallWitnesses(act.policy, act.current, act, action, mayStart);
   const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
@@ -617,6 +629,7 @@ export function moveThing(
     payload: {
       ...payload,
       ...(accepting && { acceptedGiftId: accepting.giftId }),
+      ...(dropWatchers?.length && { dropWatchers }),
       ...(seenBy && { recallWitnesses: seenBy }),
       ...(placed && hold),
     },

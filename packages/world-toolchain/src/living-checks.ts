@@ -42,6 +42,7 @@ async function check(
   made?: ReturnType<typeof seededPlayWorld>,
   playSteps?: PlaySteps,
   worstCase = false,
+  comparison?: (routes: ReturnType<ReturnType<typeof playReport>["finish"]>["routes"]) => void,
 ): Promise<Outcome> {
   const shortest = options["--search"] !== undefined;
   if (
@@ -66,7 +67,7 @@ async function check(
   }
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
-  const { policy } = world;
+  const { policy, hasWords, menu } = world;
   const game =
     replay && !options["--game"] && policy.games?.length === 1
       ? policy.games[0]
@@ -203,6 +204,18 @@ async function check(
     return failure("INVALID_STEP", "Invalid setup outcomes.", { index: 0 });
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
+  // Learn from each seat's own view before computing its comparison key or replaying a step.
+  async function observeWords(position: Position) {
+    if (hasWords)
+      for (let player = 1; player <= players; player++) {
+        if (
+          position.document.state.visitors?.some(
+            (v) => v.personaId === person(player, position).personaId && v.spaceId,
+          )
+        )
+          await menu(position, player, roles);
+      }
+  }
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     const cmd = command(
@@ -236,6 +249,7 @@ async function check(
         (step.kind === "game-invite" && step.guest > players)
       )
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
+      if (hasWords) await observeWords(position);
       const branches = new PlayBranches(step.outcomes);
       const next = await play(position, step, branches);
       if (step.outcomes && !branches.valid())
@@ -267,7 +281,7 @@ async function check(
   const scope = actionScope(policy, game, players, objects, world.rules);
   const outcomes = playOutcomes();
   const acts = new Set(["move", "pickup", "drop"]);
-  const positions = playPositions(clocks);
+  const positions = playPositions(clocks, policy);
   const uncertain = opening.answers.length > 0;
   const plan =
     shortest && !uncertain && !world.rules.length
@@ -278,13 +292,12 @@ async function check(
       complete: false,
       stopped: "unsupported retrieval dependencies",
     });
-  const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
-    ...(uncertain ? [] : initialAwards),
-  ]);
+  const report = playReport(game, policy, limit, goals, [...(uncertain ? [] : initialAwards)]);
   const { visits } = report;
   const pending = new Map<number, Position>();
   let started = false;
-  function admit(position: Position) {
+  async function admit(position: Position) {
+    if (hasWords && !ending(position)) await observeWords(position);
     const index = visits.length;
     const known = positions.find(position, index);
     if (known !== undefined) return known;
@@ -300,18 +313,19 @@ async function check(
       ...(end && { ending: end.ending }),
       incoming: [],
     });
+    report.observe(index, position);
     if (!end) pending.set(index, position);
     return index;
   }
   let stopped: string | undefined;
-  if (!uncertain) admit(initial);
+  if (!uncertain) await admit(initial);
   else {
     // One involuntary choice before the first act. All openings are at the
     // same breadth-first depth. Never turn a favourable deal into a strategy.
     visits.push({ awarded: [], elapsedMs: "0", won: false, incoming: [] });
     const starts: number[] = [];
     for (;;) {
-      const to = admit(initial);
+      const to = await admit(initial);
       if (to === undefined) {
         stopped = "max-positions";
         break;
@@ -408,7 +422,7 @@ async function check(
               position.document.state.games?.open.some(
                 (open) => open.game === game.id && open.gameId === next.defaultedGame,
               ) ?? false;
-          const to = admit(next.position);
+          const to = await admit(next.position);
           if (to === undefined) {
             stopped = "max-positions";
             break search;
@@ -435,39 +449,43 @@ async function check(
                   (offer) => offer.act === step.act,
                 )?.says
               : undefined;
-          report.connect({
-            ...(says && { says: `Player ${step.player}: ${says}` }),
-            ...(players > 1 &&
-              step.kind === "move" && { says: `Player ${step.player}: go ${step.exit}` }),
-            ...(players > 1 &&
-              (step.kind === "pickup" || step.kind === "drop") && {
-                says: `Player ${step.player}: ${step.kind === "pickup" ? "pick up" : "drop"} ${step.objectId}`,
+          report.connect(
+            {
+              ...(says && { says: `Player ${step.player}: ${says}` }),
+              ...(players > 1 &&
+                step.kind === "move" && { says: `Player ${step.player}: go ${step.exit}` }),
+              ...(players > 1 &&
+                (step.kind === "pickup" || step.kind === "drop") && {
+                  says: `Player ${step.player}: ${step.kind === "pickup" ? "pick up" : "drop"} ${step.objectId}`,
+                }),
+              ...(step.kind === "leave" && { says: `Player ${step.player} leaves` }),
+              ...(step.kind === "move" &&
+                position.document.state.lifts?.some(
+                  (l) =>
+                    l.up &&
+                    l.bearers.some(
+                      (b) =>
+                        b.kind === "persona" &&
+                        b.personaId === person(step.player, position).personaId,
+                    ),
+                ) && { says: `Player ${step.player}: carry together ${step.exit}` }),
+              from,
+              to,
+              step: branches.answers.length ? { ...step, outcomes: branches.answers } : step,
+              ...(branches.answers.length && { sources: branches.sources }),
+              ...(fatalFor?.length && { fatalFor }),
+              ...(step.kind === "fatal" && {
+                death: policy.playerNeeds?.setback ? "setback" : "final",
               }),
-            ...(step.kind === "leave" && { says: `Player ${step.player} leaves` }),
-            ...(step.kind === "move" &&
-              position.document.state.lifts?.some(
-                (l) =>
-                  l.up &&
-                  l.bearers.some(
-                    (b) =>
-                      b.kind === "persona" &&
-                      b.personaId === person(step.player, position).personaId,
-                  ),
-              ) && { says: `Player ${step.player}: carry together ${step.exit}` }),
-            from,
-            to,
-            step: branches.answers.length ? { ...step, outcomes: branches.answers } : step,
-            ...(branches.answers.length && { sources: branches.sources }),
-            ...(fatalFor?.length && { fatalFor }),
-            ...(step.kind === "fatal" && {
-              death: policy.playerNeeds?.setback ? "setback" : "final",
-            }),
-            spaceId,
-            durationMs: (
-              next.position.document.state.simulationTime - position.document.state.simulationTime
-            ).toString(),
-            awards: awards(next.position),
-          });
+              spaceId,
+              durationMs: (
+                next.position.document.state.simulationTime - position.document.state.simulationTime
+              ).toString(),
+              awards: awards(next.position),
+            },
+            position,
+            next,
+          );
           successors.push(to);
           advanced = true;
         }
@@ -494,6 +512,38 @@ async function check(
     stopped = "retrieval bound not attained";
   const exhaustive = !plan && !stopped;
   const forced = outcomes.forced(visits, exhaustive);
+  const summary = report.finish(exhaustive, forced);
+  comparison?.(summary.routes);
+  let incomplete = stopped
+    ? "positions"
+    : exhaustive && !summary.routes.complete
+      ? "routes"
+      : undefined;
+  const seals = new Set(policy.fastenings?.filter((f) => f.sealed).map((f) => f.id));
+  const sealedRoutes = [];
+  if (!comparison && !plan && seals.size && !incomplete) {
+    let lifted: typeof summary.routes | undefined;
+    await check(
+      options,
+      seededPlayWorld(world.genesis.source, world.genesis.seed, true),
+      undefined,
+      worstCase,
+      (routes) => {
+        lifted = routes;
+      },
+    );
+    if (!lifted?.complete) incomplete = "unsealed routes";
+    for (const { kind, goal, routes } of lifted?.goals ?? [])
+      for (const route of routes) {
+        const sealedBy = [
+          ...new Set(
+            route.ways.flatMap((w) => (seals.has(w.past) && w.by === "force" ? [w.past] : [])),
+          ),
+        ];
+        if (sealedBy.length) sealedRoutes.push({ kind, goal, route, sealedBy });
+      }
+  }
+  if (incomplete && !stopped) stopped = incomplete + " incomplete";
   const result = {
     scope: {
       game: game.id,
@@ -514,7 +564,13 @@ async function check(
       lowerBound: plan.bound,
       shortest: stopped ? null : plan.minimum,
     }),
-    ...report.finish(exhaustive, forced),
+    ...summary,
+    ...(incomplete && { incomplete }),
+    routes: {
+      ...summary.routes,
+      complete: summary.routes.complete && !incomplete,
+      ...(seals.size && !plan && { sealedRoutes }),
+    },
   };
   if (stopped) {
     if (plan) return failure("INCOMPLETE", "Shortest search stopped: " + stopped, result);
@@ -523,12 +579,22 @@ async function check(
       : positions.detail();
     return failure(
       "INCOMPLETE",
-      `Search stopped before exhausting the listed acts.${detail}`,
+      incomplete === "positions"
+        ? `Search stopped before exhausting the listed acts.${detail}`
+        : "Search incomplete: " + incomplete + ".",
       result,
     );
   }
   if (worstCase && result.unforced)
     return failure("NOT_FORCED", "The players cannot guarantee a win against every reply.", result);
+  if (!result.loss && result.missingPoints?.length)
+    return failure(
+      "UNREACHABLE",
+      "Unreachable points: " + result.missingPoints.map((p) => p.goal).join(", "),
+      result,
+    );
+  if (!result.loss && result.ordinary?.canWin === false)
+    return failure("UNREACHABLE", "No win with ordinary skill results.", result);
   if (result.loss || result.reached.length < goals.length)
     return failure(
       result.loss ? "TRAP" : "UNREACHABLE",

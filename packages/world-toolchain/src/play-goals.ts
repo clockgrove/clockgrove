@@ -118,6 +118,7 @@ function residentMoves(policy: VisitorPolicy, rooms: Map<string, Room>, prizes: 
         space = rooms.get(space)!.exits.find((e) => e.name === step.exit)!.to;
         continue;
       }
+      if (step.kind === "inspect") continue;
       if (step.kind === "give") return;
       if (step.kind !== "drop") moved.add(step.objectId);
       const left =

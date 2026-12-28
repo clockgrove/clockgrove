@@ -138,7 +138,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     const held = things.filter((t) => t.held);
     for (const terms of [...behavior.shops.listings, ...(behavior.shops.playerOffers ?? [])]) {
       const resident = things.find((t) => t.objectId === terms.actorId);
-      if (!terms.tillId || !resident) continue;
+      if (!resident) continue;
       const stock =
         "stockId" in terms ? things.find((t) => t.objectId === terms.stockId) : undefined;
       const quote = stock && shopPrice(behavior, state, stock.objectId);

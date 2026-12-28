@@ -1,11 +1,17 @@
 import { createHash } from "node:crypto";
-import { canMergePlayState, canonicalSerialize } from "../../kernel/src/index.js";
+import {
+  canMergePlayState,
+  canonicalSerialize,
+  remembersVisitorExit,
+} from "../../kernel/src/index.js";
+import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Position } from "./play-world.js";
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries and scores.
 function positionParts(
-  { document, clock, seating }: Position,
+  policy: VisitorPolicy,
+  { document, clock, words, seating }: Position,
   world: Position["document"]["state"],
 ) {
   const { simulationTime, revision, visitors, gifts, lifts, entities, ...state } = world;
@@ -15,6 +21,8 @@ function positionParts(
   return {
     seating,
     state,
+    words: words ?? {},
+    fastenings: document.state.fastenings ?? null,
     ...(shared && {
       shared: {
         start: shared.start - simulationTime,
@@ -50,7 +58,35 @@ function positionParts(
       })) ?? [],
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
     // The move count describes the route taken and cannot change the next act.
-    visitors: visitors?.map(({ placedBy, moves, ...body }) => body) ?? [],
+    visitors:
+      visitors?.map(({ placedBy, moves, discoveries, crossings, ...body }) => {
+        const observer = {
+          personaId: body.personaId,
+          senses: {
+            burning: [],
+            discoveries: [],
+            crossings: crossings.map((c) => ({
+              ...c,
+              kind: "moved" as const,
+              personaId: body.personaId,
+            })),
+          },
+        };
+        // Only unlit exits in dark places consult the history, in either paired direction.
+        return {
+          ...body,
+          discoveries: [...discoveries].sort(),
+          crossings: policy.spaces.flatMap((room) =>
+            room.dark
+              ? room.exits.flatMap((exit) =>
+                  !exit.lit && remembersVisitorExit(policy, observer, room, exit)
+                    ? [[room.id, exit.name]]
+                    : [],
+                )
+              : [],
+          ),
+        };
+      }) ?? [],
     randomState: document.randomState,
   };
 }
@@ -60,7 +96,7 @@ function digest(value: unknown) {
 }
 
 /** Keep comparison keys and cutoff diagnostics without retaining expanded worlds. */
-export function playPositions(clocks: Set<string>) {
+export function playPositions(clocks: Set<string>, policy: VisitorPolicy) {
   const seen = new Map<string, number>();
   const windows = new Set<string>();
   let overlap = false;
@@ -105,14 +141,16 @@ export function playPositions(clocks: Set<string>) {
     // With no pending decisions, prints change what a guest sees but cannot
     // affect the audited acts or goals. Keep them in the world used for play.
     const { state, schedules } = position.document;
-    let compared = state;
+    // Latches and braces have no clock. Compare their full state separately.
+    const { fastenings, ...base } = state;
+    let compared = base;
     if (state.footprints && !schedules.length) {
-      const { footprints, ...rest } = state;
+      const { footprints, ...rest } = base;
       compared = rest;
     }
     const { lifts, ...rest } = compared;
     if (!canMergePlayState(rest, clocks)) return;
-    const parts = positionParts(position, compared);
+    const parts = positionParts(policy, position, compared);
     const key = digest(parts);
     const found = seen.get(key);
     if (found !== undefined) return found;
