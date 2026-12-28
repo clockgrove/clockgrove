@@ -101,11 +101,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
     return [
       ...ways,
-      ...things.flatMap(({ id, name, objectId, loose, held, entity }) =>
-        !loose ||
-        held ||
-        !movable.has(entity.archetypeId.split("@")[0]!) ||
-        peopleToLift(map, objectId) < 2
+      ...things.flatMap(({ id, name, objectId, held, entity }) =>
+        held || !movable.has(entity.archetypeId.split("@")[0]!) || peopleToLift(map, objectId) < 2
           ? []
           : others.flatMap(({ id: personId, name: who, person }) => {
               const manner =
