@@ -51,10 +51,25 @@ export function uploadJudge() {
   };
 }
 export function assetgroveMaker(config) {
+  if (scenario === "lighthouse")
+    art.readings.lighthouse = JSON.stringify({
+      light: "daylight",
+      pieces: [
+        ["place", "Lighthouse hall"],
+        ["way", "north"],
+        ["way", "east"],
+        ["person", "Keeper"],
+        ["person", "Pilot"],
+        ["thing", "Lamp"],
+        ["thing", "Larder"],
+      ].map(([kind, words]) => ({ kind, words })),
+    });
   const queue =
-    scenario === "skip"
-      ? ["cave"]
-      : ["board", scenario === "wrong" ? "caveMisread" : "cave", "cave"];
+    scenario === "lighthouse"
+      ? ["board", "lighthouse"]
+      : scenario === "skip"
+        ? ["cave"]
+        : ["board", scenario === "wrong" ? "caveMisread" : "cave", "cave"];
   return real({
     ...config,
     provider: async (call) => {

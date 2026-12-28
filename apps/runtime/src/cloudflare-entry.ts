@@ -416,6 +416,7 @@ import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
+import { worldMediaStore } from "./world-media-store.js";
 import { worldNews } from "./world-news.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
@@ -573,6 +574,25 @@ function personalDetailsPort<
             value: 1,
           }),
         ),
+      ),
+  };
+}
+
+function worldFactory(
+  service: { fetch: typeof fetch },
+  raw: string,
+  connection: string,
+): import("./world-media.js").WorldMedia {
+  const settings = JSON.parse(raw) as import("./world-media.js").WorldMediaSettings;
+  return {
+    service,
+    settings,
+    retain: waitUntil,
+    store: (scope) =>
+      worldMediaStore(
+        (run) => withHyperdrivePostgreSqlClient(connection, run),
+        scope,
+        settings.paid?.allowanceMicrousd ?? 0,
       ),
   };
 }
@@ -2463,7 +2483,10 @@ export interface RuntimeEnvironment {
   readonly MCP_APPS?: string;
   readonly MEDIA_SEARCH?: string;
   readonly MEDIA_SEARCH_KEY?: string;
-  /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
+  /** Private one-job command binding and world-owned policy. */
+  readonly MEDIA_FACTORY?: { fetch: typeof fetch };
+  readonly WORLD_MEDIA?: string;
+  /** Upload service credentials stay separate from generated media. */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
   readonly MEDIA_DESK_SERVICE?: MediaDeskService;
@@ -4233,6 +4256,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         const ports = mediaGonePorts(env);
         if (ports) await finishDue(ports, thing);
       },
+      ...(env.MEDIA_FACTORY &&
+        env.WORLD_MEDIA && {
+          worldMedia: worldFactory(env.MEDIA_FACTORY, env.WORLD_MEDIA, connection),
+        }),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
