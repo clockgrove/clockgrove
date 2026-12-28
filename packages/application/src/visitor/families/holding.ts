@@ -135,7 +135,10 @@ export const holdingFamily: VisitorFamily<"holding"> = {
       {
         holding: fact,
         ...(fact.action !== "played" && {
-          acts: display(act, { act: fact.action === "shown" ? "showed" : "passed", to: fact.to }),
+          acts: display(act, {
+            act: fact.action === "shown" ? "showed" : "passed",
+            to: visitorOf(fact.to),
+          }),
         }),
       },
     );

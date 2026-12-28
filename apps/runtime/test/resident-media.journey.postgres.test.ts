@@ -129,8 +129,6 @@ it("remembers visible media and hidden gestures by sense after restart", async (
               ('${scope.tenantId}','${scope.worldId}','principal-runtime','${tape}','sound','words','PRIVATE-VOICE')`);
       await act("join", "visitor.join", { name: "Ada" });
       await act("second", "visitor.join", { name: "Bo" }, other);
-      await act("resume", "ResumeWorld");
-      await act("pause", "PauseWorld");
       const pieceId = await sql(
         "SELECT payload#>>'{pieces,0}' FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='dealt' AND payload#>>'{by,personaId}'!='persona-guest-abcdef'",
       );
