@@ -152,6 +152,9 @@ After success, commit the draft and checked pack together in the world repositor
 Tell the person where the pack is, describe the opening in their chosen voice and
 suggest a first action without spoiling the solution. For local play run `clockgrove world dev --pack text-pack`. On its `/mcp`,
 call `play_start` with `entry: "one"`. Keep the token private. Pass it to
-`play_act` with the player's chosen action from `may.act` and to `play_games` to
-check the score and ending. Narrate only what this player perceived.
+`play_act`. Send the player's choice from `may.act` unchanged as `action`, or
+complete a form from optional `may.inputs` with their answers. Ask before confirming.
+Use the list to choose and check an act. Reveal a use the player hasn't thought
+of only if they ask for help. Pass the token to `play_games` to check the score
+and ending. Narrate only what this player perceived.
 The web demo runs a separate quest.

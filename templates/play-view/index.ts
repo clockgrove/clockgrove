@@ -59,13 +59,12 @@ export async function mountPlayView<B, R>(
   act: (action: Action) => Promise<R>,
 ) {
   root.replaceChildren();
-  // Some acts are templates. Only offer choices whose operands we can supply.
   const choices = new Map<Action, string>();
   for (const action of view.may.act) {
     if (action.kind === "go" && action.exit) choices.set(action, `Go ${action.exit}`);
     if (action.kind === "examine") {
-      for (const { id, name } of view.look.things)
-        choices.set({ kind: "examine", target: id }, `Examine ${name}`);
+      const thing = view.look.things.find(({ id }) => id === action.target);
+      if (thing) choices.set(action, `Examine ${thing.name}`);
     }
     if (action.kind === "listen") choices.set(action, "Listen");
     if (action.kind === "touch") choices.set(action, "Feel around");

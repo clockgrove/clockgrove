@@ -71,7 +71,11 @@ async function answered(
   const { error, value, text } = await call(tool, args);
   expect(error, `${tool}: ${text}`).toBe(false);
   expect(value.time, tool).toEqual(time);
-  expect(value.may, tool).toEqual({ act: expect.any(Array), undo });
+  expect(value.may, tool).toEqual({
+    act: expect.any(Array),
+    ...(value.may.inputs && { inputs: expect.any(Array) }),
+    undo,
+  });
   return value;
 }
 
@@ -92,10 +96,11 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
       ),
   ).toEqual([]);
   expect(seen.look.actions).toBeUndefined();
-  expect(seen.may.act).toContainEqual({ kind: "say" });
+  expect(seen.may.inputs).toContainEqual({ kind: "say" });
   // The author's own recording may be played where visitors may bring none.
-  expect(seen.may.act).toContainEqual({ kind: "play" });
+  expect(seen.may.act).toContainEqual({ kind: "play", target: "beacon.desk" });
   expect(seen.may.act).not.toContainEqual({ kind: "bring" });
+  expect(seen.may.inputs).not.toContainEqual({ kind: "bring" });
   const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
 
   // Nothing of hers is there to take back until she has acted, and never in a town.
@@ -105,7 +110,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(marked.outcome).toMatchObject({ status: "committed" });
 
   // A tap sends one complete act through the guest's MCP connection.
-  expect(seen.may.act).toContainEqual({ kind: "examine" });
+  expect(seen.may.act).toContainEqual({ kind: "examine", target: "beacon.desk" });
   const createElement = (tag: string) =>
     Object.assign(new EventTarget(), { tag, type: "", textContent: "" });
   const buttons: ReturnType<typeof createElement>[] = [];
@@ -132,7 +137,11 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(result?.isError).not.toBe(true);
   const answer = JSON.parse((result!.content[0] as { text: string }).text);
   expect(answer.time).toEqual(OWN);
-  expect(answer.may).toEqual({ act: expect.any(Array), undo: undo && expect.any(Boolean) });
+  expect(answer.may).toEqual({
+    act: expect.any(Array),
+    inputs: expect.any(Array),
+    undo: undo && expect.any(Boolean),
+  });
   expect(answer.outcome.examined).toMatchObject({
     targetId: "beacon.desk",
     text: expect.any(String),
@@ -141,20 +150,20 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
     `${answer.outcome.examined.text}\n${seen.look.place.name}\n${seen.look.place.description}`,
   );
   // Time passes here by itself, so nobody is offered to sleep it away.
-  expect(seen.may.act).not.toContainEqual({ kind: "sleep" });
+  expect(seen.may.act).not.toContainEqual({ kind: "sleep", minutes: 1 });
 
   // `may` says she holds a hidden piece, and only her look, marked for her alone, says which.
   const [piece] = seen.look.holding.pieces;
   expect(piece).toEqual({ id: expect.any(String), name: "Shell", private: true });
-  const put = { kind: "play-piece" };
+  const put = { kind: "play-piece", pieceId: piece.id };
   expect(seen.may.act).toContainEqual(put);
-  const shown = await play("play_act", { action: { ...put, pieceId: piece.id } });
+  const shown = await play("play_act", { action: put });
   expect(shown.outcome).toMatchObject({ status: "committed" });
   expect(shown.may.act).not.toContainEqual(put);
 
   // An act given ahead stands, as her own look tells her.
   const instruction = { kind: "wait", perception: "arrival" };
-  expect(seen.may.act).toContainEqual({ kind: "stand" });
+  expect(seen.may.inputs).toContainEqual({ kind: "stand" });
   const ahead = await play("play_act", { action: { kind: "stand", instruction } });
   expect(ahead).toMatchObject({
     outcome: { status: "committed" },
@@ -193,8 +202,9 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect((await play("play_hint")).hint).toMatchObject({ level: "nudge", text: "Up: a nudge." });
 
   // A test of skill is offered in the game that has one, and a poor try leaves her where she was.
-  const test = began.may.act.find(({ kind }: { kind: string }) => kind === "try");
+  const test = began.may.inputs.find(({ kind }: { kind: string }) => kind === "try");
   expect(test).toEqual({ kind: "try", gameId: expect.any(String) });
+  expect(began.may.inputs).toContainEqual({ kind: "game-invite", gameId: test.gameId });
   const poor = { ...test, result: "poor", act: "go", exit: go.exit };
   const slipped = await play("play_act", { action: poor });
   expect(slipped).toMatchObject({
@@ -211,7 +221,36 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(playing).toMatchObject([{ game: { id: "ramble" }, players: [{ score: 2 }] }]);
 
   const recap = await play("play_recap");
-  expect(recap).toMatchObject({ look: { place: { id: GALLERY } }, games: playing });
+  const [
+    {
+      endsWhen: [, gaveUp, agreed],
+      ...current
+    },
+  ] = playing;
+  expect(recap).toMatchObject({ look: { place: { id: GALLERY } }, games: [current] });
+  expect(recap.games[0].endsWhen).toEqual([
+    {
+      by: "goal",
+      who: "any",
+      how: "The game ends when the clock reaches 3600000 seconds of play.",
+      result: "neither",
+      others: "neither",
+    },
+    {
+      by: "giving-up",
+      fewerThan: gaveUp.fewerThan,
+      how: gaveUp.how,
+      result: gaveUp.result,
+      others: gaveUp.others,
+    },
+    {
+      by: "agreeing",
+      who: agreed.who,
+      how: agreed.how,
+      result: agreed.result,
+      others: agreed.others,
+    },
+  ]);
   const { latest } = await play("play_recap", {}, ben);
   expect(latest).toContainEqual(expect.objectContaining({ eventIds }));
 
@@ -283,7 +322,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   // Where time moves with play, every answer says so, and a player may let it pass.
   const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };
   const alone = await answered(call, "play_start", timed, PLAY);
-  expect(alone.may.act).toContainEqual({ kind: "sleep" });
+  expect(alone.may.act).toContainEqual({ kind: "sleep", minutes: 1 });
   const nap = { token: alone.token, action: { kind: "sleep", minutes: 5 } };
   const slept = await answered(call, "play_act", nap, PLAY);
   expect(slept.outcome).toMatchObject({ status: "committed" });
@@ -293,7 +332,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   expect(joined.skipQuestion).toContain("Use `sleep` with allowSkip");
   const { token } = joined;
   const together = (await answered(call, "play_look", { token }, PLAY)).may.act;
-  expect(together).toContainEqual({ kind: "sleep" });
+  expect(together).toContainEqual({ kind: "sleep", minutes: 1 });
   const held = await answered(call, "play_act", nap, PLAY);
   expect(held.outcome.waitingFor).toEqual([joined.personaId]);
   const word = { token, action: { kind: "sleep", allowSkip: true } };
@@ -304,9 +343,12 @@ it("plays one pack as a town and as a private world with the same tools", {
   const out = await answered(call, "play_leave", { token, stepOut: true }, PLAY);
   expect(out.outcome).toMatchObject({ status: "committed" });
   const kindsOf = (acts: { kind: string }[]) => acts.map(({ kind }) => kind);
-  expect(kindsOf(out.may.act)).toEqual(expect.arrayContaining(["say", "wait", "sleep", "stand"]));
+  expect(kindsOf(out.may.act)).toEqual(expect.arrayContaining(["wait", "sleep"]));
+  expect(kindsOf(out.may.inputs)).toEqual(expect.arrayContaining(["say", "stand"]));
   for (const seen of ["look", "go", "whisper"]) expect(kindsOf(out.may.act)).not.toContain(seen);
-  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.act)).toContain("say");
+  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.inputs)).toContain(
+    "say",
+  );
   const back = { token, action: { kind: "say", text: "Back." } };
   const returned = await answered(call, "play_act", back, PLAY);
   expect(returned).toMatchObject({
@@ -317,7 +359,9 @@ it("plays one pack as a town and as a private world with the same tools", {
   // A friend steps them out as well, and one who leaves for good may do nothing.
   const peer = { token: alone.token, peer: joined.personaId };
   await answered(call, "play_leave", peer, PLAY);
-  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.act)).toContain("say");
+  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.inputs)).toContain(
+    "say",
+  );
   await answered(call, "play_act", back, PLAY);
   expect((await answered(call, "play_leave", { token }, PLAY)).may.act).toEqual([]);
 
