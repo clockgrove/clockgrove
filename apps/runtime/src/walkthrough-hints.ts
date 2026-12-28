@@ -387,16 +387,23 @@ export function walkthroughHint(
   const actor = { ...read.visitor, principalId: read.authorization.principalId };
   const scope = scopeOf(game, read, open.from ?? open.since);
   const { things, elapsed, complete, dark } = scope;
-  const initial = { here: anchor, state, possessions, senses, time: state.simulationTime, games: state.games };
-  if(config.route){
+  const initial = {
+    here: anchor,
+    state,
+    possessions,
+    senses,
+    time: state.simulationTime,
+    games: state.games,
+  };
+  if (config.route) {
     // A recorded route may involve acts outside the local solver's goal vocabulary.
-    for(const item of policy.entities){
+    for (const item of policy.entities) {
       things.add(item.id);
       scope.uses.add(item.id);
     }
     scope.discover = true;
-    const step = importedStep(read,open,config,steps(read,initial,scope));
-    return step && describeStep(read,step,level,progress);
+    const step = importedStep(read, open, config, steps(read, initial, scope));
+    return step && describeStep(read, step, level, progress);
   }
   if (!complete || game.turns) return;
   const others = (state.visitors ?? []).filter(isPlaced).filter((v) => !samePerson(v, actor));

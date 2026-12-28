@@ -21,7 +21,15 @@ declare module "../games.js" {
     readonly allowNegativeHintScore?: boolean;
     /** In the order they help. */
     readonly hints?: readonly GameHint[];
-    readonly walkthroughHints?: { readonly unwinnable?: string; readonly maxAttempts: number; readonly route?: readonly {readonly at:string;readonly elapsedMs:string;readonly command:string}[] };
+    readonly walkthroughHints?: {
+      readonly unwinnable?: string;
+      readonly maxAttempts: number;
+      readonly route?: readonly {
+        readonly at: string;
+        readonly elapsedMs: string;
+        readonly command: string;
+      }[];
+    };
     readonly hintFallback?: string;
     readonly noHints?: string;
   }
@@ -139,17 +147,27 @@ export const option: GameOption = {
       if (raw.walkthroughHints !== undefined) {
         const path = at + ".walkthroughHints";
         if (raw.hints !== undefined) fail(CODE, path, "choose either written or walkthrough hints");
-        const config = record(raw.walkthroughHints, path, [], ["unwinnable", "maxAttempts", "route"]);
+        const config = record(
+          raw.walkthroughHints,
+          path,
+          [],
+          ["unwinnable", "maxAttempts", "route"],
+        );
         return {
           ...replies,
           walkthroughHints: {
             ...(config.route !== undefined && {
-              route: each(config.route, path+".route", MAX_HINT_ATTEMPTS, (item, inner) => {
-                const step = record(item,inner,["at","elapsedMs","command"]);
-                const elapsedMs = text(step.elapsedMs,inner+".elapsedMs",CODE);
-                if(!/^\d+$/u.test(elapsedMs)) fail(CODE,inner+".elapsedMs","expected elapsed milliseconds");
-                return { at:text(step.at,inner+".at",CODE),elapsedMs,command:text(step.command, inner+".command",CODE) };
-              })
+              route: each(config.route, path + ".route", MAX_HINT_ATTEMPTS, (item, inner) => {
+                const step = record(item, inner, ["at", "elapsedMs", "command"]);
+                const elapsedMs = text(step.elapsedMs, inner + ".elapsedMs", CODE);
+                if (!/^\d+$/u.test(elapsedMs))
+                  fail(CODE, inner + ".elapsedMs", "expected elapsed milliseconds");
+                return {
+                  at: text(step.at, inner + ".at", CODE),
+                  elapsedMs,
+                  command: text(step.command, inner + ".command", CODE),
+                };
+              }),
             }),
             maxAttempts:
               config.maxAttempts === undefined
