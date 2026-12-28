@@ -99,6 +99,12 @@ it.each([128, 12_800])(
           facts: [{ subject: "fixture.sheep", fact: "led", value: "comes" }],
           residentRounds: [
             {
+              actorId: "sheep",
+              startSpaceId: spaceId,
+              intervalMs: Number(5n * hour),
+              steps: [{ kind: "drop", objectId: gate }],
+            },
+            {
               actorId: residentId,
               startSpaceId: spaceId,
               intervalMs: Number(2n * hour),
@@ -147,6 +153,7 @@ it.each([128, 12_800])(
     const quiet = advance(hour + 1n);
     const after = live.steps();
     expect(after.reads - before.reads).toBe(1);
+    expect(after.materialized).toBe(before.materialized);
     expect(quiet.access?.reads).toEqual([["world", "header"]]);
     expect(quiet.events.map((event) => event.type)).toEqual(["time.advanced"]);
     const wake = advance(2n * hour);
@@ -154,7 +161,7 @@ it.each([128, 12_800])(
       actorId: residentId,
       nextAt: 4n * hour,
     });
-    // Now the stored cursor, not the initial interval, determines the wake.
+    // The next wake now follows the stored cursor.
     expect(advance(3n * hour).access?.reads).toEqual([["world", "header"]]);
     if (size === 128) {
       expect(
@@ -162,6 +169,12 @@ it.each([128, 12_800])(
       ).toMatchObject({
         actorId: residentId,
         nextAt: 6n * hour,
+      });
+      expect(
+        advance(5n * hour).events.find((event) => event.type === "resident.stepped")?.payload,
+      ).toMatchObject({
+        actorId: "sheep",
+        nextAt: null,
       });
     }
     expect(live.state.visitors).toEqual(state.visitors);
