@@ -200,7 +200,9 @@ async function check(
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
-    if(world.hasWords) await world.menu(position,step.player,roles);
+    if(world.hasWords) for(let player=1;player<=players;player++){
+      if(position.document.state.visitors?.some(v=>v.personaId===person(player).personaId && v.spaceId)) await world.menu(position,player,roles);
+    }
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     const cmd = command(
       step,
@@ -503,7 +505,7 @@ async function check(
       : positions.detail();
     return failure(
       "INCOMPLETE",
-      `Search stopped before exhausting the listed acts.${detail}`,
+      incomplete==="positions"?`Search stopped before exhausting the listed acts.${detail}`:"Search incomplete: "+incomplete+".",
       result,
     );
   }

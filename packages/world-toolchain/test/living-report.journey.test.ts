@@ -25,8 +25,8 @@ it("explains living paths and their consequences",async()=>{
  const at=(space:string)=>({is:"player-in",space});
  const north={player:1,kind:"move",exit:"north"};
  const goal={id:"home",name:"Home",how:"Walk home.",says:"Safe.",result:"win"};
- async function pack(mode:"lock"|"sealed"|"skill"|"trap"|"missing"|"danger"|"loop"|"word"){
-   const lock=["lock","sealed","word"].includes(mode);
+ async function pack(mode:"lock"|"sealed"|"skill"|"trap"|"missing"|"danger"|"loop"|"word"|"hidden"|"lucky"){
+   const lock=["lock","sealed","word","hidden"].includes(mode);
    const danger=mode==="danger";
    const source=await privateLighthouseSource();
    for(const {path} of source.manifest.cognitiveSeeds) delete source.resources[path];
@@ -49,17 +49,18 @@ it("explains living paths and their consequences",async()=>{
        ...(mode==="word" && s.id===hall && {description:"The sign says Mariner."}),
        exits:s.exits.filter(e=>["north",...(danger?["down"]:mode==="loop"?["south","up"]:mode==="trap"?["east"]:[])].includes(e.name))
          .map(e=>e.name==="down"?{...e,to:"beacon.store"}:e)})),
-     mobility:{...p.mobility,acceptsGifts:[],archetypes:p.mobility!.archetypes.map(a=>({...a,mobility:lock && mode!=="word" && a.id==="beacon.hammer-kind"?"world":"anchored"}))},
-     ...(lock && {fastenings:[{id:"gate",kind:"lock",on:{spaceId:hall,exit:"north"},...(mode==="word"?{word:"Mariner"}:{keyId:hammer}),...(mode==="sealed"&&{sealed:true}),withstands:1}]}),
+     mobility:{...p.mobility,acceptsGifts:[],archetypes:p.mobility!.archetypes.map(a=>({...a,mobility:lock && mode!=="word" && mode!=="hidden" && a.id==="beacon.hammer-kind"?"world":"anchored"}))},
+     ...(lock && {fastenings:[{id:"gate",kind:"lock",on:{spaceId:hall,exit:"north"},...(mode==="word" || mode==="hidden"?{word:"Mariner"}:{keyId:hammer}),...(mode==="sealed"&&{sealed:true}),withstands:1}]}),
      ...(danger && {game:{harm:true},actLengths:{care:1,move:1000},playerNeeds:{
        dangers:[hall,gallery].map(spaceId=>({spaceId,warnings:[{afterMs:0,text:"Smoke."}],fatalAfterMs:500})),
        setback:{wakeSpaceId:tower,drop:"all",healthCost:100,extinguish:true}
      }}),
      games:[{id:"race",name:"Race",about:"Go home.",players:{min:1,max:1},start:{on:"players"},
        ...(!danger && {score:{name:"Score",points:[{id:"charts",worth:1,when:at(target)},
+         ...(mode==="trap"?[{id:"arrival",worth:1,when:at(hall)}]:[]),
          ...(mode==="missing"?[{id:"optional",worth:1,when:{is:"player-holds",thing:hammer}}]:[])]}}),
-       ...(mode==="skill" && {tests:[{...swingTest,poor:{happens:true,words:"Barely."},id:"climb",act:{kind:"moved",spaceId:gallery}}]}),
-       endings:[{...goal,when:at(target)},...(mode==="trap"?[{...goal,id:"lost",result:"loss",when:at("beacon.store")}]:[])]
+       ...((mode==="skill" || mode==="lucky") && {tests:[{...swingTest,poor:{happens:true,words:"Barely."},id:"climb",act:{kind:"moved",spaceId:gallery}}]}),
+       endings:[{...goal,when:mode==="lucky"?{is:"tried",test:"climb",result:"good"}:at(target)},...(mode==="trap"?[{...goal,id:"lost",result:"loss",when:at("beacon.store")}]:[])]
      }]
    })));
  }
@@ -73,12 +74,18 @@ it("explains living paths and their consequences",async()=>{
  {goal:"charts",sealedBy:["gate"],route:ways[1]},{goal:"home",sealedBy:["gate"],route:ways[1]}]});
  await pack("word");
  expect((await run()).result.routes.win).toContainEqual(expect.objectContaining({ways:[expect.objectContaining({by:"word"})]}));
+ await pack("hidden");
+ expect((await run()).result.routes.win).toMatchObject([ways[1]]);
+ await pack("lucky");
+ expect(await run()).toMatchObject({status:"failed",result:{walkthrough:[{...north,result:"good"}],ordinary:{canWin:false,walkthrough:null}}});
  await pack("skill");
  const ordinary=(await run()).result.ordinary;
  expect(ordinary).toEqual({canWin:true,walkthrough:[north]});
  expect(await run({"--steps":JSON.stringify(ordinary.walkthrough)})).toMatchObject({status:"ok"});
  await pack("trap");
- expect((await run()).result.deadEnds).toMatchObject([{spaceId:hall,walkthrough:[{...north,exit:"east"}],
+ const trapped=(await run()).result;
+ expect(trapped.routes.goals[1]).toMatchObject({goal:"arrival",start:true});
+ expect(trapped.deadEnds).toMatchObject([{spaceId:hall,walkthrough:[{...north,exit:"east"}],
  people:[{personaId:"guest-1",spaceId:"beacon.store",holding:[]}],
  things:expect.arrayContaining([expect.objectContaining({objectId:hammer,spaceId:hall})]),
  lasting:["guest-1 in beacon.hall"],lost:[{kind:"point",goal:"charts"},{kind:"win",goal:"home"}]}]);

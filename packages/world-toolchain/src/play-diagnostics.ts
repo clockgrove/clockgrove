@@ -4,21 +4,28 @@ import type { Edge } from "./play-report.js";
 import { latch } from "./play-routes.js";
 import type { Position } from "./play-world.js";
 
-export function snapshot(policy:VisitorPolicy,position:Position){
+export function snapshot(policy:VisitorPolicy,position:Position,game:GameDeclaration){
   const {state}=position.document;
   const people=(state.visitors??[]).map(({personaId,spaceId})=>({
-    personaId,spaceId,holding:state.entities.flatMap(e=>e.heldBy?.kind==="persona" && e.heldBy.personaId===personaId?[e.objectId]:[])
+    personaId:String(personaId),spaceId,holding:state.entities.flatMap(e=>e.heldBy?.kind==="persona" && e.heldBy.personaId===personaId?[e.objectId]:[])
   }));
-  const things=state.entities.map(({objectId,spaceId,heldBy,containment,burning,lifecycle})=>({
-    objectId,spaceId,heldBy:heldBy??null,inside:containment?.containerId??null,burning:!!burning,lifecycle:lifecycle?.status??null
+  for(const {actorId} of game.turns?.characters??[]){
+    const actor=state.entities.find(e=>e.objectId===actorId);
+    if(actor) people.push({personaId:actorId,spaceId:actor.spaceId,holding:state.entities.flatMap(e=>e.heldBy?.kind==="character" && e.heldBy.objectId===actorId?[e.objectId]:[])});
+  }
+  const things=state.entities.map(({objectId,spaceId,heldBy,containment,burning,lifecycle,useCondition,resource})=>({
+    objectId,spaceId,heldBy:heldBy??null,inside:containment?.containerId??null,burning:!!burning,lifecycle:lifecycle?.status??null,condition:useCondition??null,quantity:resource?.quantity??null
   }));
   const facts=[
     ...people.flatMap(p=>[`${p.personaId} in ${p.spaceId}`,...p.holding.map(id=>`${p.personaId} holding ${id}`)]),
     ...things.flatMap(t=>[
       ...(!t.heldBy?[`${t.objectId} in ${t.inside??t.spaceId}`]:[]),
+      ...(t.condition?[t.objectId+" "+JSON.stringify(t.condition)]:[]),
+      ...(t.quantity!==null?[t.objectId+" quantity "+t.quantity]:[]),
       ...(t.burning?[`${t.objectId} burning`]:[]),
       ...(t.lifecycle?[`${t.objectId} ${t.lifecycle}`]:[])
     ]),
+    ...(state.fastenings?.braces??[]).map(b=>b.objectId+" bracing "+b.spaceId+"/"+b.exit),
     ...(policy.fastenings??[]).map(item=>`${item.id} ${latch(state,item)}`)
   ];
   return {people,things,facts};
@@ -30,7 +37,7 @@ function ahead(outgoing:Edge[][],starts:number[]){
   return seen;
 }
 
-export function hazards(edges:Edge[],outgoing:Edge[][]){
+export function hazards(edges:Edge[]){
   const counts=new Map<string,number>();
   const recoveries:number[]=[];
   for(const {step,fatalFor,death,to} of edges){
@@ -40,7 +47,7 @@ export function hazards(edges:Edge[],outgoing:Edge[][]){
     }
     if(death==="setback") recoveries.push(to);
   }
-  return {fatalByAct:Object.fromEntries(counts),setbackPositions:ahead(outgoing,recoveries).size};
+  return {fatalByAct:Object.fromEntries(counts),setbackPositions:new Set(recoveries).size};
 }
 
 export type Scene=ReturnType<typeof snapshot>;

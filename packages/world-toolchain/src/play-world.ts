@@ -426,8 +426,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       let offers=view?.acts;
       if(words.size && view && offers) {
         const known=new Set(position.words?.[player]);
-        const visible=[view.place,...view.exits,...view.things].map(item=>item.name+" "+item.description);
-        for(const word of words) if(visible.some(text=>text.toLowerCase().includes(word.toLowerCase()))) known.add(word);
+        const visible=[view.place,...view.exits,...view.things].flatMap(item=>[item.name,item.description]);
+        // A declared answer alone is not evidence that this player has heard it.
+        const normalize=(text:string)=>" "+text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()+" ";
+        for(const word of words) if(visible.some(text=>normalize(word).trim() && normalize(text).includes(normalize(word)))) known.add(word);
         if(known.size){
           position.words={...position.words,[player]:[...known].sort()};
           offers=[...offers,...offers.flatMap(offer=>{

@@ -1,3 +1,4 @@
+import { visitorHandle } from "../../kernel/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Edge, Visit } from "./play-report.js";
 import type { Step } from "./play-actions.js";
@@ -23,7 +24,7 @@ export function passed(policy: VisitorPolicy, before: State, after: State, edge:
   const {step,spaceId} = edge;
   const act = step.kind === "offer" ? step.act : step;
   const ways: Way[] = [];
-  const thing = (id: string) => policy.entities.find(e=>e.id===id)?.name ?? id;
+  const thing = (id: string) => policy.entities.find(e=>e.id===id || visitorHandle(policy,e)===id)?.name ?? id;
   const room = (id: string) => policy.spaces.find(s=>s.id===id)?.name ?? id;
   function add(past:string,name:string,by:Way["by"],how:string,using?:string) {
     const written=by!=="force";
@@ -60,6 +61,8 @@ export function passed(policy: VisitorPolicy, before: State, after: State, edge:
       add(past,name,state==="held"?"key":"tool",thing(entityId)+" must be "+state,entityId);
     }
   }
+  if(step.kind==="offer" && step.act.kind==="accept" && step.act.help==="lift" && typeof step.act.objectId==="string")
+    add(step.act.objectId,thing(step.act.objectId),"friend","lift with a friend");
   if(act.kind==="use" && "toolId" in act && typeof act.toolId==="string" && "targetId" in act && typeof act.targetId==="string")
     add(act.targetId,thing(act.targetId),"tool","use "+thing(act.toolId),act.toolId);
   return ways;

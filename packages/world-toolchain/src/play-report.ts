@@ -32,7 +32,7 @@ export function playReport(game:GameDeclaration, policy:VisitorPolicy, limit:num
   const points=game.score?.points.map(p=>p.id)??[];
   const methods=new Map<Edge,ReturnType<typeof passed>>();
   const scenes:(Scene|undefined)[]=[];
-  function observe(index:number,position:Position){ scenes[index]=snapshot(policy,position); }
+  function observe(index:number,position:Position){ scenes[index]=snapshot(policy,position,game); }
   const visits: Visit[] = [];
   const edges: Edge[] = [];
   const blocked: { from: number; step: Step; reason: string }[] = [];
@@ -174,7 +174,7 @@ export function playReport(game:GameDeclaration, policy:VisitorPolicy, limit:num
     return {
       reached: [...reached],
       deaths,
-      ...hazards(edges,outgoing),
+      ...hazards(edges),
       ...(fair!==undefined && {ordinary:{walkthrough:fair,canWin:fair?true:complete?false:null}}),
       ...(complete && diagnoses(game,scenes,edges,outgoing,traps,closed,route,destinations.flatMap(g=>g.kind==="point" && !g.attainable?[g.goal]:[]))),
       walkthrough: win ? [...route(win.from), win.step] : first === 0 ? [] : null,

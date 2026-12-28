@@ -483,8 +483,10 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
-    status: "ok",
+    status: "failed",
+    refusal: {code:"UNREACHABLE"},
     result: {
+      missingPoints:[{goal:"tool",requires:{is:"player-holds",thing:"beacon.hammer"}}],
       walkthrough: solo,
       elapsedMs: "2468",
       // Either player can earn charts, but reaching the tower always passes the gallery.
