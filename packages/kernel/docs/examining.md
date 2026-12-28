@@ -21,7 +21,7 @@ The answer depends on the world's state, the pack's facts and the visitor's know
 - `material` is the thing's own, or that of the amount it was divided from.
 - `condition` is what visitors changed (marked, opened, broken, used up, bound, on a lead), and
   whether it burns. Once a thing is marked, opened, broken or used up, the `condition` the pack gave
-  it is no longer told.
+  it is no longer told. A visible crack takes precedence over a mark. A new mark after repair counts as damage again.
 - An amount is told in words as it is now, and its `value` is the number only for whoever holds it.
 - `mass` is what the thing weighs now, with its units and what is in it. Something inside whose mass
   is `secret` is left out of it.

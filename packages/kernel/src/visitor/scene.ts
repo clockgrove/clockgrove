@@ -5,6 +5,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { canCount } from "./body-senses.js";
+import { visibleInjury } from "./damage-matter.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
@@ -176,22 +177,25 @@ function look(
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
         ];
+      const { condition, injury } = visibleInjury(policy, entity);
       return [
         {
           ...view,
           description:
             view.description +
             describeAmount(policy, entity) +
-            describeUseCondition(entity.useCondition) +
+            (injury ? ` It is ${injury}.` : "") +
+            describeUseCondition(condition) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               view.name,
               nameOf,
             ) +
             (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),
-          ...(entity.useCondition?.damageEventId && {
-            damageEventId: entity.useCondition.damageEventId,
-          }),
+          ...(!injury &&
+            condition?.damageEventId && {
+              damageEventId: condition.damageEventId,
+            }),
         },
       ];
     }),
