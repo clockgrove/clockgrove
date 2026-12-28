@@ -79,7 +79,7 @@ in the same room, and nobody in the dark. The
 Pass an optional `sense` to `visitor.examine` or `shared_examine`. A `look` uses sight,
 `listen` uses hearing, and `touch` and `smell` use their own channels. An intentional
 `taste` can tell a thing's material and condition as smell can, subject to the body's
-declared senses. Only sight can read writing or describe another person.
+declared senses. Listening to a place includes audible standing sounds. Listening to a thing includes only its own sounds. Only sight can read writing or describe another person.
 The offered actions include specific examinations with something to tell.
 Omitting the choice keeps the combined reading. Searching for hidden things
 with `visitor.sense` remains a separate act.

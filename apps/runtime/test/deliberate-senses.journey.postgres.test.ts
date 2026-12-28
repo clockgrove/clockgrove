@@ -15,12 +15,29 @@ it.concurrent("chooses one sense in town and private play without advancing time
 }) => {
   const game = await (await guestWorlds(onTestFinished))("chosen", true, undefined, {
     time: "play",
+    policy: {
+      standingSounds: [
+        {
+          id: "wind",
+          spaceId: hall,
+          radius: 0,
+          description: "The shutters rattle.",
+          stopped: "The shutters stop.",
+          returned: "The rattling returns.",
+        },
+      ],
+    },
     facts: [
       { subject: axe, fact: "material", value: "ash" },
       { subject: axe, fact: "writing", value: "A secret message" },
       { subject: hall, fact: "ground", value: "gravel" },
       { subject: hall, fact: "weather", value: "windy" },
       { subject: "visitor", fact: "height", value: "tall" },
+      {
+        subject: "visitor",
+        fact: "senses",
+        value: ["sight", "touch", "smell", "hearing", "taste"],
+      },
     ],
   });
   const { call } = game;
@@ -40,7 +57,9 @@ it.concurrent("chooses one sense in town and private play without advancing time
       expect(outcome.status).toBe("committed");
       return outcome.examined;
     };
-    expect((await read("here", "listen")).facts).toEqual([
+    const heard = await read("here", "listen");
+    expect(heard.text).toBe("The shutters rattle. Here it is windy.");
+    expect(heard.facts).toEqual([
       { fact: "weather", value: "windy", words: "Here it is windy.", senses: ["hearing"] },
     ]);
     expect((await read("here", "touch")).text).toBe("The ground here is gravel.");
@@ -122,7 +141,9 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
   expect((await play({ kind: "force", target })).fastening).toBe("forced");
   const read = async (sense: string) =>
     (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
-  expect((await read("look")).text).toBe("There are marks of force on something.");
+  expect((await read("look")).text).toBe(
+    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There are marks of force on something.",
+  );
   expect((await read("touch")).facts).toEqual([
     {
       fact: "force",

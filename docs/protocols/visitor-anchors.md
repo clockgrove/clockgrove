@@ -214,7 +214,7 @@ refusal reason includes what the attempt revealed. Witnesses learn no such facts
 
 ## Found media
 
-After joining, send `visitor.play` with `{schemaVersion: 1, target: string, sense?: "look" | "listen" | "touch" | "smell" | "taste"}` to
+After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
 play a recording, view a photograph or watch a film the pack declares
 ([`media`](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)). The target
 follows the speech text rules and names an object within reach, like `light`.

@@ -9,13 +9,14 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { audibleStandingSounds } from "../../standing-sounds.js";
 import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
-import { doorHold, forceMarks, thingFasteningHold } from "../fastenings.js";
+import { forceMarks, livingDoor, thingFasteningHold } from "../fastenings.js";
 import { examinedWriting } from "../know-how.js";
-import { visitorDark } from "../light.js";
+import { burningSpaces, visitorDark } from "../light.js";
 import {
   type CarryingMap,
   feltMass,
@@ -52,10 +53,18 @@ const channel = {
 } as const;
 type Reading = Omit<ExaminedFact, "senses"> & { readonly senses: readonly (FactSense | "taste")[] };
 
-function informative(facts: readonly Reading[], description = false, taste = false) {
+function informative(
+  facts: readonly Reading[],
+  {
+    description = "",
+    taste = false,
+    sounds = [],
+  }: { description?: string; taste?: boolean; sounds?: readonly string[] },
+) {
   const told = new Set(facts.flatMap((fact) => fact.senses));
   if (description) told.add("sight");
   if (taste) told.add("taste");
+  if (sounds.length) told.add("hearing");
   return EXAMINATION_SENSES.filter((choice) => told.has(channel[choice]));
 }
 
@@ -172,6 +181,28 @@ const PLACE = {
   footing: ["sight", "touch"],
 } as const;
 
+/** Listening to one named source does not identify any other sound in the room. */
+function soundsAt(
+  policy: CarryingMap,
+  state: WorldState,
+  visitor: Here,
+  available: readonly FactSense[],
+  objectId?: string,
+) {
+  if (!available.includes("hearing") || !policy.standingSounds?.length) return [];
+  const standingSounds =
+    objectId === undefined
+      ? policy.standingSounds
+      : policy.standingSounds.filter((sound) => sound.entityId === objectId);
+  if (!standingSounds.length) return [];
+  return audibleStandingSounds(
+    { ...policy, standingSounds },
+    visitor.spaceId,
+    new Set(burningSpaces(state, visitor.senses, policy)),
+    state,
+  );
+}
+
 /** A broken hold can be felt without identifying the hidden thing it belongs to. */
 function localMarks(
   policy: CarryingMap,
@@ -196,7 +227,7 @@ function localMarks(
     });
   }
   for (const exit of visitorSpace(policy, spaceId)?.exits ?? []) {
-    if (forceMarks(doorHold(policy.fastenings, policy.spaces, before, exit.name)))
+    if (forceMarks(livingDoor(policy, state, spaceId, exit.name)))
       mark(visible ? exit.name : "a passage");
   }
   const local = visitorInView(policy, current, visitor, spaceId);
@@ -238,25 +269,42 @@ function surroundings(
     bodySenses.filter((by) => lit || by !== "sight"),
     sense,
   );
-  const answer = (targetId: string, name: string, facts: ExaminedFact[]) => ({
+  const answer = (
+    targetId: string,
+    name: string,
+    facts: ExaminedFact[],
+    description = "",
+    sounds: readonly string[] = [],
+  ) => ({
     ok: true as const,
     objectId: decodeOpaqueId(targetId, "ObjectId"),
-    choices: informative(facts),
+    choices: informative(facts, { description, sounds }),
     examined: {
       targetId,
       name,
       facts,
-      text: facts.map(({ words }) => words).join(" ") || "You notice nothing more about it.",
+      text:
+        [
+          ...(sense === "look" && description ? [description] : []),
+          ...(sense === "listen" ? sounds : []),
+          ...facts.map(({ words }) => words),
+        ].join(" ") || "You notice nothing more about it.",
     },
   });
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
-    return answer(spaceId, visible ? room.name : "Darkness", [
-      ...declaredFacts(policy, spaceId, PLACE, available),
-      ...placeElementFacts(policy, current.state, spaceId, available),
-      ...localMarks(policy, current, visitor, available),
-    ]);
+    return answer(
+      spaceId,
+      visible ? room.name : "Darkness",
+      [
+        ...declaredFacts(policy, spaceId, PLACE, available),
+        ...placeElementFacts(policy, current.state, spaceId, available),
+        ...localMarks(policy, current, visitor, available),
+      ],
+      visible ? room.description : "",
+      soundsAt(policy, current.state, visitor, available),
+    );
   }
   if (target === personaId || !visible) return unknown;
   const body = current.state.visitors?.find(
@@ -434,12 +482,14 @@ export function examineThing(
       words: marks.trim(),
       senses: senses.filter((by) => by === "sight" || by === "touch"),
     });
+  const sounds = soundsAt(policy, current.state, visitor, senses, objectId);
   const text = [
     ...(seen ? [view.description] : []),
+    ...(sense === "listen" ? sounds : []),
     ...(marks ? [marks.trim()] : []),
     ...(more.length
       ? more.map(({ words }) => words)
-      : marks || writing?.notice
+      : marks || writing?.notice || (sense === "listen" && sounds.length)
         ? []
         : ["You notice nothing more about it."]),
     ...(writing?.notice ? [writing.notice] : []),
@@ -447,7 +497,11 @@ export function examineThing(
   return {
     ok: true,
     objectId,
-    choices: informative(facts, seen && !!view.description, tasted),
+    choices: informative(facts, {
+      description: seen ? view.description : "",
+      taste: tasted,
+      sounds,
+    }),
     examined: { targetId: view.id, name: view.name, text, facts },
     ...(writing?.learned.length && { learned: writing.learned }),
   };
