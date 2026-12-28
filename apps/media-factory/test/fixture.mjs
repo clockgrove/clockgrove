@@ -19,10 +19,10 @@ export const ambience = {
   look: {
     ...ink,
     radio: {
-      narrator: "fable",
+      narrator: "luna",
       voices: {},
-      inhabitant: "echo",
-      visitor: "nova",
+      inhabitant: "orion",
+      visitor: "thalia",
       places: { "Long cave": { ambience: "wind", floor: "stone" } },
       things: {},
       sounds: {},

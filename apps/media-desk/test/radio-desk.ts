@@ -36,10 +36,10 @@ export function tone(seconds: number, hertz: number): Uint8Array {
   return file.toBuffer();
 }
 export const RADIO = {
-  narrator: "fable",
-  voices: { Mara: "onyx" },
-  inhabitant: "echo",
-  visitor: "nova",
+  narrator: "luna",
+  voices: { Mara: "apollo" },
+  inhabitant: "orion",
+  visitor: "thalia",
   places: { "Cave mouth": { ambience: "wind", floor: "stone" }, "Dry hall": { floor: "wood" } },
   things: { cup: "glass", bone: "bone" },
   sounds: { "A low hum": "hum" },
@@ -124,7 +124,7 @@ export async function radioDesk(
     return { requestId: `r${calls.length}`, costUsd: 0.001, media };
   };
   const library = assetgroveMaker({
-    painter: { model: "openai/gpt-image-2", maxCostMicrousd: 60_000 },
+    painter: { model: "openai/gpt-image-2.6-sunburst", maxCostMicrousd: 60_000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
     reader: { maxCostMicrousd: 5_000 },
     speech: { maxCostMicrousd: options.speechMicrousd ?? 5_000 },

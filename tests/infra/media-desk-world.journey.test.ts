@@ -49,9 +49,9 @@ const making = {
   check: { maxMicrousd: 1_000 },
 };
 const radio = {
-  narrator: "fable",
-  inhabitant: "echo",
-  visitor: "nova",
+  narrator: "luna",
+  inhabitant: "orion",
+  visitor: "thalia",
   places: { "Cave mouth": { ambience: "drip" } },
 };
 const JPEG = Buffer.from(
