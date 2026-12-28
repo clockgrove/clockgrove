@@ -169,6 +169,7 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
+  const appliedCare = record.beforeDeparture && nextEventId();
   if (record.beforeDeparture) journalAct("visitor.care", record.beforeDeparture);
   if (payload !== null) journalAct(type, payload);
   if (record.sound) journalAct("visitor.sound", record.sound);
@@ -229,11 +230,10 @@ export function appendControl(
     const things = new Set(letGo.length > 0 ? state.entities.map(({ objectId }) => objectId) : []);
     // What was let go is recorded first, one event for each.
     const firstDrop = record.returning ? 1 : 0;
-    const appliedCare = record.beforeDeparture ? firstDrop + letGo.length : -1;
     return events
       .filter(
-        (_, index) =>
-          index !== appliedCare &&
+        (event, index) =>
+          event.eventId !== appliedCare &&
           (index < firstDrop ||
             index >= letGo.length + firstDrop ||
             things.has(letGo[index - firstDrop]!)),
