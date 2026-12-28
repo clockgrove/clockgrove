@@ -161,7 +161,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
               purseId,
               goodsId: pile.id,
               unitPrice: quote.unitPrice,
-              stockTag: shopStockTag(act.installed.shopQuoteSalt, terms.stockId, quote.available),
+              stockTag: shopStockTag(act.installed.shopQuoteSalt, terms.stockId, quote.available, state.quoteRevisions),
             };
             says = `buy one ${kind} from ${resident.name}`;
           } else {

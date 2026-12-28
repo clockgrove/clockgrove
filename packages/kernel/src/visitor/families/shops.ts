@@ -196,9 +196,9 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   return kept.length ? { ...rest, stalls: kept } : rest;
 }
 
-// Match the observed quantity without telling a non-holder the count.
-export const shopStockTag = (salt: string, stockId: string, available: number) =>
-  sha256Hex(canonicalBytes([salt, stockId, available]));
+// A non-holder can prove which quote they saw without learning the count or revision.
+export const shopStockTag = (salt: string, stockId: string, available: number, revisions?: WorldState["quoteRevisions"]) =>
+  sha256Hex(canonicalBytes([salt, stockId, available, revisions?.find(row => row.stockId === stockId)?.revision ?? "0"]));
 
 function residentPayment(
   policy: WorldBehaviorPolicy,
@@ -250,7 +250,7 @@ function residentPayment(
     if (
       !quote.available ||
       quote.unitPrice !== unitPrice ||
-      shopStockTag(shopQuoteSalt, terms.stockId, quote.available) !== action.stockTag
+      shopStockTag(shopQuoteSalt, terms.stockId, quote.available, state.quoteRevisions) !== action.stockTag
     )
       return `The stock or price changed. The posted price is now ${quote.unitPrice} ${shops.money}.${quote.available ? "" : " Sold out."}`;
   } else {

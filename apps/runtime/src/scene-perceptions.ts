@@ -50,6 +50,7 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   assignedStartOf,
+  quoteChangesOf,
   characterHolder,
   clashOf,
   decodeHoldingFact,
@@ -470,7 +471,7 @@ function describeHolding(
   spaceId: SpaceId,
   policy: VisitorMap | undefined,
 ) {
-  if (assignedStartOf(payload) || sealedFactOf(payload)) return undefined;
+  if (assignedStartOf(payload) || sealedFactOf(payload) || quoteChangesOf(payload)) return undefined;
   const fact = decodeHoldingFact(payload);
   const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
   if (fact.action !== "dealt" && !("spaceId" in fact)) return undefined;
