@@ -103,7 +103,7 @@ async function settings(
                 : { status: "allowed" },
         },
         ...(await readMediaSettings(
-          server.bindings.mediaDesk,
+          undefined,
           scope,
           context.principalId,
           await server.mediaGrant(scope, context),

@@ -42,7 +42,7 @@ function narrator(look: Fields) {
   };
 }
 
-/** The desk's shared-space record, projected from the exact answer, including keyed replays. */
+/** The factory's shared-space record, projected from the exact answer, including keyed replays. */
 function radioTurn(result: Fields) {
   const look = message(result.look);
   const outcome = message(result.outcome);
@@ -89,9 +89,38 @@ function radioTurn(result: Fields) {
   };
   // A stationary act need not read the place aloud again. Never infer a prior
   // room or inventory from another request.
+  const residents = list(look.residents);
+  const ids = new Set(residents.map(({ id }) => id));
   return {
-    world,
-    ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
+    view: {
+      look: {
+        ok: true,
+        spaceId: place?.id,
+        name: place?.name,
+        description: place?.description,
+        exits: list(look.exits).map(({ id, name, to }) => ({ name: id, destination: name, to })),
+        entities: [...list(look.things).filter(({ id }) => !ids.has(id)), ...list(look.made)],
+      },
+      inventory: look.carried ?? [],
+      light: look.light,
+      people: [
+        ...list(look.people).map(({ id, name, kind }) => ({ id, name, kind })),
+        ...residents.map(({ id, name }) => ({ id, name, kind: "inhabitant" })),
+      ],
+    },
+    radio: {
+      world,
+      ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
+    },
+    ...(outcome && {
+      moments: list(result.items)
+        .slice(-6)
+        .flatMap((item) => {
+          const speech = message(item.speech);
+          if (speech) return [{ caption: speech.text, speaker: message(speech.speaker)?.name }];
+          return typeof item.text === "string" ? [{ caption: item.text }] : [];
+        }),
+    }),
   };
 }
 
@@ -104,14 +133,13 @@ export async function visitorTurn(
     presents,
     clip,
   }: { readonly turnMedia?: unknown; readonly presents?: unknown; clip: string | undefined },
-): Promise<{ content: Block[]; clip?: string }> {
+): Promise<{ content: Block[]; clip?: string; available?: string[] }> {
   if (turnMedia === undefined) return { content: [] };
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
   try {
-    const audio = turnMedia === "sound" || turnMedia === "both";
-    const radio = clip ? { clip } : audio ? radioTurn(result) : undefined;
-    if (audio && !radio) return missing;
+    const snapshot = clip ? undefined : radioTurn(result);
+    if (!clip && !snapshot && turnMedia !== "available") return missing;
     const response = await shared.send(
       "runtime",
       "/v1/runtime/visitors/turn",
@@ -119,14 +147,19 @@ export async function visitorTurn(
       {
         scope: { version: 1, ...(await shared.authorizedScope(token)) },
         turnMedia,
+        ...(clip && { clip }),
         presents,
       },
       undefined,
-      radio,
+      snapshot,
     );
     const body = response.ok ? message(await response.json()) : undefined;
     if (Array.isArray(body?.content))
-      return { content: body.content, ...(typeof body.clip === "string" && { clip: body.clip }) };
+      return {
+        content: body.content,
+        ...(Array.isArray(body.available) && { available: body.available }),
+        ...(typeof body.clip === "string" && { clip: body.clip }),
+      };
   } catch {}
   return missing;
 }

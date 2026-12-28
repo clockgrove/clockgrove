@@ -1,8 +1,18 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import wavefile from "wavefile";
-import { assetgroveMixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
+import { assetgroveMixer as mixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
 import { art, file } from "./fixture.mjs";
 
-export { assetgroveMixer };
+export function assetgroveMixer() {
+  const real = mixer();
+  return {
+    ...real,
+    mix(parts, files, o) {
+      if (scenario === "lighthouse") console.error("MIX " + JSON.stringify(parts));
+      return real.mix(parts, files, o);
+    },
+  };
+}
 
 const { base, scenarios } = JSON.parse(file("recorded-answers.json"));
 const scenario = process.env.RECORDING;
@@ -70,21 +80,27 @@ export function assetgroveMaker(config) {
       : scenario === "skip"
         ? ["cave"]
         : ["board", scenario === "wrong" ? "caveMisread" : "cave", "cave"];
-  return real({
+  const checking = new AsyncLocalStorage();
+  const readings = process.env.READINGS && JSON.parse(process.env.READINGS);
+  const maker = real({
     ...config,
     provider: async (call) => {
       called(call.operation ?? call.kind);
       const requestId = "recording";
       if (scenario === "lost") throw new Error("lost response");
       if (call.kind === "vision")
-        return { requestId, costUsd: 0.002, text: art.readings[queue.shift()] };
+        return {
+          requestId,
+          costUsd: 0.002,
+          text: readings ? (readings.shift() ?? "null") : art.readings[queue.shift()],
+        };
       if (call.kind === "transcribe")
         return {
           requestId,
           costUsd: 0.0002,
-          text: JSON.stringify({ clear: true, transcript: "Rock." }),
+          text: JSON.stringify({ clear: true, transcript: checking.getStore() ?? "Rock." }),
         };
-      if (call.kind === "speech") {
+      if (call.kind === "speech" || (scenario === "lighthouse" && call.kind !== "image")) {
         const wav = new wavefile.WaveFile();
         wav.fromScratch(
           1,
@@ -108,4 +124,9 @@ export function assetgroveMaker(config) {
       };
     },
   });
+  if (scenario !== "lighthouse") return maker;
+  return {
+    ...maker,
+    checkLine: (line, o) => checking.run(line.words, () => maker.checkLine(line, o)),
+  };
 }

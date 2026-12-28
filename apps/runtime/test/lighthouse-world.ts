@@ -96,8 +96,8 @@ async function lighthouse(
         },
       ],
     }),
-    allowedMedia: ["picture", "voice", ...(art ? ["comic_strip"] : [])],
-    guestMedia: ["picture", "voice", ...(art ? ["comic_strip"] : [])],
+    allowedMedia: ["picture", "voice", "ambient_sound", ...(art ? ["comic_strip"] : [])],
+    guestMedia: ["picture", "voice", "ambient_sound", ...(art ? ["comic_strip"] : [])],
     mobility: effects
       ? { ...hands, archetypes: [{ id: "beacon.lamp-kind", mobility: "world" }] }
       : hands,
@@ -183,12 +183,11 @@ export async function lighthouseWorld(
             "Undo the latch.": { kind: "act" as const, act: { kind: "unfasten", target: "east" } },
           },
         }),
-        ...(factory ?? {
-          mediaDesk: {
-            desk: settings,
-            signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-          },
-        }),
+        ...factory,
+        mediaDesk: {
+          desk: settings,
+          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
+        },
       },
       ready.resolve,
       stop.promise,
