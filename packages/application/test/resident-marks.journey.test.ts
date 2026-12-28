@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Reduced sight tells height, and a later arrival suspects force from visible marks and the trail it covers.
+// test-claim: Reduced sight tells height. Visible marks and tracks on arrival can explain an earlier sound.
 import { DEFAULT_DEED_POLICY, type ObjectId } from "@clockgrove/contracts";
 import { DEFAULT_BELIEF_POLICY, reviseWorldBeliefs } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -42,12 +42,6 @@ async function visit(reduced: boolean) {
   await world.join("ada");
   const forced = await world.act("ada", "visitor.force", { target: chest });
   expect(forced.refusal).toBeUndefined();
-  await world.act("ada", "visitor.move", { exit: "north" });
-  const arrived = await world.act("beacon.pilot", "character.go", {
-    toSpaceId: hall,
-    reason: "Inspect the chest.",
-  });
-  expect(arrived.types).toContain("character.arrived");
   const beliefs = (...steps: (typeof forced)[]) =>
     reviseWorldBeliefs(
       steps.flatMap((step) => step.append.perceptions?.perceptions ?? []),
@@ -59,8 +53,16 @@ async function visit(reduced: boolean) {
     )
       .revisions.map((one) => one.payload)
       .filter((one) => one.deed);
+  const first = beliefs(forced);
+  const sound = first.find((one) => one.proposition.object === pilot)?.deed?.heard;
+  await world.act("ada", "visitor.move", { exit: "north" });
+  const arrived = await world.act(pilot, "character.go", {
+    toSpaceId: sound?.way,
+    reason: "Investigate the noise.",
+  });
+  expect(arrived.types).toContain("character.arrived");
   return {
-    seen: beliefs(forced).find((one) => one.proposition.object === master),
+    seen: first.find((one) => one.proposition.object === master),
     found: beliefs(arrived),
     investigation: beliefs(forced, arrived).filter((one) => one.proposition.object === pilot),
     tracks: world.state().footprints,

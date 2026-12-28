@@ -175,14 +175,13 @@ the reference game's telling and fetching rules. All choices use simulation time
 
 ## Guarded pickups
 
-A guard can stop a visitor or a resident acting for them from picking up the
-guard’s belongings only when the guard sees the taking. Reduced sight suffices. The owner can still handle them. A refusal says the owner
-is guarding their belongings without disclosing a belief or its source.
+A guard can stop visitors and residents acting for them from taking the guard’s
+belongings only when the guard sees the act. Reduced sight suffices. Owners can
+handle their own belongings. Refusals reveal no belief or source.
 
-The command reads current evidence under the partition lock, independently of
-scheduled decisions. One remembered wrong against the owner's property suffices.
-The guard starts once the belief is recorded. It does not prevent the original
-theft that gave rise to it.
+The command reads evidence under the partition lock, independently of scheduled
+decisions. Guarding begins after the owner remembers a wrong against their
+property, so it cannot prevent the original theft.
 
 [word-budget]: # (85)
 
