@@ -274,7 +274,7 @@ it("brings the free resident who trusts the caller most and keeps them until for
     );
     expect(
       await sql(
-        "SELECT payload->>'helper' FROM clockgrove.events WHERE command_id='hold' AND event_type='visitor.commons'",
+        "SELECT payload->'fact'->>'helper' FROM clockgrove.events WHERE command_id='hold' AND event_type='visitor.commons'",
       ),
     ).toBe(porter);
     await play("back", "south");

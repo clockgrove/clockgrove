@@ -148,7 +148,7 @@ export function meetResidents(
         text: "Please come and help!",
       });
       const summons = call?.events.find((event) => event.type === "character.called");
-      if (!summons) continue;
+      if (!call || !summons) continue;
       const heard = new Set<string>();
       for (const { draft } of call.perceptions?.perceptions ?? []) {
         if (draft.type !== "PerceptionRecorded" || !draft.actorId) continue;
