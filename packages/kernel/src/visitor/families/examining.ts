@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { audibleStandingSounds } from "../../standing-sounds.js";
 import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
+import { visitorCondition } from "../condition.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -40,7 +41,7 @@ import {
   placeElementFacts,
   sensedElements,
 } from "../sensed-facts.js";
-import { ASH_DESCRIPTION, identifiableItem, visitorItem, visitorItemById } from "../things.js";
+import { identifiableItem, visitorItem, visitorItemById } from "../things.js";
 
 export const EXAMINATION_SENSES = ["look", "listen", "touch", "smell", "taste"] as const;
 export type ExaminationSense = (typeof EXAMINATION_SENSES)[number];
@@ -109,14 +110,15 @@ function factsOf(
   };
   const sensed = (fact: string) =>
     FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
-  if (state.elements?.things[thing.objectId]?.ash)
+  const { ash, condition, injury, burning } = visitorCondition(policy, state, thing);
+  if (ash)
     return [
       ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
       {
         fact: "condition",
         by: ["sight", "touch", "smell"],
         value: "ash",
-        words: ASH_DESCRIPTION,
+        words: ash,
       },
     ];
   // What was divided off an amount is made of what that is made of.
@@ -124,7 +126,6 @@ function factsOf(
   const material = visitorFactRecord(policy, source, "material")?.secret
     ? undefined
     : (thing.physics?.material ?? authored("material", source));
-  const { condition, injury } = visibleInjury(policy, thing);
   const changes = useConditions(condition);
   const altered = changes.some(({ value }) => ALTERED.has(value));
   const kind =
@@ -149,7 +150,7 @@ function factsOf(
       by: ["sight", "touch"] as const,
       ...change,
     })),
-    ...(thing.burning
+    ...(burning
       ? [
           {
             fact: "condition",
@@ -488,7 +489,7 @@ export function examineThing(
     ...(sense === "listen" ? sounds : []),
     ...(marks ? [marks.trim()] : []),
     ...(more.length
-      ? more.map(({ words }) => words)
+      ? [...new Set(more.map(({ words }) => words))]
       : marks || writing?.notice || (sense === "listen" && sounds.length)
         ? []
         : ["You notice nothing more about it."]),

@@ -18,36 +18,73 @@ const policy: InstalledMap = {
   entrySpaceId: spaceId,
   spaceDefinitions: [{ id: spaceId, parent: null, version: 1 }],
   spaces: [{ ...label(spaceId), exits: [] }],
-  entities: ids.map(id => ({ ...label(id), light: id === lamp || id === "torch" })),
+  entities: ids.map((id) => ({ ...label(id), light: id === lamp || id === "torch" })),
   mobility: {
     acceptsGifts: [],
     archetypes: [{ id: "reference.weather", mobility: "world", container: { open: true } }],
     bindings: [],
   },
 };
-const observer = { spaceId, personaId, senses: { ...emptyVisitorSenses, burning: ["torch" as ObjectId] } };
+const observer = {
+  spaceId,
+  personaId,
+  senses: { ...emptyVisitorSenses, burning: ["torch" as ObjectId] },
+};
 
 async function play(placement: "loose" | "held" | "inside") {
-  const base = await environmentWorld({ ...GOLDEN_SPEC, actors: ids.map(id => [id, null]) });
-  const elements = initialWorldElements({ entities: policy.entities, game: {fire: true}, facts: [lamp, "stool"].map(subject => ({subject, fact: "heat", value: "burning", status: "confirmed"})) }, 0n, base.template.pack.pack.policy.decisionIntervalMs)!;
+  const base = await environmentWorld({ ...GOLDEN_SPEC, actors: ids.map((id) => [id, null]) });
+  const elements = initialWorldElements(
+    {
+      entities: policy.entities,
+      game: { fire: true },
+      facts: [lamp, "stool"].map((subject) => ({
+        subject,
+        fact: "heat",
+        value: "burning",
+        status: "confirmed",
+      })),
+    },
+    0n,
+    base.template.pack.pack.policy.decisionIntervalMs,
+  )!;
   const state = createWorldState({
     ...base.state,
-    elements: { ...elements, things: {
-      lamp: { ash: true, heat: "charred", wetness: "dry" },
-      stool: { heat: "burning", wetness: "dry" },
-    }},
+    elements: {
+      ...elements,
+      things: {
+        lamp: { ash: true, heat: "charred", wetness: "dry" },
+        stool: { heat: "burning", wetness: "dry" },
+      },
+    },
     entities: base.state.entities.map(({ needs, ...thing }) => ({
       ...thing,
       ...(thing.objectId === "torch" && { burning: true as const }),
-      ...(thing.objectId === "chair" && { damage: { cause: "blow", step: "cracked" as const }, useCondition: { mark: 2 as const }}),
-      containment: { kind: "object" as const, capacity: 2,
-        ...(placement === "inside" && [lamp, "chair"].includes(thing.objectId) && { containerId: "chest" as ObjectId }) },
+      ...(thing.objectId === "chair" && {
+        damage: { cause: "blow", step: "cracked" as const },
+        useCondition: { mark: 2 as const },
+      }),
+      containment: {
+        kind: "object" as const,
+        capacity: 2,
+        ...(placement === "inside" &&
+          [lamp, "chair"].includes(thing.objectId) && { containerId: "chest" as ObjectId }),
+      },
     })),
   });
-  const possessions = placement === "held" ? [lamp, "chair" as ObjectId].map(objectId => ({objectId, holder: {kind: "persona" as const, personaId}})) : [];
+  const possessions =
+    placement === "held"
+      ? [lamp, "chair" as ObjectId].map((objectId) => ({
+          objectId,
+          holder: { kind: "persona" as const, personaId },
+        }))
+      : [];
   const view = lookAsVisitor(policy, spaceId, state, possessions, observer);
   if (!view.ok) throw Error(view.reason);
-  const scene = livingLook({state, view, sight: {policy, possessions, observer, anchor: spaceId}});
+  const scene = livingLook({
+    state,
+    view,
+    sight: { policy, possessions, observer, anchor: spaceId },
+  });
   const shown = placement === "held" ? scene.carried : scene.view.entities;
   function examine(id: string) {
     const answer = examineThing(policy, { state, possessions }, observer, id, "look");
@@ -57,21 +94,42 @@ async function play(placement: "loose" | "held" | "inside") {
   return { shown, examine };
 }
 
-it.each(["loose", "held", "inside"] as const)("shows ash and a crack instead of a mark when %s", async placement => {
-  const {shown, examine} = await play(placement);
-  for (const [id, description, value] of [[lamp, "It has burned to dry ash.", "ash"], ["chair", "Painted chair. It is cracked.", "cracked"]] as const) {
-    const item = shown.find(thing => thing.id === id);
-    expect.soft(item).toEqual({id, name: id, description, ...(placement === "inside" && {container: {id: "chest", name: "chest"}})});
-    expect.soft(examine(id).facts.filter(f => f.fact === "condition").map(f => f.value)).toEqual([value]);
-  }
-});
+it.each(["loose", "held", "inside"] as const)(
+  "shows ash and a crack instead of a mark when %s",
+  async (placement) => {
+    const { shown, examine } = await play(placement);
+    for (const [id, description, value] of [
+      [lamp, "It has burned to dry ash.", "ash"],
+      ["chair", "Painted chair. It is cracked.", "cracked"],
+    ] as const) {
+      const item = shown.find((thing) => thing.id === id);
+      expect
+        .soft(item)
+        .toEqual({
+          id,
+          name: id,
+          description,
+          ...(placement === "inside" && { container: { id: "chest", name: "chest" } }),
+        });
+      expect
+        .soft(
+          examine(id)
+            .facts.filter((f) => f.fact === "condition")
+            .map((f) => f.value),
+        )
+        .toEqual([value]);
+    }
+  },
+);
 
 it("tells a lamp flame and a burning stool once each", async () => {
   const { shown, examine } = await play("loose");
   for (const id of ["torch", "stool"]) {
-    expect(shown.find(thing => thing.id === id)?.lit).toBe(true);
+    expect(shown.find((thing) => thing.id === id)?.lit).toBe(true);
     const { facts, text } = examine(id);
     expect(text).toBe("Painted " + id + ". It is burning.");
-    expect(facts.filter(f => f.fact === "condition")).toEqual([{ fact: "condition", value: "burning", senses: ["sight"], words: "It is burning." }]);
+    expect(facts.filter((f) => f.fact === "condition")).toEqual([
+      { fact: "condition", value: "burning", senses: ["sight"], words: "It is burning." },
+    ]);
   }
 });

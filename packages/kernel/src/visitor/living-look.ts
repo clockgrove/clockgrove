@@ -1,7 +1,7 @@
 // package-export: *
 import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { visitorBodySenses } from "./body-senses.js";
-import { describeUseCondition } from "./effects.js";
+import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
@@ -63,8 +63,15 @@ export function livingLook(read: Read): LivingScene {
     const parent = seen.entity.containment?.containerId;
     const item = visitorItemById(policy, id);
     if (!item) continue;
+    const status = visitorCondition(policy, state, seen.entity, burning.has(id));
     const lamp =
-      sight && dark && parent && item.light && !item.group && !policy.secretElements?.has(id);
+      sight &&
+      dark &&
+      parent &&
+      !status.ash &&
+      item.light &&
+      !item.group &&
+      !policy.secretElements?.has(id);
     if (parent && !lamp && (!visible || !shown.has(parent))) continue;
     if (sight && dark && !seen.held && !lamp) continue;
     const view = visitorItem(policy, observer, item, visible, seen.entity);
@@ -73,14 +80,12 @@ export function livingLook(read: Read): LivingScene {
     const thing: Thing = visible
       ? {
           ...view,
-          description:
-            view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
+          description: individual ? describeCondition(view.description, status) : view.description,
         }
       : { id: view.id, name: view.name, description: UNSEEN };
-    if (!policy.secretElements?.has(id)) {
-      const fire = state.elements?.things[id]?.heat === "burning";
-      if (lamp || (visible && (item.light || fire))) thing.lit = fire || burning.has(id);
-      else if (sight && dark && seen.held && item.light && !fire && !burning.has(id)) {
+    if (!status.ash && !policy.secretElements?.has(id)) {
+      if (lamp || (visible && (item.light || status.burning))) thing.lit = status.burning;
+      else if (sight && dark && seen.held && item.light && !status.burning) {
         thing.lit = false;
       }
     }
