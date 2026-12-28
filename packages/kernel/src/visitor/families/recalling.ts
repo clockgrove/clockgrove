@@ -161,7 +161,10 @@ export function answerRecall(
     crossings: [],
     discoveries: known.map((objectId) => ({ kind: "discovered" as const, personaId, objectId })),
   };
-  return finishRecall(policy, state, { ...request, senses }, roles, thing, shared, depart);
+  const caller = { ...request, senses };
+  const moving = authorizedRecall(policy, state, caller, roles, thing, shared);
+  if (!moving) return;
+  return depart ? { depart: true as const } : returnHere(policy, state, thing, moving);
 }
 
 function loose(
@@ -291,24 +294,29 @@ export function decideRecall(
 ) {
   const choice = selectRecall(policy, state, caller, target);
   if (!choice.ok) return choice;
-  return finishRecall(policy, state, caller, roles, choice.thing, choice.shared);
+  const moving = authorizedRecall(policy, state, caller, roles, choice.thing, choice.shared);
+  return moving ? returnHere(policy, state, choice.thing, moving) : unavailable;
 }
 
-function finishRecall(
+const unavailable = {
+  ok: false as const,
+  code: "unavailable",
+  reason: "That cannot be called back.",
+};
+
+function authorizedRecall(
   policy: InstalledMap,
   state: WorldState,
   caller: Caller,
   roles: readonly string[],
   thing: WorldEntity,
   shared: boolean,
-  depart = false,
 ) {
-  const no = (code: string, reason: string) => ({ ok: false as const, code, reason });
   const { objectId, spaceId } = thing;
   const home = thing.carriage!;
   const moving = withContents(state.entities, [objectId]);
   const objects = state.entities.filter((t) => moving.has(t.objectId));
-  const unavailable = no("unavailable", "That cannot be called back.");
+
   if (
     !thing.containment ||
     objects.some(
@@ -317,7 +325,7 @@ function finishRecall(
     consentDenial(policy, state, caller, moving) ||
     tiedToAnother(policy, state, objectId)
   )
-    return unavailable;
+    return;
 
   const crossing = spaceId !== home.spaceId;
   if (
@@ -336,8 +344,16 @@ function finishRecall(
       objects,
     ).denial
   )
-    return unavailable;
-  if (depart) return { ok: true as const, state, fact: { kind: "recalled", objectId } as Recall };
+    return;
+  return moving;
+}
+
+function returnHere(
+  policy: InstalledMap,
+  state: WorldState,
+  thing: WorldEntity,
+  moving: ReadonlySet<string>,
+) {
   const fact = recallPlacement(policy, state, thing, moving);
   try {
     return { ok: true as const, state: applyRecall(state, fact), fact };

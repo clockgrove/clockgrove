@@ -624,12 +624,12 @@ export async function runWorldCommand(
               call,
               depart,
             );
-          if (choice?.ok && depart) {
+          if (choice && "depart" in choice) {
             const sent = perform(journalRequest, locked, visit);
             if (sent.outcome === "committed") return sent;
           }
           // A later transfer can win before the message arrives. Consume the request once.
-          const local = choice?.ok && !depart ? choice : undefined;
+          const local = choice && "ok" in choice && choice.ok ? choice : undefined;
           const changed = createWorldState({
             ...(local?.state ?? state),
             revision: state.revision + 1n,

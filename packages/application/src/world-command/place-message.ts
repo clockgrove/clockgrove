@@ -41,8 +41,7 @@ import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js"
 // ([places](../../../../docs/protocols/places.md)).
 
 /**
- * Events that another place answers. Of what players share an undo or recall request is one, and of the clock's
- * changes only the world's own are.
+ * Events a place can answer. The journal reader narrows these by fact and clock scope.
  */
 export const PLACE_MESSAGE_EVENTS = Object.freeze([
   VISITOR_COMMONS,
@@ -67,8 +66,7 @@ export interface RecordedPlaceEvent {
 export const PLACE_CLOCK = "place.clock";
 
 /**
- * Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of what players share, only an undo or recall request; of the
- * clock's, only the world's are, and what the first place hands on of them.
+ * Only undo and recall requests leave the commons. Local pace changes stay local.
  */
 export const isForOtherPlaces = ({
   type,

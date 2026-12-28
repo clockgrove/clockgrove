@@ -2200,8 +2200,14 @@ export async function readScenePerceptions(
     }
     if (boundary || (event.type === VISITOR_COMMONS && heldToHeat(event.payload) !== undefined))
       continue;
-    if (event.type === VISITOR_COMMONS) {
-      const recall = recallFactOf((event.payload as { fact?: unknown }).fact);
+    const departure =
+      kernelEvent?.type === "place.departed" && kernelEvent.payload.recall
+        ? kernelEvent.payload
+        : undefined;
+    if (event.type === VISITOR_COMMONS || departure) {
+      const recall = departure?.objectId
+        ? { objectId: departure.objectId }
+        : recallFactOf((event.payload as { fact?: unknown }).fact);
       if (recall) {
         const thing = entry.before.entities.find((t) => t.objectId === recall.objectId);
         const holder = thing?.heldBy;
@@ -2228,6 +2234,7 @@ export async function readScenePerceptions(
         });
         continue;
       }
+      if (departure) continue;
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
       const clash = clashOf(event.payload);
