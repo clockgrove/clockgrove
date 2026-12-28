@@ -96,13 +96,13 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
           truncated: page.truncated,
         };
       });
-    const edit = async (key: string, orders?: object[]) => {
+    const edit = async (key: string, orders?: object[], actor = finder) => {
       const action = {
         gameId: "game-1",
         round: 1,
         ...(orders ? { kind: "game-orders", orders } : { kind: "game-withdraw" }),
       };
-      const result = await submit(key, { action }, null, finder, "visitor.commons");
+      const result = await submit(key, { action }, null, actor, "visitor.commons");
       expect(result.value).toMatchObject({ status: "committed" });
     };
     const before = await read();
@@ -111,7 +111,9 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
     await edit("replace", []);
     expect(await read()).toEqual(before);
     await submit("speak", { text: "First" }, null, finder, "visitor.say");
+    const speaking = await read();
     await edit("withdraw");
+    expect(await read(speaking)).toEqual(speaking);
     await submit("again", { text: "Second" }, null, finder, "visitor.say");
     const first = await read(before);
     expect(first.events.map((e) => e.data.text)).toEqual(["First"]);
@@ -124,6 +126,11 @@ it("resumes scene and visitor speech without disclosing sealed edits", async () 
     expect(second.events.map((e) => e.data.text)).toEqual(["Second"]);
     expect(second.frames).toEqual([]);
     expect(second.hasMore).toBe(false);
-    expect((await read(second)).events).toEqual([]);
+    const quiet = await read(second);
+    expect(quiet.events).toEqual([]);
+    await edit("submit-again", []);
+    await edit("close", [], other);
+    // All seats have submitted but the deadline command has not yet settled them.
+    expect(await read(quiet)).toEqual(quiet);
   });
 });

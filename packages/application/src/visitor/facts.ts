@@ -28,22 +28,15 @@ import { refused, type VisitorAct } from "./act.js";
 import { perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { handMoves, type Movement } from "./mobility.js";
+import { isRecord } from "./reading.js";
 
 /** Sealed bookkeeping must not invalidate another player's observed revision. */
 export function commonsRevision(revision: bigint, fact: unknown) {
-  if (
-    fact &&
-    typeof fact === "object" &&
-    "action" in fact &&
-    (fact.action === "game-orders" ||
-      (fact.action === "game-turn" &&
-        "turn" in fact &&
-        fact.turn &&
-        typeof fact.turn === "object" &&
-        "closed" in fact.turn &&
-        fact.turn.closed === "everyone"))
-  )
-    return revision;
+  if (isRecord(fact)) {
+    if (fact.action === "game-orders") return revision;
+    if (fact.action === "game-turn" && isRecord(fact.turn) && fact.turn.closed === "everyone")
+      return revision;
+  }
   return revision + 1n;
 }
 

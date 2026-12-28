@@ -1081,7 +1081,17 @@ export async function readScenePerceptions(
     scope.interest.operator,
     installed.contentHash,
   ]);
-  const positions = state.games && (await scenePositions(client, authorization, scope, head));
+  const parts = request.cursor && /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  const resume = parts ? BigInt(parts[1]!) : undefined;
+  const positions =
+    state.games &&
+    (await scenePositions(
+      client,
+      authorization,
+      scope,
+      head,
+      request.after === undefined ? resume : 0n,
+    ));
   const feedHead = positions?.visible(head) ?? head;
   const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const position = (n: bigint) => token(positions?.visible(n) ?? n);
@@ -1115,12 +1125,21 @@ export async function readScenePerceptions(
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
-  const requested = request.after === undefined ? request.cursor : position(request.after);
-  if (!requested || requested === cursor) return finish();
+  if (
+    request.after === undefined
+      ? !request.cursor || request.cursor === cursor
+      : request.after === head
+  )
+    return finish();
   const floor = request.after === undefined && feedHead > windowSize ? feedHead - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
-  const offset = parts ? BigInt(parts[1]!) : -1n;
-  if (offset < 0n || offset > feedHead || token(offset) !== requested) {
+  const offset =
+    request.after === undefined ? resume : (positions?.visible(request.after) ?? request.after);
+  if (
+    offset === undefined ||
+    offset < 0n ||
+    offset > feedHead ||
+    (request.after === undefined && token(offset) !== request.cursor)
+  ) {
     frames.push(gap);
     return finish();
   }

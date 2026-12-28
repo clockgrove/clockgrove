@@ -39,20 +39,19 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 ## Giving orders
 
 `game-orders {gameId, round, orders}`, `game-choose {gameId, round, option}` and
-`game-withdraw {gameId, round}` are actions of `visitor.commons`. Each order is a visitor command,
-`{type, payload}`. Giving again replaces what was given. An empty list says its player is done. Orders for a
-round that has closed are refused `round-closed`, with what became of the player's own.
+`game-withdraw {gameId, round}` are `visitor.commons` actions. Orders are visitor commands
+`{type, payload}`. Resubmitting replaces them. An empty list counts. After close,
+`round-closed` reports the player's own outcome.
 
-Submissions, replacements, withdrawals and early closure leave the physical revision and scene
-cursors unchanged. They do not consume the replay window of a visitor subscription.
+Submissions, replacements, withdrawals and early closure leave physical revisions,
+scene cursors and visitor replay windows unchanged.
 
-Only those asked at opening may order. New players and replacement leaders wait until the next round.
-The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
-neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
-nothing until it resumes. The first visitor read, order, choice or withdrawal wakes overdue rounds, including their reminders,
-in deadline order. If more than one request’s catch-up budget is due, the runtime returns
-`world_catching_up` while the alarm or next request continues. Settlement uses the scheduled time
-even when the alarm is late.
+Only opening seats order. New players and replacement leaders wait until next round.
+Leaving withdraws pending orders. All remaining submissions or the deadline close
+the round regardless of absence. Settlement precedes game end and waits through pauses.
+The first visitor read, order, choice or withdrawal wakes overdue reminders and rounds
+in deadline order. Beyond one request’s budget, `world_catching_up` leaves the rest
+to the next request or alarm. Settlement uses scheduled time even when late.
 A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
