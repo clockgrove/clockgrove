@@ -6,7 +6,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { adminSql } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
 const { saveGolden, play } = await import(
@@ -18,7 +17,7 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const start = await guestWorlds(onTestFinished);
   const pointer = "Take a closer look.";
-  const { call, client, fixture } = await start("wins", true, undefined, {
+  const { call, client } = await start("wins", true, undefined, {
     time: "play",
     steadyWeather: true,
     behavior: {
@@ -187,21 +186,7 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
         private: true,
         text: `${gameId} ended. You did it. You neither won nor lost.`,
       });
-      const delivery = await adminSql(
-        fixture!.environment,
-        `
-        SELECT json_agg(json_build_object('seat', m.membership_id = seat->>'worldMembershipId',
-          'samePerson', m.persona_id = seat->>'personaId',
-          'hasCursor', c.guest_game_positions <> '{}',
-          'delivered', (c.guest_game_positions->>e.partition_id)::bigint >= e.partition_sequence,
-          'remote', c.guest_partition_id <> e.partition_id))
-        FROM clockgrove.events e
-        CROSS JOIN LATERAL jsonb_array_elements(e.payload#>'{fact,players}') seat
-        LEFT JOIN clockgrove.member_feed_cursors c ON c.world_id=e.world_id AND c.principal_id=seat->>'principalId'
-        LEFT JOIN clockgrove.world_memberships m ON m.world_id=e.world_id AND m.principal_id=seat->>'principalId'
-        WHERE e.world_id='${host.world.worldId}' AND e.payload#>>'{fact,action}'='game-ended'`,
-      );
-      expect(back.items, delivery).toContainEqual(notice);
+      expect(back.items).toContainEqual(notice);
       expect((await run(2, "play_look")).items).not.toContainEqual(notice);
     }
   }

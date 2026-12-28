@@ -315,7 +315,14 @@ export async function readGuestPerceptions(
     );
     for (const row of notices) {
       const fact = gameFactOf(row.fact);
-      const ending = fact && gameEndingFor(fact, player);
+      // Crossing changes the membership that names the same player.
+      const ending =
+        fact &&
+        gameEndingFor(fact, {
+          principalId: context.principalId,
+          worldMembershipId: row.membership_id,
+          personaId: row.persona_id,
+        });
       if (ending)
         items.push({
           category: "game",

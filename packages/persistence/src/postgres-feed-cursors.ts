@@ -270,13 +270,21 @@ export async function advanceGuestScenePosition(
           WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
             AND principal_id=clockgrove.runtime_principal_id() AND EXISTS (SELECT FROM bounds WHERE head>prior)
        )
-       SELECT e.event_id, e.payload->'fact' AS fact
+       SELECT e.event_id, who.membership_id, who.persona_id, e.payload->'fact' AS fact
          FROM bounds b JOIN clockgrove.events e USING (partition_id)
+         CROSS JOIN LATERAL (
+           SELECT $5::text AS membership_id, $6::text AS persona_id WHERE e.partition_id=$3
+           UNION ALL
+           SELECT DISTINCT m.membership_id, m.persona_id
+             FROM clockgrove.player_memberships(e.tenant_id,$1,$2,clockgrove.runtime_principal_id()) m
+            WHERE e.partition_id<>$3 AND (m.space_id=e.space_id OR
+              clockgrove.home_of_space(e.tenant_id,$1,m.space_id)=e.space_id)
+         ) who
         WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=$1 AND e.timeline_id=$2
           AND e.partition_sequence>b.prior AND e.partition_sequence<=b.head
           AND e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-ended'
           AND e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
-            'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',$5::text,'personaId',$6::text))
+            'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',who.membership_id,'personaId',who.persona_id))
         ORDER BY e.journal_position`,
       [
         scope.worldId,
@@ -287,7 +295,12 @@ export async function advanceGuestScenePosition(
         seat.personaId,
       ],
     );
-    return rows as readonly { event_id: string; fact: unknown }[];
+    return rows as readonly {
+      event_id: string;
+      membership_id: string;
+      persona_id: string;
+      fact: unknown;
+    }[];
   });
 }
 
