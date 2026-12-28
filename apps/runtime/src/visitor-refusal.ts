@@ -1,4 +1,8 @@
-import type { WorldCommandPorts } from "@clockgrove/application";
+import {
+  type StoredEvent,
+  VISITOR_MOBILITY,
+  type WorldCommandPorts,
+} from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
@@ -35,7 +39,9 @@ export function refusalHistory(
     });
     const after = looked !== null && (consumed === null || looked > consumed) ? looked : consumed;
     if (after === null || after >= through || through > stored.coveredHeadSequence) return;
-    let cause: bigint | undefined;
+    let cause: StoredEvent | undefined;
+    let current: StoredEvent | undefined;
+    let moved: string | undefined;
     let words: string | undefined;
     await readScenePerceptions(
       client,
@@ -56,18 +62,39 @@ export function refusalHistory(
           page: { through, complete: () => false },
           joined() {},
           transition(before, state, event) {
+            current = event;
             if (before === state) return;
             const remainsPossible = possible(state);
             if (remainsPossible || possible(before)) {
               words = undefined;
+              moved = undefined;
               cause =
-                event.attribution.personaId === personaId || remainsPossible
-                  ? undefined
-                  : event.partitionSequence;
+                event.attribution.personaId === personaId || remainsPossible ? undefined : event;
             }
           },
-          perceived(frame, sequence) {
-            if (cause === sequence && "description" in frame) words = frame.description;
+          perceived(frame, sequence, _source, category) {
+            if (
+              !cause ||
+              !current ||
+              sequence !== current.partitionSequence ||
+              !("description" in frame)
+            )
+              return;
+            // An agreement and the resulting lift are two events of the same act.
+            const completesLift = category === "together" && cause.commandId === current.commandId;
+            const object =
+              category === "handling" && current.type === VISITOR_MOBILITY && "targetId" in frame
+                ? frame.targetId
+                : undefined;
+            // When the thing was moved again, its latest witnessed placement explains where it went.
+            if (
+              cause === current ||
+              completesLift ||
+              (moved && moved === object && current.attribution.personaId !== personaId)
+            ) {
+              words = frame.description;
+              moved = object;
+            }
           },
         },
       },

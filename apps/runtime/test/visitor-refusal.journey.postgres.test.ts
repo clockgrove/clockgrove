@@ -65,6 +65,7 @@ it("explains a private lantern burning out without crediting a player", async ({
   const target = "cave.lantern";
   const act = async (token: string, action: object) =>
     (await call("play_act", { token, action })).value.outcome;
+  expect(await act(token, { kind: "sleep", allowSkip: true })).toMatchObject({ allowSkip: true });
   expect(await act(token, { kind: "light", target })).toMatchObject({ status: "committed" });
   const scope = decodeBrowserScope(await guestScope(world.origin, token));
   const client = new WorldClient(world.origin);
@@ -72,7 +73,8 @@ it("explains a private lantern burning out without crediting a player", async ({
   const preview = () =>
     client.previewVisitor({ scope, credential: async () => token }, { kind: "sense", action });
   expect(await preview()).toEqual({ status: "accepted" });
-  expect(await act(friend, { kind: "sleep", minutes: 6 })).toMatchObject({ status: "committed" });
+  for (let minute = 0; minute < 6; minute++)
+    expect(await act(friend, { kind: "sleep", minutes: 1 })).toMatchObject({ status: "committed" });
   const blocked = await preview();
   expect(blocked).toMatchObject({
     status: "refused",
