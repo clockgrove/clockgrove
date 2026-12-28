@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { standing } from "./living-score.mjs";
 import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
 /** @typedef {{name?: string, input?: unknown, answer?: any, error?: boolean}} Call */
@@ -97,8 +98,15 @@ function actionKey(call) {
 function played(run) {
   const calls = run.calls ?? [];
   const answers = calls.map(answerOf);
-  const scores = answers.map((answer) => finite(answer?.score)).filter((score) => score !== null);
-  const maxima = [run.maximumScore, ...answers.map((answer) => answer?.maximumScore)]
+  const living = standing(calls);
+  const scores = [living.score, ...answers.map((answer) => finite(answer?.score))].filter(
+    (score) => score !== null,
+  );
+  const maxima = [
+    living.maximumScore,
+    run.maximumScore,
+    ...answers.map((answer) => answer?.maximumScore),
+  ]
     .map(finite)
     .filter((maximum) => maximum !== null);
   /** @type {Map<string, number>} */

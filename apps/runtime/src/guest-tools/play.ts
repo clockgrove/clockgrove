@@ -138,6 +138,7 @@ async function tell(
       ...(seen && {
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
+      ...(world.gameScore && { gameScore: world.gameScore }),
       time: world.time,
       may: {
         act,

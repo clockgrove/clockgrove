@@ -7,7 +7,6 @@ import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { playClaude } from "./claude.mjs";
 import { groupPlaytest } from "./group-playtest.mjs";
-import { readVisitorPolicy } from "./perception-check.mjs";
 
 /** @param {string} value */
 function positive(value) {
@@ -218,7 +217,6 @@ export const openWorld = startWorld;
 async function attempt(pack, interrupt, limit) {
   const { ready, secrets, close } = await startWorld(pack, interrupt);
   try {
-    const policy = await readVisitorPolicy(pack);
     const agentTimeout = AbortSignal.timeout(limit);
     const {
       agent,
@@ -241,14 +239,6 @@ async function attempt(pack, interrupt, limit) {
       { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
       { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
     );
-    if (result.score !== null && policy?.games?.length === 1) {
-      const points = policy.games[0].score?.points;
-      if (points)
-        result.maximumScore = points.reduce(
-          (/** @type {number} */ sum, /** @type {any} */ point) => sum + point.worth,
-          0,
-        );
-    }
     const games = [];
     for (const gameId of gameIds) {
       const costSignal = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);

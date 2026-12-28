@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { standing } from "./living-score.mjs";
 
 const prefix = "mcp__world__";
 // Keep transcript indices identical at capture and save, independently of tool grants.
@@ -145,7 +146,6 @@ export async function playClaude({
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
     let actions = 0;
     let toolErrors = 0;
-    let last;
     const gameIds = new Set();
     const worlds = new Map();
     for (const call of calls.values()) {
@@ -157,23 +157,13 @@ export async function playClaude({
         call.worldId = worlds.get(call.input.token);
         if (call.answer?.token) worlds.set(call.answer.token, call.worldId);
       }
-      if (call.name === "play_games" && !call.error) {
-        const { playing = [], ended = [] } = call.answer ?? {};
-        for (const game of [...playing, ...ended]) {
-          const player = game.players.find((/** @type {any} */ one) => one.you);
-          if (player && last?.outcome !== "won")
-            last = {
-              outcome: player.result === "win" ? "won" : "playing",
-              score: player.score,
-            };
-        }
-      }
       if (call.name === "play_start" && typeof call.answer?.invitation === "string")
         credentials.add(call.answer.invitation);
       if (typeof call.answer?.token === "string") credentials.add(call.answer.token);
       if (call.error) toolErrors++;
       if (call.name === "play_act") actions++;
     }
+    const { score, maximumScore, win } = standing(calls.values());
     const paths = [home, homedir()].filter(Boolean).sort((a, b) => b.length - a.length);
     /** @param {string} text */
     const scrub = (text) => {
@@ -205,9 +195,9 @@ export async function playClaude({
       resultSubtype,
       harnessCompleted: ending.exitCode === 0,
       actions,
-      won: last?.outcome === "won",
-      score: last && Number.isFinite(last.score) ? last.score : null,
-      maximumScore: /** @type {number | null} */ (null),
+      won: !!win,
+      score,
+      maximumScore,
     };
   } finally {
     await rm(home, { recursive: true, force: true });
