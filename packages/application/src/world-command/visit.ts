@@ -179,7 +179,7 @@ export function visitorPlace(
     (family.id === "using" || family.id === "fastening" || family.id === "asking")
   ) {
     const declared = declaredActors(perceiver);
-    for (const room of roomAcoustics(perceiver, anchor, world).soundNeighbors ?? [])
+    for (const room of roomAcoustics(perceiver, anchor, locked.live.head).soundNeighbors ?? [])
       for (const id of locked.live.occupants(room)) if (declared.has(id)) referenced.add(id);
   }
   const subscribers = perceiver?.policy.subscribers;

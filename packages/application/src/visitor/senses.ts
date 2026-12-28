@@ -273,11 +273,9 @@ function settle(input: Settlement | PhysicalSettlement) {
     };
   if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
     for (const id of input.senses.burning) {
-      const now =
-        typeof after === "function" ? after(id) : (findEntity(after.entities, id) ?? remote);
+      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
       if (!now?.containment?.containerId) continue;
-      const prior =
-        typeof before === "function" ? before(id) : (findEntity(before.entities, id) ?? remote);
+      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
       if (!prior || prior.containment?.containerId) continue;
       const seen = witnessedLight(input, id, "cover", input.senses);
       if (seen) append(VISITOR_SENSE, seen);
@@ -382,10 +380,13 @@ function residentListeners(
               : undefined;
           if (continuousFrom !== undefined) {
             const prior =
-              typeof before === "function" ? before(id) : findEntity(before.entities, id);
+              typeof before === "function"
+                ? before(id)
+                : (findEntity(before.entities, id) ?? remote);
             if (prior?.spaceId === continuousFrom) return false;
           }
-          const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+          const entity =
+            typeof after === "function" ? after(id) : (findEntity(after.entities, id) ?? remote);
           return entity && entityIsActive(entity) && residentUses(input.policy, entity, "hearing");
         })
         .sort();
