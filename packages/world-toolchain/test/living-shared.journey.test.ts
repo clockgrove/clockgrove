@@ -5,6 +5,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
@@ -15,6 +17,15 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
   const cwd = await mkdtemp(join(tmpdir(), "shared-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const source = await privateLighthouseSource();
+  // Keep the room stationary so pass and rejoin cycles can close.
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(source.resources[path]!,path) as Json;
+  delete behavior.policy.environment;
+  delete behavior.policy.utility;
+  delete behavior.policy.wellbeing;
+  behavior.policy.hungerPerInterval = 0;
+  source.resources[path]=encodeResource(behavior);
+  source.manifest.policies.find((p:Json)=>p.path===path).sha256=await sha256Hex(source.resources[path]);
   if (mode === "lift")
     source.manifest.facts = [{ subject: hammer, fact: "people", status: "confirmed", value: 2 }];
   const resident = mode === "resident";
@@ -95,8 +106,9 @@ async function check(mode: "bound" | "gift" | "lift" | "resident" | "plain") {
       ),
     );
   const checked = await run(resident ? "winnability-worst-case" : "winnability", {
-    "--max-positions": handling ? "220" : "100",
+    "--max-positions": handling ? "60" : "100",
   });
+  if (!handling) expect(checked.result.complete,checked.refusal?.message).toBe(true);
   expect(checked.result, JSON.stringify(checked.refusal)).toHaveProperty("routes");
   return {
     ...checked,
