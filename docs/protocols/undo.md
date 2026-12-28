@@ -150,8 +150,7 @@ including Storyteller receipts, in `living_reports`. Their optional text stays s
 Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. `world_media` keeps what each picture or sound made for a player cost, with the
-finished result for that player. An undo gives no money back.
+`pilot_world_budgets`.
 
 [News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
