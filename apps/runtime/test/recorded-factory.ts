@@ -42,7 +42,12 @@ export function recordedFactory({
           NODE_OPTIONS: "--import=" + new URL("test/preload.mjs", base).href,
           RECORDING: "lighthouse",
           AI_GATEWAY_API_KEY: options.gatewayKey,
-          ...(verb === "paint" && readings && { READINGS: JSON.stringify(readings.splice(0, 2)) }),
+          ...(verb === "paint" &&
+            readings && {
+              READINGS: JSON.stringify(
+                readings.splice(0, 2 * (inputs.at(-1)?.panels?.length ?? 1)),
+              ),
+            }),
         },
         input,
         maxBuffer: 32 * 1024 * 1024,

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 15
 // test-claim: Private HTTP and MCP share the player's world command and paid results.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -20,7 +20,28 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
     pack,
     await lighthouseSource((policy) => ({ ...policy, allowedMedia: kinds, guestMedia: kinds })),
   );
-  const { factory, inputs, results } = recordedFactory({ clips: true });
+  const { readings } = JSON.parse(
+    await readFile(
+      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const room = JSON.stringify({
+    light: "daylight",
+    pieces: [
+      { kind: "place", words: "Lighthouse hall" },
+      ...["north", "east"].map((words) => ({ kind: "way", words })),
+      ...["Keeper", "Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Axe", "Glass"].map(
+        (words) => ({ kind: "thing", words }),
+      ),
+    ],
+  });
+  const { factory, inputs, results } = recordedFactory({
+    clips: true,
+    readings: Array(4).fill([readings.board, room]).flat(),
+  });
+  // Reserve room for three paintings in a single strip.
+  factory.mediaFactory.paid.limitMicrousd *= 3;
   await serve(
     pack,
     async ({ origin }) => {
@@ -92,15 +113,10 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(inputs.at(-1)?.panels?.map((panel: { turn: number }) => panel.turn)).toEqual([
         1, 2, 3,
       ]);
-      expect(strip.content.map((part: { type: string }) => part.type)).toEqual([
-        "text",
-        "text",
-        "image",
-        "text",
-        "image",
-        "text",
-        "image",
-      ]);
+      expect(
+        strip.content.map((part: { type: string }) => part.type),
+        JSON.stringify(results.at(-1)),
+      ).toEqual(["text", "text", "image", "text", "image", "text", "image"]);
       expect(panels.content).toEqual(strip.content.slice(1));
       expect(inputs).toHaveLength(4);
     },
