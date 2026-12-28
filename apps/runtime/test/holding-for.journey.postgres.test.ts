@@ -37,7 +37,7 @@ it("holds for friends in a town and undoes a resident handoff in private", async
       token,
       ...(typeof action === "string" ? { words: action } : { action }),
     });
-    expect(answer.outcome).toMatchObject({ status: "committed" });
+    expect(answer.outcome, answer.outcome.reason).toMatchObject({ status: "committed" });
     return answer;
   };
   const pickup = { kind: "carry", act: "pickup", thingId: objectId };

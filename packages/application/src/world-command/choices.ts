@@ -57,10 +57,9 @@ export function visitorChoices(
   });
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
   // The preview locks a move, so no recipient is named. Only preview helpers on the authorised roster.
+  const nearby = new Set(view.people.map((p) => p.id));
   const presentPersonas =
-    state.visitors
-      ?.filter((body) => view.people.some((p) => p.id === body.personaId))
-      .map((b) => b.personaId) ?? [];
+    state.visitors?.flatMap((b) => (nearby.has(b.personaId) ? [b.personaId] : [])) ?? [];
   const candidates: Candidate[] = [...view.extra];
   const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
     const asked = {

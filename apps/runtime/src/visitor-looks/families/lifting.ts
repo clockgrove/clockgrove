@@ -47,7 +47,7 @@ declare module "../family.js" {
       readonly holdId: string;
       readonly agreed: boolean;
       readonly asker: Participant;
-      readonly helper: Participant;
+      readonly helper?: Participant;
       readonly name?: string;
     }[];
     readonly wayHelp: readonly {
@@ -164,7 +164,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
               holdId: h.id,
               agreed: h.agreed,
               asker: named(h.asker.personaId),
-              helper: helper ?? { id: "", name: "Someone" },
+              ...(helper && { helper }),
               ...(thing && { name: thing.name }),
             },
           ];
