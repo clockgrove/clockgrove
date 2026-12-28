@@ -138,6 +138,10 @@ export interface WorldKernelInput
    * say over that character's things. Absent for a character's proven proposal and the world's own.
    */
   readonly asMember?: true;
+  /** A walk answering a recognized call. */
+  readonly answeredCall?: ObjectId;
+  /** Respondents still attending a frightened caller at the command boundary. */
+  readonly attending?: ReadonlySet<ObjectId>;
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
   /** The exits a promised crossing or errand must still be able to take when it falls due. */
