@@ -49,7 +49,10 @@ export const residentIndexes = new WeakMap<object, ResidentIndex>();
 /** Policy-independent bounds maintained by the same observer that undoes row changes. */
 export class ResidentIndex {
   readonly #actors = new Set<string>();
-  readonly #sites = new Map<string, Pick<WorldEntity, "spaceId" | "pose">>();
+  readonly #sites = new Map<
+    string,
+    { spaceId: WorldEntity["spaceId"]; pose: Pick<WorldEntity["pose"], "frameId" | "frameVersion"> }
+  >();
   readonly #kinds = new Map<string, string>();
   readonly #life = new Map<string, Life>();
   readonly #births = new Map<string, Map<number, Range<bigint>>>();
@@ -89,7 +92,10 @@ export class ResidentIndex {
       if (entity?.needs) this.#kinds.set(key, entity.archetypeId);
       else this.#kinds.delete(key);
       if (entity && !entity.needs)
-        this.#sites.set(key, { spaceId: entity.spaceId, pose: entity.pose });
+        this.#sites.set(key, {
+          spaceId: entity.spaceId,
+          pose: { frameId: entity.pose.frameId, frameVersion: entity.pose.frameVersion },
+        });
       else this.#sites.delete(key);
       this.#actor(entity, 1);
       if (had !== this.#actors.has(key)) this.#queue = undefined;
@@ -213,6 +219,7 @@ export class ResidentIndex {
     // The scope runs before decoding. Leave malformed inputs to the normal refusal path.
     try {
       if (
+        !Array.isArray(input.schedules) ||
         input.input.kind !== "command" ||
         input.input.command.type !== "world.advance" ||
         input.continuation !== undefined ||
@@ -292,7 +299,14 @@ export class ResidentIndex {
     }
     for (const cursor of cursors.values())
       if (cursor.nextAt !== null && cursor.nextAt <= target) named.add(cursor.actorId);
-    if (named.size && input.attending?.size) return;
+    if (
+      named.size &&
+      (input.attending?.size ||
+        state.waySupport?.length ||
+        state.holdsFor?.length ||
+        input.search?.map.playerNeeds?.harmSteps)
+    )
+      return;
     const schedules = [...named].flatMap((id) => this.#decisions.get(id) ?? []);
     return { queue, named: [...named], schedules };
   }

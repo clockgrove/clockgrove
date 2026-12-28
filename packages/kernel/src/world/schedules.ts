@@ -111,8 +111,8 @@ export function validateDecisionQueue(
   actors: readonly WorldEntity[] | Set<string>,
   allowHeldDecisions = false,
 ): void {
-  // On a place, `state` holds every actor and every thing a scheduled item names (`commonSeeds`),
-  // so the whole queue is checked against the whole world's actors.
+  // A lazy projection checks the full decision queue against indexed living ids
+  // before validating just the participating actors on the place.
   const decisions = decisionsOf(schedules);
   const actorIds = actors instanceof Set ? actors : new Set(actors.map((actor) => actor.objectId));
   if (

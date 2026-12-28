@@ -156,15 +156,23 @@ it.each([128, 12_800])(
       expect(result.access?.reads).toEqual([["world", "header"]]);
       expect(result.events.map((event) => event.type)).toEqual(["time.advanced"]);
     }
+    const trial = live.hold();
+    quietUntil(hour);
+    trial.undo();
     quietUntil(1n);
     schedules = createScheduleQueue([...schedules]);
-    quietUntil(2n);
+    const replacement = live.hold();
+    quietUntil(hour + 1n);
+    replacement.undo();
     // Commit a visitor turn through the live place, invalidating the state identity.
     const place = live.place({ personas: ["ada"] })!;
     const visitors = state.visitors!.map((body) => ({ ...body, turn: body.turn + 1 }));
     place.stage(createWorldState({ ...place.state, visitors })).commit();
-    quietUntil(hour + 2n);
+    quietUntil(hour + 1n);
+    const beforeWake = live.steps();
     const wake = advance(2n * hour);
+    expect(live.steps().reads - beforeWake.reads).toBe(7);
+    expect(live.steps().materialized).toBe(beforeWake.materialized);
     expect(
       wake
         .access!.reads.filter(([, id]) => id.startsWith("resident-"))

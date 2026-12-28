@@ -95,10 +95,8 @@ export function enoughEvents(
   const days = duration / env.dayLengthMs + 1n;
   const cycles =
     duration / env.weatherSegments.reduce((sum, segment) => sum + segment.durationMs, 0n) + 1n;
-  if (
-    BigInt(max - reserve) <
+  return (
+    BigInt(max - reserve) >=
     days * BigInt(env.phases.length) + cycles * BigInt(env.weatherSegments.length)
-  )
-    return;
-  return true;
+  );
 }

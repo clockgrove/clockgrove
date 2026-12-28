@@ -161,7 +161,14 @@ export function confrontationDisagreement(
   state: WorldState,
   index?: {
     hasNeeds(id: ObjectId): boolean;
-    site(id: ObjectId): Pick<WorldEntity, "spaceId" | "pose"> | undefined;
+    site(
+      id: ObjectId,
+    ):
+      | {
+          spaceId: WorldEntity["spaceId"];
+          pose: Pick<WorldEntity["pose"], "frameId" | "frameVersion">;
+        }
+      | undefined;
   },
 ): string | undefined {
   if (!policy.confrontations)
@@ -180,6 +187,13 @@ export function confrontationDisagreement(
     )
   )
     return "state.confrontationMemories";
+  const hasNeeds = (id: ObjectId) =>
+    index ? index.hasNeeds(id) : findEntity(state.entities, id)?.needs !== undefined;
+  const site = (id: ObjectId) => {
+    if (index) return index.site(id);
+    const entity = findEntity(state.entities, id);
+    return entity?.needs === undefined ? entity : undefined;
+  };
   for (const declaration of policy.confrontations) {
     const progress = state.confrontations.find((p) => p.id === declaration.id);
     if (
@@ -188,13 +202,6 @@ export function confrontationDisagreement(
       progress.residentId !== declaration.residentId
     )
       return "state.confrontations";
-    const hasNeeds = (id: ObjectId) =>
-      index ? index.hasNeeds(id) : findEntity(state.entities, id)?.needs !== undefined;
-    const site = (id: ObjectId) => {
-      if (index) return index.site(id);
-      const entity = findEntity(state.entities, id);
-      return entity?.needs === undefined ? entity : undefined;
-    };
     const origin = site(declaration.at);
     if (!hasNeeds(declaration.residentId) || !hasNeeds(declaration.playerId) || !origin)
       return "policy.confrontations";
