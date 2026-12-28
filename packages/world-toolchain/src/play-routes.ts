@@ -4,7 +4,7 @@ import type { Step } from "./play-actions.js";
 import type { Position } from "./play-world.js";
 
 type State = Position["document"]["state"];
-interface Way {
+export interface Way {
   past: string;
   name: string;
   by: "key" | "word" | "hand" | "force" | "tool" | "load" | "friend";

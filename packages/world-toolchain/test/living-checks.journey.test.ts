@@ -399,11 +399,15 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     refusal: { code: "UNREACHABLE" },
     result: { complete: true, walkthrough: null, reached: [], unreachable: ["light"] },
   });
-  // Four crossing histories per player. The same pair can have different busy players.
+  // Lit crossings no longer matter. The same pair of rooms can have different busy players.
   await pack(2, "disconnected");
   expect(check("--max-positions", "16")).toMatchObject({
+    refusal: { code: "UNREACHABLE" },
+    result: { complete: true, positions: 13, unreachable:["light"] },
+  });
+  expect(check("--max-positions", "12")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },
-    result: { complete: false, positions: 16, stopped: "max-positions" },
+    result: { complete: false, positions: 12, stopped: "max-positions" },
   });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
