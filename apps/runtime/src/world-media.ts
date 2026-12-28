@@ -239,7 +239,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
   async function run() {
     if (signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
-    const acknowledge = free && turn.privateGame && !factory.dispatch;
+    const acknowledge = free && !!turn.privateGame && !factory.dispatch;
     const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
     let response: Response;
     try {

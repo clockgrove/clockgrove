@@ -15,7 +15,13 @@ import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("plans private slots and settles a painting after the caller disconnects", async () => {
-  const { factory } = recordedFactory({ readings: ["board", "cave"] });
+  const art = JSON.parse(
+    readFileSync(
+      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const { factory } = recordedFactory({ readings: [art.readings.board, art.readings.cave] });
   const { paid } = factory.mediaFactory;
   const key = randomUUID();
   const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid }) };
@@ -91,12 +97,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
       ),
     );
     expect(events).toEqual([]);
-    const answer = JSON.parse(
-      readFileSync(
-        new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
-        "utf8",
-      ),
-    ).cave[0];
+    const answer = art.cave[0];
     const job = {
       scope: owner.scope as RuntimeScope,
       request: {

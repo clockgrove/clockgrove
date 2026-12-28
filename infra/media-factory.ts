@@ -30,5 +30,6 @@ export function localFactory(raw:string|undefined,key:string|undefined){
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if(settings.paid && !key?.trim()) throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
-  return settings;
+  const {look,files,paid}=settings;
+  return {...(look && {look}),...(files && {files}),...(paid && {paid})};
 }
