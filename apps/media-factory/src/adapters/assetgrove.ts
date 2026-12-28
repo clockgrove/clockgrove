@@ -196,6 +196,31 @@ const MEASURE_PROFILE: SceneProfile = {
 /** Decision: how far a mix goes down for its peaks. No recorded sound is this much sharper than loud. */
 const QUIETEST = -48;
 
+// At the mix rate each PCM frame is one output frame. Counting decoded samples
+// avoids mastering and encoding a throwaway mix before the foreground clip.
+function pcmSeconds(bytes: Uint8Array): number | undefined {
+  try {
+    const wav = new WaveFile(bytes);
+    const { audioFormat, sampleRate, numChannels } = wav.fmt as {
+      audioFormat: number;
+      sampleRate: number;
+      numChannels: number;
+    };
+    if (
+      sampleRate === MEASURE_PROFILE.sampleRate &&
+      (numChannels === 1 || numChannels === 2) &&
+      ((audioFormat === 1 && wav.bitDepth === "16") ||
+        (audioFormat === 3 && wav.bitDepth === "32f"))
+    ) {
+      const samples = wav.getSamples(true).length;
+      if (samples && samples % numChannels === 0) return samples / numChannels / sampleRate;
+    }
+  } catch {
+    // Let Assetgrove decode other formats and report invalid input as usual.
+  }
+  return undefined;
+}
+
 /** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
 export function localMixer(): Mixer {
   return {
@@ -268,6 +293,9 @@ export function localMixer(): Mixer {
       return out.toBuffer();
     },
     async seconds(bytes, { signal }) {
+      signal.throwIfAborted();
+      const duration = pcmSeconds(bytes);
+      if (duration !== undefined) return duration;
       const alone = await mixScene(
         { parts: [{ id: "alone", file: "alone", role: "effect", start: 0, name: "alone" }] },
         new Map([["alone", bytes]]),
