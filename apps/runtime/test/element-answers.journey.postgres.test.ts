@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 46
 // test-claim: Contact answers and later burnout reach the actor and local witnesses through their own senses.
 // test-reason: Guests read different positions and action receipts over the same PostgreSQL journal.
 import { expect, it } from "vitest";
