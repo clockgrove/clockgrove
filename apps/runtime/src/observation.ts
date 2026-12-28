@@ -114,7 +114,7 @@ import {
   isNestedTarget,
   sceneHierarchyOf,
 } from "./scene-navigation.js";
-import { scenePositions } from "./scene-positions.js";
+import { sceneHistoryPage, scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
@@ -1734,21 +1734,17 @@ export class PostgreSqlEntitySelectionReader {
       earned.wellbeing.find((entry) => entry.objectId === input.objectId) ?? canonicalWellbeing;
     const currentPlant =
       earned.plants.find((entry) => entry.objectId === input.objectId) ?? canonicalPlant;
-    const before =
-      input.cursor === undefined
-        ? stored.coveredHeadSequence + 1n
-        : BigInt(input.cursor.beforeSequence);
-    if (before > stored.coveredHeadSequence + 1n) throw new EntitySelectionUnavailableError();
     const cut = await this.branches?.readHistoryCut(authorization, input);
-    const history = await new PostgreSqlObjectHistoryReader(this.client, cut).read(
+    const history = await sceneHistoryPage(
+      this.client,
+      new PostgreSqlObjectHistoryReader(this.client, cut),
       authorization,
-      {
-        tenantId: input.tenantId,
-        timelineId: input.timelineId,
-        partitionId: stored.partitionId,
-      },
-      before,
+      { tenantId: input.tenantId, timelineId: input.timelineId, partitionId: stored.partitionId },
+      stored.coveredHeadSequence,
+      Boolean(state.games),
+      input.cursor?.beforeSequence,
     );
+    if (!history) throw new EntitySelectionUnavailableError();
     const actions = history.events.flatMap((event) => {
       const payload = entityHistoryPayloadOf(event);
       if (payload === undefined) return [];
@@ -1789,7 +1785,7 @@ export class PostgreSqlEntitySelectionReader {
           actionId: event.attribution.causalRootActionId,
           commandId: event.commandId,
           type: event.type,
-          partitionSequence: event.partitionSequence.toString(),
+          partitionSequence: history.visible(event.partitionSequence).toString(),
           simulationTime: event.simulationTime.toString(),
           recordedAt: event.recordedAt,
           ...(decision ? { decision: true as const } : {}),

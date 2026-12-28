@@ -16,6 +16,7 @@ import {
 } from "@clockgrove/persistence";
 import { readObservedHistory } from "./history-replay.js";
 import { kernelPayloadOf, livingSceneOf } from "./observation.js";
+import { scenePositions } from "./scene-positions.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /**
@@ -72,35 +73,56 @@ export class PostgreSqlFlashbackMarksReader {
       return matches && visible ? [{ zone, index }] : [];
     });
     const head = stored.coveredHeadSequence;
+    const games = stored.document.state.games;
+    const positions =
+      games && listed.length > 0
+        ? await scenePositions(
+            this.client,
+            authorization,
+            { ...scope, partitionId: stored.partitionId },
+            head,
+            0n,
+          )
+        : undefined;
+    const visible = (sequence: bigint) => positions?.visible(sequence) ?? sequence;
+    const publicHead = visible(head);
     const from =
-      head > BigInt(FLASHBACK_MARK_BOUNDS.scanEvents)
-        ? head - BigInt(FLASHBACK_MARK_BOUNDS.scanEvents) + 1n
+      publicHead > BigInt(FLASHBACK_MARK_BOUNDS.scanEvents)
+        ? publicHead - BigInt(FLASHBACK_MARK_BOUNDS.scanEvents) + 1n
         : 1n;
     const found = new Map<string, FlashbackMarkMoment[]>(listed.map(({ zone }) => [zone.id, []]));
     let status: FlashbackMarks["status"] = "read";
-    if (listed.length > 0 && head > 0n) {
-      try {
-        const events = await new PostgreSqlObjectHistoryReader(this.client, cut).readRange(
-          authorization,
-          {
-            tenantId: scope.tenantId,
-            timelineId: scope.timelineId,
-            partitionId: stored.partitionId,
-          },
-          from,
-          head,
-        );
-        for (const event of events.toSorted((a, b) =>
-          a.partitionSequence < b.partitionSequence ? 1 : -1,
-        ))
-          for (const [zoneId, moment] of momentsOf(event)) found.get(zoneId)?.push(moment);
-      } catch (error) {
-        // An event the observer may not read leaves a gap: list no moment rather than a partial one.
-        if (!(error instanceof JournalReadIntegrityError && error.reason === "sequence-gap"))
-          throw error;
+    if (listed.length > 0 && publicHead > 0n) {
+      const start = positions ? positions.sequence(from - 1n) + 1n : from;
+      if (
+        games?.open.some((game) => game.turn?.waits) ||
+        head - start >= BigInt(FLASHBACK_MARK_BOUNDS.scanEvents)
+      )
         status = "not-visible";
-        for (const moments of found.values()) moments.length = 0;
-      }
+      else
+        try {
+          const events = await new PostgreSqlObjectHistoryReader(this.client, cut).readRange(
+            authorization,
+            {
+              tenantId: scope.tenantId,
+              timelineId: scope.timelineId,
+              partitionId: stored.partitionId,
+            },
+            start,
+            head,
+          );
+          for (const event of events.toSorted((a, b) =>
+            a.partitionSequence < b.partitionSequence ? 1 : -1,
+          ))
+            for (const [zoneId, moment] of momentsOf(event, visible(event.partitionSequence)))
+              found.get(zoneId)?.push(moment);
+        } catch (error) {
+          // An event the observer may not read leaves a gap: list no moment rather than a partial one.
+          if (!(error instanceof JournalReadIntegrityError && error.reason === "sequence-gap"))
+            throw error;
+          status = "not-visible";
+          for (const moments of found.values()) moments.length = 0;
+        }
     }
     const zones: FlashbackMarkZone[] = listed.map(({ zone, index }) => {
       const all = found.get(zone.id)!;
@@ -120,7 +142,9 @@ export class PostgreSqlFlashbackMarksReader {
       bounds: FLASHBACK_MARK_BOUNDS,
       status,
       scanned:
-        listed.length === 0 || head === 0n ? null : { from: from.toString(), to: head.toString() },
+        listed.length === 0 || publicHead === 0n
+          ? null
+          : { from: from.toString(), to: publicHead.toString() },
       reachesStart: listed.length === 0 || from === 1n,
       zones,
     };
@@ -134,7 +158,7 @@ interface Traffic {
 }
 
 /** The zones one journal event changed, each with its moment. */
-function momentsOf(event: StoredEvent): [string, FlashbackMarkMoment][] {
+function momentsOf(event: StoredEvent, position: bigint): [string, FlashbackMarkMoment][] {
   const payload = kernelPayloadOf(event) as Record<string, unknown> | undefined;
   if (payload === undefined) return [];
   const moment = (
@@ -148,7 +172,7 @@ function momentsOf(event: StoredEvent): [string, FlashbackMarkMoment][] {
     {
       eventId: event.eventId,
       commandId: event.commandId,
-      partitionSequence: event.partitionSequence.toString(),
+      partitionSequence: position.toString(),
       simulationTime: event.simulationTime.toString(),
       kind,
       actorId: typeof actorId === "string" ? (actorId as ObjectId) : null,

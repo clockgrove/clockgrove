@@ -1,5 +1,14 @@
-import type { PartitionScope, RuntimeAuthorizationContext } from "@clockgrove/application";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import type {
+  PartitionScope,
+  RuntimeAuthorizationContext,
+  StoredEvent,
+} from "@clockgrove/application";
+import {
+  JOURNAL_WINDOW,
+  type PostgreSqlClient,
+  type PostgreSqlObjectHistoryReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 
 /**
  * A scene cursor counts neither a sealed edit nor the private holding paired with
@@ -65,4 +74,39 @@ export async function scenePositions(
       return n;
     },
   };
+}
+
+/** Page by visible events. A raw page boundary would move even when no action was returned. */
+export async function sceneHistoryPage(
+  client: PostgreSqlClient,
+  reader: PostgreSqlObjectHistoryReader,
+  authorization: RuntimeAuthorizationContext,
+  scope: PartitionScope,
+  head: bigint,
+  games: boolean,
+  cursor?: string,
+) {
+  const positions = games
+    ? await scenePositions(client, authorization, scope, head, 0n)
+    : undefined;
+  const visible = (sequence: bigint) => positions?.visible(sequence) ?? sequence;
+  const last = visible(head);
+  const end = cursor === undefined ? last : BigInt(cursor) - 1n;
+  if (end < 0n || end > last) return undefined;
+  const size = BigInt(JOURNAL_WINDOW);
+  const after = end > size ? end - size : 0n;
+  const floor = positions?.sequence(after) ?? after;
+  const events: StoredEvent[] = [];
+  // Each read consumes at least one public position. Jump over any run of
+  // edits at the boundary, however many times the same seat resubmitted.
+  for (let remaining = end; remaining > after; ) {
+    const to = positions ? positions.sequence(remaining - 1n) + 1n : remaining;
+    const page = await reader.read(authorization, scope, to + 1n, floor);
+    for (const event of page.events) {
+      if (visible(event.partitionSequence) !== visible(event.partitionSequence - 1n))
+        events.push(event);
+    }
+    remaining = to - floor <= size ? after : visible(to - size);
+  }
+  return { events, visible, beforeSequence: after > 0n ? after + 1n : null };
 }
