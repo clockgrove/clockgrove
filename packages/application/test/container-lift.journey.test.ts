@@ -1,20 +1,29 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Two visitors lift a load from an open chest only on agreement and set it down loose.
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { living, PLAYERS } from "./living-lighthouse.js";
 
 it("takes a shared load out of an open chest on the last yes", async () => {
-  const objectId = "beacon.hammer";
+  const objectId = decodeOpaqueId("beacon.hammer", "ObjectId");
   const containerId = "beacon.chest";
   const world = await living(
-    (policy) => ({ ...policy, carrying: true }),
+    (policy) => ({
+      ...policy,
+      carrying: true,
+      entities: policy.entities.map((item) =>
+        item.id === containerId ? { ...item, discoverBy: "touch" } : item,
+      ),
+    }),
     [{ subject: objectId, fact: "people", value: 2, status: "confirmed" }],
   );
-  await world.join("ada");
-  await world.join("bo");
+  for (const who of ["ada", "bo"] as const) {
+    await world.join(who);
+    await world.act(who, "visitor.sense", { action: { kind: "touch" } });
+  }
   const hand = (kind: string) =>
-    world.act("ada", "visitor.mobility", { action: { kind, objectId, containerId } });
+    world.act("ada", "visitor.mobility", { action: { kind, objectId, containerId: "Chest" } });
   expect((await hand("placeInContainer")).types).toContain("visitor.mobility");
   expect((await hand("removeFromContainer")).code).toBe("too-much");
   const ask = await world.play(["ada", { kind: "lift", objectId, personId: PLAYERS.bo }]);
