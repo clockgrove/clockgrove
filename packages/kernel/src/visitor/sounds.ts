@@ -45,11 +45,15 @@ export function visitorSoundReach(
   state?: Pick<WorldState, "fastenings">,
 ): ReadonlyMap<string, number> {
   const rooms = roomsWithBuilt(openings(policy, state), commons);
-  const reached = new Map([...routes(rooms, spaceId, carries === "footsteps" ? VISITOR_SOUNDS.noise.carries : carries)].map(([id,{ways}])=>[id,ways]));
+  const reached = new Map(
+    [
+      ...routes(rooms, spaceId, carries === "footsteps" ? VISITOR_SOUNDS.noise.carries : carries),
+    ].map(([id, { ways }]) => [id, ways]),
+  );
   // A one-way passage still carries the sound of a laden arrival back through it.
   if (carries === "footsteps" && reached.has(spaceId)) {
-    for (const [id,room] of rooms) {
-      if (!reached.has(id) && room.exits.some(exit=>exit.to===spaceId)) reached.set(id,1);
+    for (const [id, room] of rooms) {
+      if (!reached.has(id) && room.exits.some((exit) => exit.to === spaceId)) reached.set(id, 1);
     }
   }
   return reached;
