@@ -14,7 +14,6 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
     wood = "beacon.hammer";
   const { call } = await start("readings", true, undefined, {
     time: "play",
-    steadyWeather: true,
     elementClasses: [
       { material: "beeswax", class: "wax", status: "confirmed" },
       { material: "oak", class: "wood", status: "confirmed" },
@@ -45,7 +44,6 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       [wood, "heat", "charred", ["sight", "smell"], "It is charred."],
       [cup, "holds", "nothing", ["sight"], "It is empty."],
       [cup, "amount", 0, ["sight"], "It holds 0 of 3 measures."],
-      ["here", "sky", "rain", ["sight", "hearing"], "Rain falls here."],
       ["here", "water", "shallow", ["sight"], "Shallow water covers the ground here."],
     ] as const;
     for (const target of [wax, wood, cup, "here"]) {
@@ -59,6 +57,21 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       expect(JSON.stringify(examined)).not.toContain("damp");
     }
     expect(JSON.stringify(look)).not.toContain("damp");
+    const rain = {
+      fact: "sky",
+      value: "rain",
+      senses: ["sight", "hearing"],
+      words: "Rain falls here.",
+    };
+    expect(look.elementFacts).not.toContainEqual(expect.objectContaining({ value: "rain" }));
+    expect((await examine("here")).text).not.toContain(rain.words);
+    // The lighthouse tide rule brings rain after two minutes of play.
+    await call("play_act", { token, action: { kind: "wait", minutes: 2 } });
+    const wet = (await call("play_look", { token })).value.look;
+    expect(wet.elementFacts).toContainEqual({ subject: "here", ...rain });
+    const here = await examine("here");
+    expect(here.facts).toContainEqual(rain);
+    expect(here.text).toContain(rain.words);
   }
   // A different pack gives the visitor touch alone. Reuse the Worker build.
   const touch = await start("touch", true, undefined, {
