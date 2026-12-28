@@ -29,7 +29,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
       database: { fixture, mode: "provision" },
       time: "play",
       refereeScript: {
-        [nudge]: [{ refused: "referee-unavailable" }, safe, unsafe],
+        [nudge]: [{ kind: "act", act: {} }, safe, unsafe],
         [pointer]: [safe, unsafe],
         [answer]: [unsafe, safe],
       },
