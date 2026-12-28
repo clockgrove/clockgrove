@@ -81,8 +81,10 @@ export function withActEvidence(
       if (target.ok) thing = target.objectId;
     }
   }
+  const event = result.events.find((one) => one.type === recordedType) ?? result.events[0];
   evidence.push({
     ...by,
+    ...(event && { eventId: event.eventId }),
     is: "acted",
     act,
     ...(thing && { thing }),

@@ -3,6 +3,7 @@ import {
   type AccountEvidence,
   applyGameFact,
   currentHint,
+  type EndedGame,
   entityIsActive,
   type GameCondition,
   type GameDeclaration,
@@ -81,11 +82,19 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly eventSequence?: (eventId: string) => string | undefined;
   readonly evidence?: readonly (GamePerson &
     (
       | { is: "sensed"; thing: string }
       | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
-      | { is: "acted"; act: string; thing?: string; container?: string; space?: string }
+      | {
+          is: "acted";
+          act: string;
+          eventId?: string;
+          thing?: string;
+          container?: string;
+          space?: string;
+        }
     ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
@@ -469,6 +478,25 @@ export function decideGame(
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
 
+// The alarm closes a sealed round, but each executed order has its own performer and audience.
+function orderSource(
+  world: GameWorld,
+  when: GameCondition,
+  named: readonly GamePlayer[],
+): EndedGame["source"] {
+  if (!world.inOrder) return undefined;
+  for (const fact of world.evidence ?? []) {
+    if (fact.is !== "acted" || !fact.eventId || !named.some((player) => samePerson(player, fact)))
+      continue;
+    if (when.is === "chosen" || when.is === "elapsed") continue;
+    if (when.is === "acted" && when.act !== fact.act) continue;
+    if ("thing" in when && when.thing !== undefined && when.thing !== fact.thing) continue;
+    const sequence = world.eventSequence?.(fact.eventId);
+    if (sequence) return { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence };
+  }
+  return undefined;
+}
+
 /** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
 export type FindTable = (key: string) => GameTable | undefined;
 
@@ -539,6 +567,7 @@ export function settleGames(
     }: GameOutcome & Pick<GameEnding, "carryover">,
     named: (player: GamePlayer) => boolean,
     points = 0,
+    endingSource = source,
   ) => {
     // Undo reads game-points facts. A final bonus is separate from a once-only point even if their ids coincide.
     if (points)
@@ -580,7 +609,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
-      ...(source && players.length > 1 && { source }),
+      ...(endingSource && players.length > 1 && { source: endingSource }),
       ...(open.revealKnowledge && open.since !== undefined && { revealKnowledge: true as const }),
       ...(carryover && { carryover }),
       gameId: open.gameId,
@@ -805,6 +834,7 @@ export function settleGames(
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
         ending.points,
+        orderSource(world, ending.when, named),
       );
       break;
     }
@@ -974,7 +1004,7 @@ export function gamesView(
     if (!is(one) && "assisted" in rest) delete rest.assisted;
     return { id, name: nameOf(id), you: is(one), ...rest };
   };
-  const witness = (source: NonNullable<GamePlayer["changes"]>[number]["source"]) => {
+  const witness = (source: EndedGame["source"]) => {
     if (source && samePerson(source, person))
       return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
     const seen = source && witnessed.get(source.eventId);
@@ -982,7 +1012,7 @@ export function gamesView(
       return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
     return undefined;
   };
-  const endingActor = (source: Parameters<typeof witness>[0]) => {
+  const endingActor = (source: EndedGame["source"]) => {
     const seen = witness(source);
     return seen && { actor: seen.actor };
   };

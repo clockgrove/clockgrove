@@ -599,6 +599,18 @@ it("counts each settled order in another game's turns before the next is judged"
   ]);
 });
 
+it("names the player whose sealed pickup ended play", async () => {
+  const { world, clock, give, games } = await table(night, { is: "player-holds", thing: HAMMER }, [
+    "ada",
+    "bo",
+  ]);
+  await give("ada", [take(AXE), take(HAMMER)]);
+  await give("bo", []);
+  await world.alarm(clock, NOW);
+  expect(games("ada").ended[0]?.actor?.id).toBe(PLAYERS.ada);
+  expect(games("bo").ended[0]).not.toHaveProperty("actor");
+});
+
 it("keeps a settled order to its own game's named rules, and agreeing to stop as well", async () => {
   const when = { is: "player-holds", thing: AXE };
   const rules = ["take", "game-agree"].map((act) => ({ id: `axe-${act}`, act, when }));
