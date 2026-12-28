@@ -1,5 +1,11 @@
 // package-export: *
-import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   bracesAfter,
   claimOn,
@@ -57,7 +63,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { type CarryingMap, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -110,53 +116,28 @@ function rejoinable(thing: WorldEntity | undefined) {
   return piece && !piece.heap ? piece.whole : undefined;
 }
 
-type Matter = NonNullable<ReturnType<typeof substance>>;
-
-function mendFit(
-  policy: CarryingMap,
-  target: WorldEntity,
-  struck: Matter,
-  stuff: WorldEntity,
-  material: Matter,
-  weight: Matter,
-  body = VISITOR_BODY_KIND,
-) {
-  const knows = visitorFact(policy, body, "mends");
-  const whole = rejoinable(target);
-  const sibling = !!whole && stuff.damage?.piece?.whole?.objectId === whole.objectId;
-  const denied = mendRefusal(
-    sibling ? { ...struck, step: "cracked" } : struck,
-    material,
-    weight,
-    Array.isArray(knows) ? knows : [],
-  );
-  return { sibling, denied };
-}
-
-/** Matching materials for a held tool, before settling the effects of the repair. */
+/** Preview each possible repair without publishing any of its effects. A look has no journal event. */
 export function* mendingMaterials<T extends { entity: WorldEntity }>(
-  policy: CarryingMap,
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: DamageVisitor,
   tool: WorldEntity,
   target: WorldEntity,
   things: readonly T[],
-  body?: string,
+  cause: EventId = decodeOpaqueId("mend-preview", "EventId"),
 ) {
+  if (tool.objectId === target.objectId) return;
   const struck = substance(policy, target);
-  if (
-    !struck ||
-    (struck.step === "whole" && !rejoinable(target)) ||
-    sealed(policy, target.objectId, "condition") ||
-    sealed(policy, target.objectId, "mass")
-  )
-    return;
-  const weight = substance(policy, tool);
-  if (!weight || tool === target) return;
+  // Only reassembly can mend a whole piece. Let the command decide which pieces fit.
+  if (!struck || (struck.step === "whole" && !rejoinable(target))) return;
   for (const thing of things) {
-    const stuff = thing.entity;
-    if (stuff === tool || (stuff === target && !rejoinable(target))) continue;
-    const material = substance(policy, stuff);
-    if (material && !mendFit(policy, target, struck, stuff, material, weight, body).denied)
-      yield thing;
+    const action = {
+      kind: "mend",
+      toolId: tool.objectId,
+      targetId: target.objectId,
+      materialId: thing.entity.objectId,
+    } as const;
+    if (decideDamage(policy, current, visitor, action, cause).ok) yield thing;
   }
 }
 
@@ -620,14 +601,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       );
       if (tie)
         return refuse("fastened", holdView(policy, current, visitor).tie(tie, stuff.objectId));
-      const { sibling, denied } = mendFit(
-        policy,
-        target,
-        struck,
-        stuff,
+      const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
+      const whole = rejoinable(target);
+      const sibling = !!whole && stuff.damage?.piece?.whole?.objectId === whole.objectId;
+      const denied = mendRefusal(
+        sibling ? { ...struck, step: "cracked" } : struck,
         material,
         weight,
-        visitor.asked?.body,
+        Array.isArray(knows) ? knows : [],
       );
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;

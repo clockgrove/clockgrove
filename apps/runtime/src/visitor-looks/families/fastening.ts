@@ -1,15 +1,17 @@
+import { personaHolder } from "@clockgrove/domain";
 import {
   barRoles,
   consentDenial,
   containerOpen,
   decideFastening,
-  fasteningAttempts,
+  fasteningOptions,
   fasteningSense,
+  type InView,
   livingDoor,
   mendingMaterials,
-  pryAttempts,
   substance,
   thingFasteningHold,
+  tiredDenial,
   visitorFact,
   visitorHandle,
   visitorItemById,
@@ -27,8 +29,7 @@ declare module "../family.js" {
   }
 }
 
-// Name a visible hold, but leave the choice of tools and materials to the player.
-// Listing kinds for those choices keeps the menu linear even in a crowded room.
+// A look needs only one playable repair to list the kind. Ready acts bind every material.
 async function available(look: Look) {
   const {
     state,
@@ -36,9 +37,21 @@ async function available(look: Look) {
     view: { spaceId },
   } = look;
   const { lighting, shown, inView, ways: exits } = livingLook(look);
-  const map = { ...policy, ...(facts && { facts }) };
+  const map = {
+    ...policy,
+    spaceDefinitions: look.sight.spaceDefinitions ?? [],
+    ...(facts && { facts }),
+  };
   const sensing = fasteningSense(map, lighting.light !== "dark");
   const actions: OpenAct[] = [];
+  const current = { state, possessions: look.sight.possessions };
+  const visitor = {
+    ...observer,
+    spaceId,
+    roles: look.roles ?? [],
+    presentPersonas: look.sight.beside.map((b) => b.personaId),
+  };
+  const tired = tiredDenial(map, state, personaHolder(observer.personaId));
   const heldTools: { objectId: string; id: string }[] = [];
   for (const [objectId, thing] of shown) {
     if (inView.get(objectId)?.held && !state.elements?.things[objectId]?.ash)
@@ -48,19 +61,18 @@ async function available(look: Look) {
     target: string,
     hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
   ) {
-    for (const kind of fasteningAttempts(map, lighting.light !== "dark", hold))
-      actions.push({ kind, target });
-    if (sensing === "sight" && hold?.own.length)
-      for (const { action } of pryAttempts(
-        map,
-        { state, possessions: look.sight.possessions },
-        { ...observer, spaceId },
-        target,
-        hold,
-        sensing,
-        heldTools,
-      ))
-        actions.push(action);
+    for (const { action } of fasteningOptions(
+      map,
+      current,
+      visitor,
+      target,
+      hold,
+      lighting.light !== "dark",
+      heldTools,
+    )) {
+      if (action.kind === "force" && tired) continue;
+      actions.push(action);
+    }
   }
   if (sensing) for (const { name } of exits) offer(name, livingDoor(policy, state, spaceId, name));
   let brace = false;
@@ -68,7 +80,7 @@ async function available(look: Look) {
   const targets = new Set<string>();
   const tools = new Set<string>();
   const solid = new Set<string>();
-  const matterThings = [];
+  const matterThings: InView[] = [];
   for (const [id, thing] of shown) {
     const item = visitorItemById(policy, id);
     if (state.elements?.things[id]?.ash || !item || thing.id !== visitorHandle(policy, item))
@@ -117,7 +129,7 @@ async function available(look: Look) {
     if (!matter) continue;
     solid.add(id);
     if (held) tools.add(id);
-    matterThings.push({ entity, held });
+    matterThings.push({ entity, held, loose });
   }
   const pair = (a: Set<string>, b: Set<string>) =>
     a.size && b.size && (a.size > 1 || b.size > 1 || !b.has([...a][0]!));
@@ -127,11 +139,20 @@ async function available(look: Look) {
     actions.push({ kind: "strike" });
   if (pair(tools, solid)) actions.push({ kind: "hit" });
   if (
+    !tired &&
     matterThings.some(
       (tool) =>
         tool.held &&
         matterThings.some(
-          (target) => !mendingMaterials(map, tool.entity, target.entity, matterThings).next().done,
+          (target) =>
+            !mendingMaterials(
+              map,
+              current,
+              visitor,
+              tool.entity,
+              target.entity,
+              matterThings,
+            ).next().done,
         ),
     )
   )

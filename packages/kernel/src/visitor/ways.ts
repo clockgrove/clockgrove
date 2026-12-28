@@ -39,6 +39,7 @@ export function fasteningAttempts(
   policy: CarryingMap,
   lit: boolean,
   hold: FasteningHold | undefined,
+  prying = false,
 ): readonly ("fasten" | "unfasten" | "force")[] {
   const sense = fasteningSense(policy, lit);
   if (!sense) return [];
@@ -47,7 +48,7 @@ export function fasteningAttempts(
   const kinds: ("fasten" | "unfasten" | "force")[] = [];
   if (hold.condition === "open") kinds.push("fasten");
   if (hold.condition === "fastened") kinds.push("unfasten");
-  if (!hold.own.length && holdsFast(hold)) kinds.push("force");
+  if ((prying || !hold.own.length) && holdsFast(hold)) kinds.push("force");
   return kinds;
 }
 

@@ -40,7 +40,7 @@ import {
 import { type Here, holdView, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
-import { decideVisitorAction, fasteningSense, heldWords } from "../ways.js";
+import { decideVisitorAction, fasteningAttempts, fasteningSense, heldWords } from "../ways.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -122,19 +122,25 @@ function pryTool(policy: CarryingMap, id: string) {
   return visitorItemById(policy, id)?.toolUses?.includes("pry") === true;
 }
 
-/** A near brace needs a successful lift. Ordinary holds also permit resisted attempts. */
-export function* pryAttempts<T extends { id: string; objectId: string }>(
+/** Blind attempts reveal no hold. In sight an ordinary push can meet resistance,
+ * but a brace on this side has to be lifted with a tool. */
+export function* fasteningOptions<T extends { id: string; objectId: string }>(
   policy: CarryingMap,
   current: MobilityState,
   visitor: Here,
   target: string,
   hold: FasteningHold | undefined,
-  sensing: ReturnType<typeof fasteningSense>,
+  lit: boolean,
   tools: readonly T[],
 ) {
-  if (!sensing) return;
-  const blind = sensing === "touch";
-  if (blind ? !policy.fastenings?.length : !hold || !holdsFast(hold)) return;
+  const blind = fasteningSense(policy, lit) === "touch";
+  const attempts = fasteningAttempts(policy, lit, hold);
+  for (const kind of attempts) {
+    const action = { kind, target };
+    if (kind !== "force" || blind || decideFastening(policy, current, visitor, action).ok)
+      yield { action, tool: undefined };
+  }
+  if (!tools.length || !fasteningAttempts(policy, lit, hold, true).includes("force")) return;
   for (const tool of tools) {
     if (!pryTool(policy, tool.objectId)) continue;
     const action = { kind: "force", target, toolId: tool.id } as const;

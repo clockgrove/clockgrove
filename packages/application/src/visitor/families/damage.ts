@@ -55,15 +55,12 @@ interface Recorded {
   readonly revision: string;
 }
 
-function damageVisitor(
-  act: VisitorAct,
-  presentPersonas: NonNullable<VisitorAct["locked"]["holdings"]>["presentPersonas"],
-) {
+function damageVisitor(act: VisitorAct) {
   return {
     ...act,
     ...damageContact(act),
     roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
-    presentPersonas,
+    presentPersonas: act.locked.holdings?.presentPersonas ?? [],
   };
 }
 
@@ -107,7 +104,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       ({ objectId, entity }) =>
         !act.state.elements?.things[objectId]?.ash && substance(map, entity),
     );
-    const visitor = damageVisitor(act, act.locked.holdings?.presentPersonas ?? []);
+    const visitor = damageVisitor(act);
     const tired = tooTired(act, personaHolder(act.personaId));
     const steps = map.playerNeeds?.harmSteps;
     const targets =
@@ -144,20 +141,21 @@ export const damageFamily: VisitorFamily<"damage"> = {
             ];
             if (tired) return offers;
             const materials = [];
-            for (const stuff of mendingMaterials(map, tool.entity, target.entity, solid)) {
-              const action = {
-                kind: "mend",
-                toolId: tool.objectId,
-                targetId: target.objectId,
-                materialId: stuff.objectId,
-              } as const;
-              if (decideDamage(map, act.current, visitor, action, act.eventId).ok)
-                materials.push({
-                  value: stuff.id,
-                  says: stuff.name,
-                  tells: `using ${stuff.name}`,
-                  gives: { materialId: stuff.id },
-                });
+            for (const stuff of mendingMaterials(
+              map,
+              act.current,
+              visitor,
+              tool.entity,
+              target.entity,
+              solid,
+              act.eventId,
+            )) {
+              materials.push({
+                value: stuff.id,
+                says: stuff.name,
+                tells: `using ${stuff.name}`,
+                gives: { materialId: stuff.id },
+              });
             }
             if (materials.length) {
               const mend = { kind: "mend", ...ids };
@@ -209,13 +207,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const tired = tooTired(act, person);
     if (tired) return tired;
     const map = handsMap(act.installed);
-    const result = decideDamage(
-      map,
-      act.current,
-      damageVisitor(act, held.holdings.presentPersonas),
-      action,
-      act.eventId,
-    );
+    const result = decideDamage(map, act.current, damageVisitor(act), action, act.eventId);
     if (!result.ok) return refused(result);
     const paid =
       action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
