@@ -117,13 +117,3 @@ an `objectId`. Observe and treat name a `personaId`. Observation returns visible
 A fatal step returns a warning. Read its reason to the player. Only on agreement
 repeat the fatal action with `outcome.confirm` as `confirm`, or send “confirm fatal”
 followed by that id.
-
-## App screens
-
-Three tools have `_meta.ui.visibility` set to `["app"]`. Pass the player's token to each.
-
-- `play_view_state` returns the living look and choices without generating pictures.
-- `play_view_act` accepts an `action` matching a complete choice in the player's current `may.act`. A stale or edited choice gets `unlisted-action`. Repeat with the same optional `key` to recover the first answer. Object field order never matters.
-- `play_view_perceptions` returns ordered `items`, `speech` and `perceived` without consuming unread items. Start with `after: 0` and pass back `next`, the count of items this player has perceived in this world. Set `waitMs` from 0 (default) to 30000 to wait for new items.
-
-[word-budget]: # (130)
