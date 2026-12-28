@@ -28,6 +28,16 @@ function supplemental(key, manifest) {
   throw new Error(key + " has no licence text");
 }
 
+// Keep native and LGPL components in separate unmodified packages, including
+// the decoders that depend on codec-parser. Bundle the JS SDKs with esbuild.
+const codecs = [
+  "@audio/decode-opus",
+  "@audio/decode-vorbis",
+  "@audio/encode-mp3",
+  "mpg123-decoder",
+];
+export const external = ["heic-decode", "sharp", ...codecs];
+
 export function stageDependencies(directory, stage, published, metafile) {
   const sections = new Map();
   const hoisted = new Map();
@@ -78,8 +88,13 @@ export function stageDependencies(directory, stage, published, metafile) {
   }
   const sharp = realpathSync(path.join(directory, "node_modules/sharp"));
   published.optionalDependencies = JSON.parse(read(sharp, "package.json")).optionalDependencies;
-  published.bundledDependencies = Object.keys(published.dependencies);
-  walk(directory, stage, published.dependencies);
+  const maker = realpathSync(path.join(directory, "node_modules/@clockgrove/assetgrove-make"));
+  walk(directory, stage, { "heic-decode": true, sharp: true });
+  walk(maker, stage, Object.fromEntries(codecs.map((name) => [name, true])));
+  published.bundledDependencies = external;
+  published.dependencies = Object.fromEntries(
+    external.map((name) => [name, add(hoisted.get(name)).version]),
+  );
   // Workspace imports can bring additional code into the executable.
   for (const output of Object.values(metafile.outputs)) {
     for (const [input, { bytesInOutput }] of Object.entries(output.inputs)) {
@@ -92,7 +107,9 @@ export function stageDependencies(directory, stage, published, metafile) {
         if (folder === path.dirname(folder)) throw new Error("Unknown package " + input);
         folder = path.dirname(folder);
       }
-      add(folder);
+      const manifest = add(folder);
+      if (manifest.license.includes("LGPL") || external.includes(manifest.name))
+        throw new Error("Must remain replaceable: " + manifest.name);
     }
   }
   return [...sections.keys()]

@@ -4,7 +4,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
-import { stageDependencies } from "./notices.mjs";
+import { external, stageDependencies } from "./notices.mjs";
 
 const directory = path.resolve(import.meta.dirname, "..");
 const root = path.resolve(directory, "../..");
@@ -19,11 +19,6 @@ try {
     devDependencies: _dev,
     ...manifest
   } = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
-  manifest.dependencies = Object.fromEntries(
-    Object.entries(manifest.dependencies).filter(
-      ([, version]) => !version.startsWith("workspace:"),
-    ),
-  );
   manifest.bin = { "clockgrove-media": "./clockgrove-media.mjs" };
   manifest.clockgroveRevision = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: root,
@@ -35,7 +30,7 @@ try {
     outdir: stage,
     entryNames: "[name]",
     outExtension: { ".js": ".mjs" },
-    external: Object.keys(manifest.dependencies),
+    external,
     platform: "node",
     format: "esm",
     target: "node24",
