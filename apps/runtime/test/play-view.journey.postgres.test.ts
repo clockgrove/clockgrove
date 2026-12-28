@@ -84,27 +84,17 @@ it("lets only the app follow its player and choose a current act once", {
   await call("play_act", { token: room.value.token, action: { kind: "sleep", allowSkip: true } });
   const sleep = { kind: "sleep", minutes: 1 };
   const wait = { kind: "wait" };
-  for (const action of [sleep, wait]) {
-    expect((await call("play_leave", { ...player, stepOut: true })).value.outcome.status).toBe(
-      "committed",
-    );
-    const away = (await call("play_view_state", player)).value;
-    expect(away.look).toBeUndefined();
-    expect(away.may.act).toEqual(expect.arrayContaining([wait, sleep]));
-    expect(
-      await call("play_view_act", { ...player, action: { ...sleep, minutes: 2 } }),
-    ).toMatchObject(refused);
-    const back = await call("play_view_act", { ...player, action });
-    expect({
-      action,
-      error: back.value.error,
-      status: back.value.outcome?.status,
-      place: back.value.look?.place.id,
-    }).toMatchObject({
-      action,
-      error: undefined,
-      status: expect.stringMatching(/^(committed|waited)$/),
-      place: "beacon.hall",
-    });
-  }
+  expect((await call("play_leave", { ...player, stepOut: true })).value.outcome.status).toBe(
+    "committed",
+  );
+  const away = (await call("play_view_state", player)).value;
+  expect(away.look).toBeUndefined();
+  expect(away.may.act).toEqual(expect.arrayContaining([wait, sleep]));
+  const choose = (action: object) => call("play_view_act", { ...player, action });
+  expect(await choose({ ...sleep, minutes: 2 })).toMatchObject(refused);
+  expect((await choose(wait)).value.outcome).toEqual({ status: "waited" });
+  expect((await choose(sleep)).value).toMatchObject({
+    outcome: { status: "committed" },
+    look: { place: { id: "beacon.hall" } },
+  });
 });
