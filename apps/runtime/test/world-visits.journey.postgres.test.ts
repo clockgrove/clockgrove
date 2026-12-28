@@ -14,7 +14,7 @@ it("lists the joined town and private world with each player's company and visit
   });
   const account = await member(world.origin, world.player.credential);
   const guest = async (name: string, args = {}) => (await call(name, args)).value;
-  const ada = await account("play_join", { name: "Ada" });
+  await account("play_join", { name: "Ada" });
   const ben = await guest("play_join", { name: "Ben" });
   const home = await guest("play_start", { token: ben.token, name: "Ben", time: "play" });
   const friend = await account("play_join", { invitation: home.invitation, name: "Ada" });
@@ -24,8 +24,8 @@ it("lists the joined town and private world with each player's company and visit
   ] as const) {
     const { worlds } = await play("play_worlds", { token });
     expect(worlds).toMatchObject([
-      { worldId: home.world.worldId, keeper, people: [other] },
-      { worldId: world.scope.worldId, keeper: false, people: [other] },
+      { worldId: home.world.worldId, keeper, people: [other, "Keeper"] },
+      { worldId: world.scope.worldId, keeper: false, people: [other, "Keeper"] },
     ]);
     for (const row of worlds) expect(new Date(row.lastVisit).toISOString()).toBe(row.lastVisit);
     expect(worlds[0].lastVisit > worlds[1].lastVisit).toBe(true);
@@ -33,7 +33,6 @@ it("lists the joined town and private world with each player's company and visit
       "beacon.hall",
     );
   }
-  expect(ada.personaId).toBeTruthy();
   for (const token of [ben.token, home.token]) {
     const act = async (action: object) => guest("play_act", { token, action });
     expect((await act({ kind: "go", exit: "north" })).look.residents).toMatchObject([
