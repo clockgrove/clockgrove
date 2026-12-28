@@ -553,15 +553,14 @@ function describeRound(
     const text = clipped(`Round ${round} of ${game.name} closed: ${why}.${came}`);
     return { category: ROUND, text };
   }
-  const { turn, news, to } = fact;
+  const { turn, news } = fact;
   const seat = turn.seats.find((one) => samePerson(one, reader));
-  if (!seat || seat.done || (to && !to.some((one) => samePerson(one, reader)))) return undefined;
+  if (!seat || seat.done) return undefined;
   const until = turn.deadline
     ? ` It closes at ${new Date(Number(turn.deadline)).toISOString().slice(0, 16).replace("T", " ")} UTC.`
     : "";
   const waits = {
     opened: "is open and waits",
-    asked: "now waits",
     reminder: "still waits",
   }[news];
   const says = `Round ${turn.round} of ${game.name} ${waits} for your orders.`;

@@ -44,7 +44,7 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 round that has closed are refused `round-closed`, with what became of the player's own.
 
 The round closes once everyone it waits for has given theirs, or at its deadline. Being away shortens
-nothing. Whoever joins, or leads once another has left, is asked too. Leaving takes back what was
+nothing. Only those asked at opening may order. New players and replacement leaders wait until the next round. Leaving takes back what was
 given, until the close: then it settles all the same, before the game can end. A paused world settles
 nothing until it resumes. A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
@@ -77,7 +77,7 @@ could perceive of the acts. Everyone playing gets a private report alongside tho
 Its `lastRound.participation` distinguishes orders or a choice (`ordered`), an explicit pass (`empty`),
 a missed deadline (`missed`) and having no seat (`unasked`). Only the player sees their own outcomes.
 For a clash, each side sees the rule and its own matching operands, even if it won. For an indirect
-clash it sees its own targets. Each of these cites the closing as its cause. An opening, a first asking or a reminder is an entry of category `turn` in the
+clash it sees its own targets. Each of these cites the closing as its cause. An opening or a reminder is an entry of category `turn` in the
 account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
 
 An account entry clips a long result. The game's view (`shared_games`) tells `chosen` and `lastRound` whole,

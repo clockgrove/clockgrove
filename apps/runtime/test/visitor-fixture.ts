@@ -276,7 +276,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         ...parseVisitorPolicy(decodeResource(source.resources[visitorsPath]!, visitorsPath)),
         games:
           variant === "places-rounds"
-            ? [roundsGame("beacon.hammer")]
+            ? [{ ...roundsGame("beacon.hammer"), players: { min: 2, max: 2 } }]
             : [
                 {
                   ...game,

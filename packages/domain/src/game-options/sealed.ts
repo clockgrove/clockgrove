@@ -345,7 +345,7 @@ export function roundRefusal(
     );
   if (phase?.rule !== "sealed") return no("round-not-open", "No round is open now.");
   if (!open.turn?.seats.some((one) => samePerson(one, who)))
-    return no("not-ordering", "Your side's longest player gives the orders for this round.");
+    return no("not-ordering", "Only players asked when this round opened may order.");
   return undefined;
 }
 
