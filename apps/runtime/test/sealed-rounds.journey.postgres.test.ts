@@ -25,7 +25,12 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
 }) => {
   const directory = await mkdtemp(join(tmpdir(), "sealed-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const games = [{ ...roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY }), players: { min: 2, max: 2 } }];
+  const games = [
+    {
+      ...roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY }),
+      players: { min: 2, max: 2 },
+    },
+  ];
   const source = await lighthouseSource((policy) => ({ ...policy, games }));
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
@@ -139,7 +144,11 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(await games()).toMatchObject({ turn: { round: 3, given: 0 } });
 
     // One departure leaves too few players. Nothing waits and the idle world goes.
-    await committed("visitor.commons", { action: { kind: "game-give-up", gameId: "game-1" } }, PERSON);
+    await committed(
+      "visitor.commons",
+      { action: { kind: "game-give-up", gameId: "game-1" } },
+      PERSON,
+    );
     expect(await swept(17)).toBe("1");
   });
 }, 90_000);

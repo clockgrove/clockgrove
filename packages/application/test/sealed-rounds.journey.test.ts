@@ -186,7 +186,12 @@ it("lets a player change or withdraw until the close, and says what a closed rou
 });
 
 it("waits its whole deadline for a player who is away, reminds once, and then settles", async () => {
-  const { world, clock, give, view, act, holder } = await table({ ...night, missing: "leave" }, never, ["ada", "bo", "cal"], {game: {players: {min: 2,max:3}}});
+  const { world, clock, give, view, act, holder } = await table(
+    { ...night, missing: "leave" },
+    never,
+    ["ada", "bo", "cal"],
+    { game: { players: { min: 2, max: 3 } } },
+  );
   await give("ada", []);
   await give("bo", []);
   await world.alarm(clock, NOW);
@@ -434,7 +439,12 @@ it("breaks a tied vote by the declared rule, and ends a game on what was chosen"
 });
 
 it("takes one side's or one table's orders from its longest player alone", async () => {
-  const { world, clock, give, act, view } = await table({ ...night, from: "leader" },never,["ada","bo","cal"],{game:{players:{min:1,max:3}}});
+  const { world, clock, give, act, view } = await table(
+    { ...night, from: "leader" },
+    never,
+    ["ada", "bo", "cal"],
+    { game: { players: { min: 1, max: 3 } } },
+  );
   expect((await give("bo", [])).code).toBe("not-ordering");
   expect(view("bo").turn).toMatchObject({ asked: false, of: 1 });
   const left = await act("ada", { kind: "game-give-up" });
@@ -661,7 +671,10 @@ it("puts whoever an order takes out of another game's space out of that game for
 
 it("settles all of a round whose own player leaves its space, and then goes on without them", async () => {
   const { world, clock, give } = await table(night, never, ["ada", "bo"], {
-    ...{ game: { space: "beacon.hall",players:{min:1,max:3} }, turns: { leaveOnExit: true } },
+    ...{
+      game: { space: "beacon.hall", players: { min: 1, max: 3 } },
+      turns: { leaveOnExit: true },
+    },
   });
   await give("ada", []);
   await world.alarm(clock, NOW);
