@@ -890,6 +890,7 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly passage?: PerceivedEvent["passage"];
   readonly lightActor?: PerceivedEvent["lightActor"];
   readonly lightAction?: PerceivedEvent["lightAction"];
   readonly injury?: PerceivedEvent["injury"];
@@ -952,6 +953,7 @@ export function perceiveRecordedSpeech(
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
         actorId: source.actorId ?? null,
+        passage: source.passage,
         lightAction: source.lightAction,
         injury: source.injury,
         lightActor: source.lightActor,
@@ -1123,6 +1125,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly passage?: PerceivedEvent["passage"];
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
     readonly injury?: PerceivedEvent["injury"];
@@ -1151,6 +1154,7 @@ function perceptionDraft(input: {
             }),
           ...(reason.detailLevel === "full" &&
             perceived.releasedWays && { releasedWays: perceived.releasedWays }),
+          ...(reason.detailLevel === "full" && perceived.passage && { passage: perceived.passage }),
           ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),

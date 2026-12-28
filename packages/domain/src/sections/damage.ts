@@ -19,6 +19,12 @@ import {
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
+import type { WorldEvent } from "../world.js";
+
+export function isStructuralContact(event: WorldEvent): boolean {
+  return event.type === "structure.damaged" && event.payload.damage?.harm !== undefined;
+}
+
 const event = z
   .string()
   .min(1)

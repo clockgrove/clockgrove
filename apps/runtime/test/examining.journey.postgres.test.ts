@@ -421,7 +421,7 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
   expect(unseen!.said).not.toMatch(/17/u);
 });
 
-it.concurrent("counts a pile found by touch under its handle, and not once the light shows only its group", {
+it.concurrent("keeps counting a pile found by touch under its own handle in the light", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   let handle = "";
@@ -453,8 +453,11 @@ it.concurrent("counts a pile found by touch under its handle, and not once the l
 
   await call("shared_attempt", { token, text: KINDLE });
   const { outcome, look } = (await call("shared_examine", { token, target: handle })).value;
-  expect([outcome.code, look.place.name]).toEqual(["group", "Lighthouse hall"]);
-  expect(look).not.toHaveProperty("counted");
-  expect(look).not.toHaveProperty("makes");
+  expect(look.place.name).toBe("Lighthouse hall");
+  expect(outcome.examined.facts).toContainEqual(
+    expect.objectContaining({ fact: "amount", value: 20 }),
+  );
+  expect(look.counted).toEqual([{ id: handle, count: 20, unit: "logs" }]);
+  expect(look.makes).toEqual([{ id: "cord", name: "A cord" }]);
   expect(JSON.stringify([dark, look])).not.toContain("beacon.axe-01");
 });

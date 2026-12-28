@@ -88,7 +88,7 @@ import {
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
-import { bindResidentContacts, settlePlayerClock } from "./player-clock.js";
+import { bindPhysicalContacts, settlePlayerClock } from "./player-clock.js";
 import { perceptionNames } from "./reads/perception.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
@@ -679,7 +679,7 @@ export function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const contacts = playerClock?.harmSteps
-    ? bindResidentContacts(result.events, request, residentOffset ?? 0)
+    ? bindPhysicalContacts(result.events, request, residentOffset ?? 0)
     : undefined;
   const elapsed =
     playerClock &&

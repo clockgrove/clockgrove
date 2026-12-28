@@ -32,7 +32,7 @@ import {
 import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
-import { visitorItem, visitorItemById } from "../things.js";
+import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
 
 /** One fact a player learned by the senses that told it. */
 export interface ExaminedFact {
@@ -79,6 +79,16 @@ function factsOf(
   };
   const sensed = (fact: string) =>
     FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
+  if (state.elements?.things[thing.objectId]?.ash)
+    return [
+      ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
+      {
+        fact: "condition",
+        by: ["sight", "touch", "smell"],
+        value: "ash",
+        words: ASH_DESCRIPTION,
+      },
+    ];
   // What was divided off an amount is made of what that is made of.
   const source = thing.partOf ?? thing.objectId;
   const material = visitorFactRecord(policy, source, "material")?.secret
@@ -248,6 +258,7 @@ export function feltOnLift(
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
+    if (current.state.elements?.things[id]?.ash && fact !== "mass") continue;
     const injury =
       fact === "condition" ? visibleInjury(policy, reached.entity, true).injury : undefined;
     const value = injury ?? visitorFact(policy, id, fact);
@@ -301,7 +312,7 @@ export function examineThing(
   const item = visitorItemById(policy, objectId);
   const thing = current.state.entities.find((entity) => entity.objectId === objectId);
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
-  const view = item && visitorItem(policy, visitor, item, lit);
+  const view = item && visitorItem(policy, visitor, item, lit, thing);
   const inHand = current.possessions.some(
     ({ objectId: held, holder }) =>
       held === objectId && holder.kind === "persona" && holder.personaId === visitor.personaId,
@@ -315,7 +326,7 @@ export function examineThing(
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
-  const seen = senses.includes("sight");
+  const seen = senses.includes("sight") && !current.state.elements?.things[objectId]?.ash;
   const writing = seen
     ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
     : undefined;
@@ -326,7 +337,12 @@ export function examineThing(
   const marks =
     seen &&
     forceMarks(
-      thingFasteningHold(policy.fastenings ?? [], current.state.fastenings ?? {}, objectId),
+      thingFasteningHold(
+        policy.fastenings ?? [],
+        current.state.fastenings ?? {},
+        objectId,
+        current.state,
+      ),
     );
   const text = [
     ...(seen ? [view.description] : []),

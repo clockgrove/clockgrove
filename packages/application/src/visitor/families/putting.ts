@@ -1,6 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
-import type { MobilityAction } from "@clockgrove/kernel";
+import { type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
@@ -64,6 +64,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         { action: { kind, objectId: thing.id, containerId: container.id } },
       );
     return things.flatMap((container) =>
+      !act.state.elements?.things[container.objectId]?.ash &&
       mobility.archetypes.some(
         (kind) => kind.container && kind.id === container.entity.archetypeId.split("@")[0],
       )
@@ -104,20 +105,20 @@ export const puttingFamily: VisitorFamily<"putting"> = {
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodePutting(actionOf(payload));
-      return (
-        action &&
-        holderFacts(
-          state,
-          action.objectId,
-          action.kind === "placeInContainer" ? null : actorHolding(payload),
-          action.kind === "placeInContainer"
-            ? { put: true }
-            : {
-                fromContainer: action.containerId,
-                witnesses: (payload as MobilityPayload).recallWitnesses,
-              },
-        )
+      if (!action) return;
+      const next = holderFacts(
+        state,
+        action.objectId,
+        action.kind === "placeInContainer" ? null : actorHolding(payload),
+        action.kind === "placeInContainer"
+          ? { put: true }
+          : {
+              fromContainer: action.containerId,
+              witnesses: (payload as MobilityPayload).recallWitnesses,
+            },
       );
+      const { learnedBy } = payload as MobilityPayload;
+      return learnedBy ? recordDiscovery(next, learnedBy, action.objectId) : next;
     },
   },
 };

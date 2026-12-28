@@ -17,6 +17,8 @@ import {
 } from "@clockgrove/domain";
 import {
   emptyVisitorSenses,
+  hidesVisitorItems,
+  moveDenial,
   type PlaceSeeds,
   returnBody,
   sensesOf,
@@ -28,7 +30,7 @@ import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
-import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
+import { plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -42,6 +44,7 @@ import { frameOf } from "../visitor/mobility.js";
 import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
+import { actionOf } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest } from "../visitor/working.js";
@@ -99,7 +102,7 @@ export function visitorPlace(
 ): PlaceSeeds | undefined {
   // A landing needs every voter and every body in the landing room.
   const steps = policy.playerNeeds?.harmSteps;
-  if (steps?.fall || (steps?.collapse && world.structure)) return undefined;
+  if (steps?.deepWater || steps?.fall || (steps?.collapse && world.structure)) return undefined;
   if (
     locked.players?.some(
       (p) =>
@@ -141,7 +144,17 @@ export function visitorPlace(
       if (choice.until !== undefined) place.personas.push(choice.personaId);
   for (const read of visitReads) read(context, place);
   const { receivers: _, referenced, ...seeds } = place;
-  return { ...seeds, named: [...named], referenced: [...referenced] };
+  // A drop or a load can spill hidden contents. Record discoveries for every witness.
+  const action = actionOf(payload)?.kind;
+  const canReveal =
+    (action === "drop" || action === "placeInContainer") && hidesVisitorItems(policy);
+  return {
+    ...seeds,
+    ...(canReveal && { allVisitors: true }),
+    fastenings: policy.fastenings,
+    named: [...named],
+    referenced: [...referenced],
+  };
 }
 
 function actingPlayer(request: JournalExecuteRequest) {
@@ -364,8 +377,7 @@ export function runVisit(
     return append.outcome === "committed" &&
       (agreementChanged ||
         append.events.some(
-          (event) =>
-            isResidentEvidence(event) || (state.waySupport && event.type === VISITOR_TRANSITION),
+          (event) => isResidentEvidence(event) || event.type === VISITOR_TRANSITION,
         ))
       ? perceived(append)
       : append;

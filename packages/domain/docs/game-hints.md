@@ -8,11 +8,21 @@ may name one of the score's points ([the pack's fields](../../world-pack-sdk/doc
 point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
 the game's optional `noHints` sentence.
 
+Before offering words or a price for a point, the engine checks its condition against
+the player's own view, possessions, discoveries and visited places. For a goal to reach a place, a way there that the player can see
+is enough. It checks every
+branch, including sound sources and the acts behind skill tests. An earlier point
+must have been earned. A missing prerequisite or a private condition the view cannot
+establish gives the free `hintFallback`. The engine keeps the point first in line
+and checks again at payment. Hints without a point need only the usual name screen.
+
 With `walkthroughHints` the engine looks for the fewest acts to a win from the
 player's current position, possessions, score and elapsed time. It explores exits in
 map order before handling things, settling the game's points and endings after each
 imagined act. A nudge suggests a kind of action, a pointer draws attention to a
 visible choice, and the answer gives the act. An exit is named by its local label alone.
+If the first act needs an exit the player cannot see or remember, or names that
+do not distinguish its operands, the player gets the free fallback.
 Each level counts as one hint position throughout the game.
 
 Search covers walking, taking and dropping things, containers, tools, light,
@@ -22,9 +32,13 @@ orders or future world events. Exhausting the possibilities gives the screened `
 (default “You can no longer win from here.”). Reaching the search limit or needing
 unsupported conditions gives the plain fallback without charge.
 
-Only a referee decision that the words reveal nothing unknown releases the hint.
 The referee compares the hint with the player's view and discoveries under the usual
-model budget. A spoiler, an uncertain answer or no model gives the game's plain
+model budget. With models off, the runtime instead checks for
+unseen place, exit, group and thing names, including private identifiers.
+Players can use public handles shown to them. A single unfamiliar word of an unseen
+name can give it away, even with a common English plural ending.
+This checks declared names only. Authors should avoid indirect spoilers.
+A spoiler, an uncertain answer or a failed referee call gives the game's plain
 `hintFallback` or “Take another look around.” The author must keep both replies
 safe for everyone. They are shown verbatim.
 

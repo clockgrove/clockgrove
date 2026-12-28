@@ -2,11 +2,34 @@
 // test-seconds: 3
 // test-claim: Authenticated player care, warning receipts, absence and physical contacts produce replayable body facts.
 
-import { createWorldState, OFFER_STANDS_MS } from "@clockgrove/domain";
-import { placeBody, recordHolder, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
+import {
+  createWorldState,
+  OFFER_STANDS_MS,
+  reduceWorldEvent,
+  type VisitorIdentity,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  chooseHarm,
+  executeWorldKernel,
+  initialWorldElements,
+  placeBody,
+  recordHolder,
+  serializeNamedRandomState,
+  visitorsOf,
+  type WorldKernelInput,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
-import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
+import {
+  COMFORT_SPEC,
+  commandInput,
+  wellbeingWorld,
+} from "../../kernel/test/wellbeing.scenario.js";
+import {
+  type CanonicalNode,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+} from "../src/canonical-node.js";
 import {
   createTimelineClockPolicy,
   decodePartitionState,
@@ -18,6 +41,7 @@ import {
   withoutBeliefs,
 } from "../src/index.js";
 import { damageReceipt } from "../src/visitor/damage.js";
+import { bindPhysicalContacts, settlePlayerClock } from "../src/world-command/player-clock.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const world = await wellbeingWorld({
@@ -45,22 +69,31 @@ function session(
   offer = false,
   borrowed = false,
   {
+    hazard,
     tired = false,
     harmSteps,
     round = false,
     unattended = false,
     occluded = false,
   }: {
+    hazard?: "rise" | "enter" | "burn";
     unattended?: boolean;
     tired?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
-    harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
+    harmSteps?: {
+      residents?: boolean;
+      deepWater?: number;
+      blow?: number;
+      fall?: number;
+      collapse?: number;
+    };
   } = {},
 ) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
-  const physical = harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
+  const physical =
+    hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -104,9 +137,16 @@ function session(
   }));
   let start = createWorldState({
     ...state,
-    entities: [...state.entities, ...goods, ...parts, ...supplies].sort((a, b) =>
-      a.objectId < b.objectId ? -1 : 1,
-    ) as never,
+    entities: [
+      ...state.entities.map((e) =>
+        hazard === "enter" && harmSteps?.residents && e.objectId === "exposed-weather"
+          ? { ...e, useCondition: { lead: "coat" } }
+          : e,
+      ),
+      ...goods,
+      ...parts,
+      ...supplies,
+    ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) as never,
   });
   if (!unattended) {
     for (const name of ["pat", "doc", "sam"])
@@ -126,7 +166,38 @@ function session(
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
+  const materials =
+    hazard === "burn"
+      ? initialWorldElements(
+          {
+            entities: [{ id: "post" }],
+            game: { fire: true },
+            elementClasses: [{ material: "cloth", class: "cloth" }],
+            facts: [{ subject: "post", fact: "material", value: "cloth", status: "confirmed" }],
+          },
+          0n,
+          pack.policy.decisionIntervalMs,
+        )!
+      : undefined;
+  const elements = materials
+    ? {
+        ...materials,
+        things: { post: { heat: "burning" as const, wetness: "dry" as const, burnt: 1 } },
+      }
+    : hazard &&
+      initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
+        {
+          spaceId: hazard === "enter" ? "pool" : "zone",
+          levels: ["Dry", "Deep"],
+          level: hazard === "enter" ? 1 : 0,
+          phase: 0,
+          every: 1,
+          deepAt: 1,
+          driver: "rise",
+        },
+      ]);
   const initial = createWorldState({
+    ...(elements && { elements }),
     ...start,
     ...(parts.length && {
       structure: [
@@ -164,6 +235,12 @@ function session(
   const installed = {
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
+    ...(hazard === "enter" && {
+      spaces: [
+        { ...policy.spaces[0], exits: [{ name: "down", to: "pool" }] },
+        { id: "pool", name: "Pool", description: "Pool", exits: [{ name: "up", to: "zone" }] },
+      ],
+    }),
     ...(round && {
       residentRounds: [
         {
@@ -205,6 +282,7 @@ function session(
             scopeId: "world",
             rules: {
               ...(physical && { drop: "allow", pickup: "allow" }),
+              ...(hazard === "enter" && { crossSpace: "allow" }),
               give: "allow",
               moveWithinSpace: "allow",
             },
@@ -334,7 +412,12 @@ function session(
         ...(visiting && {
           visitors: {
             policy: installed,
-            spaceDefinitions: [{ id: "zone", version: 1 }],
+            spaceDefinitions: [
+              { id: "zone", version: 1 },
+              ...(hazard === "enter"
+                ? [{ id: "pool", version: 1, frame: state.spatialFrames[0] }]
+                : []),
+            ],
             contentHash: behavior.contentHash,
           },
         }),
@@ -342,7 +425,7 @@ function session(
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
-              ...(round && !visiting && { live: new LivePartition(document) }),
+              ...((round || hazard) && !visiting && { live: new LivePartition(document) }),
               clockPolicy,
               revision,
               schedules: document.schedules,
@@ -900,4 +983,281 @@ it("a resident remembers who dropped the thing that hurt them", async () => {
       }),
     ]),
   );
+});
+
+it("refuses a deep crossing until everyone agrees and applies one step on entry", async () => {
+  const { run, body } = session(true, false, false, {
+    hazard: "enter",
+    harmSteps: { deepWater: 2400 },
+  });
+  const enter = () => run("doc", { exit: "down" }, undefined, "visitor.move");
+  const agree = { kind: "harm-agreement", choice: "present" };
+  await run("doc", agree);
+  await run("pat", agree);
+  expect((await enter()).refusal).toMatchObject({
+    code: "no-harm",
+    reason: "Everyone present must agree before a player can be hurt.",
+  });
+  expect(body("doc").spaceId).toBe("zone");
+  await run("sam", agree);
+  const moved = await enter();
+  expect(moved.refusal).toBeUndefined();
+  const event = moved.events.find((e) => e.type === "VisitorTransition")!;
+  expect(body("doc").needs).toMatchObject({ health: 7600, injury: { cause: event.eventId } });
+  expect(body().needs?.health).toBe(10000);
+  expect(withoutBeliefs(event).payload).not.toHaveProperty("waterHarm");
+  await run("doc", { exit: "up" }, undefined, "visitor.move");
+  await run("sam", { kind: "harm-agreement", choice: "withdraw" });
+  expect((await enter()).refusal?.code).toBe("no-harm");
+});
+
+it("charges the visitor and the resident led into deep water together", async () => {
+  const { run, body, resident } = session(true, false, false, {
+    hazard: "enter",
+    harmSteps: { deepWater: 2400, residents: true },
+  });
+  for (const name of ["pat", "doc", "sam"])
+    await run(name, { kind: "harm-agreement", choice: "present" });
+  const moved = await run("pat", { exit: "down" }, undefined, "visitor.move");
+  expect(moved.refusal).toBeUndefined();
+  expect(body("pat").needs?.health).toBe(7600);
+  expect(resident()).toBe(7600);
+});
+
+it("charges a rising flood once at its journal event and keeps the victims private", async () => {
+  const { run, advance, body } = session(true, false, false, {
+    hazard: "rise",
+    harmSteps: { deepWater: 3200 },
+  });
+  for (const who of ["pat", "doc", "sam"])
+    await run(who, { kind: "harm-agreement", choice: "present" });
+  const flooded = await advance(pack.policy.decisionIntervalMs);
+  expect(flooded.refusal).toBeUndefined();
+  const event = flooded.events.find((e) => e.type === "elements.changed")!;
+  expect(body().needs).toMatchObject({ health: 6800, injury: { cause: event.eventId } });
+  expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
+  expect((await advance(pack.policy.decisionIntervalMs * 2n)).refusal).toBeUndefined();
+  // The second interval costs 1500 from urgent thirst alone.
+  expect(body("sam").needs?.health).toBe(5300);
+  const safe = session(true, false, false, { hazard: "rise", harmSteps: { deepWater: 3200 } });
+  const withheld = await safe.advance(pack.policy.decisionIntervalMs);
+  expect(withheld.refusal).toBeUndefined();
+  const rise = withheld.events.find((e) => e.type === "elements.changed")!;
+  expect(
+    decodeCanonicalNode((rise.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    payload: { refusal: "Everyone present must agree before a player can be hurt." },
+  });
+  expect(JSON.stringify(withoutBeliefs(rise).payload)).not.toContain("must agree");
+  expect(safe.body().needs?.health).toBe(10000);
+});
+
+it("withholds a burning support's collapse until agreed and replays its landing", async () => {
+  const { run, advance, body } = session(true, false, false, {
+    hazard: "burn",
+    harmSteps: { collapse: 4000 },
+  });
+  const denied = await advance(pack.policy.decisionIntervalMs);
+  expect(denied.refusal).toBeUndefined();
+  expect(denied.events.some((e) => e.type === "structure.damaged")).toBe(false);
+  for (const who of ["pat", "doc", "sam"])
+    await run(who, { kind: "harm-agreement", choice: "present" });
+  const fallen = await advance(pack.policy.decisionIntervalMs * 2n);
+  expect(fallen.refusal).toBeUndefined();
+  const event = fallen.events.find((e) => e.type === "structure.damaged")!;
+  expect(body().needs).toMatchObject({ health: 4500, injury: { cause: event.eventId } });
+  expect(
+    decodeCanonicalNode((event.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    payload: {
+      damage: {
+        harm: {
+          changes: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "collapse",
+              objectId: "panel",
+              from: 8500,
+              to: 4500,
+              cause: event.eventId,
+            }),
+          ]),
+        },
+      },
+    },
+  });
+  expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
+});
+
+it("records a flood against resident wellbeing even without a player clock", async () => {
+  const { advance, resident } = session(true, false, false, {
+    unattended: true,
+    hazard: "rise",
+    harmSteps: { deepWater: 2700, residents: true },
+  });
+  const flooded = await advance(pack.policy.decisionIntervalMs);
+  expect(flooded.refusal).toBeUndefined();
+  const event = flooded.events.find((e) => e.type === "elements.changed")!;
+  expect(resident()).toBe(7300);
+  expect(
+    decodeCanonicalNode((event.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    waterHarm: {
+      changes: expect.arrayContaining([
+        expect.objectContaining({
+          target: { objectId: "exposed-weather" },
+          kind: "deepWater",
+          from: 10000,
+          to: 7300,
+          cause: event.eventId,
+        }),
+      ]),
+    },
+  });
+});
+
+it("compensates denied arrivals and charges imported health only on first entry into deep water", () => {
+  const map = { ...policy, playerNeeds: { harmSteps: { deepWater: 2400 } } };
+  const player = identity("pat") as VisitorIdentity;
+  const local = identity("sam") as VisitorIdentity;
+  const room = {
+    spaceId: "pool",
+    frameId: world.state.spatialFrames[0]!.frameId,
+    placeId: "outside",
+  };
+  const place = (id: string, spaceId: string, deep: boolean) =>
+    createWorldState({
+      ...world.state,
+      place: { placeId: id },
+      elements: initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
+        {
+          spaceId,
+          levels: ["Dry", "Deep"],
+          level: deep ? 1 : 0,
+          phase: 0,
+          every: 1,
+          deepAt: 1,
+          driver: "rise",
+        },
+      ])!,
+    });
+  const join = (state: WorldState, who: VisitorIdentity, spaceId: string) =>
+    placeBody(state, who, { kind: "joined", spaceId: spaceId as never }, "joined" as never, map);
+  const agree = (state: WorldState, who: VisitorIdentity) => {
+    const result = chooseHarm(state, map, who, "present", "yes" as never);
+    if (!result.ok) throw new Error(result.reason);
+    return result.state;
+  };
+  const run = (state: WorldState, type: string, payload: object, extra: object) => {
+    const result = executeWorldKernel({
+      ...commandInput({ ...world, state }, type as never, type, payload),
+      search: { map },
+      ...extra,
+    } as unknown as WorldKernelInput);
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    return result.result;
+  };
+  const depart = (deep: boolean) => {
+    const source = place("inside", "zone", deep);
+    const agreed = agree(join(source, player, "zone"), player).visitors![0]!;
+    const body = { ...agreed, needs: { ...agreed.needs!, health: 9100 } };
+    const left = run(
+      source,
+      "place.depart",
+      { objectId: "pat", toSpaceId: "pool", reason: "Swim." },
+      {
+        otherRooms: [room],
+        player: {
+          body,
+          as: { ...player, personaId: "swimmer" },
+          memberSpaceId: "pool",
+          exit: "down",
+        },
+      },
+    );
+    const event = left.events.at(-1)!;
+    if (event.type !== "place.departed") throw new Error(event.type);
+    if (deep) {
+      expect(event.payload.fromDeepWater).toBe(true);
+      const payload = { kernelEvent: encodeCanonicalNode(event) };
+      const publicEvent = withoutBeliefs({ type: event.type, payload, payloadHash: "private" });
+      expect(JSON.stringify(publicEvent.payload)).not.toContain("fromDeepWater");
+    }
+    return { departureEventId: "left", departedAt: event.simulationTime, departure: event.payload };
+  };
+  const finish = (state: WorldState, crossing: "returns" | "arrives") => {
+    const body = state.visitors!.find((b) => b.principalId === player.principalId)!;
+    const returning = crossing === "returns";
+    expect(body.spaceId).toBe(returning ? "pool" : "zone");
+    const placed = placeBody(
+      state,
+      body,
+      {
+        kind: "moved",
+        crossing,
+        exit: "down",
+        fromSpaceId: body.spaceId!,
+        spaceId: (returning ? "zone" : "pool") as never,
+      },
+      "moved" as never,
+      map,
+    );
+    return visitorsOf(placed).body(body)!;
+  };
+  const outside = join(place("outside", "pool", true), local, "pool");
+  const answer = { departureEventId: "left" };
+  const crossing = depart(false);
+  const denied = run(outside, "place.arrive", answer, { crossing });
+  expect(denied.events).toMatchObject([
+    { type: "place.refused", payload: { check: "harm.consent", fromPlaceId: "inside", ...answer } },
+  ]);
+  expect(denied.state.visitors).toEqual(outside.visitors);
+  const back = run(place("inside", "zone", false), "place.return", answer, {
+    crossing: { ...crossing, refusal: { eventId: "denied", check: "harm.consent" } },
+  });
+  expect(back.events).toMatchObject([{ type: "place.returned" }]);
+  expect(back.state.visitors).toMatchObject([{ personaId: "pat", needs: { health: 9100 } }]);
+  expect(finish(back.state, "returns")).toMatchObject({
+    ...player,
+    spaceId: "zone",
+    needs: { health: 9100 },
+    harmAgreement: { cause: "yes", away: false },
+  });
+  const ready = agree(outside, local);
+  const entered = run(ready, "place.arrive", answer, { crossing });
+  const request = fixtureRequest(FIXTURE_SCOPE, "swim", []);
+  const bound = bindPhysicalContacts(entered.events, request, 0)!;
+  const settled = settlePlayerClock(ready, bound, pack.policy, request, map.playerNeeds, 0)!;
+  expect(settled.events).toMatchObject([
+    {
+      type: "place.arrived",
+      waterHarm: {
+        changes: [
+          {
+            target: { personaId: "swimmer" },
+            spaceId: "pool",
+            from: 9100,
+            to: 6700,
+            cause: "swim:event:0",
+          },
+        ],
+      },
+    },
+  ]);
+  expect(settled.visitors.find((b) => b.principalId === player.principalId)?.needs?.health).toBe(
+    6700,
+  );
+  const replayed = reduceWorldEvent(ready, settled.events[0]!);
+  expect(replayed.visitors).toEqual(settled.visitors);
+  const arrived = finish(replayed, "arrives");
+  expect(arrived).toMatchObject({
+    personaId: "swimmer",
+    spaceId: "pool",
+    needs: { health: 6700, injury: { cause: "swim:event:0" } },
+  });
+  expect(arrived.harmAgreement).toBeUndefined();
+  const wet = run(place("outside", "pool", true), "place.arrive", answer, {
+    crossing: depart(true),
+  });
+  expect(wet.events[0]?.waterHarm).toBeUndefined();
+  expect(wet.state.visitors).toMatchObject([{ personaId: "swimmer", needs: { health: 9100 } }]);
 });

@@ -28,6 +28,9 @@ Trying a held way reveals its fastening by sight in light or by touch. A keyhole
 can suggest a key the visitor directly carries without naming it. The push clue
 compares unaided strength with the lock and far braces together. Without either
 sense the way only feels blocked, and no fastening operation is suggested.
+In darkness, when the pack has fastenings, touch permits the same attempts
+to fasten, unfasten or force each known way or named thing. Guessing an unseen
+way gives the same answer as trying to travel that way.
 
 `visitor.bar {objectId, targetId}` lays a loose or carried rigid thing of armful
 or two-person size against a loose container or unopened target of `open`.

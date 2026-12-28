@@ -35,6 +35,8 @@ export type MobilityAction =
        */
       readonly recipientShared?: readonly ObjectId[];
       readonly recipientSteadying?: number;
+      /** Address load refusals to the visitor answering an offer. */
+      readonly acceptingGift?: true;
       readonly hold?: true;
     }
   | {

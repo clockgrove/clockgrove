@@ -23,9 +23,11 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  UNSEEN,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorBodySenses,
   visitorDark,
   visitorInventory,
   visitorItem,
@@ -34,6 +36,7 @@ import {
   visitorRefereeDiscoveryChoices,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
+import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
@@ -80,19 +83,28 @@ export interface VisitorRefereePair {
 
 function candidates({ policy, current, visitor }: Context) {
   const lit =
-    visitor.spaceId && !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+    visitor.spaceId &&
+    visitorBodySenses(policy).includes("sight") &&
+    !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
   const visible = new Set(look.entities.map(({ id }) => id));
-  return current.state.entities.flatMap(({ objectId, spaceId }) => {
+  return current.state.entities.flatMap((entity) => {
+    const { objectId, spaceId } = entity;
     if (spaceId !== visitor.spaceId) return [];
     const item = visitorItemById(policy, objectId);
     if (!item) return [];
-    const view = visitorItem(policy, visitor, item, !!lit);
-    // visitorItem only exposes a discoverable individual after this visitor found it.
+    const view = visitorItem(policy, visitor, item, !!lit, entity);
     return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
-      ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
+      ? [
+          {
+            objectId,
+            item,
+            id: view.id,
+            description: `${view.name}: ${lit ? view.description : UNSEEN}`,
+          },
+        ]
       : [];
   });
 }
@@ -530,6 +542,8 @@ type PublicTransition = Pick<
 };
 
 export interface VisitorRefereePayload {
+  /** Journal only. History resolves this operand under the reader's sight and ownership. */
+  readonly historyTool?: ObjectId;
   readonly effect: Omit<RecordedRefereeEffect, "transition"> & {
     readonly transition: PublicTransition | null;
   };
@@ -693,6 +707,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
   commands: [VISITOR_REFEREE],
   events: [VISITOR_REFEREE],
+  receipt(event) {
+    const { historyTool, ...payload } = event.payload as VisitorRefereePayload;
+    return historyTool ? { ...event, payload, payloadHash: computePayloadHash(payload) } : event;
+  },
   perceived: true,
   decode({ payload }) {
     const { action, held } = payload;
@@ -776,7 +794,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
-    const result = transition?.condition?.broken
+    const support = transition?.condition?.broken
       ? afterSupportChange(
           act,
           settled.state,
@@ -784,8 +802,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           act.eventId,
           transition.targetId,
         )
-      : ({ ok: true, state: settled.state, notices: [] } as const);
-    if (!result.ok) return { ...refused(result), referee: settled.evidence };
+      : undefined;
+    if (support && !support.ok) return { ...refused(support), referee: settled.evidence };
     const person = personaHolder(act.personaId);
     if (transition) {
       const tired = tooTired(act, person);
@@ -798,13 +816,21 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           breaking: true,
           ...(transition.killed && { killed: true }),
         },
-        result.notices,
+        support?.notices,
       );
       if (warned) return { ...warned, referee: settled.evidence };
     }
     const deed =
-      transition && deedOfUse({ ...act, after: result.state }, { ...transition, use: "strike" });
-    const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
+      transition &&
+      deedOfUse(
+        { ...act, after: support?.state ?? settled.state },
+        { ...transition, use: "strike" },
+      );
+    const payload = {
+      ...publicVisitorRefereePayload(settled),
+      ...(transition && { historyTool: transition.toolId }),
+      ...(deed && { deed }),
+    };
     const lifecycle = transition?.killed
       ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
@@ -813,7 +839,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           ...settled.state,
           revision: settled.state.revision + BigInt(lifecycle.length),
         })
-      : result.state;
+      : (support?.state ?? settled.state);
     // Death ends both the actor's decisions and any outstanding region dwells.
     const { schedules } = act.locked.document;
     const remaining = transition?.killed
@@ -846,17 +872,16 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
             ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
             ...(transition?.lost && { lost: transition.lost }),
           },
-          changed: next,
-          remaining,
-          notices: result.notices,
-          ...(result.notices.length && settlingGone(act, next)),
+          ...(support?.notices.length
+            ? { ...settlingGone(act, next), notices: support.notices }
+            : { changed: next, remaining }),
         },
       ),
       referee: settled.evidence,
       ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
-    if (result.notices.length || (lifecycle.length && act.perception))
+    if ((lifecycle.length || support?.notices.length) && act.perception)
       return act.perceiveEvents(append);
     const recorded = {
       payload,

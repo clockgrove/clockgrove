@@ -38,7 +38,7 @@ interface Position extends MobilityState {
   senses: VisitorSenses;
   time: bigint;
   games: GamesState;
-  first?: GameHint;
+  first?: Step;
 }
 
 type Act =
@@ -162,6 +162,45 @@ function* steps(
       };
     }
   }
+}
+
+// The solver uses identities. A winning step can still be impossible to name.
+function describeStep(read: SightedRead, { act, words }: Step, level: GameHintLevel) {
+  const { state, sight } = read;
+  const { policy, anchor, possessions, observer } = sight;
+  const view = lookAsVisitor(policy, anchor, state, possessions, observer);
+  if (!view.ok) return;
+  const scene = livingLook({ state, sight, view });
+  const unique = (id: string) => {
+    const item = scene.shown.get(id);
+    return (
+      item &&
+      [...scene.shown.values()].filter(
+        (other) =>
+          other.name.normalize("NFKC").toLowerCase() === item.name.normalize("NFKC").toLowerCase(),
+      ).length === 1
+    );
+  };
+  switch (act.kind) {
+    case "move":
+      if (!scene.ways.some((way) => way.name === act.exit)) return;
+      break;
+    case "use":
+      if (!unique(act.action.targetId) || !unique(act.action.toolId)) return;
+      break;
+    case "sense":
+      if ("target" in act.action) {
+        const handle = act.action.target;
+        const target = [...scene.shown].find(([, item]) => item.id === handle);
+        if (!target || !unique(target[0])) return;
+      }
+      break;
+    case "wait":
+      break;
+    default:
+      if (!unique(act.objectId) || ("containerId" in act && !unique(act.containerId))) return;
+  }
+  return words[level];
 }
 
 function advance(read: SightedRead, at: Position, act: Act) {
@@ -354,7 +393,8 @@ export function walkthroughHint(
     ]);
     if (visited.has(key)) continue;
     visited.add(key);
-    for (const { act, words } of steps(read, at, scope)) {
+    for (const step of steps(read, at, scope)) {
+      const { act } = step;
       if (remaining-- <= 0) return;
       const next = advance(read, at, act);
       if (!next) continue;
@@ -363,7 +403,7 @@ export function walkthroughHint(
           ? act.minutes * 60_000
           : visitorActLength(policy, act.kind === "sense" ? act.action.kind : act.kind);
       const time = at.time + BigInt(duration);
-      const first = at.first ?? words;
+      const first = at.first ?? step;
       const { games } = settleGames(
         [game],
         at.games,
@@ -383,7 +423,7 @@ export function walkthroughHint(
       const ended = games.ended.find((e) => e.gameId === open.gameId);
       if (ended) {
         if (ended.players.some((p) => samePerson(p, actor) && p.result === "win"))
-          return first[level];
+          return describeStep(read, first, level);
       } else queue.push({ ...next, time, games, first });
     }
   }

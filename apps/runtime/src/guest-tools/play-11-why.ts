@@ -7,7 +7,7 @@ import { list, text } from "./schema.js";
 definePlayTool({
   name: "play_why",
   description:
-    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",
   properties: {
     token: text,
     eventIds: citations,
@@ -15,10 +15,28 @@ definePlayTool({
     gameId: text,
     thing: text,
     before: text,
+    damage: { type: "boolean" },
   },
-  optional: ["eventIds", "day", "gameId", "thing", "before"],
+  optional: ["eventIds", "day", "gameId", "thing", "before", "damage"],
   readOnly: true,
-  async run(shared, { token, eventIds, day, gameId, thing, before }, context) {
+  async run(shared, { token, eventIds, day, gameId, thing, before, damage }, context) {
+    const history = async (query: object) => {
+      const { version: _version, ...answer } = await shared.observe(
+        "/v1/runtime/visitors/notebook",
+        token,
+        {},
+        {
+          scope: { version: 1, ...(await shared.scopeOf(token)) },
+          ...query,
+        },
+      );
+      return answer;
+    };
+    if (damage) {
+      if ([eventIds, day, gameId, thing, before].some((value) => value !== undefined))
+        throw refuse("Pass damage alone.");
+      return history({ damage: true });
+    }
     if (gameId !== undefined) {
       if (
         eventIds !== undefined ||
@@ -42,17 +60,7 @@ definePlayTool({
       } catch (error) {
         const code = shared.refusalOf(error)?.error;
         if (code !== "not-media" && code !== "unknown-target") throw error;
-        const { version: _version, ...history } = await shared.observe(
-          "/v1/runtime/visitors/notebook",
-          token,
-          {},
-          {
-            scope: { version: 1, ...(await shared.scopeOf(token)) },
-            thing,
-            ...(before !== undefined && { before }),
-          },
-        );
-        return history;
+        return history({ thing, ...(before !== undefined && { before }) });
       }
     }
     let asked = eventIds;

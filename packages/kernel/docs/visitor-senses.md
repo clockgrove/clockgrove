@@ -28,9 +28,10 @@ with `state-condition` and the authored sentence.
 
 Record the returned facts and successful crossings with their persona. Fold them with
 `replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
+An undiscovered container hides its contents at every depth, even when open.
 Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
 Pass the same senses to those decisions. Protected handles use the entity's position
-in the installed policy. While lit, members of a `group` show as one entity with the
+in the installed policy. While lit, indistinguishable members of a `group` show as one entity with the
 group's name and its first member's description, and cannot be targeted individually. Private names, IDs and handles of undiscovered
 members remain unknown. A thing listed in the senses' `shown` reads as an ordinary thing
 in the light, its name and handle included, for every visitor, even a member of a `group`; in the dark it stays hidden from
@@ -130,3 +131,11 @@ item as `mediaId` instead, and no words. `mediaModality` gives `sound` for a
 recording and `sight` for a photograph or film. Characters perceive a recorded
 `visitor.media` event through `perceiveVisitorUse` with that `type` and
 `modality`; a perception at full detail forms an episode.
+
+## Living looks
+
+Personal discoveries distinguish a member from its group across changes of light and holder.
+A previously carried hidden thing lying loose is public by sight until picked up or enclosed.
+In darkness an ungrouped light inside an open container can be named without seeing its parent.
+The living look keeps inventory handles and lists each possession in `carried`, with wear and
+light as perceived. Carrying worlds give the actual mass borne in `loadGrams`.

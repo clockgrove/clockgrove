@@ -42,6 +42,13 @@ interval checks the setter and carrier against current ownership, including inhe
 permissions and open rooms. An anonymous flame has nobody's permission. A protected source
 cannot spread or burn down while permission is withheld. Water can still extinguish it.
 
+Burnout leaves dry, charred ash weighing one hundredth of the original mass,
+rounded down to at least one gram when known. It gives no light and retains
+none of the original uses or writing. Direct contents fall loose at the
+outermost holder’s position with their ownership intact. Simultaneous losses
+use the same starting containment tree. A lost end releases a tie, and a lost
+bar or brace releases what it held. Restoration leaves the spills in place.
+
 ## Visitor contact
 
 A joined visitor uses `visitor.commons` with an action of kind `pour` or `hold`. The
@@ -88,7 +95,7 @@ own mass in grams is its cargo allowance. Without a known mass it supports
 only an empty load. Unweighed cargo or unconverted measures sink it.
 Carrying or putting it down changes its height immediately. Existing movement
 and ownership checks still apply. Immersion takes precedence over sunshine.
-Bodies receive no new harm. Above a way's last open mark both faces close
+Above a way's last open mark both faces close
 until the water recedes.
 
 ## Losing support
@@ -105,3 +112,22 @@ record identifies the lost support, fire setter when known, and consequence.
 The first record per cascade carries its physical changes for replay. Stop a
 bounded advance before the whole exposure if it will not fit. Only sight or
 sound of a fall or break reaches witnesses, without the setter's identity.
+
+## Agreed injuries
+
+With `harmSteps.deepWater`, moving from dry or shallow ground into deep water
+or a rise to deep costs one step. Joining is safe. Remaining deep costs
+nothing more, including between places. The departure records prior deep
+exposure privately. The receiving place checks the party at the destination
+against the health and agreement they brought. A voluntary crossing that
+would hurt an unconsenting player is refused. Between places this returns
+the whole party with its cargo and existing agreements. A successful move
+clears agreement for the new membership after the arrival check. A natural
+rise proceeds but withholds the unapproved injury.
+
+With `harmSteps.collapse`, each falling part can injure bodies where it lands.
+Check the whole cascade before accepting a support loss. A refused loss
+leaves the support standing and the clock running. Both rules use the
+[personal agreement and death rules](player-needs.md). Private injury
+records follow elapsed health at the same instant. They name the physical
+event without identifying a fire setter to a witness.

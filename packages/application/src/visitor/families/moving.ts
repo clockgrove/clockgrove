@@ -5,27 +5,35 @@ import {
   personaHolder,
   placeOfSpace,
   playerNameSchema,
+  visitorNameKey,
   type WorldState,
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  crossingHelpDenial,
   decideVisitorAction,
-  meetsExitRequirement,
+  moveDenial,
+  perceiveVisitorSpeech,
+  placeBody,
+  settleHarm,
   type VisitorSenses,
-  type VisitorTransition,
   visitorInventory,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { carryTogether } from "../bearing.js";
-import { transitionFacts } from "../bodies.js";
+import { transitionFacts, visitorOf } from "../bodies.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
-import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
+import type {
+  InstalledVisitorPolicy,
+  PerceiveRecorded,
+  RecordedVisitorEvent,
+  VisitorFamily,
+} from "../family.js";
 import {
   movePossessions,
   putDownPossessions,
@@ -35,7 +43,7 @@ import {
 } from "../mobility.js";
 import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
-import { witnessedVisit } from "../transitions.js";
+import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
 export const VISITOR_LEAVE = "visitor.leave";
@@ -88,6 +96,22 @@ const readsAs = (name: string, skeleton: (text: string) => string) => {
   return { spelling: skeleton(normalized).toUpperCase(), folded: skeleton(folded) };
 };
 
+function worldNameTaken({ behavior, policy, state }: VisitorAct, name: string) {
+  const key = visitorNameKey(name);
+  const matches = (label: string) => visitorNameKey(label) === key;
+  return (
+    policy.spaces.some((room) => matches(room.name)) ||
+    policy.entities.some((item) => matches(item.name) || (item.group && matches(item.group))) ||
+    behavior.policy.amounts?.kinds.some(({ one, many }) => matches(one) || matches(many)) ||
+    state.entities.some(
+      ({ individual, damage }) =>
+        (individual && matches(individual.name)) || (damage?.piece && matches(damage.piece.name)),
+    ) ||
+    state.commons?.rooms.some((room) => matches(room.name)) ||
+    state.commons?.objects.some((item) => matches(item.name))
+  );
+}
+
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
   if (!fallback && chosen === undefined) return;
@@ -101,7 +125,14 @@ function unavailable(act: VisitorAct, chosen?: string) {
   }
   const skeleton = act.installed.playerNameSkeleton;
   if (!skeleton) throw new TypeError("player name comparison unavailable");
-  const key = readsAs(chosen ?? fallback ?? "A visitor", skeleton);
+  const label = chosen ?? fallback ?? "A visitor";
+  // Check the whole world without disclosing which unseen thing has the name.
+  if (worldNameTaken(act, label))
+    return refused({
+      code: "name-taken",
+      reason: "That name is taken in this world. Choose a different name.",
+    });
+  const key = readsAs(label, skeleton);
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
@@ -117,35 +148,60 @@ function unavailable(act: VisitorAct, chosen?: string) {
   return undefined;
 }
 
-/** Conditions on a known passage, in the order the walker encounters them. */
-export function moveDenial(
-  {
-    policy,
-    state,
-    personaId,
-    senses,
-  }: Pick<VisitorAct, "policy" | "state" | "personaId" | "senses">,
-  moved: Extract<VisitorTransition, { kind: "moved" }>,
-  inventory: readonly string[],
-) {
-  const exit = policy.spaces
-    .find(({ id }) => id === moved.fromSpaceId)
-    ?.exits.find(({ name }) => name === moved.exit);
-  if (!exit) return;
-  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
-  if (denied) return denied;
-  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
-    return { code: "state-condition", reason: exit.requires.reason };
-  return undefined;
+/** Each end knows its own way. A laden visitor may be both seen and heard. */
+function perceivePassage(event: RecordedVisitorEvent): PerceiveRecorded {
+  const visit = decodeVisitorTransition(event);
+  const visitor = visitorOf(event.attribution);
+  return (state, policy, options) => {
+    const name = visitorsOf(state).body(visitor)?.playerName ?? guestLabel(visitor.personaId);
+    const witnessed = new Set<string>();
+    const side = (
+      direction: "arrival" | "departure",
+      modality: "sight" | "sound",
+      ids: readonly string[] = [],
+    ) => {
+      const observers = ids.flatMap((observerId) => {
+        if (witnessed.has(observerId)) return [];
+        witnessed.add(observerId);
+        return [{ observerId, modality, reasonCode: "space-contents" as const }];
+      });
+      if (!observers.length) return [];
+      const away = direction === "departure" && visit.kind === "moved";
+      const way = away ? visit.exit : visit.arrivalWay;
+      return perceiveVisitorSpeech(
+        state,
+        {
+          eventId: event.eventId,
+          commandId: event.commandId,
+          type: event.type,
+          observers,
+          spaceId: away ? visit.fromSpaceId : visit.spaceId,
+          passage: {
+            direction,
+            ...(way && { way }),
+            ...(modality === "sight" && name && { name }),
+          },
+        },
+        policy,
+        options,
+      );
+    };
+    return [
+      ...side("departure", "sight", visit.departures),
+      ...side("arrival", "sight", visit.arrivals),
+      ...side("departure", "sound", visit.heardDepartures),
+      ...side("arrival", "sound", visit.heardArrivals),
+    ];
+  };
 }
 
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
-  // What several carry out together is seen from both rooms, and nothing is learned of a walk.
-  perceived: [VISITOR_LEAVE, VISITOR_MOVE],
-  unlearned: [VISITOR_MOVE],
+  perceived: true,
+  unlearned: [VISITOR_JOIN, VISITOR_MOVE],
+  recover: (event) => (event.type === VISITOR_TRANSITION ? perceivePassage(event) : undefined),
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN) {
@@ -277,6 +333,42 @@ export const movingFamily: VisitorFamily<"moving"> = {
       settled = settlingWhoLeft(act, crossed);
     }
     const movement = settled?.movement;
+    const criticalHealth = act.behavior.policy.wellbeing?.criticalHealth;
+    const water =
+      moved && act.policy.playerNeeds?.harmSteps?.deepWater && criticalHealth !== undefined
+        ? settleHarm(
+            placeBody(movement?.next ?? state, act, moved, act.eventId),
+            act.policy,
+            { kind: "deepWater", before: state },
+            act.eventId,
+            criticalHealth,
+          )
+        : undefined;
+    if (water && !water.ok) return { ...refused(water), visitorDenial: "policy-denied" };
+    // Replay folds the old room's integration after the transition. Its absolute
+    // health must include the entry injury or it would heal the led resident.
+    if (water?.changes.length && settled?.lifecycle) {
+      const entries = new Map(
+        water.state.wellbeing?.entries.map((entry) => [entry.objectId, entry]),
+      );
+      settled = {
+        ...settled,
+        lifecycle: settled.lifecycle.map((event) => {
+          if (event.type !== "wellbeing.integrated") return event;
+          const entry = entries.get(event.payload.objectId);
+          return entry
+            ? {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  health: entry.health,
+                  healthRemainder: entry.healthRemainder,
+                },
+              }
+            : event;
+        }),
+      };
+    }
     const settlement = settling(act);
     const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
     // A name-only transfer would replace the returning body's knowledge and fatigue.
@@ -291,6 +383,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           act,
           movement?.next,
         ),
+        ...(water?.changes.length && { waterHarm: { changes: water.changes, criticalHealth } }),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
         ...((last || namingNewVisitor) && {
           from: encodeCanonicalNode({

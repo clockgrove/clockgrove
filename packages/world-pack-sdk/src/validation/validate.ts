@@ -82,7 +82,7 @@ import {
 } from "../materials.js";
 import { checkMediaFiles, type PackMedia, withholdMedia, withholds } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
-import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
+import { readVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
 import {
   catalogOf,
@@ -111,6 +111,7 @@ import {
   semver,
   text,
 } from "./shape.js";
+import { VisitorNames } from "./visitor-names.js";
 
 const MAX_SIM_TIME = (1n << 63n) - 1n;
 const WALL_EPOCH =
@@ -1018,6 +1019,7 @@ export async function validateWorldPackSource(
 
   const clocks: ClockPolicy[] = [];
   const behaviors: WorldBehaviorPolicy[] = [];
+  const visitorNames = new VisitorNames();
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
   let aiDisclosurePolicySeen = false;
@@ -1176,7 +1178,7 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === VISITOR_POLICY_TYPE) {
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
-      const visitor = parseVisitorPolicy(decoded, policy.loc);
+      const visitor = readVisitorPolicy(decoded, policy.loc, visitorNames);
       const hidden = visitor.entities.findIndex(({ media }) => media?.withheld);
       if (hidden >= 0 && !withheld)
         fail(
@@ -1344,6 +1346,12 @@ export async function validateWorldPackSource(
         policy.loc,
         archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
       );
+      behavior.amounts?.kinds.forEach((kind, i) => {
+        const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
+        visitorNames.add(kind.one, `${at}.one`);
+        visitorNames.add(kind.many, `${at}.many`);
+        kind.names?.forEach((name, j) => visitorNames.add(name, `${at}.names[${j}]`));
+      });
       for (const fight of behavior.amounts?.clashes ?? []) {
         if (
           !actorIds.has(fight.left.objectId) ||

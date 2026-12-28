@@ -6,6 +6,7 @@ import {
   carriedAlong,
   createWorldState,
   type Elsewhere,
+  type Fastening,
   PRIVATE_STATE_FIELDS,
   physicalWorldState,
   reducePlaceEvent,
@@ -372,6 +373,8 @@ export interface StagedRows {
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
   readonly [beforeDeadline]?: boolean;
+  /** Policy ties may exist even when the world has no material rules. */
+  readonly fastenings?: readonly Fastening[] | undefined;
   /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
@@ -963,6 +966,12 @@ const asksOnly = (type: string): boolean =>
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
+  if (event.type === "elements.changed")
+    return {
+      named: event.payload.changes.flatMap((change) =>
+        change.kind === "burned" ? [change.objectId] : [],
+      ),
+    };
   const payload = event.payload as Readonly<Record<string, unknown>>;
   // A routine's choice names its target, which may be anywhere, within the action chosen; and a
   // creation what holds or shelters the thing within the thing made.
@@ -1405,7 +1414,8 @@ export class LiveWorld implements LiveRows<WorldState> {
       event.payload.damage?.harm
     )
       return this.adopt(reduceWorldEvent(this.state, event));
-    if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state, event));
+    if (event.waterHarm || event.playerVitals)
+      return this.adopt(reduceWorldEvent(this.state, event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))
@@ -1614,10 +1624,16 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const { objectId } of this.visitors.held()) want(objectId);
         for (const id of this.visitors.burning()) want(id);
       }
-      for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
+      for (const fuel of elements?.fuels ?? [])
+        want(fuel.id, !!elements?.waters || elements?.things[fuel.id]?.heat === "burning");
       if (elements)
         for (const part of (header.state as Partial<WorldState>).structure ?? [])
           want(part.id, true);
+      if (elements?.waters)
+        for (const tie of elements.ties ?? []) {
+          want(tie.objectId);
+          want(tie.to);
+        }
       // A lamp can reveal floodwater even when no actor is due to decide there.
       if (seeds.flames || elements?.waters || elements?.water.length)
         for (const id of this.#indexes.keys("burning", "burning")) want(id);
@@ -1651,6 +1667,19 @@ export class LiveWorld implements LiveRows<WorldState> {
       for (const other of this.#indexes.keys("location", id)) want(other, true);
       for (const other of this.#indexes.keys("container", id)) want(other, true);
     }
+    // Check the opposite end without admitting its room or following unrelated chains.
+    const ends = new Set<string>();
+    const counterpart = (a: string, b: string) => {
+      if (things.has(a)) ends.add(b);
+      if (things.has(b)) ends.add(a);
+    };
+    if (seeds.fastenings) {
+      for (const { on, to } of seeds.fastenings)
+        if ("entityId" in on && to !== undefined) counterpart(on.entityId, to);
+    } else {
+      for (const { objectId, to } of elements?.ties ?? []) counterpart(objectId, to);
+    }
+    for (const id of ends) want(id);
     const ids = this.#thingsInOrder(things.keys(), seeds.sought === true);
     const state: Record<string, unknown> = { ...header.state };
     for (const collection of WORLD_ROW_COLLECTIONS) {

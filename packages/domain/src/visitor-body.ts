@@ -223,11 +223,23 @@ export function applyVitals(
   return visitors;
 }
 
+/** Compare a world's public labels as a player might type them. */
+export function visitorNameKey(text: string) {
+  return text
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/gu, " ")
+    .replace(/^(?:a|an|the) /u, "");
+}
+
 /** A short, single-line label for use in scene captions. */
 export const PLAYER_NAME_LIMIT = 64;
 export const playerNameSchema = z
   .string()
   .max(PLAYER_NAME_LIMIT)
+  .refine((text) => text.isWellFormed())
   .refine((text) => !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(text))
   .transform((text) => text.trim().replace(/\s+/gu, " "))
   .refine((text) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(text));

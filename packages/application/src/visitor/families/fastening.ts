@@ -8,6 +8,7 @@ import {
   type FasteningAct,
   type FasteningChange,
   FORCING_RANGE,
+  fasteningAttempts,
   fasteningSense,
   heardVisitorSound,
   livingDoor,
@@ -106,6 +107,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       const { kind, ...payload } = act;
       offers.push(offer(act, says, "visitor." + kind, payload));
     };
+    things = things.filter((thing) => !state.elements?.things[thing.objectId]?.ash);
     const held = things.filter((thing) => thing.held);
     const map = handsMap(act.installed);
     const carriers = policy.carrying
@@ -113,7 +115,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
         )
       : [];
-    const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
+    const lit = !visitorDark(policy, spaceId, state, act.senses);
+    const sensing = fasteningSense(map, lit);
     if (sensing) {
       const roles = things
         .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
@@ -134,11 +137,9 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       name: string,
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
-      if (!sensing || !hold) return;
-      if (hold.condition === "fastened") add({ kind: "unfasten", target }, "unfasten " + name);
-      if (hold.condition === "open") add({ kind: "fasten", target }, "fasten " + name);
-      if (hold.condition === "fastened" || hold.far.length) {
-        add({ kind: "force", target }, "force " + name);
+      for (const kind of fasteningAttempts(map, lit, hold)) {
+        add({ kind, target }, kind + " " + name);
+        if (kind !== "force") continue;
         for (const tool of held)
           if (tool.item.toolUses?.includes("pry"))
             add({ kind: "force", target, toolId: tool.id }, `pry ${name} with ${tool.name}`);
@@ -161,7 +162,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       list(
         item.id,
         item.name,
-        thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.objectId),
+        thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.objectId, state),
       );
     return offers;
   },
@@ -206,7 +207,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const payload: FasteningPayload = {
       ...("targetId" in decision && decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
-      ...(decision.change.latch?.condition === "broken" &&
+      ...("latch" in decision.change &&
+        decision.change.latch?.condition === "broken" &&
         act.perception?.policy.deeds && { forceEvent: act.eventId }),
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
@@ -220,7 +222,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
-      receipt: { fastening: payload.outcome },
+      receipt: {
+        fastening: payload.outcome,
+        ...("explanation" in decision &&
+          decision.explanation && { fasteningReason: decision.explanation }),
+      },
       ...(force && {
         sound: {
           kind: "noise" as const,

@@ -554,6 +554,7 @@ export const surfaceScope: Scope = (payload, input) => {
  * ask about. Every actor and portal, and the scripted cognition's targets, are read with any place.
  */
 export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSeeds {
+  if (input.passages?.fastenings) seeds = { ...seeds, fastenings: input.passages.fastenings };
   const policy: WorldBehaviorPolicy = input.pack.pack.policy;
   const referenced = [...(seeds.referenced ?? [])];
   // The queue is checked whole, so each thing a scheduled item names is read.
@@ -576,6 +577,8 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
       if (typeof entry?.targetObjectId === "string") referenced.push(entry.targetObjectId);
   // Whether a character acting by its own rule still can is asked of every such act.
   if (input.byCharacter) referenced.push(...sender(input));
+  const steps = input.search?.map.playerNeeds?.harmSteps;
+  if (steps?.deepWater || steps?.collapse) seeds = { ...seeds, allVisitors: true };
   if (seeds.timed !== true) return { ...seeds, referenced };
   // Where a due actor believes a thing to be, and where it is to have it, are places it may choose.
   const whereabouts: unknown = input.learnedCognition?.whereabouts;

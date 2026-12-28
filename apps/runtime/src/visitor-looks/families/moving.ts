@@ -1,4 +1,4 @@
-import { decideVisitorAction } from "@clockgrove/kernel";
+import { decideVisitorAction, moveDenial, visitorInventory } from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
 import type { LookFamily } from "../family.js";
 
@@ -7,7 +7,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface LookFields {
-    /** The exits a move through would be accepted now, in exit order. */
+    /** Ways to try in exit order. Darkness hides whether a way is held. */
     readonly enterable: readonly string[];
   }
 }
@@ -23,20 +23,28 @@ export const movingLookFamily: LookFamily<"moving"> = {
           view,
           state,
           watching,
-          sight: { policy, observer },
+          sight: { policy, observer, possessions },
         } = look;
+        const walker = { ...observer, state, possessions, policy };
+        const inventory = visitorInventory(possessions, observer.personaId);
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
-        const enterable = livingLook(look)
-          .ways.filter(
-            ({ name }) =>
-              !watching &&
-              decideVisitorAction(
-                policy,
-                view.spaceId,
-                { kind: "move", exit: name },
-                { ...observer, state },
-              ).ok,
-          )
+        const { ways, lighting } = livingLook(look);
+        const enterable = ways
+          .filter(({ name }) => {
+            if (watching) return false;
+            if (lighting.light === "dark") return true;
+            const move = decideVisitorAction(
+              policy,
+              view.spaceId,
+              { kind: "move", exit: name },
+              walker,
+            );
+            return (
+              move.ok &&
+              move.transition?.kind === "moved" &&
+              !moveDenial(walker, move.transition, inventory)
+            );
+          })
           .map(({ name }) => name);
         return { enterable };
       },

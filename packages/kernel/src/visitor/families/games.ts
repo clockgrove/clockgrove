@@ -43,6 +43,7 @@ export type { GameMove } from "../game-turns.js";
 
 import type { VisitorFamily } from "../family.js";
 import { admission, choices, ownStart } from "../game-starts.js";
+import { type HintSight, perceivedGoal } from "../hint-goals.js";
 
 export {
   applyPlayerStart,
@@ -369,6 +370,7 @@ export function decideGame(
   },
   action: GameAction,
   evidence?: AccountEvidence,
+  sight?: HintSight,
 ): Refusal | { readonly ok: true; readonly says?: string; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
@@ -433,8 +435,11 @@ export function decideGame(
   const kind = action.kind;
   if (isOptionAction(action)) {
     return (
-      gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action, evidence) ??
-      no("not-allowed", "You may not play this game.")
+      gameActs
+        .find((act) => act.kind === kind)
+        ?.decide(game, open, member, action, evidence, (point) =>
+          perceivedGoal(game, member, point, sight),
+        ) ?? no("not-allowed", "You may not play this game.")
     );
   }
   if (action.kind !== "game-invite")
@@ -830,6 +835,7 @@ export function gameHint(
   level: GameHintLevel,
   gameId?: string,
   walkthrough?: (game: GameDeclaration, open: OpenGame) => string | undefined,
+  sight?: HintSight,
 ) {
   const mine = (games?.open ?? []).flatMap((open) => {
     const game = declared.find(({ id }) => id === open.game);
@@ -840,10 +846,16 @@ export function gameHint(
   });
   if (!mine.length) return no("not-playing", "You are not playing a game here to be helped with.");
   for (const { open, game, player } of mine) {
-    const hint = currentHint(game, player, level);
+    const hint = currentHint(game, player, level, (point) =>
+      perceivedGoal(game, player, point, sight),
+    );
     if (!hint) continue;
     const fallback = game.hintFallback ?? "Take another look around.";
-    const text = game.walkthroughHints ? walkthrough?.(game, open) : hint.text;
+    const text = hint.withheld
+      ? undefined
+      : game.walkthroughHints
+        ? walkthrough?.(game, open)
+        : hint.text;
     return {
       ok: true as const,
       fallback,
