@@ -62,7 +62,7 @@ const variants = {
   ],
   holding: ["pass", "show", "play", "lay", "draw-card"],
   knowing: ["teach", "read"],
-  lifting: ["lift", "accept", "decline", "let-go", "leg-up", "steady", "hold-open"],
+  lifting: ["lift", "hold-for", "accept", "decline", "let-go", "leg-up", "steady", "hold-open"],
   ordering: ["order", "question", "detain", "hear"],
   owning: ["own-claim", "own-keep", "own-release", "own-allow", "own-disallow"],
   plots: [
