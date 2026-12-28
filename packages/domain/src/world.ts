@@ -95,6 +95,7 @@ import { lifecycleDeath } from "./sections/lifecycle.js";
 import { liftsAfter } from "./sections/people.js";
 import { isResidentContact } from "./sections/residentRounds.js";
 import { validateResourcePerception } from "./sections/resources.js";
+import { wellbeingAfterMovement } from "./sections/wellbeing.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
 import type { MovementRecord } from "./spatial/movement.js";
@@ -1038,30 +1039,8 @@ export function reducePlaceEvent(
   elsewhere: Elsewhere,
 ): WorldState {
   let next = reduceContact(state, event, elsewhere);
-  // Leaving ends the stay even if another command brings the actor back at this same instant.
-  if (
-    next.wellbeing &&
-    (event.type === "character.arrived" ||
-      event.type === "lift.carried" ||
-      event.type === "order.moved" ||
-      event.type === "social.promise-kept" ||
-      event.type === "place.arrived" ||
-      event.type === "place.returned")
-  ) {
-    const left = next.wellbeing.entries.filter(
-      (entry) =>
-        entry.danger && findEntity(next.entities, entry.objectId)?.spaceId !== entry.danger.spaceId,
-    );
-    if (left.length) {
-      const gone = new Set(left);
-      const entries = next.wellbeing.entries.map((entry) => {
-        if (!gone.has(entry)) return entry;
-        const { danger: _, ...rest } = entry;
-        return rest;
-      });
-      next = nextWorldState(next, { ...next, wellbeing: { entries } });
-    }
-  }
+  const wellbeing = wellbeingAfterMovement(next, event);
+  if (wellbeing) next = nextWorldState(next, { ...next, wellbeing });
   return event.waterHarm
     ? nextWorldState(
         state,
