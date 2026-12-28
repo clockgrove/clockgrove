@@ -83,11 +83,13 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shops = policy.shops;
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
-          const goods = amountKind(policy, row.kind)?.one ?? row.kind;
+          const kind = amountKind(policy, row.kind);
+          const quantity = row.quantity ?? 1;
+          const goods = quantity === 1 ? `one ${kind?.one ?? row.kind}` : `${quantity} ${kind?.many ?? row.kind}`;
           const money = amountKind(policy, row.money);
           const unit = (row.unitPrice === 1 ? money?.one : money?.many) ?? row.money;
           return id
-            ? [{ id, words: `I ${row.side} one ${goods} for ${row.unitPrice} ${unit}.` }]
+            ? [{ id, words: `I ${row.side} ${goods}${row.side === "saw" ? " sold" : ""} for ${row.unitPrice} ${unit}${quantity === 1 ? "" : " each"}.` }]
             : [];
         });
         const shopOffers = shops?.playerOffers?.flatMap((row) => {

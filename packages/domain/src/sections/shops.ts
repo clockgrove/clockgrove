@@ -111,7 +111,8 @@ const exchange = {
 const sale = z
   .strictObject({
     actorId: id,
-    side: z.enum(["bought", "sold"]),
+    side: z.enum(["bought", "sold", "saw"]),
+    quantity: positive.optional(),
     kind: resourceKindSchema,
     money: resourceKindSchema,
     unitPrice: positive,
@@ -120,7 +121,7 @@ const sale = z
 const sales = z
   .array(sale)
   .min(1)
-  .max(2 * MAX_STALLS)
+  // One per resident, including witnesses who need no listing.
   .refine((rows) => new Set(rows.map((row) => row.actorId)).size === rows.length);
 const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("shop-buy"), ...exchange }),
@@ -190,7 +191,7 @@ type Payment = Readonly<{
       actorId: ObjectId;
       payeeId: ObjectId;
       money: Transfer;
-    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number } | { purpose: "wages" | "rent" })
+    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number; witnesses?: readonly ObjectId[] } | { purpose: "wages" | "rent" })
   >;
 }>;
 
@@ -260,9 +261,19 @@ export const shopsSection: WorldSection<"shops"> = {
     )
       throw new DomainValidationError("event.payload", "invalid payment");
     const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
-    return p.purpose === "sale"
-      ? changeAmounts(paid, { type: "resource.transferred", payload: p.goods })
-      : paid;
+    if (p.purpose !== "sale") return paid;
+    const participants = [p.actorId, p.payeeId, ...(p.witnesses ?? [])];
+    const audience = new Set<string>(participants);
+    if (audience.size !== participants.length)
+      throw new DomainValidationError("event.payload.witnesses", "duplicate sale observer");
+    const stories = participants.map(actorId => ({
+      actorId, kind: p.goods.kind, money: p.money.kind, unitPrice: p.unitPrice, quantity: p.goods.quantity,
+      side: actorId === p.actorId ? "bought" as const : actorId === p.payeeId ? "sold" as const : "saw" as const,
+    }));
+    return {
+      ...changeAmounts(paid, { type: "resource.transferred", payload: p.goods }),
+      saleStories: [...(paid.saleStories ?? []).filter(row => !audience.has(row.actorId)), ...stories],
+    };
   },
   policy: {
     shops: {
