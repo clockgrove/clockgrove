@@ -916,18 +916,21 @@ REVOKE ALL ON FUNCTION clockgrove.undo_persona(text,text,text,text,text,text) FR
 -- members can answer. The document holds canonical nodes, as in expire_idle_worlds.
 CREATE FUNCTION clockgrove.undo_seats(t text, tl text) RETURNS TABLE(player text)
 LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT DISTINCT m.principal_id FROM clockgrove.partition_states s
-    CROSS JOIN LATERAL jsonb_path_query(s.document,
+  SELECT DISTINCT member.principal_id FROM (
+    SELECT m.principal_id FROM clockgrove.world_memberships m
+     WHERE (m.tenant_id,m.timeline_id) = (t,tl) AND 'world-member' = ANY(m.roles)
+       AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))
+       AND clockgrove.membership_in_force(m)
+  ) member
+  JOIN clockgrove.partition_states s ON (s.tenant_id,s.timeline_id) = (t,tl)
+   WHERE jsonb_path_exists(s.document,
       'strict $[1][*] ? (@[0] == "header")[1][1][*]
         ? (@[0] == "state")[1][1][*]
         ? (@[0] == "games")[1][1][*]
         ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1]
         ? (exists (@[*] ? (@[0] == "waits")))[*]
-        ? (@[0] == "seats")[1][1][*][1][*] ? (@[0] == "principalId")[1][1]', '{}', true) seat
-    JOIN clockgrove.world_memberships m ON (m.tenant_id,m.timeline_id,m.principal_id) = (s.tenant_id,s.timeline_id,seat #>> '{}')
-   WHERE (s.tenant_id,s.timeline_id) = (t,tl) AND 'world-member' = ANY(m.roles)
-     AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))
-     AND clockgrove.membership_in_force(m)
+        ? (@[0] == "seats")[1][1][*][1][*] ? (@[0] == "principalId")[1][1] ? (@ == $who)',
+       jsonb_build_object('who', member.principal_id), true)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_seats(text,text) FROM PUBLIC;
 
