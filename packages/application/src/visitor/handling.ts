@@ -1,6 +1,7 @@
 import type { PerceivedEvent } from "@clockgrove/contracts";
 import { guestLabel, type VisitorIdentity } from "@clockgrove/domain";
 import {
+  bodyLimits,
   type MobilityAction,
   perceiveVisitorSpeech,
   visitorAudience,
@@ -10,7 +11,6 @@ import {
 } from "@clockgrove/kernel";
 import type { Held, VisitorAct } from "./act.js";
 import type { SettledAct } from "./deeds.js";
-
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 type Handling = NonNullable<PerceivedEvent["handling"]>;
@@ -89,7 +89,7 @@ export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity
   return { handling, exchange: { spaceId: act.spaceId, seen, reduced } };
 }
 
-export function workDetail(
+function workDetail(
   act: VisitorAct,
   verb: Handling["act"],
   targetId?: string,
@@ -121,6 +121,7 @@ export function work(
   );
   return {
     work: {
+      ...bodyLimits(act.policy, act.state),
       spaceId: act.spaceId,
       seen,
       reduced,
@@ -142,7 +143,9 @@ export function witnessedWork(
   if (!work) return other;
   const { seen, reduced, spaceId, handling, targetId } = work;
   return (state, policy, options) => {
-    const prior = other?.(state, policy, options) ?? [];
+    const prior = (other?.(state, policy, options) ?? []).filter(
+      ({ draft }) => !work.withoutHearing?.includes(draft.actorId) || event.type !== "visitor.use",
+    );
     const eyes = new Set(
       prior
         .filter(
@@ -154,6 +157,7 @@ export function witnessedWork(
         .map(({ draft }) => draft.actorId),
     );
     const observers = [...seen, ...reduced].filter((id) => !eyes.has(id));
+    const partial = new Set(reduced);
     const added = perceiveVisitorSpeech(
       state,
       {
@@ -165,7 +169,7 @@ export function witnessedWork(
         ...(targetId && { targetId }),
         observers: observers.map((observerId) => ({
           observerId,
-          reducedSight: reduced.includes(observerId),
+          reducedSight: partial.has(observerId),
           modality: "sight",
           reasonCode: "space-contents",
         })),

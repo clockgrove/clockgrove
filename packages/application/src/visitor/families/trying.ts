@@ -149,10 +149,16 @@ export const tryingFamily: VisitorFamily<"trying"> = {
           ? {
               ...source,
               handling: work.handling,
-              observers: source.observers.map((one) => ({
-                ...one,
-                reducedSight: !work.seen.some((id) => id === one.observerId),
-              })),
+              observers: source.observers
+                .filter(
+                  (one) =>
+                    work.seen.some((id) => id === one.observerId) ||
+                    work.reduced.some((id) => id === one.observerId),
+                )
+                .map((one) => ({
+                  ...one,
+                  reducedSight: !work.seen.some((id) => id === one.observerId),
+                })),
             }
           : source,
         policy,

@@ -52,3 +52,10 @@ The act's own event keeps its `deeds`, and as `did` an act that is none, each wi
 lit, so a replay perceives the same. Each character has one perception of it. A witnessed move of a thing
 forms an episode even when it did no deed. Reduced sight keeps the act alone. Full sight
 of the visitor and the handling keeps visible names. Only deeds form beliefs.
+
+A resident can also remember fastening or forcing a door, bracing it, pouring,
+holding one thing to another, using a tool and missing a test of skill. The
+memory keeps the visible tool and target as they appeared then. A brace is one
+act even though it puts the tool down. Seeing a use takes precedence over
+hearing it. A sound alone gives no visual description of the visitor or tool.
+Rules about either object can withhold the episode even when its name was hidden.

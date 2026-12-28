@@ -298,19 +298,7 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(path, "expected a standing sound hearing");
   if (
     perceived?.handling &&
-    (input.modality !== "sight" ||
-      input.sourceEventType !==
-        (["fastened", "unfastened", "forced open", "tried to force", "barred", "tipped"].includes(
-          perceived.handling.act,
-        )
-          ? "visitor.fastening"
-          : ["used", "struck", "mended"].includes(perceived.handling.act)
-            ? "visitor.use"
-            : ["offered", "called back", "poured onto", "held to", "tried and failed"].includes(
-                  perceived.handling.act,
-                )
-              ? "visitor.commons"
-              : "visitor.mobility"))
+    (input.modality !== "sight" || input.sourceEventType !== handlingSource(perceived.handling.act))
   )
     throw new ContractDecodeError(path, "expected witnessed handling");
   if (
@@ -363,28 +351,39 @@ export function decodePerceptionRecorded(
   });
 }
 
-const HANDLING_ACTS = [
-  "picked up",
-  "dropped",
-  "put into",
-  "took out of",
-  "offered",
-  "gave",
-  "called back",
+const FASTENING = [
   "fastened",
   "unfastened",
   "forced open",
   "tried to force",
   "barred",
   "tipped",
-  "braced",
-  "used",
-  "struck",
-  "mended",
-  "poured onto",
-  "held to",
-  "tried and failed",
 ] as const;
+const TOOL_USE = ["used", "struck", "mended"] as const;
+const CONTACT = ["poured onto", "held to", "tried and failed"] as const;
+const WITH_TOOL: readonly string[] = [...FASTENING, ...TOOL_USE, ...CONTACT, "braced"];
+const HANDLING_ACTS = [
+  "picked up",
+  "dropped",
+  "put into",
+  "took out of",
+  "gave",
+  "braced",
+  "offered",
+  "called back",
+  ...CONTACT,
+  ...TOOL_USE,
+  ...FASTENING,
+] as const;
+
+function handlingSource(act: (typeof HANDLING_ACTS)[number]) {
+  if (FASTENING.some((value) => value === act)) return "visitor.fastening";
+  if (TOOL_USE.some((value) => value === act)) return "visitor.use";
+  if (act === "called back" || act === "offered" || CONTACT.some((value) => value === act))
+    return "visitor.commons";
+  return "visitor.mobility";
+}
+
 function decodeHandling(value: unknown, parent: string, reduced: boolean) {
   const path = `${parent}.handling`;
   const input = record(value, path);
@@ -398,23 +397,7 @@ function decodeHandling(value: unknown, parent: string, reduced: boolean) {
   exactKeys(
     input,
     ["act", "name", "thing", ...(container ? ["container"] : recipient ? ["recipient"] : [])],
-    [
-      "fastened",
-      "unfastened",
-      "forced open",
-      "tried to force",
-      "barred",
-      "tipped",
-      "braced",
-      "used",
-      "struck",
-      "mended",
-      "poured onto",
-      "held to",
-      "tried and failed",
-    ].includes(act)
-      ? ["tool"]
-      : [],
+    WITH_TOOL.includes(act) ? ["tool"] : [],
     path,
   );
   return freeze({

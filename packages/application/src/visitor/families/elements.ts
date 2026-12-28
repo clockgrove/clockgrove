@@ -91,10 +91,9 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     return recordFact(act, decision, {
       perceive: true,
       acts,
-      ...(decision.ok &&
-        act.policy.standingSounds?.length && {
-          settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
-        }),
+      ...(act.policy.standingSounds?.length && {
+        settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
+      }),
     });
   },
   recover(event) {

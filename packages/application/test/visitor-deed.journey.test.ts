@@ -494,11 +494,20 @@ it("remembers skill misses by sight and successful taking by its deed", async ()
   const believed = await acts(false, [tried], start, { games: [{ ...heist, tests: [lift] }] });
   expect(believed).toEqual({ keeper: known, porter: [], smith: known });
   const miss: Act = ["visitor.try", { ...tried[1], result: "poor" }, []];
-  for (const dark of [false, true]) {
+  for (const [dark, blind] of [
+    [false, false],
+    [true, false],
+    [false, true],
+  ] as const) {
     const { episodes, beliefs, page } = await lived(dark, [miss], start, {
+      ...(blind && { facts: [{ subject: "thing", fact: "senses", value: ["hearing"] }] }),
       games: [{ ...heist, tests: [lift] }],
     });
-    expect(episodes).toEqual({ keeper: dark ? 0 : 1, smith: dark ? 0 : 1, porter: 0 });
+    expect(episodes).toEqual({
+      keeper: dark || blind ? 0 : 1,
+      smith: dark || blind ? 0 : 1,
+      porter: 0,
+    });
     expect(beliefs).toEqual({ keeper: [], smith: [], porter: [] });
     expect(page.map((e) => e.type)).toEqual(["visitor.commons"]);
     expect(commonsReceipt(page[0] as never).payload).not.toHaveProperty("miss");
