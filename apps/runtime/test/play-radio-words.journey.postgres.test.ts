@@ -57,12 +57,12 @@ it("speaks the player's own names for handles in outcomes and other players' act
         {
           id: "table",
           name: "Table",
-          about: "Take the hammer.",
+          about: "Take the lamp.",
           start: { on: "world" },
           players: { min: 2, max: 2 },
           turns: {
             acts: ["take"],
-            pieces: ["beacon.hammer"],
+            pieces: ["beacon.lamp"],
             leaveOnExit: false,
             phases: [{ id: "choose", first: 1, rule: "ordered", end: { count: 1 } }],
           },
