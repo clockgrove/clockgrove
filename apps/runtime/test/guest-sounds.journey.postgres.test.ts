@@ -192,7 +192,7 @@ it("is answered by the resident it is made at, who is told a sound and not the p
     await serve("provision", async (_world, call) => {
       const singer = (await call("shared_join")).value;
       const other = (await call("shared_join")).value;
-      const bettany = { id: "wick.bettany", name: "Bettany Crake" };
+      const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
       const sung = (await call("shared_attempt", { token: singer.token, text: WORDS })).value;
       expect(sung.outcome).toMatchObject({
         status: "committed",

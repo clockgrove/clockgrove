@@ -432,7 +432,8 @@ target's `targetUses` and its independent `visitorUses` must all include the ver
 Mobility permissions grant no right to use an object. A refused action returns
 409 with a plain-language `value.refusal.reason`.
 
-When a target is marked `irreversible` or its `irreversibleUses` includes the verb,
+When a use would break or consume a target, tool or material, the target is marked `irreversible`,
+or its `irreversibleUses` includes the verb,
 a valid action first returns 409 with `value.refusal.code` set to
 `confirmation-required`. Display the loss named in `value.refusal.reason`.
 The rejected receipt records a binding digest but emits no event. To accept,
@@ -440,6 +441,10 @@ send a new command ID with the same visitor, action, target, tool and partition
 revision, adding `payload.confirmCommandId` equal to the warning command ID.
 A different act cannot use the warning. The confirmed event payload and Why’s
 `visitorUse` carry `confirmed: true`. An exact retry reads its receipt.
+
+The same receipt is required before holding a flame to a thing sets it
+burning or a hand drop breaks the dropped item. Warming or drying a thing
+without igniting it needs no fire warning.
 
 A visitor who can see a support and what will fall gets the same confirmation
 before bringing it down, including by pickup, a joint lift or asking a character.

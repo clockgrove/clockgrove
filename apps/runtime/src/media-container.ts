@@ -38,6 +38,109 @@ export function containerFactory(slot: () => Slot) {
   } satisfies Pick<WorldMedia, "service" | "dispatch">;
 }
 
+/** Never replay a POST. Only the readiness probe can be retried. */
+function commandSlot(
+  container: FactoryState["container"],
+  options: Parameters<typeof container.start>[0],
+) {
+  let busy = false;
+  let started = false;
+  return async (
+    job: string,
+    input: (() => Promise<string>) | ReadableStream<Uint8Array>,
+    signal?: AbortSignal,
+  ) => {
+    if (busy) return new Response(null, { status: 503 });
+    busy = true;
+    try {
+      const body = typeof input === "function" ? await input() : input;
+      signal?.throwIfAborted();
+      // Discard any credentials inherited from an earlier deployment.
+      if (!started && container.running) await container.destroy();
+      if (!container.running) {
+        container.start(options);
+        started = true;
+      }
+      // Five quiet minutes cover the 190 s command plus cold start and settlement.
+      await container.setInactivityTimeout(300_000);
+      const port = container.getTcpPort(8080);
+      // Same 30 s readiness allowance as the upload container. Probe only, never replay POST.
+      const deadline = now() + 30_000;
+      for (let attempt = 0; attempt < 60 && now() < deadline; attempt++) {
+        signal?.throwIfAborted();
+        const ready = await port
+          .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
+          .catch(() => undefined);
+        if (ready?.ok) {
+          // The factory kills the command after 190 s. Leave ten more for the final frame.
+          const timeout = AbortSignal.timeout(200_000);
+          const reply = await port.fetch("http://factory/" + job, {
+            method: "POST",
+            body,
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          });
+          return new Response(await reply.arrayBuffer(), { status: reply.status });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      return new Response(null, { status: 503 });
+    } finally {
+      busy = false;
+    }
+  };
+}
+
+/** A separate private binding. No making jobs, player headers or storage credentials. */
+export function checkSlot(
+  container: FactoryState["container"],
+  env: Record<string, string>,
+): Slot["fetch"] {
+  const run = commandSlot(container, {
+    entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs", "check"],
+    enableInternet: true,
+    env,
+  });
+  return async (request) => {
+    if (request.method !== "POST" || new URL(request.url).pathname !== "/check")
+      return new Response(null, { status: 404 });
+    if (!request.body) return new Response(null, { status: 400 });
+    return run("check", request.body, request.signal);
+  };
+}
+
+/** The caller builds policy from world settings. The file never enters the JSON parser. */
+export async function checkUpload(
+  slot: Slot,
+  policy: object,
+  file: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const header = new TextEncoder().encode(JSON.stringify(policy) + "\n");
+  const reader = file.getReader();
+  const stop = () => void reader.cancel().catch(() => undefined);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(header);
+      },
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel: stop,
+    });
+    const init: RequestInit = { method: "POST", body, signal, duplex: "half" };
+    return await slot.fetch(new Request("https://factory/check", init));
+  } finally {
+    // A busy slot or an early refusal can finish without consuming the upload.
+    signal.removeEventListener("abort", stop);
+    stop();
+  }
+}
+
 /** Only called through the world's private binding, after authorization in worldTurn. */
 export function mediaSlot(
   state: FactoryState,
@@ -45,13 +148,13 @@ export function mediaSlot(
   store: WorldMedia["store"],
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> },
 ): Slot["fetch"] {
-  let busy = false;
-  let started = false;
-  const { container } = state;
-  async function run(job: string, body: string) {
-    if (busy) return new Response(null, { status: 503 });
-    busy = true;
-    try {
+  const dispatch = commandSlot(state.container, {
+    entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs"],
+    enableInternet: !!key,
+    env: key ? { AI_GATEWAY_API_KEY: key } : {},
+  });
+  function run(job: string, body: string) {
+    return dispatch(job, async () => {
       const input = JSON.parse(body);
       if (input.digest) {
         const file = await assets?.get("factory/" + input.digest + ".json");
@@ -63,40 +166,8 @@ export function mediaSlot(
         const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
         body = JSON.stringify({ ...input, look, set, files }) + "\n";
       }
-      // A replacement object must not inherit a previous deployment's provider key.
-      if (!started && container.running) await container.destroy();
-      if (!container.running) {
-        container.start({
-          entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs"],
-          enableInternet: !!key,
-          env: key ? { AI_GATEWAY_API_KEY: key } : {},
-        });
-        started = true;
-      }
-      // Five quiet minutes cover the 190 s command plus cold start and settlement.
-      await container.setInactivityTimeout(300_000);
-      const port = container.getTcpPort(8080);
-      // Same 30 s readiness allowance as the upload container. Probe only, never replay POST.
-      const deadline = now() + 30_000;
-      for (let attempt = 0; attempt < 60 && now() < deadline; attempt++) {
-        const ready = await port
-          .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
-          .catch(() => undefined);
-        if (ready?.ok) {
-          // The factory kills the command after 190 s. Leave ten more for the final frame.
-          const reply = await port.fetch("http://factory/" + job, {
-            method: "POST",
-            body,
-            signal: AbortSignal.timeout(200_000),
-          });
-          return new Response(await reply.arrayBuffer(), { status: reply.status });
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-      return new Response(null, { status: 503 });
-    } finally {
-      busy = false;
-    }
+      return body;
+    });
   }
 
   async function paid({ scope, request, input }: PaidJob) {

@@ -11,16 +11,28 @@ import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
 import { touchDescription } from "./thing-readings.js";
-import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
+import {
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
-type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
+type Thing = Room["entities"][number] & {
+  lit?: boolean;
+  container?: Pick<Room["entities"][number], "id" | "name" | "proper" | "article">;
+};
 export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: {
     light: "dark" | "lantern" | "daylight";
     burning?: readonly string[];
-    lightLeft?: { id: string; name: string; left: number; capacity: number };
+    lightLeft?: Pick<Thing, "id" | "name" | "proper" | "article"> & {
+      left: number;
+      capacity: number;
+    };
   };
   carried: Thing[];
   made: { id: string; name: string; description: string }[];
@@ -101,6 +113,8 @@ export function livingLook(read: Read): LivingScene {
       : {
           id: view.id,
           name: view.name,
+          ...(individual &&
+            (seen.entity.made ? item.proper && { proper: true as const } : nameReading(item))),
           description: felt
             ? touchDescription(
                 tactilePolicy,
@@ -122,6 +136,7 @@ export function livingLook(read: Read): LivingScene {
         lightLeft = {
           id: thing.id,
           name: thing.name,
+          ...nameReading(thing),
           left: fuel.quantity,
           capacity: fuel.capacity,
         };
@@ -153,7 +168,7 @@ export function livingLook(read: Read): LivingScene {
     placements.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),
-      ...(holder && { container: { id: holder.id, name: holder.name } }),
+      ...(holder && { container: { id: holder.id, name: holder.name, ...nameReading(holder) } }),
     });
   }
 

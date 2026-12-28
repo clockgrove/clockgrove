@@ -117,9 +117,11 @@ it("loses a single-board crossing when the recorded blow breaks its support", as
   await ok(brace(first));
   await ok(move("north"));
   await ok(move("south"));
-  const hit = () => act("use", { action: { kind: "hit", targetId: first, toolId: hammer } });
-  await ok(hit());
-  const broken = await ok(hit());
+  const action = { kind: "hit", targetId: first, toolId: hammer };
+  await ok(act("use", { action }));
+  const warning = await act("use", { action });
+  expect(warning.code).toBe("confirmation-required");
+  const broken = await ok(act("use", { action, confirmCommandId: warning.commandId }));
   expect(broken[0]?.payload).toMatchObject({ kind: "hit", targetId: first, toolId: hammer });
   expect(world.thing(first)).toBeUndefined();
   expect((await move("north")).code).toBe("fastened");
@@ -181,7 +183,15 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
   await ok(brace(second));
   await ok(hand("pickup", "beacon.glass"));
   expect((await move("north")).code).toBe("too-heavy-for-way");
-  await ok(hand("drop", "beacon.glass"));
+  const drop = await hand("drop", "beacon.glass");
+  expect(drop.code).toBe("confirmation-required");
+  expect(drop.events).toEqual([]);
+  await ok(
+    act("mobility", {
+      action: { kind: "drop", objectId: "beacon.glass" },
+      confirmCommandId: drop.commandId,
+    }),
+  );
   await ok(act("use", { use: "lead", toolId: hammer, targetId: dog }));
   await ok(move("north"));
   expect(world.thing(dog)?.spaceId).toBe("beacon.gallery");

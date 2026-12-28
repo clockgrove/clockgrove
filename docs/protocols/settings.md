@@ -44,7 +44,7 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
     "limitMicrousd": 100000,
     "making": {
       "painter": {"model": "openai/gpt-image-2.6-sunburst", "maxMicrousd": 60000},
-      "reader": {"maxMicrousd": 5000},
+      "reader": {"maxMicrousd": 20000},
       "sound": {"model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 20000},
       "speech": {"maxMicrousd": 5000},
       "check": {"maxMicrousd": 544}
@@ -52,6 +52,8 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
   }
 }
 ```
+
+The default reader needs at least 13,389 µUSD per call. For the first painting, allow two reads, one to qualify the reader and one to check the painting. Here the two 20,000 µUSD caps and the 60,000 µUSD painter cap fit the 100,000 µUSD job limit.
 
 Add the contents of the author's `picture/look.json` as `look` and map its relative paths to base64 in `files` beside `paid`. Clips use `look.sounds` and cost nothing. Radio uses `look.radio` and the speech and check limits together. See the [factory examples](../../apps/media-factory/README.md). The world reserves the job limit against its allowance, settles the bill and keeps the verified result. A lost bill costs the full limit. Ask again for the same moment to collect a finished result.
 

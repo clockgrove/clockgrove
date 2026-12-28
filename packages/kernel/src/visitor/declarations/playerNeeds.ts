@@ -14,6 +14,7 @@ declare module "../map.js" {
         readonly spaceId: string;
         readonly warnings: readonly { readonly afterMs: number; readonly text: string }[];
         readonly fatalAfterMs: number;
+        readonly residents?: boolean;
       }[];
       readonly setback?: {
         readonly wakeSpaceId: string;

@@ -26,7 +26,9 @@ it("remembers a touch find in darkness only for its finder and offers it again",
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
-      entities: entities.map((item) => (item.id === axe ? { ...item, discoverBy: "touch" } : item)),
+      entities: entities.map((item) =>
+        item.id === axe ? { ...item, article: "yon", discoverBy: "touch" } : item,
+      ),
       stateConditions: [
         {
           entityId: axe,
@@ -47,6 +49,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
     {
       id: expect.stringMatching(/^visitor-object-/),
       name: "Axe",
+      article: "yon",
       description: expect.stringContaining("It is made of ash and iron."),
     },
   ]);
@@ -59,7 +62,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   expect(other.look.things).toEqual([]);
   expect(JSON.stringify(other.may)).not.toContain(thingId);
   const heard = await run("play_act", { token: other.token, action: { kind: "listen" } });
-  expect(heard.outcome.found).toEqual([{ id: thingId, name: "Axe" }]);
+  expect(heard.outcome.found).toEqual([{ id: thingId, name: "Axe", article: "yon" }]);
   expect(heard.look.things).toEqual([]);
   await act(pickup);
   expect((await see()).look.things).toEqual([]);
@@ -96,7 +99,7 @@ it("points to an offered examination and paints the carried light's actual readi
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
       entities: entities.map((item) =>
-        item.id === hammer ? { ...item, name: "Lantern", light: true } : item,
+        item.id === hammer ? { ...item, name: "Lantern", proper: true, light: true } : item,
       ),
     }),
   });
@@ -109,7 +112,7 @@ it("points to an offered examination and paints the carried light's actual readi
     first.name,
   );
   await act({ kind: "carry", act: "pickup", thingId: hammer });
-  const gauge = { id: hammer, name: "Lantern", left: 3, capacity: 8 };
+  const gauge = { id: hammer, name: "Lantern", proper: true, left: 3, capacity: 8 };
   const dark = await act({ kind: "go", exit: "north" });
   expect(dark.lightLeft).toEqual(gauge);
   await act({ kind: "light", target: hammer });

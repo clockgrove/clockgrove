@@ -8,6 +8,7 @@ import type {
 import {
   CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
+  decodeVisitorTransition,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
@@ -32,7 +33,7 @@ import {
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { visitorBrought, withdrawnThings } from "./postgres-visitors.js";
+import { authorizeReader, visitorBrought, withdrawnThings } from "./postgres-visitors.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -127,6 +128,65 @@ export class PostgreSqlWorldOwnerReader {
     private readonly client: PostgreSqlClient,
     private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
   ) {}
+
+  /** Directions can recall the player's own observations even when the walk was taken back. */
+  undoneVisits(
+    authorization: RuntimeAuthorizationContext,
+    scope: Parameters<typeof authorizeReader>[2],
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      await authorizeReader(this.client, authorization, scope);
+      // An arrival is recorded by the receiving owner, under the player's identity
+      // there. Match that membership only outside the caller's own partition.
+      const { rows } = await this.client.query(
+        `SELECT DISTINCT ON (memory.room, memory.passage) memory.room,
+                e.payload, e.payload_hash AS "payloadHash"
+           FROM clockgrove.taken_back g
+           JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
+           CROSS JOIN LATERAL (
+             SELECT view->>'spaceId' AS room, NULL::jsonb AS passage
+               FROM jsonb_array_elements(e.payload->'places') AS view
+             UNION ALL
+             SELECT NULL, jsonb_build_array(e.payload->'fromSpaceId', e.payload->'exit', e.payload->'spaceId')
+              WHERE e.payload->>'kind'='moved'
+                AND (e.payload->>'crossing' IS NULL OR e.payload->>'crossing'='arrives')
+           ) memory
+          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+            AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+            AND e.event_type='VisitorTransition'
+            AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
+            AND CASE WHEN e.partition_id=$4 THEN
+                  e.attribution->>'personaId'=$5 AND e.attribution->>'worldMembershipId'=$6
+                ELSE (e.attribution->>'personaId', e.attribution->>'worldMembershipId') IN (
+                  SELECT persona_id, membership_id
+                    FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
+                ) END
+          ORDER BY memory.room, memory.passage, e.journal_position DESC`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          scope.personaId,
+          scope.worldMembershipId,
+        ],
+      );
+      const visits = rows.map((row) => ({
+        room: record(row, "undone visit").room,
+        visit: decodeVisitorTransition(row),
+      }));
+      return {
+        places: visits.flatMap(
+          ({ room, visit }) => visit.places?.filter((place) => place.spaceId === room) ?? [],
+        ),
+        crossings: visits.flatMap(({ room, visit }) =>
+          room === null && visit.kind === "moved"
+            ? [{ fromSpaceId: visit.fromSpaceId, exit: visit.exit, spaceId: visit.spaceId }]
+            : [],
+        ),
+      };
+    });
+  }
 
   /** The world system principal (0017), reconstructed from an installed ready scope without a session. */
   autonomousAuthorization(

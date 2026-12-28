@@ -304,7 +304,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
     await call("shared_carry", { token: looker.token, act: "drop", thingId });
     expect(decodeVisitorReceipt(await named(thingId)).examined?.targetId).toBe(thingId);
   }
-  expect(await saw(near)).toEqual([seen("coins"), seen("Print")]);
+  expect(await saw(near)).toEqual([seen("a few coins"), seen("Print")]);
 
   // Where it is dark nobody sees it, though they stand beside the player.
   await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.axe-01" });
