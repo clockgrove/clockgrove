@@ -63,8 +63,9 @@ export interface LookRadio {
   readonly things: ReadonlyMap<string, string>;
   /** The sound key of each standing sound, by the words it is heard as; else made from them. */
   readonly sounds: ReadonlyMap<string, string>;
-  readonly acts: ReadonlyMap<string, ReadonlyMap<string, string>>;
-  readonly ways: ReadonlyMap<string, string>;
+  /** A null entry silences the act or way, including its usual fallback. */
+  readonly acts: ReadonlyMap<string, ReadonlyMap<string, string | null>>;
+  readonly ways: ReadonlyMap<string, string | null>;
 }
 
 export interface Look {
@@ -367,6 +368,10 @@ function entries<T>(
   );
 }
 
+function effectKey(value: unknown, path: string): string | null {
+  return value === null ? null : key(value, path);
+}
+
 function parseRadio(value: unknown): LookRadio {
   const radio = object(value, "radio");
   exact(radio, "radio", [
@@ -383,6 +388,7 @@ function parseRadio(value: unknown): LookRadio {
   if (radio.acts !== undefined)
     exact(object(radio.acts, "radio.acts"), "radio.acts", [
       "pickup",
+      "drop",
       "light",
       "extinguish",
       "put",
@@ -407,8 +413,8 @@ function parseRadio(value: unknown): LookRadio {
       };
     }),
     things: entries(radio.things, "radio.things", key),
-    acts: entries(radio.acts, "radio.acts", (value, path) => entries(value, path, key)),
-    ways: entries(radio.ways, "radio.ways", key),
+    acts: entries(radio.acts, "radio.acts", (value, path) => entries(value, path, effectKey)),
+    ways: entries(radio.ways, "radio.ways", effectKey),
     sounds: entries(radio.sounds, "radio.sounds", key),
   };
 }
