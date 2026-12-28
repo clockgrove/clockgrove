@@ -263,7 +263,7 @@ it("waits at a blocked named exit even when a parallel way is open", async () =>
   const { state } = await walk(1, true);
   expect(state.entities.find((e) => e.objectId === "courier")?.spaceId).toBe("zone");
   expect(state.residentRounds).toEqual([
-    { actorId: "courier", index: 2, retry: true, nextAt: 4000n },
+    { actorId: "courier", index: 2, retryAt: 4000n, nextAt: null },
   ]);
 });
 
@@ -271,7 +271,7 @@ it("cannot take or find an unfamiliar way when the adjacent lamp goes out", asyn
   const { state } = await walk(1, false, false);
   expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toBeUndefined();
   expect(state.residentRounds).toEqual([
-    { actorId: "courier", index: 2, retry: true, nextAt: 4000n },
+    { actorId: "courier", index: 2, retryAt: 4000n, nextAt: null },
   ]);
 });
 

@@ -55,7 +55,7 @@ it("continues a round across places with models off and quiet blocked retries", 
 });
 
 it("allows talk after walking to a resident away from the membership room", async (ctx) => {
-  const { ada, act, run, read } = await journey(ctx, {
+  const { ada, act, run } = await journey(ctx, {
     policy: {
       ...policy,
       residentRounds: [{ ...round, steps: [walk, { kind: "go", exit: "south" }] }],
@@ -67,10 +67,5 @@ it("allows talk after walking to a resident away from the membership room", asyn
     token: ada.token,
     action: { kind: "talk", personId: keeper, text: "What do you need?" },
   });
-  console.log(
-    await read(
-      "SELECT event_type,command_id LIKE 'guest-talk:%:said' as said,attribution ? 'personaId' as persona,attribution ? 'worldMembershipId' as member,space_id,payload->'witnesses' as witnesses,payload->'actorId' as actor, payload->'kind' as kind FROM clockgrove.events WHERE event_type IN ('VisitorSpeech','visitor.sound')",
-    ),
-  );
   expect(reply.outcome).toMatchObject({ status: "committed", reply: { speaker: { id: keeper } } });
 });

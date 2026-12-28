@@ -687,6 +687,7 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
       residentRounds: cargo.residentRounds.map((cursor) => ({
         ...cursor,
         nextAt: on(cursor.nextAt),
+        ...(cursor.retryAt !== undefined && { retryAt: on(cursor.retryAt) }),
       })),
     }),
     ...(visitor && { visitor: rested(visitor) }),

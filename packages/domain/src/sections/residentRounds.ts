@@ -29,7 +29,8 @@ export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
   readonly completedLap?: true;
-  readonly retry?: true;
+  /** Retry cadence without a due job keeping the place awake. */
+  readonly retryAt?: SimTimeMs;
   readonly nextAt: SimTimeMs | null;
 }
 interface Transfer {
@@ -71,7 +72,7 @@ const cursors = z
     z.strictObject({
       actorId: z.string().min(1),
       completedLap: z.literal(true).optional(),
-      retry: z.literal(true).optional(),
+      retryAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
       index: z.number().int().nonnegative(),
       nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
     }),

@@ -53,12 +53,12 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
-    let at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
+    let at = cursor ? (cursor.retryAt ?? cursor.nextAt) : round && BigInt(round.intervalMs);
     if (at == null || at > through) continue;
     const last = blocked.get(actorId);
     if (last?.revision === state.revision) continue;
     // The first refusal anchors the retry cadence. Skip intervals in which nothing changed.
-    if (round && cursor?.retry) {
+    if (round && cursor?.retryAt !== undefined) {
       const interval = BigInt(round.intervalMs);
       if (last) at = last.at + interval;
       if (at < state.simulationTime)
@@ -73,7 +73,7 @@ export function nextRound(
         actorId,
         round,
         index: cursor?.index ?? 0,
-        retry: !!cursor?.retry,
+        retry: cursor?.retryAt !== undefined,
         completedLap: !!cursor?.completedLap,
         at: time,
       };
@@ -379,13 +379,13 @@ export function roundStep(
   if (result) actions.push(...result.actions);
   const cursor = {
     actorId,
-    ...(blocked && { retry: true as const }),
+    ...(blocked && when <= MAX_TIME && { retryAt: when as SimTimeMs }),
     ...(result && "contact" in result && result.contact),
     index: next % round.steps.length,
     ...(round.repeat &&
       (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
     nextAt:
-      when > MAX_TIME || (!round.repeat && next === round.steps.length)
+      blocked || when > MAX_TIME || (!round.repeat && next === round.steps.length)
         ? null
         : (when as SimTimeMs),
   };
