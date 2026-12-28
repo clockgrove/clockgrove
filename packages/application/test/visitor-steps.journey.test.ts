@@ -237,10 +237,16 @@ async function step(
     ? { action: { ...action, tradeId: state.trades!.at(-1)!.tradeId } }
     : body;
   const holder = { kind: "persona", personaId };
-  const installed = type === "visitor.bring" ? {
-    ...policy,
-    bringing: { level: "words", photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 } },
-  } : policy;
+  const installed =
+    type === "visitor.bring"
+      ? {
+          ...policy,
+          bringing: {
+            level: "words",
+            photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
+          },
+        }
+      : policy;
   let append!: WorldCommandAppend;
   await executeWorldCommand(
     {
@@ -274,14 +280,22 @@ async function step(
       behavior: { behaviorFor: async () => pack, visitorPolicyFor: async () => installed },
       visitors: {
         contentHash: pack.contentHash,
-        spaceDefinitions: [{ id: GREEN, frame: type === "visitor.bring" ? state.spatialFrames[0] : bare.pose }],
+        spaceDefinitions: [
+          { id: GREEN, frame: type === "visitor.bring" ? state.spatialFrames[0] : bare.pose },
+        ],
         policy: installed,
       },
       journal: {
         executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
           append = run({
             document,
-            ...(type === "visitor.bring" && {bringing: { item: (payload as {item:string}).item, kind: "photo", wordsSha256: "a".repeat(64) }}),
+            ...(type === "visitor.bring" && {
+              bringing: {
+                item: (payload as { item: string }).item,
+                kind: "photo",
+                wordsSha256: "a".repeat(64),
+              },
+            }),
             ...(live && { live }),
             schedules: [],
             coveredHeadSequence: 0n,
@@ -519,21 +533,30 @@ it.each(TO_WALKER)("stops a walking resident a visitor would $act.0 to", async (
 
 it("brings a picture with the same live reads at 100 and 50,000 things", async () => {
   const item = "12345678-1234-1234-1234-123456789abc";
-  const bring: Act = ["bring", "visitor.bring", {item}];
+  const bring: Act = ["bring", "visitor.bring", { item }];
   const counts = [];
   for (const size of [100, 50_000]) {
     const initial = base.partition.state;
-    const extras = Array.from({length:size-initial.entities.length}, (_,i) => ({
-      ...thing(`extra-${i}`, "away"), pose: initial.entities[0]!.pose,
+    const extras = Array.from({ length: size - initial.entities.length }, (_, i) => ({
+      ...thing(`extra-${i}`, "away"),
+      pose: initial.entities[0]!.pose,
     }));
     const document = {
-      state: createWorldState({...initial, place: {placeId: "village", first:true}, visitors: VISITORS, entities:[...initial.entities,...extras]} as never),
+      state: createWorldState({
+        ...initial,
+        place: { placeId: "village", first: true },
+        visitors: VISITORS,
+        entities: [...initial.entities, ...extras],
+      } as never),
       schedules: base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };
     expect(document.state.entities).toHaveLength(size);
     const live = new LivePartition(document);
-    const weather = {...base.pack.pack, archetypes:[...base.pack.pack.archetypes, "loose.thing@1"]};
+    const weather = {
+      ...base.pack.pack,
+      archetypes: [...base.pack.pack.archetypes, "loose.thing@1"],
+    };
     // Start from rows after a clock write, without a cached whole state.
     live.begin(weather).moveClock(initial.simulationTime);
     live.settle(true);
@@ -544,7 +567,10 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
     const taken = difference(live.steps()!, before);
     expect(taken).toContainEqual(["materialized", 0]);
     counts.push(taken);
-    expect(live.thing(broughtObjectId(item))).toMatchObject({spaceId: GREEN, archetypeId: "clockgrove.brought-photo@1"});
+    expect(live.thing(broughtObjectId(item))).toMatchObject({
+      spaceId: GREEN,
+      archetypeId: "clockgrove.brought-photo@1",
+    });
     if (size === 100) {
       const plain = await step("picture", bring, document, undefined, weather);
       expect(result.events).toEqual(plain.events);
