@@ -2,6 +2,7 @@ import {
   AuthorizationRefusedError,
   type BringingItem,
   type BroughtThing,
+  decodeCanonicalNode,
   decodeGameTable,
   decodeVisitorHearing,
   decodeVisitorSpeech,
@@ -31,6 +32,7 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
+import { type VisitorCrossing, visitedPlace } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 interface VisitorScope extends WorldPartitionScope {
@@ -730,6 +732,29 @@ export function requireVisitor(
 ): Promise<void> {
   return withClientTransaction(client, { authorization }, async () => {
     await authorizeReader(client, authorization, scope);
+  });
+}
+
+/** Earlier play belongs only on the map, never in the body used to decide an act. */
+export function readEarlierPlaces(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { cut } = await authorizeReader(client, authorization, scope);
+    if (cut || scope.watching) return [];
+    const { rows } = await client.query(
+      "SELECT * FROM clockgrove.earlier_map($1,$2,$3,$4,$5,$6,$7)",
+      visitorValues(scope),
+    );
+    return rows.map((row) => {
+      const { observation, taken } = row as { observation: unknown; taken: unknown[] };
+      return {
+        place: visitedPlace.parse(decodeCanonicalNode(observation)),
+        crossings: taken.map((node) => decodeCanonicalNode(node) as VisitorCrossing),
+      };
+    });
   });
 }
 

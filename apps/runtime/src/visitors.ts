@@ -1,9 +1,9 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
-import { type BringingPolicy, decodeCanonicalNode, type MediaKind } from "@clockgrove/contracts";
+import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
 import {
+  type VisitedPlace,
   type VisitorBody,
   type VisitorCrossing,
-  visitedPlace,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -145,7 +145,7 @@ export function visitorPlaces(
   state: WorldState,
   body: VisitorBody | undefined,
   observer: VisitorObserver,
-  earlier: readonly unknown[] = [],
+  earlier: readonly { place: VisitedPlace; crossings: readonly VisitorCrossing[] }[] = [],
 ) {
   const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
   if (body?.spaceId) {
@@ -158,14 +158,11 @@ export function visitorPlaces(
     ),
   );
   const previous = new Set<string>();
-  for (const row of earlier) {
-    const { observation, taken: crossings } = row as { observation: unknown; taken: unknown[] };
-    const place = visitedPlace.parse(decodeCanonicalNode(observation));
+  for (const { place, crossings } of earlier) {
     if (places.has(place.spaceId)) continue;
     places.set(place.spaceId, place);
     previous.add(place.spaceId);
-    for (const node of crossings) {
-      const { fromSpaceId, exit, spaceId } = decodeCanonicalNode(node) as VisitorCrossing;
+    for (const { fromSpaceId, exit, spaceId } of crossings) {
       taken.add(JSON.stringify([fromSpaceId, exit, spaceId]));
     }
   }

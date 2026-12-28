@@ -28,6 +28,9 @@ BEGIN
       VALUES (hostile, hostile, 'ready');
     INSERT INTO clockgrove.media_search_items (destination,thing)
       VALUES (sha256(convert_to(hostile,'UTF8') || '\x00'::bytea || convert_to(hostile,'UTF8')), 'search-fixture');
+    INSERT INTO clockgrove.earlier_places
+      (tenant_id, world_id, space_id, principal_id, persona_id, room, observation, taken)
+      VALUES (hostile, hostile, 'space', 'principal-a', 'persona', 'hall', '["object",[]]', '[]');
     INSERT INTO clockgrove.referee_budgets VALUES (hostile, hostile, false, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 0);
     INSERT INTO clockgrove.rerun_budgets VALUES (hostile, hostile, 1, 1, 'media');
