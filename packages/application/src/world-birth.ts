@@ -288,17 +288,7 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
 
   let randomStreams: BirthRandomStreamRow[];
   try {
-    randomStreams = Object.values(restoreNamedRandomState(input.randomState)).map((stream) => {
-      if (stream.algorithm.version !== 1)
-        throw new TypeError("unsupported random algorithm version");
-      return {
-        name: stream.name,
-        algorithm: stream.algorithm.algorithm,
-        algorithmVersion: stream.algorithm.version,
-        draws: stream.draws.toString(),
-        stateWords: stream.state.map(String),
-      };
-    });
+    randomStreams = randomStreamRows(input.randomState);
   } catch (error) {
     if (error instanceof TypeError)
       refuse("UNSUPPORTED_RANDOM_STATE", "randomState", error.message);
@@ -411,6 +401,19 @@ export function birthSpaces(
     .filter(({ kind }) => kind === "frame")
     .sort((left, right) => left.ordinal - right.ordinal)
     .map(({ spaceId, key, partitionId }) => ({ spaceId, frameId: key, partitionId }));
+}
+
+export function randomStreamRows(randomState: string): BirthRandomStreamRow[] {
+  return Object.values(restoreNamedRandomState(randomState)).map((stream) => {
+    if (stream.algorithm.version !== 1) throw new TypeError("unsupported random algorithm version");
+    return {
+      name: stream.name,
+      algorithm: stream.algorithm.algorithm,
+      algorithmVersion: stream.algorithm.version,
+      draws: stream.draws.toString(),
+      stateWords: stream.state.map(String),
+    };
+  });
 }
 
 /** A stored birth's random state, in the text a genesis gives it. */
