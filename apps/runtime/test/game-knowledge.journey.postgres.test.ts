@@ -90,6 +90,7 @@ it("keeps the account shut through play and opens it only to the players on surr
     [
       "visitors",
       {
+        notebook: true,
         allowedMedia: ["picture", "ambient_sound"],
         guestMedia: ["picture", "ambient_sound"],
         games: [{ ...game, revealKnowledge: true }],
