@@ -1,12 +1,12 @@
 import { type Entering, programProperties, refuse, tokenOf } from "./play.js";
-import { playerWorlds, visibleCompany } from "./private-world.js";
+import { playerWorlds, visibleCompany } from "./player-worlds.js";
 import { text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
 defineSharedTool<Entering>({
   name: "play_worlds",
   description:
-    "List this player’s private worlds, most recent first. Show only this player the names, lastVisit and other players they can see (null if unavailable). Pass their choice as worldName to play_join, or use the matching worldId for duplicate names.",
+    "List this player’s joined town and private worlds, most recent first. Show only this player the names, lastVisit and the players and residents they can see (null if unavailable). Pass their choice as worldName to play_join, or use the matching worldId for duplicate names.",
   properties: { token: text },
   optional: ["token"],
   programProperties,

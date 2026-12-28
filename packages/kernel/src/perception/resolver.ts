@@ -740,7 +740,13 @@ function resolve(
   const anchor = options.anchor;
   // A visitor's sound is made where the anchor stands, and may be heard only from other rooms.
   const visitorSound = event.type === "visitor.sound";
-  const ambient = event.type === "elements.changed";
+  // A broken exit has a room origin but no object. Like water, it grants no remote subscription.
+  const door =
+    event.type === "visitor.fastening" &&
+    anchor !== undefined &&
+    event.targetId === anchor.observerId &&
+    event.actorId === null;
+  const ambient = event.type === "elements.changed" || door;
   const anchors: readonly NonNullable<ResolveAudienceOptions["anchor"]>[] = [
     ...(anchor ? [anchor] : []),
     ...(options.listener ? [options.listener] : []),
@@ -775,6 +781,7 @@ function resolve(
     anchor !== undefined &&
     event.type !== "visitor.speech" &&
     !visitorSound &&
+    !door &&
     (anchor.observerId === event.actorId || anchor.observerId === event.targetId)
   )
     return stop("invalid-input", "anchor.observerId");

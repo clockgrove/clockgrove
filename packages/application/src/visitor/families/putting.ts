@@ -81,9 +81,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
 
   // A lost support can affect another room.
   reads({ payload }, { world, policy }) {
-    return world.structure ||
-      (actionOf(payload)?.kind === "removeFromContainer" &&
-        policy.games?.some((game) => game.players.max > 1))
+    return world.structure || policy.games?.some((game) => game.players.max > 1)
       ? undefined
       : { named: textsIn(payload) };
   },
@@ -110,12 +108,13 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         state,
         action.objectId,
         action.kind === "placeInContainer" ? null : actorHolding(payload),
-        action.kind === "placeInContainer"
-          ? { put: true, by: actorHolding(payload) }
-          : {
-              fromContainer: action.containerId,
-              witnesses: (payload as MobilityPayload).recallWitnesses,
-            },
+        {
+          ...(action.kind === "placeInContainer"
+            ? { put: true, by: actorHolding(payload) }
+            : { fromContainer: action.containerId }),
+          witnesses: (payload as MobilityPayload).recallWitnesses,
+          seenInside: (payload as MobilityPayload).seenInside,
+        },
       );
       const { learnedBy } = payload as MobilityPayload;
       return learnedBy ? recordDiscovery(next, learnedBy, action.objectId) : next;

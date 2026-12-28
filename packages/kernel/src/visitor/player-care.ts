@@ -17,6 +17,8 @@ import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { recoverPlayer } from "./player-setback.js";
 
+export { fallPossessions } from "./player-setback.js";
+
 export type PlayerCare = "injure" | "lasting" | "fatal" | "treat";
 
 /** Agreement and prior warning come from the affected member's journal, never the acting client's payload. */
@@ -35,6 +37,7 @@ export function applyPlayerCare(
   cause: EventId,
   consent?: PlayerConsent,
   wakeFrameId?: SpatialFrameId,
+  departing = false,
 ) {
   const visitors = visitorsOf(state);
   const who = visitors.body(actor);
@@ -90,6 +93,7 @@ export function applyPlayerCare(
         needs,
         action,
         ...(setback && { setback, wakeFrameId }),
+        ...(departing && { departing }),
       }),
     );
     if (consent.warning !== warning) return { ok: false, code: "confirm-fatal", warning } as const;
@@ -102,7 +106,7 @@ export function applyPlayerCare(
         .filter((other) => other !== body && !other.needs?.diedBy),
     });
     if (setback && wakeFrameId) {
-      const recovered = recoverPlayer(released, body, setback, wakeFrameId);
+      const recovered = recoverPlayer(released, body, setback, wakeFrameId, departing);
       return recovered
         ? ({ ok: true, state: recovered } as const)
         : ({ ok: false, code: "cannot-relocate" } as const);

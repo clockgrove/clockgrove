@@ -7,7 +7,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("passes both group powers in order of uninterrupted stays", async () => {
-  const { call } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
+  const { call, world } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
     time: "either",
     policy: { maximumPlayers: 6, steppedOutBody: "out" },
   });
@@ -62,6 +62,7 @@ it("passes both group powers in order of uninterrupted stays", async () => {
   ] as const)
     expect((await play("play_worlds", { token })).worlds).toMatchObject([
       { worldId: start.world.worldId, keeper },
+      ...(keeper ? [{ worldId: world.scope.worldId, keeper: false }] : []),
     ]);
   await leave(ben.token);
   expect(await leader(back.token)).toEqual({ id: cy.personaId, name: "Cy" });

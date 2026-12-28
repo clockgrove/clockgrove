@@ -15,3 +15,52 @@ An entity that is a character may have a `manner`: how it answers visitors
 - An entity that is a character may say `unavailable`, at most 500 characters: its own words when it
   cannot answer a [guest](../../../../docs/protocols/guest-talk.md), for instance past the
   owner's budget. Without one it says "I can't talk just now."
+
+## A promise
+
+On a resident in `mobility.acceptsGifts`, add this to `manner` for living play.
+
+```json
+{
+  "promise": {
+    "want": "beacon.hammer",
+    "ask": "Bring me the hammer and I'll unlatch the gate.",
+    "kept": "The gate is open.",
+    "unfasten": "beacon.gate"
+  }
+}
+```
+
+`want` names one entity or mobility archetype. Include it in `wants` if you
+restrict gifts. Talk gives the asking line until the resident sees or feels
+that gift. They say the kept line aloud then, once, even without a model.
+It can open a fastening with that word. Later Talk gives the kept line even
+if they part with the gift. A stance raised by the player still takes precedence.
+Both lines follow the same length limit as `unavailable`. A resident remembers
+fulfilment when moving between places.
+
+Optional `unfasten` names an exit fastening without a key or word. The resident
+opens it by hand from the declared side at handover. An open latch needs no
+action. On the wrong side or with a broken latch, the resident declines the
+exchange and the player keeps the gift. Braces remain in place.
+
+## Before the story
+
+Each field is optional on a resident's `manner`.
+
+```json
+{
+  "home": "beacon.hall",
+  "knew": [{"question": "Who lit the first lamp?", "answer": "My sister did."}],
+  "trusts": [{"resident": "beacon.pilot", "amount": 8000}]
+}
+```
+
+Give up to 16 distinct questions with answers fit to say aloud. Talk matches the
+whole question ignoring case and surrounding whitespace. A raised stance takes
+priority, then a matching answer, then the usual promise or conversation.
+Trust runs from this resident to another in basis points (0–10000). Set both
+directions for mutual trust. Each home names one visitor space with a single
+resident owner. Declare an exit fastening on the home's side to make breaking
+it a deed against them under the deed policy. The resident must still learn
+what happened.

@@ -12,11 +12,28 @@ import type {
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { SPATIAL_MAX_TIME } from "./spatial/parse.js";
+import type { WorldEntity } from "./world.js";
 
 /** Who holds a thing: a visitor, by the persona they use, or a character. */
 export type Holder =
   | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
   | { readonly kind: "character"; readonly objectId: ObjectId };
+
+/** Keep the first placement, even when a resident moves a thing before a visitor does. */
+export function carriedFrom(
+  thing: WorldEntity,
+  holder?: Holder,
+  containerId?: ObjectId,
+): NonNullable<WorldEntity["carriage"]> {
+  const { gift: _gift, ...home } = thing.carriage ?? {
+    spaceId: thing.spaceId,
+    pose: thing.pose,
+    ...(containerId && { containerId }),
+  };
+  if (holder?.kind === "persona") return { ...home, last: holder.personaId };
+  if (holder?.kind !== "character" || home.residents?.includes(holder.objectId)) return home;
+  return { ...home, residents: [...(home.residents ?? []), holder.objectId] };
+}
 
 /** The visitor a body is of: one member of the world, using one persona. */
 export interface VisitorIdentity {
@@ -66,6 +83,8 @@ export interface VisitorBody extends VisitorIdentity {
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
   readonly turn: number;
+  /** Actual changes of room, including repeated journeys and involuntary moves. Absent until the first move. */
+  readonly moves?: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
   /** The last instruction, or why it ended. */
@@ -267,6 +286,7 @@ const visitorBodySchema = z.strictObject({
     .optional(),
   standing: standingAct.optional(),
   turn: z.number().int().positive(),
+  moves: z.number().int().positive().optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),

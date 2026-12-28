@@ -1,7 +1,27 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GameDeclaration } from "../../domain/src/index.js";
+import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Step } from "./play-actions.js";
+import { diagnoses, hazards, type Scene, snapshot } from "./play-diagnostics.js";
+import { ordinaryWin, passed, paths } from "./play-routes.js";
+import type { Position } from "./play-world.js";
 
-interface Edge {
+export function playerState({ document: { state }, seating }: Position) {
+  return seating.map(({ persona, roles }, i) => {
+    const body = state.visitors?.find((v) => v.personaId === persona);
+    const held = state.entities.flatMap(({ heldBy, objectId }) =>
+      heldBy?.kind === "persona" && heldBy.personaId === persona ? [objectId] : [],
+    );
+    for (const lift of state.lifts ?? [])
+      if (lift.up && lift.bearers.some((b) => b.kind === "persona" && b.personaId === persona))
+        held.push(lift.objectId);
+    return { player: i + 1, persona, roles, spaceId: body?.spaceId ?? null, held };
+  });
+}
+
+export interface Edge {
+  seating?: Position["seating"];
+  says?: string;
   from: number;
   to: number;
   step: Step;
@@ -13,7 +33,8 @@ interface Edge {
   death?: "final" | "setback";
 }
 
-interface Visit {
+export interface Visit {
+  players?: ReturnType<typeof playerState>;
   awarded: string[];
   elapsedMs: string;
   ending?: string;
@@ -23,25 +44,54 @@ interface Visit {
 }
 
 /** Position zero precedes a variable opening, otherwise it follows seating. First incoming edges form a shortest-path tree. */
-export function playReport(points: string[], goals: string[], initialAwards: string[]) {
+export function playReport(
+  game: GameDeclaration,
+  policy: VisitorPolicy,
+  limit: number,
+  goals: string[],
+  initialAwards: string[],
+) {
+  const points = game.score?.points.map((p) => p.id) ?? [];
+  const methods = new Map<Edge, ReturnType<typeof passed>>();
+  const scenes: (Scene | undefined)[] = [];
+  function observe(index: number, position: Position) {
+    scenes[index] = snapshot(policy, position, game);
+  }
   const visits: Visit[] = [];
   const edges: Edge[] = [];
   const blocked: { from: number; step: Step; reason: string }[] = [];
-  function connect(edge: Edge) {
+  function connect(
+    edge: Edge,
+    before?: Position,
+    trial?: { position: Position; deedHappened: boolean },
+  ) {
+    // A missed trial can earn points without getting past an obstacle.
+    if (before && trial?.deedHappened) {
+      const ways = passed(policy, before, trial.position.document.state, edge);
+      if (ways.length) methods.set(edge, ways);
+    }
     edges.push(edge);
     visits[edge.to]!.incoming.push(edge);
   }
-  function route(index: number) {
-    const steps: Step[] = [];
+  function path(index: number) {
+    const steps: Edge[] = [];
     while (index !== 0) {
       const edge = visits[index]!.incoming[0]!;
-      steps.push(edge.step);
+      steps.push(edge);
       index = edge.from;
     }
     return steps.reverse();
   }
 
+  function route(index: number) {
+    return path(index).map((edge) => edge.step);
+  }
+
   function finish(complete: boolean, forced: (index: number) => boolean | null) {
+    const outgoing = visits.map(() => [] as Edge[]);
+    for (const edge of edges) outgoing[edge.from]!.push(edge);
+    const labels = paths(visits, outgoing, methods, initialAwards, limit);
+    const fair = game.tests?.length ? ordinaryWin(visits, outgoing) : undefined;
     const wins = new Set<number>();
     const reached = new Set<string>();
     for (const [index, visit] of visits.entries()) {
@@ -112,6 +162,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         kind,
         goal,
         start,
+        routes: labels.routes(kind, goal),
         targets,
         attainable: start || target ? true : complete ? false : null,
         walkthrough: start ? [] : target ? [...route(target.from), target.step] : null,
@@ -123,6 +174,28 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     ];
     const traps = [];
     backwards(wins);
+    // Reachability includes departures and arrivals. A rescue cannot rely
+    // on either: the people in this position must have their own route.
+    const survivors = new Set<number>();
+    for (const [i, v] of visits.entries()) if (v.won) survivors.add(i);
+    for (const at of survivors)
+      for (const { from, step } of visits[at]!.incoming)
+        if (step.kind !== "join" && step.kind !== "leave") survivors.add(from);
+    function failureAt(index: number) {
+      if (index < 0) return null;
+      return {
+        position: index,
+        players: visits[index]!.players,
+        walk: route(index),
+        directions: path(index).map(
+          ({ says, step }) => says ?? `Player ${step.player}: ${step.kind}`,
+        ),
+      };
+    }
+    const stranded = complete
+      ? visits.findIndex((v, i) => v.players && v.players.length > 1 && !survivors.has(i))
+      : -1;
+    const unforced = complete ? visits.findIndex((v, i) => v.players && !forced(i)) : -1;
     const deaths = edges.flatMap(({ death, to }, edge) =>
       death
         ? [
@@ -148,21 +221,49 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         traps.push({ edge: index, how, lasting: "rest of game" });
       }
     }
-    const lost = visits.findIndex((visit, index) =>
-      complete && wins.size
-        ? !wins.has(index)
-        : !visit.won && (visit.ending !== undefined || !!visit.deadEnd),
-    );
+    const lost =
+      stranded >= 0
+        ? stranded
+        : visits.findIndex((visit, index) =>
+            complete && wins.size
+              ? !wins.has(index)
+              : !visit.won && (visit.ending !== undefined || !!visit.deadEnd),
+          );
     return {
       reached: [...reached],
+      stranded: failureAt(stranded),
+      unforced: failureAt(unforced),
       deaths,
+      ...hazards(edges),
+      ...(fair !== undefined && {
+        ordinary: { walkthrough: fair, canWin: fair ? true : complete ? false : null },
+      }),
+      ...(complete &&
+        diagnoses(
+          game,
+          scenes,
+          edges,
+          outgoing,
+          traps,
+          closed,
+          route,
+          destinations.flatMap((g) => (g.kind === "point" && !g.attainable ? [g.goal] : [])),
+        )),
       walkthrough: win ? [...route(win.from), win.step] : first === 0 ? [] : null,
       elapsedMs: first === undefined ? null : visits[win?.to ?? first]!.elapsedMs,
       loss: lost < 0 ? null : route(lost),
       lostEnding: lost < 0 ? null : (visits[lost]!.ending ?? null),
-      routes: { complete, goals: destinations, edges, blocked, ...(complete && { closed }) },
+      routes: {
+        complete: complete && labels.complete,
+        checked: labels.checked,
+        win: labels.win,
+        goals: destinations,
+        edges,
+        blocked,
+        ...(complete && { closed }),
+      },
       ...(complete && { traps, unreachable: goals.filter((id) => !reached.has(id)) }),
     };
   }
-  return { visits, connect, blocked, finish };
+  return { visits, observe, connect, blocked, finish };
 }

@@ -1,7 +1,7 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
 import { fail } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
-import { exact } from "../validation/shape.js";
+import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -40,6 +40,16 @@ const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 /** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
+  /** Background before the first encounter. */
+  readonly home?: string;
+  readonly knew?: readonly { readonly question: string; readonly answer: string }[];
+  readonly trusts?: readonly { readonly resident: string; readonly amount: number }[];
+  readonly promise?: {
+    readonly want: string;
+    readonly ask: string;
+    readonly kept: string;
+    readonly unfasten?: string;
+  };
   /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
   readonly wants?: readonly string[];
   /** What it holds and won't part with when asked: entity or mobility archetype ids. */
@@ -49,7 +59,13 @@ export interface VisitorManner {
 }
 
 function manner(value: unknown, path: string): VisitorManner {
-  const raw = exact(value, [], ["wants", "keeps", "heeds", "declines"], path, "INVALID_POLICY");
+  const raw = exact(
+    value,
+    [],
+    ["wants", "keeps", "heeds", "declines", "promise", "home", "knew", "trusts"],
+    path,
+    "INVALID_POLICY",
+  );
   const things = (key: "wants" | "keeps") => {
     const seen = new Set<string>();
     return Object.hasOwn(raw, key)
@@ -60,14 +76,56 @@ function manner(value: unknown, path: string): VisitorManner {
         }
       : {};
   };
+  const questions = new Set<string>();
+  const people = new Set<string>();
   return {
+    ...(Object.hasOwn(raw, "home") && { home: text(raw.home, path + ".home", "INVALID_POLICY") }),
+    ...(Object.hasOwn(raw, "knew") && {
+      knew: list(raw.knew, path + ".knew").map((item, i) => {
+        const at = path + ".knew[" + i + "]";
+        // Same memory allowance as the private character declaration.
+        if (i >= 16) fail("INVALID_POLICY", at, "expected at most 16 answers");
+        const fact = exact(item, ["question", "answer"], [], at, "INVALID_POLICY");
+        const question = spokenLine(fact.question, at + ".question");
+        unique(question.trim().toLowerCase(), at + ".question", questions);
+        return { question, answer: spokenLine(fact.answer, at + ".answer") };
+      }),
+    }),
+    ...(Object.hasOwn(raw, "trusts") && {
+      trusts: list(raw.trusts, path + ".trusts").map((item, i) => {
+        const at = path + ".trusts[" + i + "]";
+        const tie = exact(item, ["resident", "amount"], [], at, "INVALID_POLICY");
+        const amount = nonNegativeInteger(tie.amount, at + ".amount", "INVALID_POLICY");
+        if (amount > 10000)
+          fail("INVALID_POLICY", at + ".amount", "expected at most 10000 basis points");
+        return { resident: unique(tie.resident, at + ".resident", people), amount };
+      }),
+    }),
     ...(Object.hasOwn(raw, "declines") && {
       declines: readDecline(raw.declines, path + ".declines"),
     }),
+    ...(Object.hasOwn(raw, "promise") && { promise: readPromise(raw.promise, path + ".promise") }),
     ...things("wants"),
     ...things("keeps"),
     ...(Object.hasOwn(raw, "heeds") && {
       heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
+    }),
+  };
+}
+
+function readPromise(value: unknown, path: string) {
+  const raw = exact(value, ["want", "ask", "kept"], ["unfasten"], path, "INVALID_POLICY");
+  const want = text(raw.want, path + ".want", "INVALID_POLICY");
+  const ask = spokenLine(raw.ask, path + ".ask");
+  const kept = spokenLine(raw.kept, path + ".kept");
+  if (ask.trim() === kept.trim())
+    fail("INVALID_POLICY", path + ".kept", "expected a different line after the gift");
+  return {
+    want,
+    ask,
+    kept,
+    ...(Object.hasOwn(raw, "unfasten") && {
+      unfasten: text(raw.unfasten, path + ".unfasten", "INVALID_POLICY"),
     }),
   };
 }
@@ -80,9 +138,45 @@ function readDecline(value: unknown, path: string) {
   };
 }
 
-function checkManners({ policy, path, entityIds }: PolicyReading): void {
+function checkManners({ policy, path, entityIds, spaceIds }: PolicyReading): void {
+  const homes = new Set<string>();
   const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
-  policy.entities.forEach(({ manner }, i) => {
+  policy.entities.forEach(({ id, manner }, i) => {
+    if (manner?.home !== undefined) {
+      const at = path + ".entities[" + i + "].manner.home";
+      if (!spaceIds.has(manner.home)) fail("INVALID_POLICY", at, "expected a visitor space");
+      unique(manner.home, at, homes);
+    }
+    manner?.trusts?.forEach(({ resident }, j) => {
+      if (resident === id || !entityIds.has(resident))
+        fail(
+          "INVALID_POLICY",
+          path + ".entities[" + i + "].manner.trusts[" + j + "].resident",
+          "expected another resident",
+        );
+    });
+    if (manner?.promise) {
+      const { want, unfasten } = manner.promise;
+      const at = path + ".entities[" + i + "].manner.promise";
+      if (unfasten !== undefined) {
+        const latch = policy.fastenings?.find((item) => item.id === unfasten);
+        if (
+          !latch ||
+          !("exit" in latch.on) ||
+          latch.keyId !== undefined ||
+          latch.word !== undefined
+        )
+          fail("INVALID_POLICY", at + ".unfasten", "expected an exit fastening that opens by hand");
+      }
+      if (!policy.mobility?.acceptsGifts.includes(id))
+        fail("INVALID_POLICY", at, "expected a resident who accepts gifts");
+      if (
+        want === id ||
+        (!entityIds.has(want) && !kinds.has(want)) ||
+        (manner.wants && !manner.wants.includes(want))
+      )
+        fail("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
+    }
     for (const key of ["wants", "keeps"] as const)
       manner?.[key]?.forEach((id, j) => {
         if (!entityIds.has(id) && !kinds.has(id))
@@ -101,5 +195,6 @@ export const mannerDeclaration: VisitorDeclaration<"manner"> = {
     unavailable: { order: 90, read: spokenLine },
     manner: { order: 100, read: manner },
   },
-  agrees: { order: 170, check: checkManners },
+  // A promised deed names a fastening, read at the default field order (1000).
+  agrees: { order: 1001, check: checkManners },
 };

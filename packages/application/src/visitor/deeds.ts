@@ -32,7 +32,7 @@ import {
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
 import { beforeDamage, witnessedInjuries } from "./damage.js";
-import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SPEECH } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 import { moveDetail, type Work, witnessedWork } from "./handling.js";
 
@@ -178,7 +178,16 @@ export function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked?: 
 export function forcedEntry(act: SettledAct, latchId: string) {
   if (!act.perception?.policy.deeds) return;
   const on = act.policy.fastenings?.find((item) => item.id === latchId)?.on;
-  if (!on || !("entityId" in on)) return;
+  if (!on) return;
+  if ("exit" in on) {
+    const ownerId = act.policy.entities.find((item) => item.manner?.home === on.spaceId)?.id;
+    if (!ownerId || ownerId === act.personaId) return;
+    return {
+      spaceId: act.spaceId,
+      targetId: `scene:${act.personaId}`,
+      deed: recorded(act, { kind: "forced", ownerId }),
+    };
+  }
   const targetId = on.entityId;
   const { ownerId, ...leave } = ownerIn(act, targetId);
   if (ownerId === undefined || ownerId === act.personaId) return;
@@ -553,6 +562,8 @@ export function perceivingActs(
   state: WorldState,
 ): WorldCommandAppend {
   const { commandId, attribution } = act;
+  if (append.events.some((event) => event.type === VISITOR_SPEECH))
+    return act.perceiveEvents(append);
   const seen = append.events.flatMap((event) => {
     if (
       event.type !== VISITOR_MOBILITY &&

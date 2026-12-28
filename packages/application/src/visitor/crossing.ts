@@ -58,8 +58,10 @@ function memberOf(
 export function crossPlaces(
   act: VisitorAct,
   moved: Extract<VisitorTransition, { kind: "moved" }>,
+  recovery?: { state: WorldState; payload: object },
 ): WorldCommandAppend {
-  const { installed, state, behavior, locked, personaId, principalId, spaceId } = act;
+  const state = recovery?.state ?? act.state;
+  const { installed, behavior, locked, personaId, principalId, spaceId } = act;
   const { elsewhere } = locked;
   if (elsewhere === undefined) throw new PlacesUnreadError();
   if (locked.physicalBranch) return leadsOut("Nobody goes there in a preview.");
@@ -84,24 +86,42 @@ export function crossPlaces(
     (left, right) => (left.frameId < right.frameId ? -1 : 1),
   );
   const here = { ...state, spatialFrames };
-  const party = travellingParty(
-    { ...act, state: here, current: { ...act.current, state: here } },
-    body,
-    moved,
-    (other) => {
-      const memberships = elsewhere.company?.get(other.principalId);
-      const destination =
-        memberships &&
-        memberOf(behavior.policy, to, installed.policy.entrySpaceId, { ...elsewhere, memberships });
-      return (
-        destination && {
-          body: other,
-          as: identityOf(destination, other.principalId),
-          memberSpaceId: destination.spaceId,
-        }
+  const party = recovery
+    ? {
+        along: state.entities
+          .flatMap((item) =>
+            item.spaceId === body.spaceId &&
+            item.heldBy?.kind === "persona" &&
+            item.heldBy.personaId === personaId
+              ? [item.objectId]
+              : [],
+          )
+          .sort(),
+        companions: [],
+        laden: false,
+        jointPersonas: undefined,
+      }
+    : travellingParty(
+        { ...act, state: here, current: { ...act.current, state: here } },
+        body,
+        moved,
+        (other) => {
+          const memberships = elsewhere.company?.get(other.principalId);
+          const destination =
+            memberships &&
+            memberOf(behavior.policy, to, installed.policy.entrySpaceId, {
+              ...elsewhere,
+              memberships,
+            });
+          return (
+            destination && {
+              body: other,
+              as: identityOf(destination, other.principalId),
+              memberSpaceId: destination.spaceId,
+            }
+          );
+        },
       );
-    },
-  );
   if ("refusal" in party) return party.refusal;
   if ("blocked" in party) return leadsOut("You cannot take that load through together.");
   const { along, laden, companions } = party;
@@ -119,7 +139,7 @@ export function crossPlaces(
         expected: { partitionRevision: state.revision },
         payload: {
           ...{ schemaVersion: 1, objectId: personaId, toSpaceId: spaceId },
-          reason: `By ${moved.exit}.`,
+          reason: recovery ? "After a setback." : `By ${moved.exit}.`,
         },
       },
     },
@@ -162,7 +182,12 @@ export function crossPlaces(
   }
   const { events, state: changed, schedules: remaining } = left.result;
   const transition = { ...moved, crossing: "departs", ...(laden && { laden }) } as const;
-  const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state, act), {
+  // A remote wake has a witnessed fall, but no walk out of the room.
+  const visit = recovery
+    ? { ...transition, arrivals: [], departures: [] }
+    : witnessedVisit(transition, act.state, act);
+  const append = act.append(VISITOR_TRANSITION, visit, {
+    ...(recovery && { beforeDeparture: recovery.payload }),
     ...{ lifecycle: events, changed, remaining },
     // From now on they act by the membership that this room of the other place knows them by.
     receipt: { crossing: { spaceId: member.spaceId } },

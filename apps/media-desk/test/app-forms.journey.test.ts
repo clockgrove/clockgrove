@@ -3,10 +3,11 @@
 // test-claim: An app says in a real Settings read whether it presents choices and takes descriptions,
 //  and nothing that names it; a picture from a real desk reaches an app that takes descriptions only
 //  with one, and an app with each form, both or neither gets the same words, which carry every fact.
-import { MediaDeskPictures, type PrivateGameAnswer } from "@clockgrove/client";
+import { type PrivateGameAnswer } from "@clockgrove/client";
 import { type ClientForm, decodeSettingsView, type SettingsView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { ALL, answer, before, deskAndWorld, turn } from "./allowed-world.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 
 /** What the picture of the fixture answer shows, written out by hand. */
 const FACTS = [
@@ -59,8 +60,9 @@ it("gives an app the forms it says it shows, and every app the same words", asyn
       const said = forms === undefined ? {} : { forms };
       const settings = await read({ presents: "pictures", ...said });
       // The forms come back as said, and change nothing else the world gives.
-      expect(settings).toEqual({ ...today, ...said, mediaPass: expect.any(String) });
-      const shown = await play(world.url, settings);
+      expect(settings).toEqual({ ...today, ...said });
+      const fixture = { ...settings, mediaPass: await world.recorded.worldPass("picture") };
+      const shown = await play(world.url, fixture);
       const drawing = world.draw.mock.results.at(-1)?.value;
       if (!drawing || typeof drawing === "string") throw Error("expected a desk drawing");
       expect(shown.picture?.svg).toBe(drawing.svg);
@@ -73,7 +75,7 @@ it("gives an app the forms it says it shows, and every app the same words", asyn
         const made = world.pictures.picture(now, before);
         return typeof made === "string" ? made : { ...made, alt: " " };
       });
-      const bare = await turn(world.url, settings);
+      const bare = await turn(world.url, fixture);
       expect(bare.requests).toBe(1);
       if (forms?.includes("descriptions")) expect(bare.picture).toBeNull();
       else expect(bare.picture?.alt).toBe(" ");

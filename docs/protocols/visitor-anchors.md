@@ -59,7 +59,7 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
 - `harm-agreement` sets your own choice for the declared external harm steps. Send
   `choice: "present"` for active play, `"including-away"` to include time stepped out in
   the world, or `"withdraw"` to revoke immediately. Send this directly, even between
-  turns. It takes no game time. A change to steps or setback requires fresh agreement.
+  turns. It takes no game time. Changing harm steps, setback or final death requires fresh agreement.
 - `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
   `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
   `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's
@@ -75,10 +75,13 @@ danger item gives the cause, health before and after, and event ID for each inju
 With [timed danger](../../packages/world-pack-sdk/docs/player-needs.md), the exposed player
 receives the author's warnings as private `danger` items. Leaving ends that exposure. Even if
 one wait crosses every threshold, zero health only allows the player to ask for the fatal step.
-Its confirmation request repeats the reached warnings and explains the consequence.
+The request repeats the warnings and explains losses, belongings and save consequences.
+Until another event, the player's `look.condition.fatalQuestion` repeats the question,
+the `yes` action for `play_act` and how to decline by withholding confirmation.
 With a setback the same body wakes in the declared space and still counts for group waits.
 In games with danger or setbacks, those who see the fall learn who fell, without the wake
-location or cost. Undo restores the body and possessions together.
+location or cost. Undo restores the body and possessions together unless
+`playerNeeds.finalDeath` ends all saves and undo history at confirmation.
 
 A body whose player [stepped out](mcp/play/play_leave.md#stepping-out-while-play-moves-time) follows the world's `steppedOutBody` rule.
 
@@ -194,9 +197,9 @@ words. When the resident cannot take a turn, the sound is still made.
 
 ## Looking closely
 
-After joining, send `visitor.examine` with exactly `{schemaVersion: 1, target: string}` to look
+After joining, send `visitor.examine` with `{schemaVersion: 1, target: string, sense?: "look" | "listen" | "touch" | "smell" | "taste"}` to look
 closely at a thing in the room or in hand, the current place (`here` or its id), or another visible
-player here (persona id). The receipt's `examined` holds `targetId`, `name`, `text`
+player here (persona id). Omit `sense` for the combined reading. The receipt's `examined` holds `targetId`, `name`, `text`
 and `facts`, each `{fact, senses, value, words}`: what this visitor's senses and know-how
 [tell them](../../packages/kernel/docs/examining.md). The answer never says that anything was left
 out. A target they can't name there is refused as `unknown-target`, with no event.
@@ -281,6 +284,7 @@ At the locked state of a transition, active characters who recognise the visitor
 sight are recorded in sorted `arrivals` and `departures` lists. Each room has its own
 light. `heardArrivals` and `heardDepartures` record anonymous footsteps when sight
 fails. For a laden crossing they include everyone who hears the heavy footsteps.
+Visitors one passage from the arrival hear anonymous footsteps in either direction of travel through that passage.
 These lists stay private. The latest placement of the authenticated speaker supplies
 the transition for [talk](conversations.md#talk-and-say).
 
@@ -667,6 +671,9 @@ sound of a place. Only for the listener's own act does `cause` identify the comm
 cites the hearing alone. The feed and reasons give only the sound change, without a
 `Why?` suffix. A witness can still see the act separately.
 In sealed rounds each hearing uses the actor of its order. Reading the list leaves it intact. This grants no inspector access.
+Every successful visitor look includes `moves`, the number of changes of room on this history since joining.
+It starts at zero. Repeating a crossing or being moved counts even in darkness. Refusals and staying put do not.
+
 In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
 and entities. Inventory uses the same public handles and lit groups as movement.
 

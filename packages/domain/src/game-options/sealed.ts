@@ -68,6 +68,9 @@ const NOT_ORDERED: ReadonlySet<string> = new Set([
   "undo",
   "undo-agree",
   "undo-decline",
+  "undo-replace",
+  "undo-return",
+  "undo-save",
   "withdraw",
   "write",
 ]);
@@ -339,10 +342,7 @@ export function roundRefusal(
     return no("round-closed", `${what}${next}`);
   }
   if (closed || expired)
-    return no(
-      "round-closed",
-      `Round ${asked} closed because ${CLOSED_BY[closed ?? "time"]}, and is being settled. What you gave before stands.`,
-    );
+    return no("round-closed", `Round ${asked} is being settled. What you gave before stands.`);
   if (phase?.rule !== "sealed") return no("round-not-open", "No round is open now.");
   if (!open.turn?.seats.some((one) => samePerson(one, who)))
     return no("not-ordering", "Only players asked when this round opened may order.");
@@ -473,7 +473,13 @@ export const option: GameOption = {
       apply({ fact, open, time, changed }) {
         if (fact.action !== "game-closed" || !open.turn) throw new TypeError("expected a closing");
         const { chosen } = fact;
-        const { waits: _waits, remindAt: _remind, deadline: _deadline, ...turn } = open.turn;
+        const {
+          waits: _waits,
+          announcedDeadline: _announced,
+          remindAt: _remind,
+          deadline: _deadline,
+          ...turn
+        } = open.turn;
         return changed({
           turn: { ...turn, closed: fact.by },
           // The round waited for its players: that time is not time they were gone (`abandonAfterMs`).

@@ -49,6 +49,12 @@ export interface Elements {
 }
 
 /** One thing that appeared, moved or left, recorded on the turn that caused it. */
+export type MaterialExposure = {
+  readonly objectId: string;
+  readonly dried?: boolean;
+  readonly temperature?: "warmed" | "cooled" | "froze";
+};
+
 export type ElementChange =
   | { readonly kind: "caught"; readonly objectId: string }
   | { readonly kind: "put-out"; readonly objectId: string; readonly by: "water" | "rain" }

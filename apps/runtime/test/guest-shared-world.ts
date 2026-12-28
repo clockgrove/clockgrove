@@ -129,7 +129,9 @@ export async function startWorld(
     database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
-    mediaFactory?: true;
+    mediaFactory?: LocalWorldOptions["mediaFactory"];
+    mediaCommand?: LocalWorldOptions["mediaCommand"];
+    spendCapMicrousd?: number;
     mediaDesk?: LocalWorldOptions["mediaDesk"];
     outbound?: LocalWorldOptions["outbound"];
   } = {},
@@ -221,7 +223,11 @@ export async function startWorld(
       }),
       workerScript,
       mediaDesk: extra.mediaDesk,
-      ...(extra.mediaFactory && { mediaFactory: true }),
+      ...(extra.mediaFactory && {
+        mediaFactory: extra.mediaFactory,
+        mediaCommand: extra.mediaCommand,
+        spendCapMicrousd: extra.spendCapMicrousd,
+      }),
       ...(extra.database && { database: extra.database }),
       reuseSessions: true,
       port: 0,
@@ -246,7 +252,7 @@ export async function startWorld(
     },
     ready.resolve,
     stop.promise,
-    "",
+    extra.mediaCommand ? crypto.randomUUID() : "",
   );
   const world = await Promise.race([ready.promise, running]);
   if (!world) throw new Error("Local world stopped before ready");

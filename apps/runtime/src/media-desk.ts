@@ -17,7 +17,6 @@ import {
   exactKeys,
   literal,
   literalVersion,
-  MEDIA_KINDS,
   MEDIA_REFUSAL_SENTENCES,
   type MediaEntitlements,
   type MediaPresentation,
@@ -40,7 +39,7 @@ import type { RuntimeScope } from "./types.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
-/** How long an upload the desk hasn't answered keeps its place, and how long a media pass lives. */
+/** How long an upload the desk hasn't answered keeps its place. */
 const UPLOAD_LIFETIME_S = 600;
 const REQUEST_LIFETIME_S = 300;
 // Decision: 10 MiB of AAC at 24 kbps is under an hour, and an hour of speech is under 10,000 words.
@@ -65,10 +64,6 @@ const INTAKE_TIMEOUT_MS = 75_000;
 const VERDICT_TIMEOUT_MS = 20_000;
 /** The most bytes the desk takes of a kind (`MAX_BYTES` in apps/media-desk/src/desk.ts). */
 export const MAX_SENT_BYTES = { photo: 25 * 1024 * 1024, sound: 10 * 1024 * 1024 } as const;
-// Decision: a Settings read waits on the optional desk no longer than this; the desk checks its
-// budget again before it makes anything, so a read that could not ask lets nothing past it.
-const BUDGET_TIMEOUT_MS = 2_000;
-
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
 /** What the desk may keep of an item, from the world's bringing rules: its file, or only words. */
@@ -218,10 +213,6 @@ export interface MediaDeskSigner {
     sender: string,
     item: string,
   ): Promise<string>;
-  /** The kinds a Settings read allowed the sender, for the desk to check before it makes any. */
-  pass(world: MediaWorld, sender: string, media: readonly string[]): Promise<string>;
-  /** Asks the desk whether the owner's budget is spent. */
-  budget(world: MediaWorld, sender: string): Promise<string>;
   /** Asks the desk what it answered the sender's file on the intake request `upload`. */
   answer(world: DeskWorld, sender: string, upload: string): Promise<string>;
   /** Asks the desk for the next page under this runtime origin. */
@@ -279,10 +270,6 @@ export function mediaDeskSigner(
       ),
     request: (world, purpose, sender, item) =>
       sign(world, `media-${purpose}+jwt`, { item }, sender, REQUEST_LIFETIME_S),
-    // A client reads its settings again within a pass's life.
-    pass: (world, sender, media) =>
-      sign(world, "media-pass+jwt", { media: media.join(" ") }, sender, UPLOAD_LIFETIME_S),
-    budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
     answer: (world, sender, upload) =>
       sign(world, "media-answer+jwt", { upload }, sender, REQUEST_LIFETIME_S),
     inventory: () => sign(undefined, "media-inventory+jwt", {}, "world", REQUEST_LIFETIME_S),
@@ -1339,53 +1326,16 @@ export async function deskMissing(
   return missing;
 }
 
-/**
- * Each media kind gated by the installed pack, the caller's grant, what the caller's app presents
- * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
- * world's signed pass for the desk to check before it makes anything.
- */
-export async function readMediaSettings(
-  desk: DeskAccess | "invalid" | undefined,
-  scope: MediaWorld,
-  sender: string,
+/** Presentation rights only. The world admits paid work against its budget at request time. */
+export function readMediaSettings(
   {
     allowed,
     granted,
   }: { allowed: readonly PresentationKind[]; granted: readonly PresentationKind[] | undefined },
   { presents = "text", forms }: MediaPresentation,
 ) {
-  const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
-  const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
-  const result = { media: before, ...(forms?.length ? { forms } : {}) };
-  if (open.length === 0 || desk === undefined || desk === "invalid") return result;
-  if (await deskBudgetSpent(desk, scope, sender))
-    return {
-      ...result,
-      media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }),
-    };
-  return { ...result, mediaPass: await desk.signer.pass(scope, sender, open) };
-}
-
-/**
- * Whether the desk says the owner's budget is spent, waiting at most 2 s. A desk that does not
- * answer `200 { spent: boolean }` in time is read as not spent: it checks again itself.
- */
-async function deskBudgetSpent(
-  port: DeskAccess,
-  world: MediaWorld,
-  sender: string,
-): Promise<boolean> {
-  const request = await port.signer.budget(world, sender);
-  try {
-    const answer = await port.fetch(`${port.url}/budget`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${request}` },
-      signal: AbortSignal.timeout(BUDGET_TIMEOUT_MS),
-    });
-    return answer.status === 200 && ((await answer.json()) as { spent?: unknown }).spent === true;
-  } catch {
-    return false;
-  }
+  const media = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+  return { media, ...(forms?.length ? { forms } : {}) };
 }
 
 /** The whole body, or undefined once it passes `limit`; a body cut short of its length throws. */

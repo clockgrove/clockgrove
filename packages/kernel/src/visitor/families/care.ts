@@ -49,6 +49,7 @@ export function decideBodyAction(
   cause: EventId,
   warning?: string,
   servingOrWakeFrame?: Serving | SpatialFrameId,
+  departing = false,
 ) {
   const body = visitorsOf(state).body(actor);
   const denied = { ok: false, code: "unreachable" } as const;
@@ -130,6 +131,7 @@ export function decideBodyAction(
           ...(warning && { warning }),
         },
         typeof servingOrWakeFrame === "string" ? servingOrWakeFrame : undefined,
+        departing,
       );
   }
 }

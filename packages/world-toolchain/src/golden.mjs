@@ -301,7 +301,14 @@ async function tool(client, name, input) {
     const result = await client.callTool({ name, arguments: input });
     const first = /** @type {any} */ (result.content)?.[0];
     const text = first?.type === "text" ? first.text : "";
-    if (result.isError) return { error: text || `${name} failed` };
+    if (result.isError) {
+      if (name === "play_act" && text.startsWith("{")) {
+        const refusal = JSON.parse(text);
+        const code = refusal.code ?? refusal.error;
+        if (code) return { value: { outcome: { status: "refused", code } } };
+      }
+      return { error: text || `${name} failed` };
+    }
     return { value: JSON.parse(text) };
   } catch (error) {
     return { error: `${name} failed: ${error?.message ?? error}` };
@@ -473,7 +480,7 @@ export async function play(client, steps, route) {
       }
     }
     const visitor = visitors[(step.player ?? 1) - 1];
-    if (!visitor) return fail(index, "player absent");
+    if (!visitor) return fail(index, `expected player ${step.player}, got no player`);
     const { token, known } = visitor;
     const returning = step.action.kind === "play_join";
     let acted;
@@ -555,10 +562,18 @@ export async function play(client, steps, route) {
                   : { token, action: act },
             );
     }
-    if (acted.error) return fail(index, acted.error);
-    const { outcome, look: after } = acted.value;
-    if (returning && !acted.value.token) return fail(index, "could not rejoin");
-    if (!returning && !outcome) return fail(index, "act gave no outcome");
+    if (acted.error)
+      return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got ${acted.error}`);
+    const { outcome, look: after } = acted.value ?? {};
+    if (returning && !acted.value?.token)
+      return fail(index, "expected a rejoined player, got no token");
+    if (!returning && !outcome)
+      return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got no outcome`);
+    if (step.changed !== undefined && outcome?.ruling?.changed !== step.changed)
+      return fail(
+        index,
+        `ruling.changed expected ${step.changed}, got ${outcome?.ruling?.changed ?? "no ruling"}`,
+      );
     remember(visitor, acted.value, index + 1);
     visitor.crossing = !!outcome?.crossing;
     const inventory = after && livingLook(after, known).answer.inventory;
@@ -570,21 +585,35 @@ export async function play(client, steps, route) {
       if (problem) return fail(index, problem);
     }
     let player;
-    if (!step.player || step.observer || (route && !step.state)) {
+    const snapshot = acted.value.gameScore;
+    if (
+      !route &&
+      step.observer === step.player &&
+      step.observer &&
+      snapshot &&
+      snapshot.game === step.game
+    ) {
+      player = snapshot;
+    } else if (!step.player || step.observer || (route && !step.state)) {
       const observer = step.observer ? visitors[step.observer - 1] : visitor;
-      if (!observer) return fail(index, "observer absent");
+      if (!observer) return fail(index, `expected player ${step.observer}, got no observer`);
       const read = await tool(client, "play_games", { token: observer.token });
       if (read.error) return fail(index, read.error);
-      const { playing, ended } = read.value;
+      const { playing = [], ended = [] } = read.value ?? {};
       const selected = route?.game ?? step.game;
-      const games = [...playing, ...ended].filter((g) => !selected || g.game?.id === selected);
-      if (!route && games.length !== 1) return fail(index, "expected one matching game");
-      player = games[0]?.players.find((/** @type {any} */ p) => p.you);
-      if (!player && !route) return fail(index, "missing player's score");
-      if (step.won && player?.result !== "win")
-        return fail(index, `outcome expected won, got ${player?.result ?? "playing"}`);
+      const games = [...ended, ...playing].filter((g) => !selected || g.game?.id === selected);
+      if (!route && (!games.length || (!selected && games.length !== 1)))
+        return fail(
+          index,
+          `expected one matching game${selected ? " " + selected : ""}, got ${games.length}`,
+        );
+      player = games.at(-1)?.players?.find((/** @type {any} */ p) => p.you);
+      if (!player && !route)
+        return fail(index, `expected player ${step.observer ?? 1}, got no player result`);
       ending = ended.find((/** @type {any} */ game) => game.game?.id === selected);
     }
+    if (step.won && player?.result !== "win")
+      return fail(index, `outcome expected won, got ${player?.result ?? "playing"}`);
     if (step.state) {
       const found = difference(
         step,

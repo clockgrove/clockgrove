@@ -86,7 +86,12 @@ export interface LivingInputs {
     before?: string;
   };
   play_games: Player;
-  play_undo: Player & { undoId?: string; answer?: "agree" | "decline"; key?: string };
+  play_undo: Player & {
+    point?: "save" | "return";
+    undoId?: string;
+    answer?: "agree" | "decline" | "replace";
+    key?: string;
+  };
   play_recap: Player & { before?: string; at?: string };
   play_notebook: Player & { about?: string; before?: string };
   make_pass: Player;
@@ -229,6 +234,7 @@ const accepted = fields({
   text: maybe(string),
   code: maybe(string),
   reason: maybe(string),
+  saved: maybe(flag),
   retry: maybe(string),
   id: maybe(string),
 });

@@ -68,7 +68,7 @@ export type PlainFactName =
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
-export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
+export const FACT_SENSES = ["sight", "touch", "smell", "hearing", "taste"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
 export { FACT_HEATS, FACT_POURABLES, FACT_WETNESS };
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;

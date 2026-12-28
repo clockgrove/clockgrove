@@ -53,6 +53,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "spaces",
     "entities",
     "mobility",
+    "fastenings",
     "game",
     "actLengths",
     "maximumPlayers",

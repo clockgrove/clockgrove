@@ -122,6 +122,7 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
  * the world as it was just before the act.
  */
 export type TakenBack =
+  | { readonly saved: true }
   | {
       readonly refused: string;
       /** The personas of the players who have yet to agree, and what they agree to. */
@@ -506,6 +507,12 @@ export interface LateChoiceStep {
 }
 
 export interface WorldCommandPorts {
+  /** A pure decision for the observer's history, never part of a receipt. */
+  readonly visitorHistory?: (
+    partitionId: string,
+    through: bigint,
+    possible: (state: import("@clockgrove/domain").WorldState) => boolean,
+  ) => void;
   readonly accountEvidence?: AccountEvidence;
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
@@ -635,6 +642,7 @@ export type WorldCommandValue =
       found?: SenseResult["found"];
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
+      elementOutcomes?: readonly string[];
       lightChanged?: true;
       clockPolicy?: TimelineClockPolicy;
       /** What the world's owner asked to read (`ReadHoldings`): every hand held unseen. Never stored. */

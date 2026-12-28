@@ -33,7 +33,7 @@ export interface LookReads {}
 
 type View = ReturnType<typeof lookAsVisitor>;
 
-export type VisitorLook = View & { readonly premise?: string } & {
+export type VisitorLook = View & { readonly premise?: string; readonly moves?: number } & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
 };
 
@@ -62,6 +62,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly moves: number;
   readonly spaceDefinitions?: InstalledVisitorPolicy["spaceDefinitions"];
   readonly facts?: InstalledVisitorPolicy["facts"];
   readonly act: import("@clockgrove/domain").StandingAct | undefined;

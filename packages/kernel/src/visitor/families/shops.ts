@@ -1,8 +1,11 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
+  applyOwnershipPass,
   changeAmounts,
+  characterHolder,
   DomainValidationError,
+  findEntity,
   hasCharacter,
   MAX_STALLS,
   ownerOf,
@@ -15,6 +18,7 @@ import {
 import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
+import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopPrice } from "../../world/prices.js";
 import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
@@ -43,7 +47,7 @@ export type StallAction =
 type Stall = NonNullable<WorldState["stalls"]>[number];
 
 function pile(state: WorldState, id: string, space: string) {
-  const thing = state.entities.find((row) => row.objectId === id);
+  const thing = findEntity(state.entities, id);
   return thing &&
     active(thing) &&
     !hasCharacter(thing) &&
@@ -77,13 +81,40 @@ export function standingStall(
 }
 
 type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
+  fromObjectId: from as ObjectId,
+  toObjectId: to as ObjectId,
+  kind,
+  quantity,
+});
+
+function canTransfer(policy: WorldBehaviorPolicy, state: WorldState, leg: ReturnType<typeof move>) {
+  const transfer = { schemaVersion: 1 as const, ...leg };
+  return (
+    !transferAvailablePath(state, transfer) &&
+    !transferBatchPath(state, transfer) &&
+    !passAmountPath(
+      policy,
+      state,
+      { from: leg.fromObjectId, to: leg.toObjectId, quantity: leg.quantity },
+      { from: "from", to: "to", quantity: "quantity" },
+    )
+  );
+}
+
+type Purchase =
+  | Exclude<PaymentFact, { action: "shop-rent" }>
+  | Extract<StallFact, { action: "stall-buy" }>;
+
+function receivingPile(fact: Purchase) {
+  return fact.action === "stall-buy"
+    ? fact.receiveId
+    : fact.action === "shop-buy"
+      ? fact.goodsId
+      : fact.purseId;
+}
+
 function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
-  const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
-    fromObjectId: from as ObjectId,
-    toObjectId: to as ObjectId,
-    kind,
-    quantity,
-  });
   if (fact.action !== "stall-buy") {
     const { purseId, tillId, money, unitPrice } = fact;
     const pays = move(purseId, tillId, money, unitPrice);
@@ -106,6 +137,19 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   if (fact.action === "stall-post") {
     const other = without(fact.stall.personaId).filter((row) => row.stockId !== fact.stall.stockId);
     return { ...state, stalls: [...other, fact.stall] };
+  }
+  if ("receipt" in fact && fact.receipt) {
+    const { owner, objectId, by, from } = fact.receipt;
+    const buyer = fact.action === "stall-buy" ? fact.buyerId : fact.personaId;
+    if (
+      owner?.kind !== "persona" ||
+      owner.personaId !== buyer ||
+      by !== "trade" ||
+      from !== null ||
+      objectId !== receivingPile(fact)
+    )
+      throw new DomainValidationError("receipt", "only the player's receiving pile may pass");
+    state = applyOwnershipPass(state, fact.receipt);
   }
   if ("actorId" in fact) {
     const after = legs(fact).reduce(
@@ -171,8 +215,8 @@ function residentPayment(
     action.kind === "shop-buy"
       ? shops.listings.find((row) => row.stockId === action.stockId)
       : shops.playerOffers?.find((row) => row.id === action.offerId);
-  if (!terms?.tillId) return missing;
-  const { actorId, tillId } = terms;
+  if (!terms) return missing;
+  const { actorId } = terms;
   const resident = state.entities.find((row) => row.objectId === actorId);
   if (
     !resident ||
@@ -182,7 +226,6 @@ function residentPayment(
   )
     return missing;
   const { purseId, unitPrice } = action;
-  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   const usable = (id: string, player: boolean) => {
     const thing = pile(state, id, spaceId);
     if (!thing || thing.useCondition?.consumed || thing.movement?.status === "active") return;
@@ -219,8 +262,22 @@ function residentPayment(
     if (terms.amount !== unitPrice)
       return `The posted amount is now ${terms.amount} ${shops.money}.`;
   }
-  if (usable(purseId, true)?.kind !== shops.money || usable(tillId, false)?.kind !== shops.money)
+  if (usable(purseId, true)?.kind !== shops.money) return "Use a held purse and an available till.";
+  // Permission to use someone else's pile does not make it the seller's account.
+  const tillId =
+    terms.tillId ??
+    policy.ownership?.belongings?.find(({ objectId, owner }) => {
+      if (owner?.kind !== "character" || owner.objectId !== actorId) return false;
+      const money = usable(objectId, false);
+      return (
+        money?.kind === shops.money &&
+        sameOwner(ownerOf(state, policy.ownership, objectId)?.owner ?? null, owner) &&
+        canTransfer(policy, state, move(purseId, objectId, shops.money, unitPrice))
+      );
+    })?.objectId;
+  if (!tillId || usable(tillId, false)?.kind !== shops.money)
     return "Use a held purse and an available till.";
+  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   if (action.kind === "shop-rent") return { ...base, action: action.kind, offerId: action.offerId };
   const residentGoodsId =
     "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;
@@ -251,20 +308,22 @@ export function decideStall(
   if (!shops) return refuse("There are no shops here.");
   function settle(fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) {
     for (const move of legs(fact)) {
-      const transfer = { schemaVersion: 1 as const, ...move };
-      if (
-        transferAvailablePath(state, transfer) ||
-        transferBatchPath(state, transfer) ||
-        passAmountPath(
-          policy,
-          state,
-          { from: move.fromObjectId, to: move.toObjectId, quantity: move.quantity },
-          { from: "from", to: "to", quantity: "quantity" },
-        )
-      )
+      if (!canTransfer(policy, state, move))
         return refuse("The goods or payment cannot be transferred.");
     }
+    if (fact.action !== "shop-rent") {
+      const receipt = receiptTitle(state, policy, receivingPile(fact), {
+        kind: "persona",
+        personaId,
+      });
+      if (receipt) fact = { ...fact, receipt };
+    }
     const decision = accept(fact);
+    if (
+      "actorId" in fact &&
+      !carries(map, decision.state, characterHolder(fact.actorId as ObjectId))
+    )
+      return refuse("They cannot carry that much.");
     return canCarry(map, { ...current, state: decision.state }, personaId)
       ? decision
       : refuse("You cannot carry that much.");

@@ -113,6 +113,11 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     }
   }
   expect(replay([...handoff, pickup, open, move])).toMatchObject({
+    refusal: { code: "STEP_FAILED" },
+    result: { index: 5 },
+  });
+  const allow = { player: 2, kind: "offer", act: { kind: "own-allow", objectId, to: "guest-1" } };
+  expect(replay([...handoff, allow, pickup, open, move])).toMatchObject({
     status: "ok",
     result: { ending: "light" },
   });
@@ -198,7 +203,17 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
       stateConditions: [
         { entityId: objectId, state: "found", actions: ["touch"], reason: "Feel for the hammer." },
       ],
-      games: policy.games!.map((game) => ({ ...game, tests: [swingTest] })),
+      games: policy.games!.map((game) => ({
+        ...game,
+        tests: [swingTest],
+        score: {
+          ...game.score,
+          points: [
+            ...game.score!.points,
+            { id: "miss", worth: 1, when: { is: "tried", test: "swing", result: "poor" } },
+          ],
+        },
+      })),
     })),
   );
   // The hammer can strike from the floor, but only after this player finds it.
@@ -214,5 +229,18 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
       result: "good",
     },
   ]);
+  expect(struck.routes.goals[0]).toMatchObject({
+    goal: "neat",
+    routes: [{ ways: [{ by: "tool", past: "beacon.desk" }] }],
+  });
+  expect(struck.routes.goals[2]).toMatchObject({
+    goal: "miss",
+    routes: [
+      {
+        walkthrough: [struck.walkthrough[0], { ...struck.walkthrough[1], result: "poor" }],
+        ways: [],
+      },
+    ],
+  });
   expect(replay(struck.walkthrough)).toMatchObject({ result: { ending: "packed" } });
 });

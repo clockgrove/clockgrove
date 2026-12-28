@@ -15,6 +15,7 @@ import {
   parseVisitorAmountFact,
   reduceWorldEvent,
   type TradeSide,
+  visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -520,4 +521,81 @@ it("replays how a journal from before offers lapsed settled and dropped them", a
     endPlotClaim(before, "bed", "plant", "stays", offersStand).trades!.map((one) => one.tradeId);
   expect(left(false)).toEqual([open!.tradeId]);
   expect(left(true)).toEqual([open!.tradeId, "poured"]);
+});
+
+it("checks resident loads including stores before settling a hand trade", async () => {
+  const room = await roomOf(ANN, PEER);
+  const state = storing(room.state);
+  const made = offered({ ...room, state }, ANN, PEER, DRUM, HAT);
+  const accept = { kind: "trade-accept", tradeId: "swap" };
+  const settle = (mass: number) =>
+    act(
+      {
+        ...room,
+        input: {
+          ...room.input,
+          people: {
+            policy: {
+              ...CARRYING,
+              carrying: true,
+              facts: [
+                { subject: "peer-food", fact: "mass", value: 24000 },
+                { subject: "drum", fact: "mass", value: mass },
+              ],
+            },
+            possessions: [],
+          },
+        } as unknown as Room["input"],
+      },
+      made.state!,
+      PEER,
+      accept,
+    );
+  expect(settle(1000).events).toEqual(["trade.settled"]);
+  expect(settle(1001)).toEqual({ refused: "trade.quantity@1" });
+  expect(holderOf(made.state!, "drum")).toEqual(ANN);
+});
+
+it("teaches only the member who traded with a resident and records both recipients", async () => {
+  const room = await roomOf(ADA, PEER);
+  const visitors = ["first", "second"].map((principalId, i) => ({
+    principalId,
+    worldMembershipId: "member",
+    personaId: "ada",
+    spaceId: body.spaceId,
+    placedBy: "join",
+    turn: i + 1,
+    discoveries: [],
+    crossings: [],
+  }));
+  const state = having(room.state, [], { visitors });
+  const map = {
+    ...CARRYING,
+    entities: ["hat", "drum"].map((id) => ({ id, name: id, description: id, discoverBy: "touch" })),
+  } as never;
+  const player = state.visitors![0]!;
+  const offered = decideVisitorTrade(
+    policy,
+    state,
+    { personaId: "ada", visitorKey: visitorKey(player), spaceId: body.spaceId, policy: map },
+    { kind: "trade-offer", to: "peer", give: "drum", want: "hat" },
+  );
+  if (!offered.ok) throw new Error(offered.reason);
+  const live = LiveWorld.from(offered.state);
+  const { told } = act(
+    room,
+    live.state,
+    PEER,
+    { kind: "trade-accept", tradeId: offered.state.trades![0]!.tradeId },
+    live,
+  );
+  const replayed = LiveWorld.from(offered.state);
+  for (const event of told!) replayed.replay(event);
+  for (const { state } of [live, replayed]) {
+    expect(state.visitors?.map((b) => b.discoveries)).toEqual([["hat"], []]);
+    expect(state.entities.find((e) => e.objectId === "hat")?.carriage?.last).toBe("ada");
+    expect(state.entities.find((e) => e.objectId === "drum")?.carriage?.residents).toEqual([
+      "peer",
+    ]);
+  }
 });

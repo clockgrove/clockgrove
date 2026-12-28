@@ -163,6 +163,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       list.map((change) => ({ ...change, sound: "A low hum.", exit: "north", distanceM: 3 }));
     const dark = {
       light: "dark",
+      moves: 0,
       ok: true,
       spaceId: "beacon.hall",
       name: "Darkness",

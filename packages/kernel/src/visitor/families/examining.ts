@@ -4,17 +4,19 @@ import {
   amountKind,
   countInWords,
   guestLabel,
+  hasCharacter,
   personaHolder,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { audibleStandingSounds } from "../../standing-sounds.js";
 import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
-import { forceMarks, thingFasteningHold } from "../fastenings.js";
+import { forceMarks, livingDoor, thingFasteningHold } from "../fastenings.js";
 import { examinedWriting } from "../know-how.js";
-import { visitorDark } from "../light.js";
+import { burningSpaces, visitorDark } from "../light.js";
 import {
   type CarryingMap,
   feltMass,
@@ -38,7 +40,37 @@ import {
   placeElementFacts,
   sensedElements,
 } from "../sensed-facts.js";
-import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
+import { ASH_DESCRIPTION, identifiableItem, visitorItem, visitorItemById } from "../things.js";
+
+export const EXAMINATION_SENSES = ["look", "listen", "touch", "smell", "taste"] as const;
+export type ExaminationSense = (typeof EXAMINATION_SENSES)[number];
+const channel = {
+  look: "sight",
+  listen: "hearing",
+  touch: "touch",
+  smell: "smell",
+  taste: "taste",
+} as const;
+type Reading = Omit<ExaminedFact, "senses"> & { readonly senses: readonly (FactSense | "taste")[] };
+
+function informative(
+  facts: readonly Reading[],
+  {
+    description = "",
+    taste = false,
+    sounds = [],
+  }: { description?: string; taste?: boolean; sounds?: readonly string[] },
+) {
+  const told = new Set(facts.flatMap((fact) => fact.senses));
+  if (description) told.add("sight");
+  if (taste) told.add("taste");
+  if (sounds.length) told.add("hearing");
+  return EXAMINATION_SENSES.filter((choice) => told.has(channel[choice]));
+}
+
+function selected(available: readonly FactSense[], sense?: ExaminationSense) {
+  return sense ? available.filter((by) => by === channel[sense]) : available;
+}
 
 /** What looking closely or lifting told one player. Nothing in it says that more was left untold. */
 export interface Examined {
@@ -46,7 +78,7 @@ export interface Examined {
   readonly targetId: string;
   readonly name: string;
   readonly text: string;
-  readonly facts: readonly ExaminedFact[];
+  readonly facts: readonly Reading[];
 }
 
 /** The facts told of any thing, in the order they are told. */
@@ -149,30 +181,132 @@ const PLACE = {
   footing: ["sight", "touch"],
 } as const;
 
+/** Listening to one named source does not identify any other sound in the room. */
+function soundsAt(
+  policy: CarryingMap,
+  state: WorldState,
+  visitor: Here,
+  available: readonly FactSense[],
+  objectId?: string,
+) {
+  if (!available.includes("hearing") || !policy.standingSounds?.length) return [];
+  const standingSounds =
+    objectId === undefined
+      ? policy.standingSounds
+      : policy.standingSounds.filter((sound) => sound.entityId === objectId);
+  if (!standingSounds.length) return [];
+  return audibleStandingSounds(
+    { ...policy, standingSounds },
+    visitor.spaceId,
+    new Set(burningSpaces(state, visitor.senses, policy)),
+    state,
+  );
+}
+
+/** A broken hold can be felt without identifying the hidden thing it belongs to. */
+function localMarks(
+  policy: CarryingMap,
+  current: MobilityState,
+  visitor: Here,
+  available: readonly FactSense[],
+): ExaminedFact[] {
+  const senses = available.filter((by) => by === "sight" || by === "touch");
+  if (!senses.length || !policy.fastenings?.length) return [];
+  const { state } = current;
+  if (!state.fastenings?.latches) return [];
+  const { spaceId } = visitor;
+  const before = { ...state.fastenings, spaceId };
+  const visible = senses.includes("sight");
+  const facts: ExaminedFact[] = [];
+  function mark(subject: string) {
+    facts.push({
+      fact: "force",
+      senses,
+      value: "broken",
+      words: `There are marks of force on ${subject}.`,
+    });
+  }
+  for (const exit of visitorSpace(policy, spaceId)?.exits ?? []) {
+    if (forceMarks(livingDoor(policy, state, spaceId, exit.name)))
+      mark(visible ? exit.name : "a passage");
+  }
+  const local = visitorInView(policy, current, visitor, spaceId);
+  for (const { on, id } of policy.fastenings) {
+    if (
+      state.fastenings.latches[id] !== "broken" ||
+      !("entityId" in on) ||
+      !local?.has(on.entityId) ||
+      !forceMarks(thingFasteningHold(policy.fastenings, before, on.entityId, state))
+    )
+      continue;
+    const nearby = local.get(on.entityId);
+    const view = identifiableItem(
+      policy,
+      visitor,
+      on.entityId,
+      visible,
+      nearby?.held,
+      nearby?.entity,
+    );
+    mark(view?.name ?? "something");
+  }
+  return facts;
+}
+
 /** Only the current room and bodies visible here can be named alongside things. */
-function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here, target: string) {
+function surroundings(
+  policy: CarryingMap,
+  current: MobilityState,
+  visitor: Here,
+  target: string,
+  sense?: ExaminationSense,
+) {
   const { spaceId, personaId } = visitor;
   const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
-  const available = visitorBodySenses(policy).filter((sense) => lit || sense !== "sight");
-  const answer = (targetId: string, name: string, facts: ExaminedFact[]) => ({
+  const bodySenses = visitorBodySenses(policy);
+  const visible = lit && bodySenses.includes("sight");
+  const available = selected(
+    bodySenses.filter((by) => lit || by !== "sight"),
+    sense,
+  );
+  const answer = (
+    targetId: string,
+    name: string,
+    facts: ExaminedFact[],
+    description = "",
+    sounds: readonly string[] = [],
+  ) => ({
     ok: true as const,
     objectId: decodeOpaqueId(targetId, "ObjectId"),
+    choices: informative(facts, { description, sounds }),
     examined: {
       targetId,
       name,
       facts,
-      text: facts.map(({ words }) => words).join(" ") || "You notice nothing more about it.",
+      text:
+        [
+          ...(sense === "look" && description ? [description] : []),
+          ...(sense === "listen" ? sounds : []),
+          ...facts.map(({ words }) => words),
+        ].join(" ") || "You notice nothing more about it.",
     },
   });
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
-    return answer(spaceId, lit ? room.name : "Darkness", [
-      ...declaredFacts(policy, spaceId, PLACE, available),
-      ...placeElementFacts(policy, current.state, spaceId, available),
-    ]);
+    return answer(
+      spaceId,
+      visible ? room.name : "Darkness",
+      [
+        ...declaredFacts(policy, spaceId, PLACE, available),
+        ...placeElementFacts(policy, current.state, spaceId, available),
+        ...localMarks(policy, current, visitor, available),
+      ],
+      visible ? room.description : "",
+      soundsAt(policy, current.state, visitor, available),
+    );
   }
-  if (target === personaId || !available.includes("sight")) return unknown;
+  if (target === personaId || !visible) return unknown;
   const body = current.state.visitors?.find(
     (b) => b.personaId === target && b.spaceId === spaceId && b.steppedOut?.mode !== "out",
   );
@@ -188,6 +322,8 @@ function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here
     },
     available,
   );
+  if (!available.includes("sight"))
+    return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
   const heldHere = visitorInView(policy, current, body, spaceId);
   const seen = new Set<string>();
   for (const id of visitorInventory(current.possessions, body.personaId)) {
@@ -272,17 +408,21 @@ export function examineThing(
   current: MobilityState,
   visitor: Here,
   target: string,
+  sense?: ExaminationSense,
 ):
   | {
       readonly ok: true;
       readonly objectId: ObjectId;
       readonly examined: Examined;
+      readonly choices: readonly ExaminationSense[];
       readonly learned?: ReturnType<typeof examinedWriting>["learned"];
     }
   | { readonly ok: false; readonly code: string; readonly reason: string } {
   const found = resolveVisitorTarget(policy, current, visitor, target);
   if (!found.ok)
-    return found.code === "unknown-target" ? surroundings(policy, current, visitor, target) : found;
+    return found.code === "unknown-target"
+      ? surroundings(policy, current, visitor, target, sense)
+      : found;
   const { objectId } = found;
   const item = visitorItemById(policy, objectId);
   const thing = current.state.entities.find((entity) => entity.objectId === objectId);
@@ -294,10 +434,20 @@ export function examineThing(
   );
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
-  const senses = sensesReaching(policy, thing, lit);
-  const facts: ExaminedFact[] = factsOf(policy, current.state, thing, inHand).flatMap(
+  const senses = selected(sensesReaching(policy, thing, lit), sense);
+  const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
+  const canTaste =
+    (sense === undefined || sense === "taste") &&
+    !hasCharacter(thing) &&
+    (!Array.isArray(own) || own.includes("taste"));
+  let tasted = false;
+  const facts: Reading[] = factsOf(policy, current.state, thing, inHand).flatMap(
     ({ by, fact, value, words }) => {
-      const told = senses.filter((sense) => by.includes(sense));
+      const told: (FactSense | "taste")[] = senses.filter((sense) => by.includes(sense));
+      if (canTaste && by.includes("smell") && (fact === "material" || fact === "condition")) {
+        tasted = true;
+        if (sense === "taste") told.push("taste");
+      }
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
@@ -316,7 +466,7 @@ export function examineThing(
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const marks =
-    seen &&
+    (seen || senses.includes("touch")) &&
     forceMarks(
       thingFasteningHold(
         policy.fastenings ?? [],
@@ -325,12 +475,21 @@ export function examineThing(
         current.state,
       ),
     );
+  if (marks)
+    facts.push({
+      fact: "force",
+      value: "broken",
+      words: marks.trim(),
+      senses: senses.filter((by) => by === "sight" || by === "touch"),
+    });
+  const sounds = soundsAt(policy, current.state, visitor, senses, objectId);
   const text = [
     ...(seen ? [view.description] : []),
+    ...(sense === "listen" ? sounds : []),
     ...(marks ? [marks.trim()] : []),
     ...(more.length
       ? more.map(({ words }) => words)
-      : marks || writing?.notice
+      : marks || writing?.notice || (sense === "listen" && sounds.length)
         ? []
         : ["You notice nothing more about it."]),
     ...(writing?.notice ? [writing.notice] : []),
@@ -338,6 +497,11 @@ export function examineThing(
   return {
     ok: true,
     objectId,
+    choices: informative(facts, {
+      description: seen ? view.description : "",
+      taste: tasted,
+      sounds,
+    }),
     examined: { targetId: view.id, name: view.name, text, facts },
     ...(writing?.learned.length && { learned: writing.learned }),
   };

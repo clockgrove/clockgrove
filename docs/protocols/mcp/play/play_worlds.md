@@ -4,4 +4,4 @@
 
 `play_worlds {token}`
 
-Private list with name, worldId, keeper, lastVisit and visible players (null if unavailable).
+Private list of the joined town and private worlds with name, worldId, keeper, lastVisit and visible players and residents (null if unavailable).

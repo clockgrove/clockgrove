@@ -4,14 +4,17 @@
 import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import {
+  allTierEntries,
   configTimeouts,
   readTierList,
   root,
   tierBudgetProblems,
+  tierListDirectories,
   timeLimit,
 } from "../../scripts/test-tiers.mjs";
 import { initializeTimings } from "../../scripts/test-timings-artifact.mjs";
@@ -285,6 +288,8 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
 it("runs every tier 1 runtime file in exactly one of tier1.yml's shares, evenly by seconds", async () => {
   const workflow = readFileSync(path.join(root, ".github/workflows/tier1.yml"), "utf8");
   const shares = JSON.parse(/^ +share: (\[.+\])$/mu.exec(workflow)[1]);
+  expect(shares).toEqual([1, 2, 3, 4, 5]);
+  expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
@@ -305,9 +310,60 @@ it("runs every tier 1 runtime file in exactly one of tier1.yml's shares, evenly 
   );
   const tier1 = Object.keys(tierList).filter((file) => tierList[file].tier === 1);
   expect(lists.flat().sort()).toEqual(tier1.sort());
+  const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
+  const known = tier1
+    .map((file) => tierList[file].seconds)
+    .filter((s) => s > 0)
+    .sort((a, b) => a - b);
+  const typical = known[Math.floor(known.length / 2)];
   const seconds = lists.map((files) =>
-    files.reduce((sum, file) => sum + tierList[file].seconds, 0),
+    files.reduce((sum, file) => sum + (tierList[file].seconds || typical), 0),
   );
+  for (const [file, entry] of entries)
+    if (!file.startsWith("apps/runtime/")) seconds[0] += entry.seconds || typical;
   // Dealt longest first to the emptiest share, so none is ahead by more than a short file.
   expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(30);
+});
+
+it("reports tier 1 timing drift in both directions without failing assembly", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "tier1-drift-"));
+  try {
+    const entries = allTierEntries(tierListDirectories()).filter(
+      ([, entry]) => entry.tier === 1 && entry.seconds >= 10,
+    );
+    const files = [2, 0.5, 1.1, 0].map((factor, index) => {
+      const [file, entry] = entries[index];
+      return { file, seconds: entry.seconds * factor, result: factor ? "passed" : "pending" };
+    });
+    await writeFile(
+      path.join(directory, "versions.json"),
+      JSON.stringify({ identity: { job: "tier1" } }),
+    );
+    await writeFile(
+      path.join(directory, "run-share.json"),
+      JSON.stringify({ files, complete: false, errors: 0 }),
+    );
+    const { stderr } = await promisify(execFile)(process.execPath, [
+      path.join(root, "scripts/test-timings-artifact.mjs"),
+      "assemble",
+      directory,
+    ]);
+    expect(
+      stderr
+        .trim()
+        .split("\n")
+        .filter((line) => line.startsWith("Tier 1 timing drift:"))
+        .sort(),
+    ).toEqual(
+      files
+        .slice(0, 2)
+        .map(
+          ({ file, seconds }, index) =>
+            `Tier 1 timing drift: ${file} measured ${seconds.toFixed(1)} s, declared ${entries[index][1].seconds} s`,
+        )
+        .sort(),
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

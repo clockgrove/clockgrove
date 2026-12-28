@@ -18,6 +18,7 @@ import {
   decideLivingSense,
   declaredActors,
   type HeardSound,
+  identifiableItem,
   livingLook,
   lookAsVisitor,
   type MobilityState,
@@ -32,6 +33,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
   type VisitorTransition,
+  visitorBodySenses,
   visitorItem,
   visitorItemById,
   type WorldPerceptionPolicy,
@@ -177,6 +179,7 @@ function settle(input: Settlement | PhysicalSettlement) {
     if ("commandId" in payload)
       hearings.push({ ...payload, eventId, own: sameVisitor(payload, input) });
   }
+  let lightOutcome: string | undefined;
   const found: { id: ObjectId; name: string }[] = [];
   let after: WorldState | ThingLookup = before;
   if ("after" in action) {
@@ -244,6 +247,11 @@ function settle(input: Settlement | PhysicalSettlement) {
         fact.kind === "light-changed" && input.asked ? { ...fact, asked: input.asked } : fact,
       );
       if (fact.kind === "light-changed") {
+        if (!input.asked && visitorBodySenses(input.policy).includes("sight")) {
+          const lamp = identifiableItem(input.policy, input, fact.objectId, true);
+          if (lamp)
+            lightOutcome = fact.burning ? `${lamp.name} is now lit.` : `${lamp.name} went out.`;
+        }
         const seen = witnessedLight(
           input,
           fact.objectId,
@@ -327,6 +335,7 @@ function settle(input: Settlement | PhysicalSettlement) {
     events,
     senses,
     found,
+    lightOutcome,
     changes: visitorSoundChanges({ hearings }, input),
   } as const;
 }

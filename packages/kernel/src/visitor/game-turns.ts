@@ -79,7 +79,7 @@ export function turnView(
   game: GameDeclaration,
   open: OpenGame,
   viewer: GamePerson,
-  nameOf: (id: string) => string,
+  nameOf: (player: GamePerson) => string,
 ) {
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined) return null;
@@ -89,7 +89,7 @@ export function turnView(
   return {
     ...phase,
     ...(next && {
-      player: { id: next.personaId, name: nameOf(next.personaId), you: samePerson(next, viewer) },
+      player: { id: next.personaId, name: nameOf(next), you: samePerson(next, viewer) },
     }),
     acts: own?.acts ?? 0,
     done: own?.done ?? false,

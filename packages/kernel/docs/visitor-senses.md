@@ -144,7 +144,7 @@ recording and `sight` for a photograph or film. Characters perceive a recorded
 ## Living looks
 
 Personal discoveries distinguish a member from its group across changes of light and holder.
-A previously carried hidden thing lying loose is public by sight until picked up or enclosed.
+A previously carried hidden thing lying loose is public by sight. The same goes for a find in a visible carrier’s hand or behind only open lids. Seeing it grants no reach into their hands. A direct gift or trade lets the recipient remember and use it later.
 In darkness an ungrouped light inside an open container can be named without seeing its parent.
 The living look keeps inventory handles and lists each possession in `carried`, with wear and
 light as perceived. Carrying worlds give the actual mass borne in `loadGrams`.

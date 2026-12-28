@@ -1038,7 +1038,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (memberRoom && anchor) returned = { memberRoom, anchor };
             }
           }
-          const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
+          const fields = request.command.payload;
+          const travels =
+            [VISITOR_JOIN, VISITOR_MOVE].includes(type) ||
+            (type === "visitor.care" &&
+              visitorPolicy?.playerNeeds?.setback &&
+              fields &&
+              typeof fields === "object" &&
+              "confirmCommandId" in fields);
           const company =
             caller && travels && locked.document.state.place
               ? await readPartyMemberships(this.client, place, [caller.principalId, ...companions])
@@ -1075,7 +1082,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
-          const fields = request.command.payload;
           if (
             (request.command.type === "visitor.commons" ||
               request.command.type === "visitor.mobility" ||
@@ -1195,8 +1201,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             return error;
           }
           // The journal went back in this transaction, so an undo that is not recorded must not stand.
-          if (back?.aggregate !== undefined && stepped.outcome !== "committed")
-            throw new Error("an undo was refused after the world went back");
+          if (taken && !("refused" in taken) && stepped.outcome !== "committed")
+            throw new Error("a save or undo was refused after the journal changed");
           unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
@@ -1960,4 +1966,30 @@ export async function mayRestore(
     [scope.tenantId, scope.worldId, roles.includes("owner")],
   );
   return record(result.rows[0], "restore right").allowed === true;
+}
+
+/** A repeat look can answer the same question without issuing another act. */
+export async function readFatalQuestion(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scene: string,
+) {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT command_id, result #>> '{value,refusal,reason}' AS question
+ FROM clockgrove.command_receipts
+ WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
+ AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+ AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
+ ORDER BY committed_at DESC, command_id LIMIT 1`,
+      [authorization.tenantId, scene],
+    ),
+  );
+  if (!rows.length) return;
+  const row = record(rows[0], "fatal question");
+  return {
+    question: text(row, "question"),
+    yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
+    no: "Leave the step unconfirmed.",
+  };
 }

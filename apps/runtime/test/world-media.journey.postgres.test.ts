@@ -3,6 +3,8 @@
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
 
 import { expect, it } from "vitest";
+import { localFactory } from "../../../infra/media-factory.js";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -122,7 +124,10 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       art: true,
       factory: {
         spendCapMicrousd: 300000,
-        mediaFactory: { paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } },
+        mediaFactory: localFactory(
+          JSON.stringify({ paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } }),
+          "recording",
+        )!,
         mediaCommand: async (verb, frame, options) => {
           jobs.push(verb);
           if (jobs.length > 4) throw new Error("lost command");
@@ -144,6 +149,14 @@ it("plays in words with generation off even when file uploads are enabled", asyn
     const plain = await tool("play_look", { token });
     const { available } = await tool("play_look", { token, turnMedia: "available" });
     expect(available).toEqual([]);
+    const client = new WorldClient(live.origin);
+    const result = await client.readTurnMedia(
+      async () => token,
+      decodeBrowserScope(live.scope),
+      { turnMedia: "available" },
+      new AbortController().signal,
+    );
+    expect(result).toEqual({ version: 1, available: [], content: [] });
     const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
     expect(seen.look).toEqual(plain.look);
     expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([

@@ -102,13 +102,10 @@ async function settings(
                 ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                 : { status: "allowed" },
         },
-        ...(await readMediaSettings(
-          server.bindings.mediaDesk,
-          scope,
-          context.principalId,
-          await server.mediaGrant(scope, context),
-          { presents: presents ?? "text", forms: forms ?? [] },
-        )),
+        ...readMediaSettings(await server.mediaGrant(scope, context), {
+          presents: presents ?? "text",
+          forms: forms ?? [],
+        }),
         ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
       };
     } else {

@@ -1,0 +1,71 @@
+// test-tier: 0
+// test-seconds: 30
+// test-claim: The shared SDK discovers media and receives captions and files from the player's world alone.
+import { expect, it } from "vitest";
+import {
+  decodeBrowserScope,
+  SoundVisits,
+  WorldClient,
+} from "../../../packages/client/src/index.js";
+import { lighthouseWorld } from "./lighthouse-world.js";
+import { recordedFactory } from "./recorded-factory.js";
+
+it("reads a visitor's picture and sound at their play origin", async () => {
+  const { factory, inputs } = recordedFactory({ clips: true });
+  const command = factory.mediaCommand;
+  let damage = false;
+  factory.mediaCommand = async (...args) => {
+    const frame = await command(...args);
+    if (!damage) return frame;
+    const end = frame.indexOf(10);
+    const header = JSON.parse(frame.toString("utf8", 0, end));
+    header.transcript.push({ words: "untimed" });
+    return Buffer.concat([Buffer.from(JSON.stringify(header)), frame.subarray(end)]);
+  };
+  await lighthouseWorld(
+    "",
+    async ({ tool, live }) => {
+      const { token, personaId } = await tool("play_join", { name: "Ada" });
+      const client = new WorldClient(live.origin);
+      const scope = decodeBrowserScope(live.scope);
+      const credential = async () => token;
+      const signal = new AbortController().signal;
+      expect(
+        await client.readTurnMedia(credential, scope, { turnMedia: "available" }, signal),
+      ).toEqual({
+        version: 1,
+        available: ["pictures", "painting", "strip", "sound", "radio"],
+        content: [],
+      });
+      expect(inputs).toHaveLength(0);
+      let now = 0;
+      const visits = new SoundVisits({ now: () => now });
+      expect(visits.returning()).toBe(true);
+      now += 1799999;
+      expect(visits.returning()).toBe(false);
+      now += 1800000;
+      expect(visits.returning()).toBe(true);
+      const request = {
+        turnMedia: "both" as const,
+        answer: { guestId: "another" },
+        lines: ["invented"],
+      };
+      const turn = await client.readTurnMedia(credential, scope, request, signal);
+      expect(turn.answer?.guestId).toBe(personaId);
+      expect(turn.content).toEqual([
+        { type: "text", text: expect.stringContaining("Lighthouse hall") },
+        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBORw0KGgo/u) },
+        { type: "text", text: expect.stringContaining("Clip transcript:") },
+        { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
+      ]);
+      expect(inputs.map((job) => job.answer.guestId)).toEqual([personaId, personaId]);
+      damage = true;
+      const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
+      expect(refused.content).toEqual([
+        { type: "text", text: expect.stringContaining("unavailable") },
+      ]);
+      expect(refused.answer?.guestId).toBe(personaId);
+    },
+    { art: true, factory },
+  );
+});

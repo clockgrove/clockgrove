@@ -8,10 +8,17 @@ import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { visitorRequest } from "../../../packages/client/src/index.js";
+import {
+  decodeBrowserScope,
+  hearingWindow,
+  reviewRequest,
+  visitorRequest,
+  WorldClient,
+} from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { recordedFactory } from "./recorded-factory.js";
 import { wickerfold } from "./wickerfold-world.js";
 
 const hidden = "The seed came from Marlow.";
@@ -81,7 +88,15 @@ it("keeps the account shut through play and opens it only to the players on surr
   const source = JSON.parse(await readFile(manifest, "utf8"));
   for (const [name, edit] of [
     ["behavior", { stances }],
-    ["visitors", { games: [{ ...game, revealKnowledge: true }] }],
+    [
+      "visitors",
+      {
+        notebook: true,
+        allowedMedia: ["picture", "ambient_sound"],
+        guestMedia: ["picture", "ambient_sound"],
+        games: [{ ...game, revealKnowledge: true }],
+      },
+    ],
   ] as const) {
     const file = `policies/${name}.json`;
     const path = join(pack, "resources", file);
@@ -94,7 +109,9 @@ it("keeps the account shut through play and opens it only to the players on surr
   await writeFile(manifest, encodeResource(source));
   await writeFile(manifest, encodeResource((await localWorldSource(pack, "knowledge")).manifest));
   const start = await guestWorlds(onTestFinished);
-  const { world, client } = await start("village", true, pack);
+  const { factory, inputs, results } = recordedFactory();
+  factory.mediaFactory.paid.allowanceMicrousd = factory.mediaFactory.paid.limitMicrousd;
+  const { world, client } = await start("village", true, pack, factory);
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   onTestFinished(() => client.close());
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -124,6 +141,20 @@ it("keeps the account shut through play and opens it only to the players on surr
   await act(b.token, "game-join", { gameId });
   const scope = await guestScope(world.origin, a.token);
   const post = poster(world.origin);
+  const sdk = new WorldClient(world.origin);
+  const review = (
+    token: string,
+    from: number,
+    until: number,
+    presents: "text" | "sound" = "sound",
+  ) =>
+    sdk.readTurnMedia(
+      async () => token,
+      decodeBrowserScope(scope),
+      { turnMedia: "review", gameId, actor: personId, from, until, presents },
+      new AbortController().signal,
+    );
+  expect((await review(a.token, 0, 5000)).content).toEqual([]);
   const context = await (
     await post("/v1/runtime/visitors/context", { version: 1, ...scope }, a.token)
   ).json();
@@ -186,6 +217,56 @@ it("keeps the account shut through play and opens it only to the players on surr
     expect(
       knowledge.moments.filter((m: { event: string }) => m.event === "social.answered"),
     ).toHaveLength(token === b.token ? 1 : 0);
+    if (token === a.token) {
+      const character = actors.find((one: { actor: string }) => one.actor === personId);
+      const at = character.sounds.find((one: { effect: string }) => one.effect === "clapping").at;
+      expect(reviewRequest(gameId, character, at, at)).toBeNull();
+      expect(reviewRequest(gameId, character, at + 5000, at + 5001)).toBeNull();
+      expect(hearingWindow(character, at + 500, at + 1500)?.transcript).toContainEqual({
+        start: 0,
+        end: 1,
+        name: "wick.bettany’s memory of clapping.",
+      });
+      expect((await review(c.token, at, at + 5000)).content).toEqual([]);
+      expect((await review(token, at + 5000, at + 5001)).content).toEqual([]);
+      expect((await review(token, at + 500, at + 1500, "text")).content[0]).toEqual({
+        type: "text",
+        text: "Clip transcript: wick.bettany’s memory of clapping.",
+      });
+      expect(inputs).toHaveLength(0);
+      const board = await sdk.readTurnMedia(
+        async () => token,
+        decodeBrowserScope(scope),
+        { turnMedia: "board", gameId },
+        new AbortController().signal,
+      );
+      expect(board.content[1]?.type, JSON.stringify(board.content[0])).toBe("image");
+      expect(inputs[0]?.revealed).toBe(knowledge.words);
+      let clip = await review(token, at + 500, at + 1500);
+      if (JSON.stringify(clip.content).includes("took too long")) {
+        await expect
+          .poll(async () => {
+            clip = await review(token, at + 500, at + 1500);
+            return JSON.stringify(clip.content);
+          })
+          .not.toContain("still making");
+      }
+      expect(
+        inputs[1]?.memory,
+        JSON.stringify(clip.content[1]?.type === "text" ? clip.content : []),
+      ).toEqual({
+        witness: personId,
+        lengthMs: 1000,
+        sounds: [{ effect: "clapping", distance: 0, at: 0, lengthMs: 1000 }],
+      });
+      expect(clip.content[1]?.type, JSON.stringify([clip.content[0], results[1]])).toBe("audio");
+      expect((await review(token, at + 500, at + 1500)).content).toEqual(clip.content);
+      expect((await review(token, at, at + 2000)).content).toEqual([
+        { type: "text", text: "Clip transcript: wick.bettany’s memory of clapping." },
+        { type: "text", text: expect.stringContaining("used up its media budget") },
+      ]);
+      expect(inputs).toHaveLength(2);
+    }
     const facts = actors.find((one: { actor: string }) => one.actor === personId).facts;
     const reply = facts.find((f: { said?: string }) => f.said === lie);
     expect(reply).toMatchObject({ source: "lie", words: hidden, truth: true });

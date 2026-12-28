@@ -17,10 +17,11 @@ export const waitingGuestFamily: GuestFamily<"waiting"> = {
     fields: { acts: { order: 37, value: ({ acts }) => (Array.isArray(acts) ? acts : undefined) } },
   },
   answered: ({ value }) => {
+    const feedback =
+      typeof value.restReason === "string" ? { restReason: value.restReason } : undefined;
     if (Array.isArray(value.waitingFor))
-      return { waitingFor: value.waitingFor, simulationTime: value.simulationTime };
-    const choice =
-      typeof value.allowSkip === "boolean" ? { allowSkip: value.allowSkip } : undefined;
+      return { ...feedback, waitingFor: value.waitingFor, simulationTime: value.simulationTime };
+    const choice = typeof value.allowSkip === "boolean" ? { allowSkip: value.allowSkip } : feedback;
     const waited = message(value.waited);
     if (waited === undefined) return choice;
     const roused = message(waited.roused);

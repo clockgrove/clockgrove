@@ -116,6 +116,7 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   );
   expect((await ask("play_why", { token, gameId: "game-2" })).score).toEqual({
     name: "Finish",
+    maximum: 4,
     yours: 4,
     changes: [{ act: "move", commandId, worth: 4, says: "First up!", at: bonus.at }],
   });

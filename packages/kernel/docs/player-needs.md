@@ -37,9 +37,15 @@ confirm a death.
 
 For a setback supply the resolved wake frame to care and retain it and the rule for replay. Both
 are bound to the warning. Confirmation releases lifts, ends standing orders and removes cover.
-Selected direct possessions stay at the fall. The others travel with their contents. Extinguishing
-affects carried lights on both sides of the split. The same body wakes with full health less the
+Selected possessions stay at the fall with their contents, even inside a retained bag.
+Detach them before moving the retained roots. Extinguishing affects lights and unsealed
+material fires on both sides of the split. The same body wakes with full health less the
 cost, keeping other needs and conditions. Without a setback the dead body remains where it fell.
+
+Only full sight before recovery identifies the fallen player. Active cover screens them.
+The care fact records the room and resident witnesses for private perception replay. A
+resident who sees the fall remembers the player in a direct episode. A wake in another
+place produces no separate sight or sound of leaving.
 
 [word-budget]: # (159)
 

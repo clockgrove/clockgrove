@@ -60,6 +60,17 @@ on both things and takes the flame from the actual light or a burning material. 
 act defaults to the same ten seconds of play time as pickup. Its commons fact records
 the resolved contact and setter. Replay applies that contact without consuming an exposure.
 
+The private command answer gives immediate changes in `elementOutcomes`. Sight
+can tell a flame, softened wax, amounts transferred and spills. Touch can tell
+heat and contents in hand. A listener can hear a splash without seeing what
+spilled. Scene replay resolves each witness separately, including the last
+lit view before extinction. Interval changes such as burnout reach everyone
+who perceives them, including the actor, through the scene feed.
+A witness with sight gets a room light change once even when the contact is hidden.
+Resolve broken pieces by their current individual handles. Record sun and cold
+effects before fire spreads. A holder can feel drying, warming and cooling.
+Freezing and the loss of visible soaking also show to local witnesses.
+
 ## Reading a place and its things
 
 A look gives `elementFacts` by individual public handle or `here`, with the same

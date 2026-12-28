@@ -24,7 +24,8 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
     undefined,
     {
       time: "play",
-      policy: ({ entities }) => ({
+      policy: ({ entities, spaces }) => ({
+        spaces: spaces.map((room) => (room.id === gallery ? { ...room, dark: true } : room)),
         // Finish care before the first point of passive healing.
         actLengths: { care: 1 },
         carrying: true,
@@ -93,10 +94,11 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
       `SELECT result#>>'{value,refusal,reason}' FROM clockgrove.command_receipts WHERE command_id='${stale}'`,
     ),
   ).toBe(
-    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
+    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will leave Hammer in Lighthouse hall and keep the rest. Your lights will go out. No saved points will be erased. Take the fatal step?",
   );
   expect(await rows()).toEqual(before);
   await confirm(stale);
+  expect(await look(mine)).toMatchObject({ moves: 1, light: "dark", place: { id: gallery } });
   const recovered = await rows();
   expect(recovered).toMatchObject({
     body: { spaceId: gallery, needs: { health: 8300 } },
@@ -107,6 +109,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(recovered.body).not.toHaveProperty("needs.exposureMs");
   expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
   expect(await rows()).toEqual(before);
+  expect(await look(mine)).toMatchObject({ moves: 0, place: { id: hall } });
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
   expect(friend.items).toContainEqual(
     expect.objectContaining({ category: "danger", private: true, text: "Smoke drifts in." }),

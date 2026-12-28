@@ -11,7 +11,7 @@ import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityAction, MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
-import { visitorHandle, visitorItem } from "./things.js";
+import { visitorHandle, visitorItem, visitorItemById } from "./things.js";
 
 type Observer = VisitorIdentity & { readonly spaceId: SpaceId };
 
@@ -25,8 +25,7 @@ export function sharedGamesOf(policy: VisitorMap, state: WorldState, who: Observ
   );
 }
 
-// Keep the evidence from before a pickup. Once it is in another's hands the
-// ordinary view deliberately stops naming it.
+// Take evidence before movement. Each enclosed item needs its own line of sight.
 // package-export
 export function recallWitnesses(
   policy: VisitorMap,
@@ -34,20 +33,17 @@ export function recallWitnesses(
   who: Observer,
   action: Exclude<MobilityAction, { kind: "crossSpace" }>,
   mayStartSharedGame = false,
+  inside = false,
 ) {
   const { objectId } = action;
   const { state } = current;
-  if (
-    action.kind === "drop" ||
-    action.kind === "placeInContainer" ||
-    (action.kind === "give" && action.recipient.kind === "character")
-  )
+  if (action.kind === "drop" || (action.kind === "give" && action.recipient.kind === "character"))
     return;
   const games = sharedGamesOf(policy, state, who);
   if (!games.length && !mayStartSharedGame) return;
   const thing = findEntity(state.entities, objectId);
   if (!thing) return;
-  const item = policy.entities.find((item) => item.id === objectId);
+  const item = visitorItemById(policy, objectId);
   if (!item) return;
   const visitors = visitorsOf(state);
   const recipient =
@@ -66,8 +62,8 @@ export function recallWitnesses(
     const key = visitorKey(body);
     if (
       thing.carriage?.witnesses?.includes(key) ||
-      samePerson(who, body) ||
-      (recipient === body.personaId && body.spaceId === who.spaceId)
+      (!inside &&
+        (samePerson(who, body) || (recipient === body.personaId && body.spaceId === who.spaceId)))
     )
       seen.add(key);
     else if (body.spaceId === who.spaceId) {
@@ -76,7 +72,7 @@ export function recallWitnesses(
       if (
         (lit || item.discoverBy) &&
         visitorItem(policy, { ...body, senses }, item, lit)?.id === visitorHandle(policy, item) &&
-        visitorInView(policy, current, body, body.spaceId)?.has(objectId)
+        visitorInView(policy, current, { ...body, senses }, body.spaceId)?.has(objectId)
       )
         seen.add(key);
     }

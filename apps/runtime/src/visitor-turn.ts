@@ -62,6 +62,7 @@ export async function readVisitorTurn(
       gameId: visitor.worldId,
       guestId: personaId,
       turn: 0,
+      moves: sight.moves,
       score: 0,
       outcome: "playing",
       look: {

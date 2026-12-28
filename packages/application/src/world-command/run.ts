@@ -145,6 +145,7 @@ export async function runWorldCommand(
       placementPolicy.workActs?.length ||
       pursuers ||
       placementPolicy.residentRounds?.length ||
+      (placementPolicy.carrying && behavior?.policy?.trading && behavior.policy.utility?.work) ||
       ("game" in placementPolicy &&
         placementPolicy.game &&
         typeof placementPolicy.game === "object" &&
@@ -548,6 +549,7 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
+                  visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,
                   ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),

@@ -30,7 +30,7 @@ export function undoneElsewhere(
   games: readonly GameDeclaration[] | undefined,
 ): readonly PlaceRecord[] | undefined {
   const [undone] = events;
-  if (back === undefined || "refused" in back || back.places.length === 0 || !undone || !route)
+  if (back === undefined || !("acts" in back) || back.places.length === 0 || !undone || !route)
     return undefined;
   const closures = undoneFactOf((undone.payload as { fact: unknown }).fact)?.closures;
   const { tenantId, worldId, timelineId } = command.target;

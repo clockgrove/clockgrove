@@ -68,6 +68,13 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   await act(b, { kind: "go", exit: "north" });
   expect((await look(a)).people).toEqual([]);
   expect((await refused(handle)).code).toBe("not-at-entry");
+  // What was given away comes back only with the new owner's leave. From afar the refusal names no owner.
+  const calling = { kind: "carry", act: "recall", thingId: handle };
+  expect((await run(a, "play_act", { action: calling })).outcome).toMatchObject({
+    status: "refused",
+    code: "unavailable",
+  });
+  await act(b, { kind: "own-allow", objectId: handle, to: a.personaId });
   const home = expect.objectContaining({ id: handle, name: "Axe" });
   expect((await carry(a, "recall")).things).toContainEqual(home);
   expect((await run(b, "shared_look")).perceived).toContain(

@@ -18,7 +18,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | Body: `visitor`, every visitor's body, or a manifest archetype id, every character's of that kind | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
-| | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, kept in that order; may be empty |
+| | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, `taste`, kept in that order; may be empty |
 | | `wetness` | `dry`, `damp`, `soaked` |
 | | `heat` | `frozen`, `cold`, `warm`, `hot`, `burning`, `charred` |
 | | `capacity` | positive integer measures |
