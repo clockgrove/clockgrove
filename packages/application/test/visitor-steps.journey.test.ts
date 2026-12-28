@@ -217,6 +217,7 @@ async function step(
   [name, type, body, personaId = A, held]: Act,
   document: LivePartition["document"],
   live?: LivePartition,
+  pack = behavior,
 ): Promise<WorldCommandAppend> {
   const state = live?.head ?? document.state;
   const { revision } = state;
@@ -270,10 +271,10 @@ async function step(
       },
     } as never,
     {
-      behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
+      behavior: { behaviorFor: async () => pack, visitorPolicyFor: async () => installed },
       visitors: {
-        contentHash: behavior.contentHash,
-        spaceDefinitions: [{ id: GREEN, frame: bare.pose }],
+        contentHash: pack.contentHash,
+        spaceDefinitions: [{ id: GREEN, frame: type === "visitor.bring" ? state.spatialFrames[0] : bare.pose }],
         policy: installed,
       },
       journal: {
@@ -285,7 +286,7 @@ async function step(
             schedules: [],
             coveredHeadSequence: 0n,
             revision,
-            packContentHash: behavior.contentHash,
+            packContentHash: pack.contentHash,
             visitorAnchor: name === "join" ? null : GREEN,
             holdings: {
               possessions: held ? [{ objectId: "ball", holder }] : [],
@@ -521,17 +522,22 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
   const bring: Act = ["bring", "visitor.bring", {item}];
   const counts = [];
   for (const size of [100, 50_000]) {
+    const initial = base.partition.state;
+    const extras = Array.from({length:size-initial.entities.length}, (_,i) => ({
+      ...thing(`extra-${i}`, "away"), pose: initial.entities[0]!.pose,
+    }));
     const document = {
-      state: village(size),
-      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      state: createWorldState({...initial, visitors: VISITORS, entities:[...initial.entities,...extras]} as never),
+      schedules: base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };
     expect(document.state.entities).toHaveLength(size);
     const live = new LivePartition(document);
-    await step("open", ACTS[2]!, document, live);
-    live.settle(true);
+    const weather = {...base.pack.pack, archetypes:[...base.pack.pack.archetypes, "loose.thing@1"]};
+    live.begin(weather);
+    live.settle(false);
     const before = live.steps()!;
-    const result = await step("picture", bring, live.document, live);
+    const result = await step("picture", bring, live.document, live, weather);
     expect(result.outcome).toBe("committed");
     live.settle(true);
     const taken = difference(live.steps()!, before);
@@ -539,7 +545,7 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
     counts.push(taken);
     expect(live.thing(broughtObjectId(item))).toMatchObject({spaceId: GREEN, archetypeId: "clockgrove.brought-photo@1"});
     if (size === 100) {
-      const plain = await step("picture", bring, document);
+      const plain = await step("picture", bring, document, undefined, weather);
       expect(result.events).toEqual(plain.events);
       expect(result.state!.stateHash).toBe(plain.state!.stateHash);
     }
