@@ -18,9 +18,7 @@ const policy = {
   ],
 };
 
-it("offers the same tries on dark ways and gives nothing away for guessed ones", async ({
-  onTestFinished,
-}) => {
+it("keeps blocked ways and unseen fastenings out of a dark menu", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call } = await start("dark", true, undefined, {
     time: "play",

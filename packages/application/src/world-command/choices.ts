@@ -1,10 +1,10 @@
 import { ContractDecodeError, decodeAttributionEnvelope } from "@clockgrove/contracts";
 import { emptyVisitorSenses, visitorsOf } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "../authentication.js";
-import { refused } from "../visitor/act.js";
 import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { admitVisitorAct } from "../visitor-command.js";
-import { runVisit, type visitorMoveJudge } from "./visit.js";
+import { VisitorBusyError } from "./play-time.js";
+import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
 
 type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
 
@@ -56,11 +56,7 @@ export function visitorChoices(
   });
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
   const candidates: Candidate[] = [...view.extra];
-  const judge = (
-    type: string,
-    payload: object,
-    inspect?: import("./visit.js").Visit["inspect"],
-  ) => {
+  const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
     const asked = {
       ...request,
       command: {
@@ -71,17 +67,22 @@ export function visitorChoices(
       },
     };
     const admitted = admitVisitorAct(asked, installed);
-    return runVisit(
-      { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
-      asked,
-      snapshot,
-      attribution,
-      behavior,
-      state,
-      snapshot.visitorSenses ?? emptyVisitorSenses,
-      undefined,
-      shared,
-    );
+    try {
+      return runVisit(
+        { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
+        asked,
+        snapshot,
+        attribution,
+        behavior,
+        state,
+        snapshot.visitorSenses ?? emptyVisitorSenses,
+        undefined,
+        shared,
+      );
+    } catch (error) {
+      if (error instanceof VisitorBusyError) return undefined;
+      throw error;
+    }
   };
   judge("visitor.examine", { schemaVersion: 1, target: "here" }, (act) => {
     const scene = visitorScene(act, "", { people: view.people, residents: [], passed: [] });
@@ -91,12 +92,12 @@ export function visitorChoices(
         for (const candidate of bound(offer)) candidates.push(candidate);
       }
     }
-    return refused({ code: "inspection", reason: "Read only." });
   });
   return candidates.filter((candidate) => {
     if (!view.available(candidate)) return false;
     try {
       const result = judge(candidate.type, candidate.payload);
+      if (!result) return false;
       if (result.outcome === "committed") return true;
       const answer = result.stableResult as { refusal?: { code?: string } };
       return answer.refusal?.code === "confirmation-required";

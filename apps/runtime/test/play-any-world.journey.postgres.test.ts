@@ -156,7 +156,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(piece).toEqual({ id: expect.any(String), name: "Shell", private: true });
   const put = { kind: "play-piece", pieceId: piece.id };
   expect(seen.may.act).toContainEqual(put);
-  const shown = await play("play_act", { action: { ...put, pieceId: piece.id } });
+  const shown = await play("play_act", { action: put });
   expect(shown.outcome).toMatchObject({ status: "committed" });
   expect(shown.may.act).not.toContainEqual(put);
 

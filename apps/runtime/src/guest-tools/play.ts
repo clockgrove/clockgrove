@@ -43,6 +43,33 @@ async function openActs(
   }
 }
 
+// Player-authored choices stay discoverable without suggesting invented words,
+// orders, amounts or results. A missing thing or person alone is never a prompt.
+const playerInputs = new Set([
+  "text",
+  "instruction",
+  "sound",
+  "result",
+  "answers",
+  "orders",
+  "option",
+  "quantity",
+  "times",
+  "name",
+  "description",
+  "word",
+  "label",
+  "price",
+  "pieceIds",
+]);
+function missingFields(choice: Fields) {
+  const spec = playedActs.get(String(choice.kind));
+  if (!spec) return [];
+  return Object.keys(spec.properties).filter(
+    (key) => key !== "token" && !spec.optional.includes(key) && choice[key] === undefined,
+  );
+}
+
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
@@ -65,29 +92,21 @@ async function tell(
     const offered = catchingUp
       ? []
       : await openActs(shared, token, scope, world, fresh ? seen : undefined);
-    const act = offered.filter(
-      ({ kind }) => kind === "wait" || (world.steppedOut === true && kind === "sleep"),
+    const act = offered.filter(({ kind }) => kind === "wait");
+    // A stepped-out visitor sees no targets. A one-minute wait is the shortest
+    // timed command and also works in worlds that declare no rousing events.
+    if (world.steppedOut === true && offered.some((a) => a.kind === "sleep"))
+      act.push({ kind: "sleep", minutes: 1 });
+    const inputs = offered.filter((choice) =>
+      missingFields(choice).some((field) => playerInputs.has(field)),
     );
-    if (world.steppedOut === true)
-      for (const choice of act) if (choice.kind === "sleep") choice.minutes = 1;
-    const inputs = offered.filter((choice) => {
-      const spec = playedActs.get(String(choice.kind));
-      return (
-        spec &&
-        Object.keys(spec.properties).some(
-          (key) => key !== "token" && !spec.optional.includes(key) && !(key in choice),
-        )
-      );
-    });
-    if (!catchingUp && offered.length)
+    if (offered.length)
       for (const choice of list(world.ready)) {
         const spec = playedActs.get(String(choice.kind));
         if (
           !spec ||
-          Object.keys(choice).some((key) => key !== "kind" && !(key in spec.properties)) ||
-          Object.keys(spec.properties).some(
-            (key) => key !== "token" && !spec.optional.includes(key) && choice[key] === undefined,
-          )
+          missingFields(choice).length ||
+          Object.keys(choice).some((key) => key !== "kind" && !(key in spec.properties))
         )
           continue;
         if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
