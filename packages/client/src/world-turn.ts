@@ -69,6 +69,16 @@ const look = lenient(
     burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
     self: lenient({ wetness: integer, warm: flag, cold: flag }),
+    elementFacts: list(
+      lenient({
+        subject: string,
+        fact: string,
+        words: string,
+        senses: list(choice("sight", "touch", "smell", "hearing")),
+        value: (value, path) =>
+          typeof value === "number" ? integer(value, path) : string(value, path),
+      }),
+    ),
     elements: list(
       lenient({
         id: string,

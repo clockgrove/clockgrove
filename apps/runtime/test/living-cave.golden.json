@@ -41,7 +41,23 @@
           "wetness": "dry"
         }
       ],
-      "people": []
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ]
     },
     "perceived": [],
     "time": {
@@ -92,7 +108,23 @@
           "wetness": "dry"
         }
       ],
-      "people": []
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ]
     },
     "perceived": [],
     "time": {
@@ -146,7 +178,23 @@
           "wetness": "dry"
         }
       ],
-      "people": []
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ]
     },
     "perceived": [],
     "time": {
@@ -321,7 +369,23 @@
           "wetness": "dry"
         }
       ],
-      "people": []
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ]
     },
     "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
     "time": {
@@ -380,7 +444,23 @@
           "wetness": "dry"
         }
       ],
-      "people": []
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ]
     },
     "perceived": ["The stone sings in the hut."],
     "time": {
