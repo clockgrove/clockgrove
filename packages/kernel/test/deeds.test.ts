@@ -105,7 +105,13 @@ function mind(owner: string) {
 }
 
 /** What `listener`, trusting `speaker` this much, hears when it is told all of `belief`. */
-function hears(speaker: string, listener: string, belief: BeliefRevisedPayload, at: number, trust = 5000) {
+function hears(
+  speaker: string,
+  listener: string,
+  belief: BeliefRevisedPayload,
+  at: number,
+  trust = 5000,
+) {
   const { subjectId, relation, deed } = tellOfDeed(belief, listener);
   return hearDeed(
     { speakerId: speaker, deedId: subjectId, kind: relation as DeedKind, claim: deed! },
@@ -386,7 +392,10 @@ describe("perceiving", () => {
 
     const shelved = await watching([
       ["containment.put", { objectId: "jar", containerId: "bag" }],
-      ["containment.transferred", { objectId: "jar", fromContainerId: "bag", toContainerId: "shelf" }],
+      [
+        "containment.transferred",
+        { objectId: "jar", fromContainerId: "bag", toContainerId: "shelf" },
+      ],
     ]);
     expect(shelved.believed).toEqual(["took jar", "returned jar"]);
     expect(shelved.doers).toEqual(["ada", "ada"]);
