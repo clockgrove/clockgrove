@@ -28,7 +28,17 @@ const MAX_WHY_LENGTH = 512;
 const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
 /** Kinds of act a player can order that take no time in any world, and `take`, which names a pickup. */
 // package-export
-export const UNTIMED_ORDERS: readonly string[] = ["take", "show", "pass", "play-piece", "wait"];
+export const UNTIMED_ORDERS: readonly string[] = [
+  "take",
+  "show",
+  "pass",
+  "play-piece",
+  "wait",
+  "say",
+  "whisper",
+  "listen",
+  "touch",
+];
 
 /**
  * Acts outside sealed play, including coming, going and taking back an act in person.
