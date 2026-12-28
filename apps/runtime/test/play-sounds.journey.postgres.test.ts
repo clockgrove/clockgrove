@@ -96,7 +96,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       ] as const) {
         const action = { kind, target: "east" };
         const turn = await play({ action });
-        expect(turn.result.outcome).toMatchObject({
+        expect(turn.result.outcome, JSON.stringify(turn.result.outcome)).toMatchObject({
           status: "committed",
           fastening,
           performed: action,
