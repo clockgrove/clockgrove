@@ -23,7 +23,7 @@ import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
 import { visitorInventory } from "../visitor/possessions.js";
 import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
 import { handlingAudience, residentUses } from "../visitor/witnesses.js";
-import type { WorldContext, WorldKernelInput } from "./input.js";
+import type { WorldContext, WorldKernelInput, WorldKernelResult } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { sharedWorld } from "./ownership.js";
 import { characterWalk, screenedByCover } from "./pursuit.js";
@@ -347,7 +347,12 @@ export function roundStep(
   due: Due,
   schedules: WorldKernelInput["schedules"],
   mover: string | undefined,
-) {
+): {
+  moves: WorldKernelResult["events"];
+  actions: Effect[];
+  blocked?: boolean;
+  mutations?: WorldKernelResult["scheduleMutations"] | undefined;
+} {
   const { actorId, round, index, at } = due;
   const actions: Effect[] = [];
   if (
