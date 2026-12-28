@@ -62,7 +62,10 @@ export interface Position {
 export function person(player: number, position: Position) {
   return {
     principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
-    personaId: decodeOpaqueId(position.seating[player - 1]!.persona, "WorldPersonaId"),
+    personaId: decodeOpaqueId(
+      position.seating[player - 1]?.persona ?? `guest-${player}`,
+      "WorldPersonaId",
+    ),
     worldMembershipId: decodeOpaqueId(`member-${player}`, "WorldMembershipId"),
   };
 }
