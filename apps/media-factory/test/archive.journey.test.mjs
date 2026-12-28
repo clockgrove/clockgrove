@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,10 @@ test("installed factory draws and mixes with licensed dependencies", () => {
   const run = (program, args, input) =>
     execFileSync(program, args, { cwd, input, env: { ...process.env, NODE_PATH: "" } });
   try {
-    const archive = run(process.execPath, [join(import.meta.dirname, "../release/pack.mjs"), cwd])
+    const archive = run(process.execPath, [
+      join(import.meta.dirname, "../../../scripts/ci/media-factory-pack.mjs"),
+      cwd,
+    ])
       .toString()
       .trim();
     // Supply the platform packages from the frozen install, as npm would from its cache.
@@ -39,6 +42,8 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     run("npm", [
       "install",
       "--offline",
+      "--cache",
+      join(cwd, "cache"),
       "--install-links",
       "--ignore-scripts",
       "--no-audit",
@@ -56,6 +61,24 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     const notices = read("THIRD_PARTY_NOTICES.txt");
     for (const [name, version] of Object.entries(manifest.dependencies))
       assert.ok(notices.includes(name + "@" + version + " ("), name);
+    for (const file of globSync("node_modules/{*,@*/*}/package.json", { cwd: dir })) {
+      const library = JSON.parse(read(file));
+      assert.ok(notices.includes(library.name + "@" + library.version + " ("), library.name);
+    }
+    for (const name of [
+      "sharp",
+      "heic-decode",
+      "libheif-js",
+      "@audio/encode-mp3",
+      "mpg123-decoder",
+      "codec-parser",
+    ])
+      assert.equal(JSON.parse(read("node_modules/" + name + "/package.json")).name, name);
+    for (const folder of native) {
+      const { name, version } = JSON.parse(readFileSync(join(folder, "package.json")));
+      assert.equal(manifest.optionalDependencies[name], version);
+    }
+    assert.match(notices, /@clockgrove\/assetgrove-make@[^ ]+ \(MIT\)\s+MIT License/u);
     assert.match(
       notices,
       /libheif-js@[^ ]+ \(LGPL-3.0-or-later\)\s+GNU LESSER GENERAL PUBLIC LICENSE/u,

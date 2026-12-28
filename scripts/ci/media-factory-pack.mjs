@@ -4,10 +4,10 @@ import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
-import { external, stageDependencies } from "./notices.mjs";
+import { external, stageDependencies } from "./media-factory-notices.mjs";
 
-const directory = path.resolve(import.meta.dirname, "..");
-const root = path.resolve(directory, "../..");
+const root = path.resolve(import.meta.dirname, "../..");
+const directory = path.join(root, "apps/media-factory");
 const output = path.resolve(process.argv[2]);
 const scratch = await mkdtemp(path.join(tmpdir(), "media-pack-"));
 const stage = path.join(scratch, "package");
@@ -26,7 +26,7 @@ try {
   }).trim();
   const { metafile } = await build({
     absWorkingDir: directory,
-    entryPoints: { "clockgrove-media": "release/clockgrove-media.mjs" },
+    entryPoints: { command: "src/command.ts" },
     outdir: stage,
     entryNames: "[name]",
     outExtension: { ".js": ".mjs" },
@@ -38,9 +38,13 @@ try {
     minify: true,
     metafile: true,
     banner: {
-      js: '#!/usr/bin/env node\nimport { createRequire as mediaRequire } from "node:module"; const require = mediaRequire(import.meta.url);',
+      js: 'import { createRequire as mediaRequire } from "node:module"; const require = mediaRequire(import.meta.url);',
     },
   });
+  await copyFile(
+    path.join(directory, "release/clockgrove-media.mjs"),
+    path.join(stage, "clockgrove-media.mjs"),
+  );
   await chmod(path.join(stage, "clockgrove-media.mjs"), 0o755);
   await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
   await copyFile(path.join(root, "LICENSES/MIT.txt"), path.join(stage, "LICENSE"));

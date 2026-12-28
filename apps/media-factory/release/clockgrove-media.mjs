@@ -1,3 +1,4 @@
-import { main } from "../src/command.ts";
+#!/usr/bin/env node
+import { main } from "./command.mjs";
 
 await main();

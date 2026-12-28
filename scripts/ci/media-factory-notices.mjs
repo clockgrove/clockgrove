@@ -1,9 +1,9 @@
 import { cpSync, existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { checkLicense, componentLicenses } from "../../../scripts/supply-chain.mjs";
+import { checkLicense, componentLicenses } from "../supply-chain.mjs";
 
-const root = path.resolve(import.meta.dirname, "../../..");
+const root = path.resolve(import.meta.dirname, "../..");
 const read = (...parts) => readFileSync(path.join(...parts), "utf8");
 const licence = (name) => read(root, "LICENSES", name + ".txt");
 
@@ -11,7 +11,8 @@ function supplemental(key, manifest) {
   const notice = key.replace(/^@/u, "").replace("/", "-").replace("@", "-") + ".LICENSE";
   const file = path.join(root, "packages/create-clockgrove/release/notices", notice);
   if (existsSync(file)) return read(file);
-  if (key === "heic-decode@2.1.0") return read(import.meta.dirname, "heic-decode-2.1.0.LICENSE");
+  if (key === "heic-decode@2.1.0")
+    return read(root, "apps/media-factory/release", "heic-decode-2.1.0.LICENSE");
   if (manifest.license === "Apache-2.0") return licence("Apache-2.0");
   if (manifest.name.startsWith("@img/sharp-libvips-") && manifest.license === "LGPL-3.0-or-later")
     return licence(manifest.license);
