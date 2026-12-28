@@ -17,9 +17,15 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
   const pack = await mkdtemp(join(tmpdir(), "game-media-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   const kinds = ["picture", "voice", "comic_strip", "ambient_sound"];
+  const narrator = { defaultId: "plain", voices: [{ id: "plain", style: "Use short sentences." }] };
   await writePack(
     pack,
-    await lighthouseSource((policy) => ({ ...policy, allowedMedia: kinds, guestMedia: kinds })),
+    await lighthouseSource((policy) => ({
+      ...policy,
+      narrator,
+      allowedMedia: kinds,
+      guestMedia: kinds,
+    })),
   );
   const room = (held: boolean) =>
     JSON.stringify({
@@ -81,6 +87,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(inputs).toHaveLength(0);
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");
+      expect(picture.answer.narrator).toEqual(narrator);
       expect(inputs[0]!.answer).toEqual(picture.answer);
       const collect = async (form: string, mcp = false) => {
         const read = async (clip?: string) => {
