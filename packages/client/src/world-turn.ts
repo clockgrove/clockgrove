@@ -119,12 +119,13 @@ const look = lenient(
     ),
     /**
      * Every sound change the visitor ever heard, oldest first; `sound` is its description and
-     * `exit` the exit it was heard through, as `heard` gives them.
+     * `exit` the exit it was heard through, as `heard` gives them. Only changes the visitor caused
+     * include `act` and `cause`.
      */
     soundChanges: list(
       lenient(
-        { kind: soundChange, text: string, cause: string, act: string, eventId: string },
-        { sound: string, exit: string, distanceM: decodeMixDistance },
+        { kind: soundChange, text: string, eventId: string },
+        { cause: string, act: string, sound: string, exit: string, distanceM: decodeMixDistance },
       ),
     ),
   },
@@ -195,15 +196,16 @@ export function worldPerceptions(
 
 /**
  * Whether a hearing frame's words tell this change of the look: its text, cut short when long, then
- * why, as the world writes them. The frame cites no event.
+ * why for the actor alone. The frame cites no event.
  */
 function tells(
   description: string,
   { text, act, cause }: NonNullable<WorldLook["soundChanges"]>[number],
 ): boolean {
-  return [` Why? ${act} (${cause}).`, ` Why? ${act}.`].some((why) => {
+  const suffixes = act === undefined ? [""] : [` Why? ${act} (${cause}).`, ` Why? ${act}.`];
+  return suffixes.some((why) => {
     if (!description.endsWith(why)) return false;
-    const told = description.slice(0, -why.length);
+    const told = description.slice(0, description.length - why.length);
     return told === text || (told.endsWith("…") && text.startsWith(told.slice(0, -1)));
   });
 }
