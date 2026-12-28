@@ -1,0 +1,4 @@
+{
+  "kind": "stays",
+  "reason": "Undo cannot cancel a file check or remove a stored copy. The world still needs the check record for cleanup and appeals."
+}

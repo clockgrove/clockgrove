@@ -58,6 +58,9 @@ async function play(placement: "loose" | "held" | "inside") {
     },
     entities: base.state.entities.map(({ needs, ...thing }) => ({
       ...thing,
+      ...((thing.objectId === lamp || thing.objectId === "torch") && {
+        resource: { kind: "oil", quantity: 1, capacity: 2 },
+      }),
       ...(thing.objectId === "torch" && { burning: true as const }),
       ...(thing.objectId === "chair" && {
         damage: { cause: "blow", step: "cracked" as const },
@@ -91,13 +94,14 @@ async function play(placement: "loose" | "held" | "inside") {
     if (!answer.ok) throw Error(answer.reason);
     return answer.examined;
   }
-  return { shown, examine };
+  return { shown, examine, lightLeft: scene.lighting.lightLeft };
 }
 
 it.each(["loose", "held", "inside"] as const)(
   "shows ash and a crack instead of a mark when %s",
   async (placement) => {
-    const { shown, examine } = await play(placement);
+    const { shown, examine, lightLeft } = await play(placement);
+    expect(lightLeft).toEqual({ id: "torch", name: "torch", left: 1, capacity: 2 });
     for (const [id, description, value] of [
       [lamp, "It has burned to dry ash.", "ash"],
       ["chair", "Painted chair. It is cracked.", "cracked"],

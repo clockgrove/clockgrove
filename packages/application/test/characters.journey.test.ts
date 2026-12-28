@@ -199,84 +199,98 @@ async function live(
     clock = undefined as object | undefined,
   } = {},
 ) {
-  const request = fixtureRequest(
-    { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
-    type,
-    [],
-  );
-  const identity = { ...visitor, worldMembershipId: "member" };
-  const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
-  const held = (objectId: string, holder: object) => ({ objectId, holder });
-  let append!: WorldCommandAppend;
-  await executeWorldCommand(
-    {
-      ...request,
-      authorization: { ...request.authorization, ...caller },
-      authorityDecision: {
-        ...request.authorityDecision,
-        inputs: {
-          ...request.authorityDecision.inputs,
-          ...caller,
-          ...identity,
-          grants: ["runtime:world-command"],
+  const submit = async (warningActHash?: string) => {
+    const request = fixtureRequest(
+      { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
+      warningActHash ? type + "-yes" : type,
+      [],
+    );
+    const identity = { ...visitor, worldMembershipId: "member" };
+    const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
+    const held = (objectId: string, holder: object) => ({ objectId, holder });
+    let append!: WorldCommandAppend;
+    await executeWorldCommand(
+      {
+        ...request,
+        authorization: { ...request.authorization, ...caller },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...request.authorityDecision.inputs,
+            ...caller,
+            ...identity,
+            grants: ["runtime:world-command"],
+          },
         },
-      },
-      command: {
-        ...request.command,
-        schemaVersion: 1,
-        type,
-        expected: { partitionRevision: state.revision },
-        attribution: { ...request.command.attribution, ...identity, effectiveActorId: by },
-        payload: { schemaVersion: 1, ...payload },
-      },
-      ...(by !== "ada" && { ruleFiringId: "firing", perceivedEventId: "seen" }),
-    } as never,
-    {
-      visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
-      behavior: {
-        behaviorFor: async () => ({ ...pack, policy: rules }) as never,
-        spacesFor: async () => spaceDefinitions,
-        visitorFactsFor: async () => says,
-      },
-      journal: {
-        async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-          const document = { state, randomState: RANDOM, schedules };
-          const locked = {
-            document,
-            clockPolicy: clock,
-            schedules: [],
-            coveredHeadSequence: 0n,
-            revision: state.revision,
-            packContentHash: pack.contentHash,
-            visitorAnchor: hall,
-            visitorSenses: sensesOf(visitorsOf(state), state.visitors?.[0]),
-            // As the journal does, world time is given holdings only where characters want things.
-            holdings:
-              !type.startsWith("visitor.") && !Object.keys(holds).length
-                ? undefined
-                : {
-                    possessions: [
-                      ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
-                      ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
-                        held(id, { kind: "character", objectId }),
-                      ),
-                    ],
-                    presentPersonas: [],
-                  },
-          };
-          append = step(locked as never);
-          const live = new LivePartition(document as never);
-          const onLive = step({ ...locked, live } as never);
-          expect(live.steps()?.materialized ?? 0).toBe(0);
-          const { state: kept, rowChanges: _rows, ...told } = onLive;
-          const { state: decoded, rowChanges: _changes, ...plain } = append;
-          expect(told).toEqual(plain);
-          expect(kept?.stateHash).toBe(decoded?.stateHash);
-          return { value: append.stableResult, events: [], projectionDelta: null };
+        command: {
+          ...request.command,
+          schemaVersion: 1,
+          type,
+          expected: { partitionRevision: state.revision },
+          attribution: { ...request.command.attribution, ...identity, effectiveActorId: by },
+          payload: {
+            schemaVersion: 1,
+            ...payload,
+            ...(warningActHash && { confirmCommandId: type }),
+          },
         },
-      },
-    } as never,
-  );
+        ...(by !== "ada" && { ruleFiringId: "firing", perceivedEventId: "seen" }),
+      } as never,
+      {
+        visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
+        behavior: {
+          behaviorFor: async () => ({ ...pack, policy: rules }) as never,
+          spacesFor: async () => spaceDefinitions,
+          visitorFactsFor: async () => says,
+        },
+        journal: {
+          async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
+            const document = { state, randomState: RANDOM, schedules };
+            const locked = {
+              warningActHash,
+              document,
+              clockPolicy: clock,
+              schedules: [],
+              coveredHeadSequence: 0n,
+              revision: state.revision,
+              packContentHash: pack.contentHash,
+              visitorAnchor: hall,
+              visitorSenses: sensesOf(visitorsOf(state), state.visitors?.[0]),
+              // As the journal does, world time is given holdings only where characters want things.
+              holdings:
+                !type.startsWith("visitor.") && !Object.keys(holds).length
+                  ? undefined
+                  : {
+                      possessions: [
+                        ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
+                        ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
+                          held(id, { kind: "character", objectId }),
+                        ),
+                      ],
+                      presentPersonas: [],
+                    },
+            };
+            append = step(locked as never);
+            const live = new LivePartition(document as never);
+            const onLive = step({ ...locked, live } as never);
+            expect(live.steps()?.materialized ?? 0).toBe(0);
+            const { state: kept, rowChanges: _rows, ...told } = onLive;
+            const { state: decoded, rowChanges: _changes, ...plain } = append;
+            expect(told).toEqual(plain);
+            expect(kept?.stateHash).toBe(decoded?.stateHash);
+            return { value: append.stableResult, events: [], projectionDelta: null };
+          },
+        },
+      } as never,
+    );
+    return append;
+  };
+  let append = await submit();
+  const warning = (append.stableResult as { refusal?: { code: string; actHash: string } }).refusal;
+  if (warning?.code === "confirmation-required") {
+    expect(append.events).toEqual([]);
+    append = await submit(warning.actHash);
+  }
   const result = append.stableResult as {
     refusal?: { code: string; reason: string };
     answer?: { outcome: string; reason?: string };

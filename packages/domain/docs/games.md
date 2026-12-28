@@ -62,9 +62,11 @@ the same commit. After that any act is refused `world-over`, `world.advance` and
 joining, leaving, taking out one's media, the keeper's clock and rule controls and promoted changes, and
 the world's own due work. A town always goes on, whatever its pack says.
 
-The receipt of the act that brought it about does not say so: only those who may perceive an ending do.
+An act that ends a game for its player returns `outcome.endings` with each `gameId`, `game`,
+`ending`, the author's `says` and the player's own `result` and `score`. Each player gets a
+private `game` item even across places or while stepped out. It names no other player.
 
-[word-budget]: # (142)
+[word-budget]: # (170)
 
 ## Reading and acting
 

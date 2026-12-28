@@ -209,7 +209,12 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const join = async () => (await call("shared_join")).value;
   const act = async (who: Guest, kind: string, args: object = {}) => {
     const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args })).value;
-    const { code, status } = await settled(call, who.token, outcome);
+    const answer = await settled(call, who.token, outcome);
+    if (kind === "game-give-up")
+      expect(answer.endings).toMatchObject([
+        { gameId: "game-3", ending: "gave-up", result: "loss" },
+      ]);
+    const { code, status } = answer;
     return code ?? status;
   };
   const games = async (who: Guest) => (await call("shared_games", { token: who.token })).value;
@@ -368,7 +373,34 @@ it.concurrent(
       });
 
       // Won: whoever stands on the green perceives it, a grower too, and the other race is untouched.
-      expect(await go(b, "hill")).toMatchObject({ status: "committed" });
+      const win = (await call("shared_go", { token: b.token, exit: "hill" })).value;
+      expect(win.outcome).toMatchObject({ status: "committed" });
+      expect(win.outcome.endings).toEqual([
+        {
+          gameId: "game-2",
+          game: "race",
+          ending: "hilltop",
+          says: HILLTOP,
+          result: "win",
+          score: 5,
+        },
+      ]);
+      expect(win.items).toContainEqual(
+        expect.objectContaining({
+          category: "game",
+          private: true,
+          text: `game-2 ended. ${HILLTOP} You won.`,
+        }),
+      );
+      const loss = (await call("shared_wait", { token: a.token })).value;
+      expect(loss.items).toContainEqual(
+        expect.objectContaining({
+          category: "game",
+          private: true,
+          text: `game-2 ended. ${HILLTOP} You lost.`,
+        }),
+      );
+      expect(loss.perceived).not.toContain(`game-2 ended. ${HILLTOP} You lost.`);
       expect((await games(a)).ended).toMatchObject([
         {
           id: "game-2",

@@ -835,7 +835,6 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         transition.condition,
         {
           use: "strike",
-          breaking: true,
           ...(transition.killed && { killed: true }),
         },
         support?.notices,

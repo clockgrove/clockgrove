@@ -227,11 +227,12 @@ function worldTurn(
     door:
       turn.performed?.kind === "fasten" ||
       turn.performed?.kind === "unfasten" ||
-      turn.performed?.kind === "force",
+      turn.performed?.kind === "force" ||
+      turn.performed?.kind === "bar",
     dropped:
       turn.performed?.kind === "drop"
         ? loose.filter(({ id }) => id === turn.performed?.target)
-        : before === undefined || moved
+        : before === undefined || moved || turn.performed?.kind === "bar"
           ? []
           : putDown(
               loose,

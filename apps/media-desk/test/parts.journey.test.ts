@@ -56,7 +56,7 @@ const making = {
   MEDIA_DESK_MAKING: JSON.stringify({
     painter: route("openai/gpt-image-2.6-sunburst"),
     sound: route("elevenlabs/eleven-text-to-sound-v3"),
-    reader: { maxMicrousd: 5_000 },
+    reader: { maxMicrousd: 20000 },
   }),
 };
 

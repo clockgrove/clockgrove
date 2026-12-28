@@ -119,6 +119,7 @@ async function road(propulsion: string, softCrew?: number) {
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = born;
   let acts = 0;
+  let warning: { commandId: string; actHash: string } | undefined;
 
   async function act(
     persona: string,
@@ -220,6 +221,12 @@ async function road(propulsion: string, softCrew?: number) {
               revision: state.revision,
               packContentHash: pack.contentHash,
               visitorAnchor: anchor,
+              warningActHash:
+                warning &&
+                "confirmCommandId" in payload &&
+                payload.confirmCommandId === warning.commandId
+                  ? warning.actHash
+                  : undefined,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(led.map((body) => [visitorKey(body), []])),
@@ -249,8 +256,13 @@ async function road(propulsion: string, softCrew?: number) {
       state = decodeStoredPartitionDocument(append.state).state;
       expect(replayed).toEqual(state);
     }
-    const result = append.stableResult as { refusal?: { code: string; reason: string } };
+    const result = append.stableResult as {
+      refusal?: { code: string; reason: string; actHash?: string };
+    };
+    const { commandId } = request.command;
+    warning = result.refusal?.actHash ? { commandId, actHash: result.refusal.actHash } : undefined;
     return {
+      commandId,
       clock: append.clockPolicy,
       code: result.refusal?.code,
       types: append.events.map((event) => event.type),
@@ -286,7 +298,18 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   const before = state();
   expect((await move("north")).code).toBe("too-much");
   expect(state()).toEqual(before);
-  await hand("cal", "drop", "beacon.glass");
+  const drop = await hand("cal", "drop", "beacon.glass");
+  expect(drop.code).toBe("confirmation-required");
+  expect(drop.types).toEqual([]);
+  expect(state()).toEqual(before);
+  expect(
+    (
+      await act("cal", "visitor.mobility", {
+        action: { kind: "drop", objectId: "beacon.glass" },
+        confirmCommandId: drop.commandId,
+      })
+    ).code,
+  ).toBeUndefined();
   const chair = "beacon.chair";
   await hand("dee", "pickup", chair);
   expect((await move("north")).code).toBe("space-only");

@@ -1,3 +1,4 @@
+import { turnAct } from "@clockgrove/contracts/client";
 import type { GuestFamily, GuestLook } from "../family.js";
 import { placeActions } from "../place-actions.js";
 import { type Fields, list, message } from "../schema.js";
@@ -10,10 +11,13 @@ declare module "../family.js" {
     readonly you?: unknown;
     readonly leader?: unknown;
     readonly light?: unknown;
+    readonly lightLeft?: unknown;
     readonly burning?: unknown;
     readonly place: {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly description: unknown;
     };
     readonly withoutHearing?: true;
@@ -21,11 +25,15 @@ declare module "../family.js" {
     readonly things: readonly {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly description: unknown;
     }[];
     readonly people: readonly {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly kind: unknown;
       readonly carrying?: readonly unknown[];
     }[];
@@ -44,19 +52,21 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
     "visitor.sense": {
       performed({ payload }, receipt) {
         const action = message(payload?.action);
-        if (
-          (action?.kind === "light" || action?.kind === "extinguish") &&
-          typeof action.target === "string" &&
-          receipt.lightChanged === true
-        )
-          return { kind: action.kind, target: action.target };
-        return undefined;
+        return action && turnAct(action.kind, action, receipt);
       },
     },
   },
   answered({ value }) {
-    const found = list(value.found).map(({ id, name }) => ({ id, name }));
-    return found.length ? { found } : undefined;
+    const found = list(value.found).map(({ id, name, proper, article }) => ({
+      id,
+      name,
+      proper,
+      article,
+    }));
+    return {
+      ...(found.length && { found }),
+      ...(value.lightChanged === true && { lightChanged: true }),
+    };
   },
   look: {
     remember(look, seen) {
@@ -74,11 +84,18 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       });
     },
     fields: {
+      lightLeft: { order: 13, value: (seen) => seen.lightLeft },
       burning: { order: 12, value: (seen) => seen.burning },
       light: { order: 11, value: (seen) => seen.light },
       place: {
         order: 10,
-        value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
+        value: ({ spaceId, name, description, proper, article }) => ({
+          id: spaceId,
+          name,
+          description,
+          proper,
+          article,
+        }),
       },
       withoutHearing: {
         order: 16,
@@ -92,9 +109,11 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       things: {
         order: 30,
         value: (seen) =>
-          list(seen.entities).map(({ id, name, description, container, lit }) => ({
+          list(seen.entities).map(({ id, name, proper, article, description, container, lit }) => ({
             id,
             name,
+            proper,
+            article,
             description,
             container,
             lit,
@@ -104,9 +123,11 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       people: {
         order: 60,
         value: (seen) =>
-          list(seen.people).map(({ id, name, kind, carrying }) => ({
+          list(seen.people).map(({ id, name, proper, article, kind, carrying }) => ({
             id,
             name,
+            proper,
+            article,
             kind,
             ...(Array.isArray(carrying) && { carrying }),
           })),

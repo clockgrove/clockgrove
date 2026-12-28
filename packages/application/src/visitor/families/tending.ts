@@ -3,6 +3,7 @@ import { createWorldState, isCharacter, reduceWorldEvent } from "@clockgrove/dom
 import { decideVisitorTending, TENDING_USES, type TendingUse } from "@clockgrove/kernel";
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
+import { confirmationOf, confirming, withoutConfirmation } from "../confirming.js";
 import { deedOfTending, perceivingUse } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -13,7 +14,10 @@ import { holdsOnly, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    tending: { readonly tending: Parameters<typeof decideVisitorTending>[4] };
+    tending: {
+      readonly tending: Parameters<typeof decideVisitorTending>[4];
+      readonly confirmCommandId?: string;
+    };
   }
 }
 
@@ -46,8 +50,10 @@ export const tendingFamily: VisitorFamily<"tending"> = {
   perceived: true,
   decode({ payload }) {
     const { use, toolId, targetId } = payload;
-    if (!isTending(use) || !holdsOnly(payload, "toolId", "targetId", "use")) return undefined;
+    if (!isTending(use) || !holdsOnly(withoutConfirmation(payload), "toolId", "targetId", "use"))
+      return undefined;
     return joined({
+      ...confirmationOf(payload),
       tending: {
         toolId: decodeOpaqueId(toolId, "ObjectId"),
         targetId: decodeOpaqueId(targetId, "ObjectId"),
@@ -77,7 +83,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     );
   },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
-  run(act, { tending }) {
+  run(act, { tending, confirmCommandId }) {
     const { state } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
@@ -85,6 +91,14 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     if (!found.ok) return refused(found);
     const settled = judge(act, { ...tending, toolId: found.first, targetId: found.other! });
     if (!settled.ok) return answeredNo(act, tending.targetId, settled);
+    const confirm = confirming(act, tending, confirmCommandId !== undefined);
+    if (!confirm.matches()) return confirm.mismatch();
+    if (settled.transition.toolCondition?.consumed) {
+      const warning = confirm.warning(found.first, settled.transition.toolCondition, {
+        use: tending.use,
+      });
+      if (warning) return warning;
+    }
     const used = createWorldState({ ...settled.state, revision: state.revision + 1n });
     // A meal changes the eater's needs as the world's own events tell it.
     const lifecycle = causedEvents(act, used, settled.events);
@@ -93,6 +107,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     const payload = {
       ...(deed && { deed }),
       ...settled.transition,
+      ...(confirmCommandId && { confirmed: true }),
       ...work(act, "used", found.other!, found.first),
       revision: used.revision.toString(),
       simulationTime: used.simulationTime.toString(),

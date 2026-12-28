@@ -80,6 +80,7 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
         "name",
         "description",
         "light",
+        "protected",
         "discoverBy",
         "toolUses",
         "targetUses",

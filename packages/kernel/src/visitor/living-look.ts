@@ -1,21 +1,39 @@
 // package-export: *
 import { isCharacter, type WorldState } from "@clockgrove/domain";
-import { visitorBodySenses } from "./body-senses.js";
+import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
+import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
-import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
+import { touchDescription } from "./thing-readings.js";
+import {
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
-type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
+type Thing = Room["entities"][number] & {
+  lit?: boolean;
+  container?: Pick<Room["entities"][number], "id" | "name" | "proper" | "article">;
+};
 export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
-  lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
+  lighting: {
+    light: "dark" | "lantern" | "daylight";
+    burning?: readonly string[];
+    lightLeft?: Pick<Thing, "id" | "name" | "proper" | "article"> & {
+      left: number;
+      capacity: number;
+    };
+  };
   carried: Thing[];
   made: { id: string; name: string; description: string }[];
   ways: Room["exits"];
@@ -29,6 +47,7 @@ type Read = {
   view: Room;
   sight: {
     policy: VisitorMap;
+    facts?: CarryingMap["facts"];
     observer: VisitorObserver;
     possessions: readonly Possession[];
     anchor: Room["spaceId"] | null;
@@ -47,7 +66,8 @@ export function livingLook(read: Read): LivingScene {
     sight: { policy, possessions, observer },
   } = read;
   const dark = visitorDark(policy, base.spaceId, state, observer.senses);
-  const sight = visitorBodySenses(policy).includes("sight");
+  const senses = visitorBodySenses(policy);
+  const sight = senses.includes("sight");
   const light =
     !sight || dark ? "dark" : visitorSpace(policy, base.spaceId)?.dark ? "lantern" : "daylight";
   const visible = light !== "dark";
@@ -57,6 +77,19 @@ export function livingLook(read: Read): LivingScene {
   const residents = new Set<string>();
   const shown = new Map<string, Thing>();
   const placements = new Map<string, Thing>();
+  // A pack may let either hearing or touch find the same object.
+  const touched =
+    !visible && senses.includes("touch")
+      ? new Set(
+          observer.senses.discoveries.flatMap((find) =>
+            find.touch && find.personaId === observer.personaId ? [find.objectId] : [],
+          ),
+        )
+      : undefined;
+  const tactilePolicy =
+    touched?.size && read.sight.facts ? { ...policy, facts: read.sight.facts } : policy;
+  let lightLeft: LivingScene["lighting"]["lightLeft"];
+  let carriedLight = false;
   // Reach yields parents before children. A discoverable but still unknown parent
   // hides its entire subtree, even if the child has no discovery rule.
   for (const [id, seen] of inView) {
@@ -73,9 +106,10 @@ export function livingLook(read: Read): LivingScene {
       !item.group &&
       !policy.secretElements?.has(id);
     if (parent && !lamp && (!visible || !shown.has(parent))) continue;
-    if (sight && dark && !seen.held && !lamp) continue;
+    const felt = seen.loose && !seen.held && touched?.has(seen.entity.objectId);
+    if (sight && dark && !seen.held && !lamp && !felt) continue;
     const view = visitorItem(policy, observer, item, visible, seen.entity);
-    if (!view || (seen.loose && !seen.held && !loose.has(view.id))) continue;
+    if (!view || (!felt && seen.loose && !seen.held && !loose.has(view.id))) continue;
     const individual = view.id === visitorHandle(policy, item);
     const thing: Thing = visible
       ? {
@@ -85,8 +119,38 @@ export function livingLook(read: Read): LivingScene {
               ? describeCondition(view.description, status)
               : view.description,
         }
-      : { id: view.id, name: view.name, description: UNSEEN };
+      : {
+          id: view.id,
+          name: view.name,
+          ...(individual &&
+            (seen.entity.made ? item.proper && { proper: true as const } : nameReading(item))),
+          description: felt
+            ? touchDescription(
+                tactilePolicy,
+                state,
+                { ...observer, spaceId: base.spaceId },
+                seen.entity,
+              )
+            : UNSEEN,
+        };
     if (!status.ash && !policy.secretElements?.has(id)) {
+      const fuel = seen.entity.resource;
+      if (
+        individual &&
+        item.light &&
+        fuel?.capacity !== undefined &&
+        (visible || (seen.held && canCount(policy, seen.entity, visible))) &&
+        (!lightLeft || (seen.held && !carriedLight))
+      ) {
+        lightLeft = {
+          id: thing.id,
+          name: thing.name,
+          ...nameReading(thing),
+          left: fuel.quantity,
+          capacity: fuel.capacity,
+        };
+        carriedLight = seen.held;
+      }
       if (lamp || (visible && (item.light || status.burning))) thing.lit = status.burning;
       else if (sight && dark && seen.held && item.light && !status.burning) {
         thing.lit = false;
@@ -108,11 +172,11 @@ export function livingLook(read: Read): LivingScene {
       if (thing.lit !== undefined) existing.lit ||= thing.lit;
       continue;
     }
-    const entry = seen.loose ? loose.get(thing.id)! : thing;
+    const entry = seen.loose && !touched?.has(seen.entity.objectId) ? loose.get(thing.id)! : thing;
     placements.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),
-      ...(holder && { container: { id: holder.id, name: holder.name } }),
+      ...(holder && { container: { id: holder.id, name: holder.name, ...nameReading(holder) } }),
     });
   }
 
@@ -135,7 +199,11 @@ export function livingLook(read: Read): LivingScene {
     ways,
     made,
     view: { ...base, entities: [...placements.values()] },
-    lighting: { light, ...(flames.size && { burning: [...flames] }) },
+    lighting: {
+      light,
+      ...(lightLeft && { lightLeft }),
+      ...(flames.size && { burning: [...flames] }),
+    },
     carried,
     residents,
     inView,

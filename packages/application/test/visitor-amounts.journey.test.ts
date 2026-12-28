@@ -226,6 +226,8 @@ function theYard({
       return personaId ? { ...entity, heldBy: { kind: "persona", personaId } } : entity;
     }),
   } as never);
+  let warningActHash: string | undefined;
+  let warningId: string | undefined;
   let acts = 0;
   const possessions = () => visitorsOf(state).held();
   const act = async (personaId: "ada" | "bob", type: string, payload: object) => {
@@ -280,6 +282,7 @@ function theYard({
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const document = { state, randomState: RANDOM, schedules: [] };
             const locked = {
+              warningActHash,
               document,
               schedules: [],
               coveredHeadSequence: 0n,
@@ -307,6 +310,8 @@ function theYard({
         },
       } as never,
     );
+    warningId = request.command.commandId;
+    warningActHash = (append.stableResult as { refusal?: { actHash?: string } }).refusal?.actHash;
     if (append.outcome === "rejected")
       return (append.stableResult as { refusal: { code: string } }).refusal.code;
     // The journaled events alone leave the world and the hands the act did.
@@ -320,6 +325,7 @@ function theYard({
     return append.stableResult as { made: string; lost: object };
   };
   return {
+    confirm: () => ({ confirmCommandId: warningId }),
     act: act as (
       personaId: "ada" | "bob",
       type: string,
@@ -453,8 +459,11 @@ it("breaks a made cup, and one of ten, into pieces that are no cup until mended 
     map: { ...policy, entities: [...policy.entities, thing("hammer")] },
     facts: [{ subject: "visitor", fact: "mends", value: ["clay"] }],
   });
-  const hit = (targetId: string) =>
-    world.act("ada", "visitor.use", { action: { kind: "hit", toolId: "hammer", targetId } });
+  const hit = async (targetId: string) => {
+    const action = { kind: "hit", toolId: "hammer", targetId };
+    expect(await world.act("ada", "visitor.use", { action })).toBe("confirmation-required");
+    await world.act("ada", "visitor.use", { action, ...world.confirm() });
+  };
   const lying = () =>
     world.state().entities.filter(({ made, damage }) => made || damage?.piece !== undefined);
   const names = () => lying().map(({ objectId }) => world.look()[objectId]?.[0]);
@@ -476,10 +485,11 @@ it("breaks a made cup, and one of ten, into pieces that are no cup until mended 
     "not-possible",
   );
   const [grit, whole, ...rest] = pieces;
-  for (const materialId of [...rest, grit])
-    await world.act("ada", "visitor.use", {
-      action: { kind: "mend", toolId: "hammer", targetId: whole, materialId },
-    });
+  for (const materialId of [...rest, grit]) {
+    const action = { kind: "mend", toolId: "hammer", targetId: whole, materialId };
+    expect(await world.act("ada", "visitor.use", { action })).toBe("confirmation-required");
+    await world.act("ada", "visitor.use", { action, ...world.confirm() });
+  }
   // Its pieces were in Ada's hands, and so is the cup they are again.
   expect(lying()).toMatchObject([
     { objectId: cup, resource: { kind: "cup", quantity: 1 }, heldBy: { personaId: "ada" } },
@@ -540,7 +550,8 @@ it("lets one leave a group, tells how many a blow took, and lets it join again",
     },
   });
   const eatLamb = { ...strike, targetId: "lamb", use: "consume" };
-  expect((await lamb.act("ada", "visitor.use", eatLamb)).lost).toEqual({
+  expect(await lamb.act("ada", "visitor.use", eatLamb)).toBe("confirmation-required");
+  expect((await lamb.act("ada", "visitor.use", { ...eatLamb, ...lamb.confirm() })).lost).toEqual({
     kind: "sheep",
     quantity: 1,
   });

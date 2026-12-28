@@ -22,6 +22,12 @@ Listening, touching, smelling and tasting find local things marked with the matc
 Living looks suggest a search when it would find something, and listening also
 when a standing sound is audible. An authored refusal goes in `may.refused`
 without the reason or any hidden identity. Trying it gives the sentence.
+In darkness a living look lists loose things the visitor found here by touch with
+their tactile description. The private discovery records touch because the same
+thing can be found by ear. A distinguishable light with a bounded resource reports
+its quantity and capacity as `lightLeft` when visible or countable in hand.
+A carried light takes precedence for the turn's gauge.
+
 A found condition can override that sense with explicit actions. Free text
 requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
 opening or consumption checks the acting room's darkness and the named sound's

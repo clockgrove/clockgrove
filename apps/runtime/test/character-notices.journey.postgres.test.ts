@@ -4,6 +4,7 @@
 //   up, putting down and putting away each by its own rule and no other, one who could not see it
 //   answers nothing, and what is remembered is the deeds alone; with no model, and the history replays exactly
 
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
@@ -13,7 +14,7 @@ process.env.NATIVE_RULE_EXECUTION = "on";
 
 it("answers each act of a visitor by the rule for that act alone", async () => {
   await runNativeWorldOwnerJourney("fixture+acts", async (owner) => {
-    const act = async (key: string, type: string, fields: object = {}) => {
+    const act = async (key: string, type: string, fields: object = {}, status = 200) => {
       const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
       const command = advanceCommand(owner.world, key, 0n, revision);
       const result = await owner.submit({
@@ -21,7 +22,14 @@ it("answers each act of a visitor by the rule for that act alone", async () => {
         type,
         payload: { schemaVersion: 1, ...fields },
       });
-      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(result.status, JSON.stringify(result.body)).toBe(status);
+      if (status === 409) {
+        expect(decodeCanonicalNode(result.body)).toMatchObject({
+          events: [],
+          value: { refusal: { code: "confirmation-required" } },
+        });
+        return;
+      }
       for (const pass of ["perception-passes", "rule-passes"]) {
         const path = `/scene/${pass}?${new URLSearchParams(owner.scope)}`;
         expect((await owner.request(path, null)).status).toBe(200);
@@ -37,7 +45,9 @@ it("answers each act of a visitor by the rule for that act alone", async () => {
     await move("fetch", "removeFromContainer", "hammer", chest);
     await move("set", "drop", "hammer");
     await move("steal", "pickup", "glass");
-    await move("repay", "drop", "glass");
+    const action = { kind: "drop", objectId: "beacon.glass" };
+    await act("warn-repay", "visitor.mobility", { action }, 409);
+    await act("repay", "visitor.mobility", { action, confirmCommandId: "warn-repay" });
     await move("axe", "pickup", "axe-01");
     const recipient = { kind: "character", objectId: "beacon.master" };
     await move("gift", "give", "axe-01", { recipient });
