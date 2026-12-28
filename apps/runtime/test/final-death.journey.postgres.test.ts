@@ -8,7 +8,7 @@ import { guestWorlds } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
 import { truthOf } from "./world-fixture.js";
 
-it("recalls the fatal choice and ends every saved point only on confirmation", async ({
+it.for(["local", "crossing"])("recalls the fatal choice and ends every saved point only on confirmation (%s)", async (route, {
   onTestFinished,
 }) => {
   const { world, fixture, call } = await (await guestWorlds(onTestFinished))(
@@ -17,6 +17,14 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
     undefined,
     {
       time: "play",
+      ...(route === "crossing" && {
+        behavior: {
+          places: [
+            { placeId: "beacon.below", spaces: ["beacon.hall", "beacon.store"] },
+            { placeId: "beacon.above", spaces: ["beacon.gallery", "beacon.tower"] },
+          ],
+        },
+      }),
       policy: () => ({
         actLengths: { care: 1 },
         carrying: true,
@@ -100,8 +108,12 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
     ROLLBACK;
   `);
   expect(preview).toContain("INSERT 0 1\nSET CONSTRAINTS\n2|t");
-  expect(await step(choice.yes)).toMatchObject({ status: "committed" });
-  expect((await sharedLook(mine)).place.id).toBe("beacon.gallery");
+  const confirmed = (await call("play_act", { token, action: choice.yes })).value;
+  expect(confirmed.outcome).toMatchObject({ status: "committed" });
+  const awake = route === "crossing" ? { ...mine, token: confirmed.token } : mine;
+  if (route === "crossing")
+    expect(confirmed.outcome.crossing).toMatchObject({ spaceId: "beacon.gallery" });
+  await expect.poll(async () => (await sharedLook(awake)).place.id).toBe("beacon.gallery");
   const hammer = decodeCanonicalNode(
     JSON.parse(
       await sql(
@@ -111,9 +123,9 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   );
   expect(hammer).toMatchObject({ spaceId: "beacon.hall" });
   expect(hammer).not.toHaveProperty("heldBy");
-  expect((await look(token)).condition).toMatchObject({ health: 8300 });
-  expect((await look(token)).condition.fatalQuestion).toBeUndefined();
+  expect((await look(awake.token)).condition).toMatchObject({ health: 8300 });
+  expect((await look(awake.token)).condition.fatalQuestion).toBeUndefined();
   expect(await saves()).toBe("0");
   expect(await act(friend, "undo-return")).toMatchObject({ code: "no-saved-point" });
-  expect(await undo(mine)).toMatchObject({ code: "nothing-to-undo" });
+  expect(await undo(awake)).toMatchObject({ code: "nothing-to-undo" });
 });
