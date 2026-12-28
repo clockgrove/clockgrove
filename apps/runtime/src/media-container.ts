@@ -115,20 +115,29 @@ export async function checkUpload(
   file: ReadableStream<Uint8Array>,
   signal: AbortSignal,
 ) {
-  const done = new AbortController();
-  const framed = file.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode(JSON.stringify(policy) + "\n"));
-      },
-    }),
-    { signal: AbortSignal.any([signal, done.signal]) },
-  );
-  const init = { method: "POST", body: framed, signal, duplex: "half" };
+  signal.throwIfAborted();
+  const header = new TextEncoder().encode(JSON.stringify(policy) + "\n");
+  const reader = file.getReader();
+  const stop = () => void reader.cancel().catch(() => undefined);
+  signal.addEventListener("abort", stop, { once: true });
   try {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(header);
+      },
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel: stop,
+    });
+    const init: RequestInit = { method: "POST", body, signal, duplex: "half" };
     return await slot.fetch(new Request("https://factory/check", init));
   } finally {
-    done.abort();
+    // A busy slot or an early refusal can finish without consuming the upload.
+    signal.removeEventListener("abort", stop);
+    stop();
   }
 }
 

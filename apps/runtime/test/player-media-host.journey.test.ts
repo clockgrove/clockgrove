@@ -31,7 +31,7 @@ it("streams a player's file through a lazy check-only slot and the local runner"
       if (!address || typeof address === "string") throw new Error("Expected listening port");
       return {
         fetch(url, init) {
-          const options = { ...init, duplex: "half" };
+          const options: RequestInit = { ...init, duplex: "half" };
           return fetch("http://127.0.0.1:" + address.port + new URL(url).pathname, options);
         },
       };
@@ -65,13 +65,13 @@ it("streams a player's file through a lazy check-only slot and the local runner"
       ).toBe(404);
     }
     expect(starts).toEqual([]);
-    const received = new Promise<void>((resolve) => {
+    const received = new Promise<Buffer>((resolve) => {
       server.on("request", (request) => {
         if (request.url !== "/check") return;
-        let size = 0;
+        let frame = Buffer.alloc(0);
         request.on("data", (bytes: Buffer) => {
-          size += bytes.length;
-          if (size === JSON.stringify(policy).length + 1 + chunk.length) resolve();
+          frame = Buffer.concat([frame, bytes]);
+          if (frame.length >= JSON.stringify(policy).length + 1 + chunk.length) resolve(frame);
         });
       });
     });
@@ -79,7 +79,9 @@ it("streams a player's file through a lazy check-only slot and the local runner"
     const writer = stream.writable.getWriter();
     const pending = checkUpload(slot, policy, stream.readable, controller.signal);
     await writer.write(chunk);
-    await received;
+    expect(await received).toEqual(
+      Buffer.concat([Buffer.from(JSON.stringify(policy) + "\n"), chunk]),
+    );
     expect(starts).toEqual([
       {
         entrypoint: ["node", "/clockgrove/apps/media-factory/container.mjs", "check"],
