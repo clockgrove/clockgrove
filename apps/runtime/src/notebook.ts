@@ -85,7 +85,7 @@ export interface NotebookQuery {
   readonly before?: NotebookPlace;
 }
 
-/** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within what stands at one event. */
+/** A place between a notebook's entries, with an optional stay prefix and an offset within one event. */
 export interface NotebookPlace {
   /** Zero-based stay in journal order. */
   readonly stay?: number;
@@ -101,8 +101,8 @@ export interface NotebookPlace {
 /** The place `earlier` gave, or undefined when it can't have given it. */
 export function notebookPlace(earlier: string): NotebookPlace | undefined {
   const [, stay, sequence, answers] =
-    /^(?:(\d{1,15}):)?(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
-  if (sequence === undefined) return undefined;
+    /^(?:(\d+):)?(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
+  if (sequence === undefined || (stay && !Number.isSafeInteger(Number(stay)))) return undefined;
   return {
     ...(stay && { stay: Number(stay) }),
     sequence: BigInt(sequence),

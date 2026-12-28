@@ -92,7 +92,7 @@ it("pages back through the hall, upper room and hall after undo and changing app
         );
         expect(response.status).toBe(200);
         return (await response.json()) as {
-          items: { speech?: { text: string } }[];
+          items: { speech?: { text: string }; eventIds: string[] }[];
           earlier?: string;
         };
       };
@@ -104,6 +104,8 @@ it("pages back through the hall, upper room and hall after undo and changing app
         current = next;
       }
       expect(current.items).toMatchObject([{ speech: { text: "First stay" } }]);
+      const past = await call("play_recap", { token: listener, at: current.items[0]!.eventIds[0] });
+      expect(past.value.look?.place.id).toBe("beacon.hall");
       listener = await go(listener, "south");
       speaker = await go(speaker, "south");
       await say("Home again");
