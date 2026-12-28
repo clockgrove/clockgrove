@@ -140,7 +140,12 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await expectHistoryReplayInert(owner);
       expect(await memories()).toEqual(expected);
       const post = (path: string, fields: object) =>
-        owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
+        owner.request(`/v1/runtime/${path}`, {
+          version: 1,
+          ...scope,
+          spaceId: "beacon.hall",
+          ...fields,
+        });
       const created = await post("conversations/create", { actorId: "beacon.master" });
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
