@@ -36,7 +36,7 @@ it("explains living paths and their consequences",async()=>{
      if(data.policy){
        delete data.policy.environment;
        delete data.policy.utility;
-       delete data.policy.wellbeing;
+       if(!danger) delete data.policy.wellbeing;
        data.policy.hungerPerInterval=0;
      }else data.traits=[];
      source.resources[path]=encodeResource(data);

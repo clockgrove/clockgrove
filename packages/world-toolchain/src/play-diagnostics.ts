@@ -10,7 +10,7 @@ export function snapshot(policy:VisitorPolicy,position:Position){
     personaId,spaceId,holding:state.entities.flatMap(e=>e.heldBy?.kind==="persona" && e.heldBy.personaId===personaId?[e.objectId]:[])
   }));
   const things=state.entities.map(({objectId,spaceId,heldBy,containment,burning,lifecycle})=>({
-    objectId,spaceId,heldBy,inside:containment?.containerId,burning,lifecycle:lifecycle?.status
+    objectId,spaceId,heldBy:heldBy??null,inside:containment?.containerId??null,burning:!!burning,lifecycle:lifecycle?.status??null
   }));
   const facts=[
     ...people.flatMap(p=>[`${p.personaId} in ${p.spaceId}`,...p.holding.map(id=>`${p.personaId} holding ${id}`)]),
