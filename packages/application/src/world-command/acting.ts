@@ -1,4 +1,9 @@
-import type { VisitorBody, VisitorIdentity, WorldBehaviorPack } from "@clockgrove/domain";
+import type {
+  VisitorBody,
+  VisitorIdentity,
+  WorldBehaviorPack,
+  WorldEntity,
+} from "@clockgrove/domain";
 import { findEntity } from "@clockgrove/domain";
 import {
   actingAs,
@@ -63,6 +68,23 @@ export function admittedOrder(
   return undefined;
 }
 
+const bodyChannels = [...FACT_SENSES, "taste"] as const;
+
+export function residentRules(
+  installed: InstalledVisitorPolicy,
+  actor: WorldEntity,
+): InstalledVisitorPolicy {
+  const senses = visitorFact(
+    { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+    bodyKind(actor),
+    "senses",
+  );
+  const bodySenses = Array.isArray(senses)
+    ? bodyChannels.filter((sense) => senses.includes(sense))
+    : bodyChannels;
+  return { ...installed, policy: { ...installed.policy, bodySenses } };
+}
+
 /**
  * One player's own act, judged and recorded within somebody else's command on the state `after`. The
  * live membership's `roles` are the acting ones, never those of the command's sender.
@@ -93,22 +115,7 @@ export function actFor(
   const attributed = attributedTo(request, body, cause);
   const person = actingHolder(body);
   const actor = person.kind === "character" && findEntity(after.state.entities, person.objectId);
-  const senses =
-    actor &&
-    visitorFact(
-      { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
-      bodyKind(actor),
-      "senses",
-    );
-  const rules = actor
-    ? {
-        ...installed,
-        policy: {
-          ...installed.policy,
-          bodySenses: FACT_SENSES.filter((s) => !Array.isArray(senses) || senses.includes(s)),
-        },
-      }
-    : installed;
+  const rules = actor ? residentRules(installed, actor) : installed;
   const admitted = admittedOrder({ type, payload }, rules, body.personaId);
   if (!admitted) throw new TypeError(`no visitor act ${type} to do for a player`);
   const visitors = visitorsOf(after.state);

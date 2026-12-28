@@ -435,7 +435,10 @@ export function examineThing(
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
   const senses = selected(sensesReaching(policy, thing, lit), sense);
-  const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
+  const own =
+    visitor.person?.kind === "character"
+      ? policy.bodySenses
+      : (visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses);
   const canTaste =
     (sense === undefined || sense === "taste") &&
     !hasCharacter(thing) &&

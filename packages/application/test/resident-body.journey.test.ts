@@ -1,8 +1,11 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: A game character learns, works, eats and crosses with its own hands and needs. Each turn replays.
+// test-claim: A game character tastes, learns, works, eats and crosses with its own hands and needs. Each turn replays.
+import { actingHolder, characterSeat, emptyVisitorSenses, examineThing } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { createTimelineClockPolicy } from "../src/index.js";
+import { residentRules } from "../src/world-command/acting.js";
+import { residentBody } from "../src/world-command/resident-play.js";
 import { living } from "./living-lighthouse.js";
 
 const actorId = "beacon.master";
@@ -199,4 +202,37 @@ it("settles a sealed pickup and crossing on the same character", async () => {
   });
   expect(world.thing(actorId)?.spaceId).toBe("beacon.gallery");
   expect(world.body("ada")?.spaceId).toBe("beacon.hall");
+});
+
+it("offers and reports taste by the keeper's senses independently of the visitor", async () => {
+  const world = await living((policy) => policy);
+  const state = world.state();
+  const body = residentBody(state, characterSeat(actorId))!;
+  const keeper = { ...body, person: actingHolder(body), senses: emptyVisitorSenses };
+  const current = { state, possessions: [] };
+  for (const [resident, visitor, allowed] of [
+    [undefined, undefined, true],
+    [["sight", "taste"], ["sight"], true],
+    [["sight"], ["sight", "taste"], false],
+  ] as const) {
+    const facts = [
+      { subject: food, fact: "material", value: "iron" },
+      { subject: "beacon.keeper-kind", fact: "senses", value: resident },
+      { subject: "visitor", fact: "senses", value: visitor },
+    ];
+    const rules = residentRules(
+      { policy: world.policy, facts, contentHash: "fixture" },
+      world.thing(actorId)!,
+    );
+    const policy = { ...rules.policy, facts };
+    const menu = examineThing(policy, current, keeper, food);
+    expect(menu.ok && menu.choices.includes("taste")).toBe(allowed);
+    const result = examineThing(policy, current, keeper, food, "taste");
+    expect(
+      result.ok &&
+        result.examined.facts.some(
+          ({ fact, senses }) => fact === "material" && senses.includes("taste"),
+        ),
+    ).toBe(allowed);
+  }
 });
