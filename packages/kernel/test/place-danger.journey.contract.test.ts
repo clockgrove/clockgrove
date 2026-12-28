@@ -279,3 +279,94 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
     expect(item.heldBy).toBeUndefined();
   }
 });
+
+it("drops nested cargo from a kept bag and puts out carried fires only", async () => {
+  const { state, advance } = await setup();
+  const risk = advance(state, 1000n, dangers);
+  const { pose, archetypeId } = state.entities[0]!;
+  const heldBy = personaHolder(player.personaId);
+  const cargo = (id: string, parent?: string) => ({
+    objectId: id as ObjectId,
+    spaceId: room,
+    pose,
+    archetypeId,
+    containment: {
+      kind: "object" as const,
+      capacity: 4,
+      ...(parent && { containerId: parent as ObjectId }),
+    },
+  });
+  const things = [
+    { ...cargo("bag"), heldBy },
+    cargo("pouch", "bag"),
+    cargo("box", "pouch"),
+    { ...cargo("lamp", "box"), burning: true as const },
+    cargo("torch", "bag"),
+    cargo("hearth"),
+  ];
+  const flame = {
+    heat: "burning",
+    wetness: "dry",
+    burnt: 1,
+    was: "cold",
+    by: player.personaId,
+  } as const;
+  const loaded = createWorldState({
+    ...risk,
+    entities: [...risk.entities, ...things].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
+    elements: {
+      integratedAt: risk.simulationTime,
+      intervalMs: 1000n,
+      fire: true,
+      water: [],
+      covered: [],
+      spilled: [],
+      fuels: ["box", "hearth", "torch"].map((id) => ({
+        id,
+        material: "wood" as const,
+        sealed: [],
+        declared: true,
+        unburnable: false,
+      })),
+      things: { box: flame, torch: flame, hearth: flame },
+    },
+  });
+  const act = (extinguish: boolean, warning?: string) =>
+    decideBodyAction(
+      loaded,
+      {
+        ...map,
+        playerNeeds: {
+          dangers,
+          setback: { ...setback, drop: ["box", "lamp", "hearth"], extinguish },
+        },
+      },
+      player,
+      fatal,
+      clock,
+      warning,
+      pose.frameId,
+    );
+  function confirm(extinguish: boolean) {
+    const ask = act(extinguish);
+    if (ask.ok || ask.code !== "confirm-fatal") throw new Error("missing warning");
+    const end = act(extinguish, ask.warning);
+    if (!end.ok) throw new Error(end.code);
+    return end.state;
+  }
+  const recovered = confirm(true);
+  const item = (id: string) => recovered.entities.find((e) => e.objectId === id)!;
+  expect(item("bag")).toMatchObject({ spaceId: hut, heldBy });
+  expect(item("pouch")).toMatchObject({ spaceId: hut, containment: { containerId: "bag" } });
+  expect(item("torch")).toMatchObject({ spaceId: hut, containment: { containerId: "bag" } });
+  expect(item("box").spaceId).toBe(room);
+  expect(item("box").containment).toEqual({ kind: "object", capacity: 4 });
+  expect(item("box").heldBy).toBeUndefined();
+  expect(item("lamp")).toMatchObject({ spaceId: room, containment: { containerId: "box" } });
+  expect(visitorsOf(recovered).burning()).toEqual([]);
+  const out = { heat: "charred", wetness: "dry" };
+  expect(recovered.elements?.things).toEqual({ box: out, torch: out, hearth: flame });
+  const lit = confirm(false);
+  expect(lit.elements?.things).toEqual({ box: flame, torch: flame, hearth: flame });
+  expect(visitorsOf(lit).burning()).toEqual(["lamp"]);
+});

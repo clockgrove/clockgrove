@@ -11,6 +11,7 @@ import {
   type ThingElements,
   FACT_WETNESS as WET,
   type Wetness,
+  type WorldElements,
 } from "@clockgrove/domain";
 
 /** How each class takes water: soaks it up, takes it slowly, or sheds it. */
@@ -260,6 +261,25 @@ function unlit({ burnt: _, by: __, was: ___, ...rest }: ThingElements): ThingEle
   return rest;
 }
 
+function quenched(thing: ThingElements): ThingElements {
+  return { ...unlit(thing), heat: "charred" };
+}
+
+/** A setback puts out carried fires without wetting the fuel. */
+export function extinguishCarried(
+  elements: WorldElements,
+  carried: ReadonlySet<string>,
+): WorldElements {
+  let things: Draft | undefined;
+  for (const { id, sealed } of elements.fuels) {
+    const thing = elements.things[id];
+    if (!carried.has(id) || !thing || !burning(thing) || sealed.includes("heat")) continue;
+    things ??= { ...elements.things };
+    things[id] = quenched(thing);
+  }
+  return things ? { ...elements, things } : elements;
+}
+
 function wetter(
   rules: ElementRules,
   draft: Draft,
@@ -298,7 +318,7 @@ function putOut(
 ) {
   // A fire the author sealed never goes out.
   if (rules.sealed.heat.has(id)) return;
-  draft[id] = { ...unlit(draft[id]!), heat: "charred" };
+  draft[id] = quenched(draft[id]!);
   changes.push({ kind: "put-out", objectId: id, by });
 }
 

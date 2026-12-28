@@ -6,6 +6,7 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { extinguishCarried } from "../elements.js";
 import { withPlacedBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
 
@@ -18,34 +19,50 @@ export function recoverPlayer(
 ): WorldState | undefined {
   if (!body.needs || !body.spaceId) return;
   const spaceId = rule.wakeSpaceId as SpaceId;
-  const selected = rule.drop === "all" ? undefined : new Set(rule.drop);
-  const drop = new Set<string>();
-  const keep = new Set<string>();
-  for (const item of state.entities) {
-    if (
-      item.spaceId !== body.spaceId ||
-      item.heldBy?.kind !== "persona" ||
-      item.heldBy.personaId !== body.personaId
+  const roots = state.entities
+    .filter(
+      (item) =>
+        item.spaceId === body.spaceId &&
+        item.heldBy?.kind === "persona" &&
+        item.heldBy.personaId === body.personaId,
     )
-      continue;
-    if (!selected || selected.has(item.objectId)) drop.add(item.objectId);
-    else keep.add(item.objectId);
-  }
-  const carried = rule.extinguish && withContents(state.entities, [...drop, ...keep]);
-  const moved =
-    keep.size && spaceId !== body.spaceId
-      ? relocated(state, keep, { spaceId, frameId })
-      : state.entities;
-  if (!moved) return;
-  let changed = moved !== state.entities;
-  const entities = moved.map((item) => {
-    const dropped = drop.has(item.objectId);
-    const out = item.burning && carried && carried.has(item.objectId);
-    if (!dropped && !out) return item;
-    changed = true;
+    .map((item) => item.objectId);
+  const carried = withContents(state.entities, roots);
+  const dropped =
+    rule.drop === "all"
+      ? carried
+      : withContents(
+          state.entities,
+          rule.drop.filter((id) => carried.has(id)),
+        );
+  const keep = roots.filter((id) => !dropped.has(id));
+  const elements =
+    rule.extinguish && state.elements ? extinguishCarried(state.elements, carried) : state.elements;
+  let changed = elements !== state.elements;
+  // Cut only edges across the split, before relocation follows the retained contents.
+  const split = state.entities.map((item) => {
+    if (!carried.has(item.objectId)) return item;
+    const drop = dropped.has(item.objectId);
+    const out = rule.extinguish && item.burning;
+    if (!drop && !out) return item;
     const { heldBy, burning, ...rest } = item;
-    return { ...rest, ...(!dropped && heldBy && { heldBy }), ...(!out && burning && { burning }) };
+    const { containment } = item;
+    if (drop && containment?.containerId && !dropped.has(containment.containerId)) {
+      const { containerId: _, ...loose } = containment;
+      rest.containment = loose;
+    }
+    changed = true;
+    return { ...rest, ...(!drop && heldBy && { heldBy }), ...(!out && burning && { burning }) };
   });
+  const entities =
+    keep.length && spaceId !== body.spaceId
+      ? relocated({ entities: split, spatialFrames: state.spatialFrames }, keep, {
+          spaceId,
+          frameId,
+        })
+      : split;
+  if (!entities) return;
+  changed ||= entities !== split;
   const { standing, coverId, ...rest } = body;
   const turn =
     1 +
@@ -54,7 +71,12 @@ export function recoverPlayer(
       0,
     );
   return withPlacedBody(
-    { ...state, entities, revision: changed ? state.revision + 1n : state.revision },
+    {
+      ...state,
+      ...(elements && { elements }),
+      entities,
+      revision: changed ? state.revision + 1n : state.revision,
+    },
     {
       ...rest,
       spaceId,
