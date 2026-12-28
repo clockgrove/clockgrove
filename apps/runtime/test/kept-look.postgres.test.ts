@@ -143,6 +143,17 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         alice,
       );
       expect((await looks())[1]).toMatchObject({ inventory: [expect.any(String)] });
+      // Both pickups must reach the journal to race for the same revision.
+      expect(
+        (
+          await act(
+            "alice-allows",
+            { action: { kind: "own-allow", objectId: axe, to: identity.personaId } },
+            "visitor.commons",
+            alice,
+          )
+        ).outcome,
+      ).toBe("committed");
       await act("north", "north");
       expect((await looks())[0]).toMatchObject({ spaceId: "beacon.gallery" });
 

@@ -25,7 +25,7 @@ import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
 import { handlingAudience, residentUses } from "../visitor/witnesses.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
-import { sharedWorld } from "./ownership.js";
+import { harmsAnother, sharedWorld } from "./ownership.js";
 import { characterWalk, screenedByCover } from "./pursuit.js";
 
 interface Due {
@@ -190,7 +190,8 @@ function attempt(
     spaceId: spaceId as SpaceId,
     senses,
   };
-  const policy = withOwners(map, context.input.pack.pack.policy.ownership, sharedWorld(state));
+  const shared = sharedWorld(state);
+  const policy = withOwners(map, context.input.pack.pack.policy.ownership, shared);
   const actions: Effect[] = [];
   let current = theirs;
   const causeId = () =>
@@ -286,6 +287,13 @@ function attempt(
     return recorded(damage.effects);
   }
   const objectId = step.objectId as ObjectId;
+  // Shared rounds already check consent through the visitor map. Check before either half of a swap.
+  if (
+    !shared &&
+    step.kind !== "drop" &&
+    harmsAnother(state, context.input.pack.pack.policy, objectId, actorId)
+  )
+    return;
   const payload = { actorId, spaceId, objectId };
   if (step.kind === "drop" || step.kind === "swap") {
     const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;

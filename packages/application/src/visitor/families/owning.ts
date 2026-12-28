@@ -64,9 +64,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
     );
     return owning && joined({ owning });
   },
-  offers({ act, policy, things, people, personaId, words }) {
-    // Alone in the world, nobody asks whose a thing is.
-    if (policy.consent === undefined) return [];
+  offers({ act, things, people, personaId, words }) {
     const others = [
       ...people.filter(({ id }) => id !== personaId).map(({ id, name }) => ({ id, name, who: id })),
       ...things
