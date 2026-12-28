@@ -1690,7 +1690,7 @@ export function openPrivateGames(options: {
         function current() {
           if (!saved) return;
           const game = lookedAt(id, saved.journal);
-          return playerAnswer((game.visitor(viewer) ?? game).read());
+          return playerAnswer((game.visitor(viewer) ?? game).read(), narrator);
         }
         const answer = internal ? record(input.answer, "answer") : current();
         if (!answer || answer.gameId !== id || answer.guestId !== viewer) return denied();
