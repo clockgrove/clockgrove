@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { playerCalls } from "./group-playtest.mjs";
-import { standing } from "./living-score.mjs";
+import { scoresOf, standing } from "./living-score.mjs";
 import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
 /** @typedef {{name?: string, input?: unknown, answer?: any, error?: boolean}} Call */
@@ -118,11 +118,13 @@ const answerOf = (call) => call?.answer?.answer ?? call?.answer;
  * @param {Run} run */
 const hasPlayed = (run) =>
   run.won === true ||
-  (run.calls ?? []).some((call) => call.answer?.gameScore != null) ||
-  (run.calls ?? []).some((call) =>
-    [call?.answer, answerOf(call)].some(
-      (answer) => typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
-    ),
+  (run.calls ?? []).some(
+    (call) =>
+      scoresOf(call).length > 0 ||
+      [call?.answer, answerOf(call)].some(
+        (answer) =>
+          typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
+      ),
   );
 
 /** The action an act call tried, without its game and token. @param {Call} call */
