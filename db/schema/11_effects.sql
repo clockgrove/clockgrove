@@ -808,7 +808,8 @@ CREATE TABLE clockgrove.rerun_budgets (
     world_id text NOT NULL,
     limit_microusd bigint NOT NULL CHECK (limit_microusd BETWEEN 0 AND 9007199254740991),
     charged_microusd bigint NOT NULL DEFAULT 0 CHECK (charged_microusd >= 0),
-    PRIMARY KEY (tenant_id,world_id),
+    purpose text NOT NULL DEFAULT 'rerun' CHECK (purpose IN ('rerun','media')),
+    PRIMARY KEY (tenant_id,world_id,purpose),
     FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );
 ALTER TABLE clockgrove.rerun_budgets ENABLE ROW LEVEL SECURITY;
@@ -828,7 +829,7 @@ BEGIN
   END IF;
   INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,limit_microusd)
     VALUES (t,w,allowance)
-    ON CONFLICT (tenant_id,world_id) DO UPDATE SET limit_microusd=excluded.limit_microusd;
+    ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
   RETURN true;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.configure_reruns(text,text,text,text,bigint) FROM PUBLIC;
@@ -843,7 +844,7 @@ BEGIN
   END IF;
   UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+charge
     WHERE tenant_id=t AND world_id=w
-      AND CASE WHEN settling THEN charge<0 AND charge>=-charged_microusd
+      AND purpose='rerun' AND CASE WHEN settling THEN charge<0 AND charge>=-charged_microusd
                ELSE charge>0 AND charge<=limit_microusd-charged_microusd END;
   RETURN FOUND;
 END $$;

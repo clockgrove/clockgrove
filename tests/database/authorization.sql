@@ -260,6 +260,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'moderation_case_evidence', 'none'),
   ('clockgrove', 'referee_budgets', 'none'),
   ('clockgrove', 'rerun_budgets', 'none'),
+  ('clockgrove', 'world_media', 'none'),
   ('clockgrove', 'visitor_moderation_settings', 'none'),
   ('clockgrove', 'game_writings', 'none'),
   ('clockgrove', 'visitor_reviews', 'none'),
