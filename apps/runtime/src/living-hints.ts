@@ -5,7 +5,7 @@ import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
-async function safe(read: SightedRead, text: string, words: WordsModel | undefined) {
+async function checkWords(read: SightedRead, text: string, words: WordsModel | undefined) {
   const { client, authorization, visitor, sight } = read;
   const knowledge = hintKnowledge(read);
   if (!knowledge || !sight.anchor) return false;
@@ -40,6 +40,15 @@ async function safe(read: SightedRead, text: string, words: WordsModel | undefin
   return answer.status === "completed" && decision.reveals(answer.labels.spoiler ?? "") === false;
 }
 
+async function safe(read: SightedRead, text: string, model?: () => WordsModel | undefined) {
+  try {
+    return await checkWords(read, text, model?.());
+  } catch {
+    // Configuration, reservation and provider failures all withhold the candidate.
+    return false;
+  }
+}
+
 /** Keep both the candidate and the judgement inside the visitor read. */
 export async function screenedHint(
   read: SightedRead,
@@ -49,30 +58,20 @@ export async function screenedHint(
   if (!candidate.ok) {
     if (!("fallback" in candidate)) return candidate;
     const { fallback, ...refusal } = candidate;
-    try {
-      if (await safe(read, refusal.reason, model?.())) return refusal;
-    } catch {
-      // A failed check must withhold the author's explanation too.
-    }
-    return { ...refusal, reason: fallback };
+    return (await safe(read, refusal.reason, model)) ? refusal : { ...refusal, reason: fallback };
   }
   const { hint, fallback, payment } = candidate;
   if (candidate.incomplete) return { ok: true as const, hint };
-  try {
-    const words = model?.();
-    if (await safe(read, hint.text, words)) {
-      if (!payment) return { ok: true as const, hint };
-      return {
-        ok: true as const,
-        hint: {
-          ...hint,
-          ...payment,
-          text: `This hint costs ${payment.cost} point${payment.cost === 1 ? "" : "s"}. Take it?`,
-        },
-      };
-    }
-  } catch {
-    // Configuration, reservation and provider failures all withhold the candidate.
+  if (await safe(read, hint.text, model)) {
+    if (!payment) return { ok: true as const, hint };
+    return {
+      ok: true as const,
+      hint: {
+        ...hint,
+        ...payment,
+        text: `This hint costs ${payment.cost} point${payment.cost === 1 ? "" : "s"}. Take it?`,
+      },
+    };
   }
   return { ok: true as const, hint: { ...hint, text: fallback } };
 }

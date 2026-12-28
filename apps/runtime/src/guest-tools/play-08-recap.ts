@@ -8,11 +8,11 @@ function goal(value: unknown): string {
   switch (when?.is) {
     case "all":
     case "any":
-      return (
-        (when.is === "all" ? "all" : "any") + " of (" + list(when.of).map(goal).join(", ") + ")"
-      );
+      return `(${list(when.of)
+        .map(goal)
+        .join(when.is === "all" ? " and " : " or ")})`;
     case "not":
-      return `the following is false (${goal(when.of)})`;
+      return `it is false that (${goal(when.of)})`;
     case "thing-in":
       return "an object is in a particular place";
     case "thing-inside":
@@ -46,7 +46,7 @@ function goal(value: unknown): string {
     case "score":
       return `the score reaches ${when.atLeast}`;
     case "elapsed":
-      return `${Number(when.ms) / 1000} seconds pass`;
+      return `the clock reaches ${Number(when.ms) / 1000} seconds of play`;
     case "tried":
       return `a test result is ${when.result}`;
     case "chosen":

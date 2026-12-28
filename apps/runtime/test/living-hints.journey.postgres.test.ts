@@ -35,7 +35,10 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
       [pointer]: { kind: "act", act: {}, answers: { first: "yes" } },
       [answer]: { kind: "act", act: {}, answers: { first: "unknown" } },
     },
-    policy: {
+    policy: (policy) => ({
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
+      ),
       games: [
         {
           ...game,
@@ -68,7 +71,7 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
           ],
         },
       ],
-    },
+    }),
   });
   const {
     call,
@@ -78,29 +81,31 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
     const { token } = (await call("play_join")).value;
     const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
-    if (game === "secret") {
-      const recap = (await call("play_recap", { token })).value;
-      expect(recap.games[0].endsWhen[0]).toEqual({
-        by: "goal",
-        who: "any",
-        result: "win",
-        others: "neither",
-        how: "The game ends when all of (a player reaches a place, a player holds an object).",
-      });
-    }
-    return async (level: string) => (await call("play_hint", { token, level })).value;
+    return {
+      token,
+      ask: async (level: string) => (await call("play_hint", { token, level })).value,
+    };
   }
-  const ask = await begin("guided");
+  const { ask } = await begin("guided");
   expect((await ask("nudge")).hint.text).toBe("Look again.");
   expect((await ask("pointer")).hint.text).toBe("Think it over.");
   expect((await ask("answer")).hint.text).toBe("Think it over.");
-  const alone = await begin("alone");
+  const { ask: alone } = await begin("alone");
   expect((await alone("nudge")).outcome).toEqual({
     status: "refused",
     code: "no-hint",
     reason: "You are on your own.",
   });
-  const secret = await begin("secret");
+  const { token, ask: secret } = await begin("secret");
+  const recap = (await call("play_recap", { token })).value;
+  expect(recap.games[0].endsWhen[0]).toEqual({
+    by: "goal",
+    who: "any",
+    result: "win",
+    others: "neither",
+    how: "The game ends when (a player reaches a place and a player holds an object).",
+  });
+  expect(JSON.stringify(recap)).not.toMatch(/beacon\.tower|beacon\.axe-01|\baxe\b/i);
   const withheld = {
     status: "refused",
     code: "no-hint",

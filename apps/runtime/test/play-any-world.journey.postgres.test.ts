@@ -222,7 +222,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
     {
       by: "goal",
       who: "any",
-      how: "The game ends when 3600000 seconds pass.",
+      how: "The game ends when the clock reaches 3600000 seconds of play.",
       result: "neither",
       others: "neither",
     },
