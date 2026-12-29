@@ -7,7 +7,6 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
-import { playerStay } from "./guest-shared.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
@@ -144,6 +143,7 @@ export class PrivateGameHost {
     private readonly factory?: import("./world-media.js").WorldMedia | undefined,
     private readonly mediaConnect?: Intake["connect"],
     checkSlot?: Intake["slot"],
+    private readonly playerStay?: Parameters<typeof openPrivateGames>[0]["playerStay"],
   ) {
     this.desk = privateGameDesk(
       environment,
@@ -230,7 +230,7 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       mediaDesk: this.desk,
-      playerStay: (guest, scope) => playerStay(this.mediaConnect, guest, scope),
+      ...(this.playerStay && { playerStay: this.playerStay }),
       worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });

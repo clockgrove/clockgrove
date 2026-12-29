@@ -41,7 +41,6 @@ import { pictureSettings } from "../../../infra/media-factory.js";
 import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
-import { playerStay } from "../src/guest-shared.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -49,6 +48,7 @@ import {
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { WorldMedia } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { playerStay } from "../src/world-passes.js";
 import { caveDecisions } from "./cave-decisions.js";
 import { characterTalk } from "./character-talk.js";
 import {
