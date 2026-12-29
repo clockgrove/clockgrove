@@ -4795,13 +4795,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
-        visitorContext: async (asked, caller, revision) => {
+        visitorContext: async (asked, caller, revision, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           if (revision === true) await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
-            ...(await owner.visitorContext(scope, context, revision !== false)),
+            ...(await owner.visitorContext(scope, context, revision !== false, history)),
             // Acts are asked, and their caller checked, for the room this was asked of.
             spaceId: asked.spaceId,
           }));
@@ -4953,7 +4953,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: async (asked, caller, again) => {
+        guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -4964,6 +4964,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               scope,
               context,
               again,
+              history,
               env.WORLD_MEDIA,
             ),
           );

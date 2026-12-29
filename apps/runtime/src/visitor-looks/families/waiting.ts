@@ -51,7 +51,16 @@ const JOURNALED = new Set([
 function cameOf({ settled }: WaitedAct) {
   if (settled === undefined) return undefined;
   if ("refusal" in settled) return { status: "refused" as const, ...settled.refusal };
-  const { status, result } = settled.outcome;
+  return waitedResult(settled.outcome.status, settled.outcome.result);
+}
+
+export function waitedResult(
+  status: string,
+  result: {
+    value: Readonly<Record<string, unknown>>;
+    events: readonly { type: string; eventId: string; payload: unknown }[];
+  },
+) {
   const { value } = result;
   if (status === "rejected") {
     const { code, reason } = (value.refusal ?? {}) as { code?: string; reason?: string };

@@ -25,6 +25,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { historicalMoment } from "./historical-look.js";
+import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   DANGER,
   gameNotice,
@@ -120,6 +121,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  history?: HistoryRequest,
   worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
@@ -135,6 +137,7 @@ export async function readGuestPerceptions(
   const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
+  let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
   const page = again && "latest" in again ? again : undefined;
   if (page?.at && isWorldWatcher(context))
     throw new AuthorizationRefusedError("only players may revisit a look");
@@ -310,6 +313,7 @@ export async function readGuestPerceptions(
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if (page) {
+                latestPosition = { partitionId: stored.partitionId, sequence };
                 count++;
                 if (items.length > page.latest) items.shift();
                 return;
@@ -422,6 +426,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(history && (await playerHistory(client, authorization, scope, history, latestPosition))),
     ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),

@@ -264,6 +264,8 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
       outcome: { status: "committed", undone: { acts: 1 } },
       look: { place: { id: HALL } },
     });
+    expect(recap.acts.at(-1)).toMatchObject({ kind: "go" });
+    expect((await play("play_recap")).acts.at(-1)).toEqual(recap.acts.at(-2));
     // The same key takes back no second act.
     expect((await play("play_undo", { key: "back" })).outcome).toEqual(undone.outcome);
     // A friend who has acted since is asked first, and their yes takes both acts back.

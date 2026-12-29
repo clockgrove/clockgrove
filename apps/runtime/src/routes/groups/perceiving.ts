@@ -7,6 +7,7 @@ import type {
   VisitorEventQuery,
 } from "../../guest-perceptions.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../../guest-shared.js";
+import { historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
@@ -29,6 +30,7 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       again?: GuestPerceptionQuery,
+      history?: Parameters<typeof readGuestPerceptions>[6],
     ): ReturnType<typeof readGuestPerceptions>;
   }
 }
@@ -60,7 +62,7 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
           name: "guestPerceptions",
           split: splitPerceptions,
           ask: async (read, scope, context, again) => ({
-            answer: await read(scope, context, again),
+            answer: await read(scope, context, again, historyRequests.get(request)),
             ok: true,
           }),
         }),
