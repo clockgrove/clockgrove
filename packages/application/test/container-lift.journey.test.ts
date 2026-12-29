@@ -53,7 +53,7 @@ it("takes a shared load out of an open chest on the last yes", async () => {
 });
 
 it("tells the asker when even their share is too heavy", async () => {
-  const objectId = "beacon.hammer";
+  const objectId = decodeOpaqueId("beacon.hammer", "ObjectId");
   const world = await living(
     (policy) => ({ ...policy, carrying: true }),
     [
