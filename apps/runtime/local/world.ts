@@ -458,7 +458,6 @@ export async function runLocalWorld(
   try {
     const pack = await realpath(options.pack);
     const files = options.playerMedia;
-    let spend: ReturnType<typeof localSpend> | undefined;
     const check =
       files &&
       (files.slot ?? {
@@ -627,6 +626,10 @@ export async function runLocalWorld(
           }
         : {}),
     };
+    const spend =
+      key && cap !== undefined
+        ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
+        : undefined;
     const provided = options.database;
     const saved = save?.database;
     const withDatabase = provided
@@ -716,10 +719,6 @@ export async function runLocalWorld(
         }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
-        spend =
-          key && cap !== undefined
-            ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
-            : undefined;
         const media = options.mediaFactory
           ? localMedia(
               key && spend && !options.gatewayOrigin ? { key, spend } : undefined,

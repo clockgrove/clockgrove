@@ -23,6 +23,7 @@ import {
   findersNotice,
   MEDIA_ROUTES,
   type MediaAnswer,
+  type MediaPath,
   type MediaRoute,
   type MediaWorld,
   mediaFile,
@@ -69,7 +70,7 @@ const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z-]+)$/u;
 /** The game and media route a path names, or undefined. */
 export function gameMediaRoute(path: string) {
   const [, gameId, name] = MEDIA_PATH.exec(path) ?? [];
-  const route: "settings" | "appeal" | "appeal-status" | (typeof MEDIA_ROUTES)[string] =
+  const route: "settings" | "appeal" | "appeal-status" | MediaPath | undefined =
     name === "settings" || name === "appeal" || name === "appeal-status"
       ? name
       : MEDIA_ROUTES[`/v1/runtime/media/${name}`];

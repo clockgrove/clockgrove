@@ -22,7 +22,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { expireKeptWorlds } from "../src/cloudflare-entry.js";
+import { expireKeptWorlds, recoverPlayerMedia } from "../src/cloudflare-entry.js";
 import {
   fingerprint,
   openTown,
@@ -295,6 +295,10 @@ it("deletes the worlds idle for longer than the rule allows and no others", asyn
     );
   };
   const [rowsBefore, sizeBefore] = [await rows(), await size()];
+  // The scheduled recovery pass also runs on worlds that never took player files.
+  await recoverPlayerMedia({
+    HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
+  });
   expect(await expire()).toEqual({ worlds: 3, objects: 0 });
   expect(await expire()).toEqual({ worlds: 0, objects: 0 });
   const gone = ["guest-idle", "guest-played", "person-idle"];
