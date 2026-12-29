@@ -101,7 +101,18 @@ it("follows only the player's items and endings across disconnects", { timeout: 
   const third = await ask("play_join");
   const beforeWhisper = await follow(heard.next);
   await act(other.token, { kind: "whisper", personId: third.personaId, text: "Between us." });
-  expect(await follow(beforeWhisper.next)).toMatchObject({ items: [], next: beforeWhisper.next });
+  // A bystander sees the gesture, but never the private speech.
+  expect(await follow(beforeWhisper.next)).toMatchObject({
+    items: [
+      {
+        category: "gesture",
+        personId: other.personaId,
+        text: expect.stringContaining("whispers to"),
+      },
+    ],
+    speech: [],
+    next: beforeWhisper.next + 1,
+  });
   await act(other.token, { kind: "carry", act: "pickup", thingId: "beacon.hammer" });
   await act(other.token, { kind: "light", target: "beacon.hammer" });
   await act(other.token, { kind: "go", exit: "north" });
