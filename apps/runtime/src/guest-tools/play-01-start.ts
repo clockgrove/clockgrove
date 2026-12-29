@@ -1,9 +1,7 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
-import { GUEST_PATH } from "../guest-shared.js";
 import { chosenName, definePlayTool, playerName, programProperties, tokenOf } from "./play.js";
 import { sharedRun } from "./played-acts.js";
 import { key, kind, text } from "./schema.js";
-import { SharedRefusal } from "./shared-play.js";
 
 definePlayTool({
   name: "play_start",
@@ -33,16 +31,6 @@ definePlayTool({
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
     const player = await tokenOf(token, guest, context);
-    // A key is its player's own. One who has no token yet would be someone new on every repeat, and
-    // each would start another world: they get their token first, and nothing is started.
-    if (args.key !== undefined && player === undefined)
-      throw new SharedRefusal({
-        ok: false,
-        status: 409,
-        error: "token-needed",
-        reason: "Nothing was started. Call again with this token and the same key.",
-        token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
-      });
     return sharedRun("start_world")(
       shared,
       { ...args, ...chosenName(args.name), token: player },

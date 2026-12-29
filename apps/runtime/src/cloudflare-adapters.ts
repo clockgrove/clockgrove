@@ -1120,7 +1120,11 @@ export class SpaceDO extends OwnerAdapter {
             composeWorldOwnerReader(this.environment, client),
             authority.context,
             attachment,
-            { ...request, artifacts: composeArtifactStore(this.environment, client) },
+            {
+              ...request,
+              worldMedia: this.environment.WORLD_MEDIA,
+              artifacts: composeArtifactStore(this.environment, client),
+            },
           ),
         ),
       ),
@@ -5795,6 +5799,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           transferAnswer(prompt, input, String(session.participants[0]?.personaId ?? "")) ?? {
             text: "Model unavailable. I could not finish this turn.",
             outcomeCode: "model_unavailable",
+            plainReason: "models off",
           }
         );
       const { stale, ...reply } = scriptedConversationReply(

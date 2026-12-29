@@ -38,9 +38,9 @@ const deskWorkerName = "clockgrove-clockgrove-test-world--development--media-des
 const bucket = "clockgrove-clockgrove-test-world--development--media";
 const route = (model: string) => ({ model, maxMicrousd: 50_000 });
 const making = {
-  painter: route("openai/gpt-image-2.6-sunburst"),
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80_000 },
   sound: route("elevenlabs/eleven-text-to-sound-v3"),
-  reader: { maxMicrousd: 20000 },
+  reader: { maxMicrousd: 26000 },
 };
 const uploads = {
   rekognitionRegion: "us-west-2",

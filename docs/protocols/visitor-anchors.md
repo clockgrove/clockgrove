@@ -598,7 +598,10 @@ command before reserving spend and calling the model.
 Settlement takes the locks again and writes the decision with private evidence
 in the authority decision's inputs. A disabled, unavailable or exhausted route
 refuses the action without a model decision. An exact retry resumes a saved answer
-or reads the terminal receipt. A dispatch without a saved answer stays pending
+or reads the terminal receipt. The private referee evidence names the model outcome
+(`picked`, `off`, `budget`, `unavailable`, `invalid` or `not-asked`) and the exact refusal.
+A guest without a words model can still use listed acts. A spent allowance is
+distinct from a temporary failure to reserve it. A dispatch without a saved answer stays pending
 and cannot spend again.
 
 ## Referee budget

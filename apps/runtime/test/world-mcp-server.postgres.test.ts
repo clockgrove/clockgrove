@@ -55,6 +55,8 @@ fixtureIt(
           "play_remove",
           "media_status",
           "media_collect",
+          "media_appeal",
+          "media_appeal_status",
           "media_send",
           "command_submit",
         ]);

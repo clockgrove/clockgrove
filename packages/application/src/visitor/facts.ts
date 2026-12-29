@@ -24,7 +24,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
-import { refused, type VisitorAct } from "./act.js";
+import { refused, settling, type VisitorAct } from "./act.js";
 import { perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { handMoves, type Movement } from "./mobility.js";
@@ -111,6 +111,7 @@ export function recordAmounts(
   const movement = give?.(next);
   if (movement !== undefined && "outcome" in movement) return movement;
   const hands = give ? undefined : handMoves(act, next, personaId, spaceId, decision.hands);
+  const changed = movement?.next ?? hands?.next ?? next;
   const { schedules } = act.locked.document;
   const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
   const append = act.append(
@@ -129,7 +130,10 @@ export function recordAmounts(
       ...(putDown && { putDown }),
       ...(movement && { movement }),
       ...(hands && { hands }),
-      changed: movement?.next ?? hands?.next ?? next,
+      changed,
+      ...((act.policy.standingSounds?.length || act.perception?.policy.actors.length) && {
+        settlement: { ...settling(act), action: { kind: "use", after: changed } },
+      }),
       ...(spent.size > 0 && { remaining: schedules.filter(({ id }) => !spent.has(id)) }),
     },
   );

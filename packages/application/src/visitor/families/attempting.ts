@@ -286,6 +286,8 @@ export interface RefereeEvidence {
   readonly chosen?: VisitorOffer["act"];
   /** A ruling made directly, with only the handles its author learned. */
   readonly interpreted?: VisitorOffer["act"];
+  readonly modelStatus: "picked" | "off" | "budget" | "unavailable" | "invalid" | "not-asked";
+  readonly refusal?: { readonly code: string; readonly reason?: string };
   /** No model receipt exists when dispatch itself was refused. */
   readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
@@ -301,12 +303,20 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
 }
 
 /** What the evidence keeps of the words and of the calls they took. */
-function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
+function askedOf({ request: { action, menu } }: Prepared, reply: Reply): RefereeEvidence {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
   const apart = picked && takesApart(picked);
   return {
     ...(!apart && { action }),
+    modelStatus:
+      reply.status === "completed"
+        ? "picked"
+        : reply.code === "invalid_output" || reply.code === "refused"
+          ? "invalid"
+          : reply.code === "budget_exceeded" || reply.code === "spend-cap-reached"
+            ? "budget"
+            : "unavailable",
     receipt: record,
     ...(operandsRecord && { operandsReceipt: operandsRecord }),
   };
@@ -476,7 +486,7 @@ export function settleVisitorReferee(
   const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
     ({
       state,
-      evidence,
+      evidence: code ? { ...evidence, refusal: { code, reason } } : evidence,
       ...(takesNoTime && { takesNoTime: true as const }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
@@ -754,6 +764,7 @@ function refereeDeathEvents(
   ]);
 }
 
+const off = { code: "referee-off", reason: "The referee is off for this game." };
 const unavailable = {
   code: "unavailable",
   reason: "The referee is unavailable for this action.",
@@ -771,12 +782,12 @@ function prepare(
   const target = targetId && resolve(targetId);
   if (target && !target.ok && target.code === "group") return refused(target);
   if (tool && !tool.ok && tool.code === "group") return refused(tool);
-  if (!act.referee) return refused(unavailable);
+  if (!act.referee) return refused(toolId || targetId ? unavailable : off);
   if (tool && !tool.ok) return refused(tool);
   if (target && !target.ok) return refused(target);
   const { alias, words } = act.referee;
   const alone = toolId === undefined && targetId === undefined;
-  if (alone && !words) return refused(unavailable);
+  if (alone && !words) return refused(off);
   const scene = alone && words && visitorScene(act, action, words.around);
   const prepared = prepareVisitorReferee(
     context,
@@ -855,8 +866,9 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
     const action = named.action ?? act.referee?.words?.held;
-    if (action === undefined) return refused(unavailable);
-    const undecided = {
+    if (action === undefined) return refused(act.referee?.words ? unavailable : off);
+    const undecided: RefereeEvidence = {
+      modelStatus: "not-asked",
       action,
       interpreted: { kind: "undecided" },
       ...(act.request.route && { partitionId: act.request.route.partitionId }),
@@ -890,10 +902,13 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
         referee: picked
-          ? { chosen: picked.act, ...(!takesApart(picked) && { action }) }
+          ? {
+              modelStatus: "unavailable",
+              chosen: picked.act,
+              ...(!takesApart(picked) && { action }),
+            }
           : undecided,
-        // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
-        visitorDenial: "unavailable",
+        visitorDenial: answer.code ?? "unavailable",
       };
     }
     const { reply } = answer;

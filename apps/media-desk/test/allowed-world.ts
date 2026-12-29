@@ -22,13 +22,13 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 import { LOCAL_TEST_PRINCIPALS } from "../../runtime/local/test-auth.js";
 import { createTestIssuer } from "../../runtime/local/test-issuer.js";
 import { guestIssuerPort } from "../../runtime/src/guest-shared.js";
-import { type MediaDeskPort, mediaDeskSigner } from "../../runtime/src/media-desk.js";
 import { composeTrustedIssuers } from "../../runtime/src/trusted-issuers.js";
 import { allowedMediaOf, guestMediaOf } from "../../runtime/src/visitors.js";
 import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
 import { createDeskServer } from "../src/server.js";
+import { mediaDeskSigner } from "./legacy-signer.js";
 import { MediaDeskPictures } from "./media-pictures.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
@@ -131,15 +131,6 @@ export async function visitorWorld(
     "clockgrove-local",
   );
   const deskFetch = vi.fn(globalThis.fetch);
-  const mediaDesk: MediaDeskPort = {
-    url,
-    signer,
-    mode: unused,
-    bringing: unused,
-    items: unused,
-    uploads: unused,
-    fetch: deskFetch,
-  };
   let installed = await pack(ALL);
   const policies = () =>
     Object.entries(installed.resources)
@@ -150,7 +141,6 @@ export async function visitorWorld(
     sceneConnection: vi.fn(async () => new Response(null, { status: 204 })),
     allowedMedia: async () => allowedMediaOf(policies()),
     guestMedia: async () => guestMediaOf(policies()),
-    mediaDesk,
   });
   const token = (granted: readonly string[]) =>
     guest

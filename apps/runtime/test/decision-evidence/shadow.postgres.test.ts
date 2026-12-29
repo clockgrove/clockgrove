@@ -237,6 +237,30 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
           expect(restricted).toMatchObject({ status: "unavailable", choice: restricted.fallback });
           expect(bounded.calls).toHaveLength(2);
         });
+        await owner.reset();
+        await owner.withSqlClient(async (client) => {
+          const bounded = script("stay:");
+          const commands = new DeclaredOwner(
+            client,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            driverFor(bounded),
+          );
+          utility.decisionPoints.points[0]!.budget = {
+            ...utility.decisionPoints.points[0]!.budget,
+            maxCalls: 1,
+          };
+          const result = await run("calls-spent", 160_000n, commands);
+          const spent = result.utilityDecisions![1]!.record;
+          expect(spent).toMatchObject({
+            status: "budget",
+            modelChoice: null,
+            choice: spent.fallback,
+          });
+          expect(bounded.calls).toHaveLength(1);
+        });
       });
     },
     210_000,

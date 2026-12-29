@@ -414,12 +414,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       | NonNullable<LockedPartitionState["refereeDecision"]>["answer"]
       | NonNullable<LockedPartitionState["characterAnswers"]>,
   ) {
+    const kind = "gameCharacters" in answer ? "character" : "referee";
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
       const saved = await this.client.query(
-        `UPDATE clockgrove.command_receipts SET referee_answer=$4::jsonb
+        `UPDATE clockgrove.command_receipts SET ${kind}_answer=$4::jsonb
           WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
-            AND referee_dispatch->>'principalId'=clockgrove.runtime_principal_id()
-            AND referee_answer IS NULL RETURNING command_id`,
+            AND ${kind}_dispatch->>'principalId'=clockgrove.runtime_principal_id()
+            AND ${kind}_answer IS NULL RETURNING command_id`,
         [
           request.authorization.tenantId,
           request.command.commandId,
@@ -427,7 +428,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           JSON.stringify(answer),
         ],
       );
-      if (!saved.rows.length) throw new Error("Missing referee dispatch");
+      if (!saved.rows.length) throw new Error(`Missing ${kind} dispatch`);
     });
   }
 
@@ -1183,23 +1184,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               step({
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
                 ...(warningActHash ? { warningActHash } : {}),
-                ...(saved &&
-                typeof saved.answer === "object" &&
-                saved.answer &&
-                "gameCharacters" in saved.answer
+                ...(opened.characterAnswer != null && {
+                  characterAnswers: opened.characterAnswer as NonNullable<
+                    LockedPartitionState["characterAnswers"]
+                  >,
+                }),
+                ...(saved
                   ? {
-                      characterAnswers: saved.answer as NonNullable<
-                        LockedPartitionState["characterAnswers"]
-                      >,
+                      refereeDecision: {
+                        prepared: decodeCanonicalNode(saved.prepared),
+                        answer: saved.answer,
+                      } as NonNullable<LockedPartitionState["refereeDecision"]>,
                     }
-                  : saved
-                    ? {
-                        refereeDecision: {
-                          prepared: decodeCanonicalNode(saved.prepared),
-                          answer: saved.answer,
-                        } as NonNullable<LockedPartitionState["refereeDecision"]>,
-                      }
-                    : {}),
+                  : {}),
                 ...locked,
                 ...(taken && { takenBack: returned ? { ...taken, returned } : taken }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
@@ -1338,9 +1335,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           return append;
         }
         if (append instanceof CharactersPrepared || append instanceof RefereePrepared) {
+          const kind = append instanceof CharactersPrepared ? "character" : "referee";
           const claim = await this.client.query(
-            `UPDATE clockgrove.command_receipts SET referee_dispatch=$3::jsonb
-              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND referee_dispatch IS NULL
+            `UPDATE clockgrove.command_receipts SET ${kind}_dispatch=$3::jsonb
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND ${kind}_dispatch IS NULL
               RETURNING command_id`,
             [
               request.authorization.tenantId,
@@ -1348,11 +1346,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               JSON.stringify({
                 route: request.route,
                 principalId: request.authorization.principalId,
+                authorityDecisionId: request.authorityDecision.authorityDecisionId,
                 prepared: encodeCanonicalNode(append.recorded),
               }),
             ],
           );
-          if (!claim.rows.length) throw new Error("Referee dispatch already claimed");
+          if (!claim.rows.length) throw new Error(`${kind} dispatch already claimed`);
           return append;
         }
         if (

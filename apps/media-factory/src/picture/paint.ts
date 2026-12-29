@@ -38,8 +38,8 @@ export interface Form {
 
 /** Decision: a sign or name is lettered on a piece; longer than this is no name to paint. */
 export const MAX_PAINTED_WORDS = 64;
-/** Decision: a form of a busy place, every piece in a line of JSON, stays far under this. */
-export const READ_TOKENS = 4096;
+/** Decision: a form of a busy place, every piece in a line of JSON, and the reader's thinking (about 4,000) stay under this. */
+export const READ_TOKENS = 8192;
 export const CANT_TELL = "cant-tell";
 
 export const tidy = (words: string) => words.normalize("NFC").trim();
@@ -117,15 +117,19 @@ const KIND_WORDS: Record<PieceKind, string> = {
 
 function line(piece: PaintPiece): string {
   const state =
-    piece.lit === undefined ? "" : piece.lit ? ", a light, burning" : ", a light, not burning";
+    piece.lit === undefined
+      ? ""
+      : piece.lit
+        ? ", a light, burning"
+        : ", a light, not burning, with no flame and no glow";
   const number =
     piece.number === undefined
       ? ""
       : piece.kind === "gauge"
         ? `, showing the number ${piece.number}`
         : `, painted once with the number ${piece.number} beside it`;
-  const holder = piece.holder === undefined ? "" : `, in or on the piece «${piece.holder}»`;
-  return `- ${KIND_WORDS[piece.kind]} «${piece.words}»${state}${holder}${number}`;
+  const holder = piece.holder === undefined ? "" : `, in or on the piece "${piece.holder}"`;
+  return `- ${KIND_WORDS[piece.kind]} "${piece.words}"${state}${holder}${number}`;
 }
 
 /** The prompt holds the facts and nothing of the style. */
@@ -133,7 +137,13 @@ export function factsPrompt(facts: Facts): string {
   return [
     `Paint this one moment of a game, ${LIGHT_WORDS[facts.light]}.`,
     "Show every piece listed and nothing else: no other thing, person, sign, word or number.",
-    "Letter each piece's words on or beside it exactly as written between « and », spelling and capitals included.",
+    "Letter each piece's words on or beside it, spelling and capitals exactly as written. The quotation marks in this list only show where the words start and end. Never paint them.",
+    "Letter the place's sign alone at the top edge, larger than the rest. Give each way out's sign an arrow. Give no other sign an arrow.",
+    ...(facts.pieces.some(({ kind }) => kind === "carried" || kind === "gauge")
+      ? [
+          "Paint what the player carries, and the gauge, in a band along the bottom edge, apart from the scene. Paint nothing else in the band.",
+        ]
+      : []),
     "Where a piece has a number, paint the piece once and the number in digits.",
     "Paint a piece that is in or on another touching it, so what holds it is plain; paint no other piece in or on another.",
     "Keep the places of the layout reference, and draw each piece as its piece reference shows it.",
@@ -141,6 +151,9 @@ export function factsPrompt(facts: Facts): string {
     ...facts.pieces.map(line),
   ].join("\n");
 }
+
+/** The painter takes 16 references, and the drawn layout is one. The layout shows every piece. */
+export const MAX_PIECES = 15;
 
 export async function png(media: { readonly bytes: Uint8Array; readonly type: string }) {
   if (media.type === "image/png") return media.bytes;
@@ -183,7 +196,7 @@ export async function paintRequest(
     bytes: await png({ bytes: new TextEncoder().encode(draw(view, look)), type: "image/svg+xml" }),
   };
   const pieces: MakeReference[] = [];
-  for (const key of look === undefined ? [] : piecesFor(view, look)) {
+  for (const key of look === undefined ? [] : piecesFor(view, look).slice(0, MAX_PIECES)) {
     const piece = look?.pieces.get(key);
     if (piece !== undefined)
       pieces.push({ role: "piece", label: key, mediaType: "image/png", bytes: await png(piece) });
@@ -200,8 +213,8 @@ const READ_PROMPT = [
   "Read this picture into JSON, and answer only with that JSON:",
   '{"light": "daylight" | "lantern" | "dark" | "cant-tell", "pieces": [piece, …] | "nothing" | "cant-tell"}',
   'Each piece: {"kind": "place" | "way" | "thing" | "carried" | "person" | "gauge" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the number painted with it, if any, or "cant-tell", "lit": true or false for a light, or "cant-tell", "holder": the words lettered on the piece it is in or on, or "cant-tell"}.',
-  "A place is where the picture is; a way is a way out with the sign of where it leads; a thing lies here; a carried thing is held by the player; a person is anyone but the player; a gauge shows how much a light has left.",
-  'List every piece you see once. Leave out number and lit where the picture shows none, and holder for a piece in or on no other. Answer "nothing" for pieces when there are none, and "cant-tell" for anything you can\'t read for certain. Never guess.',
+  "A place is where the picture is, its sign alone at the top edge; a way is a way out, its sign with an arrow to where it leads; a thing lies here; a carried thing is in the band along the bottom edge; a person is anyone but the player; a gauge shows how much a light has left.",
+  'List every piece you see once. Leave out number and lit where the picture shows none, and holder unless the piece touches the labelled piece that holds it. Standing in front of it or near it is not enough. Answer "nothing" for pieces when there are none, and "cant-tell" for anything you can\'t read for certain. Never guess.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {

@@ -1,3 +1,4 @@
+import { boundedId } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import { type CommandId, decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
@@ -6,7 +7,6 @@ import {
   literal,
   nonNegativeInteger,
   record,
-  string,
 } from "./validation.js";
 
 /**
@@ -189,15 +189,6 @@ function scoped(value: unknown, path: string, optional: readonly string[]) {
   return { v, scope: decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }) };
 }
 
-// Matches the inspector requests' ID bound (migrations 0022, 0031); a reply message ID may add
-// `:reply` (0034).
-function boundedId(value: unknown, path: string, octets = 1024): string {
-  const id = string(value, path);
-  if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > octets)
-    throw new ContractDecodeError(path, "ID length out of range");
-  return id;
-}
-
 /** Exactly one entry: `runId`, `commandId`, or `sessionId` with `turn` or `messageId`. */
 export function decodeRunInspectRequest(value: unknown): RunInspectRequest {
   const path = "inspectRuns";
@@ -223,7 +214,7 @@ export function decodeRunInspectRequest(value: unknown): RunInspectRequest {
   } else if (shape === "messageId,sessionId")
     entry = {
       sessionId: boundedId(v.sessionId, `${path}.sessionId`),
-      messageId: boundedId(v.messageId, `${path}.messageId`, 1030),
+      messageId: boundedId(v.messageId, `${path}.messageId`),
     };
   else throw new ContractDecodeError(path, "exactly one entry required");
   return Object.freeze({ scope, entry: Object.freeze(entry) });

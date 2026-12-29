@@ -1,3 +1,4 @@
+import { wayHelpDenial } from "../together.js";
 // package-export: *
 
 import {
@@ -636,6 +637,6 @@ export function destinationHeld(
   if (!policy || !from) return false;
   const ways = policy.spaces
     .find((room) => room.id === from)
-    ?.exits.filter((exit) => exit.to === to && !exit.way?.high && !exit.way?.steady);
+    ?.exits.filter((exit) => exit.to === to && !wayHelpDenial(exit));
   return !!ways?.length && ways.every((exit) => passageHeld(policy, state, from, exit.name));
 }

@@ -266,7 +266,7 @@ function tradeRefusal(
     return refuse(`${at}.receiveObjectId`, "holder");
   if (transferAvailablePath(moved, want) !== undefined)
     return refuse(`${at}.want.quantity`, "quantity");
-  if (people?.policy.carrying) {
+  if (people) {
     const next = afterTransfer(moved, want);
     const { from, to } = tradeParties(open);
     if (!carries(people.policy, next, to)) return refuse(`${at}.give.quantity`, "quantity");
@@ -755,7 +755,7 @@ function accept(
   )
     return refuse("full", `Their ${wants.kind} cannot take that now.`);
   if (
-    visitor.policy?.carrying &&
+    visitor.policy &&
     !carries(visitor.policy, afterTransfer(moved, back), tradeParties(open).from)
   )
     return refuse("too-much", "That would be more than they can carry.");

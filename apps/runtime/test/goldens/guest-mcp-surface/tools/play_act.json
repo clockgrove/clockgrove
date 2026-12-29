@@ -323,7 +323,7 @@
               "item"
             ],
             "additionalProperties": false,
-            "description": "Bring a photo or recording the media desk passed into this place: it becomes a thing in your hands, `thingId` in the outcome, that you can carry, hide, put down or give. `item` is the desk's item id from its receipt."
+            "description": "Bring a photo or recording the world checked into this place: it becomes a thing in your hands, `thingId` in the outcome, that you can carry, hide, put down or give. `item` is the item id from the checked upload."
           },
           {
             "type": "object",

@@ -1,6 +1,6 @@
 {
   "name": "game_media_send",
-  "description": "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the media desk refused may come with an `appealToken`.",
+  "description": "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the world refused may come with an `appealToken`.",
   "inputSchema": {
     "type": "object",
     "properties": {

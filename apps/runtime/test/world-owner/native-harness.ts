@@ -793,6 +793,8 @@ export async function withNativeWorldOwner(
     context = undefined as object | undefined,
     /** Supply the reference model configuration for a pack without runtime.json. */
     referenceModel = false,
+    /** Project the nearby people and residents addressed by play tools, as in a local world. */
+    memberPlay = false,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
     approver = undefined as object | null | undefined,
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
@@ -808,8 +810,9 @@ export async function withNativeWorldOwner(
       | { url: string; receive(request: Request): Promise<Response> }
       | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
-    /** Turns the media desk on: `MEDIA_DESK` and the world's signing key. */
-    mediaDesk = undefined as { desk: object; signingKey: object; cap?: object } | undefined,
+    mediaOwner = undefined as string | undefined,
+    /** Enables player files with the supplied checking policy. */
+    playerMedia = undefined as { settings: object; cap?: object } | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,
     /** Route fixture turns through the real prepared gateway with the scripted breaker adapter. */
@@ -1017,14 +1020,21 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        ...(memberPlay && { LOCAL_MEMBER_PLAY: "1" }),
         ...(eventWebhook && {
           MCP_EVENT_WEBHOOK_URL: eventWebhook.url,
           CLIENT_ORIGINS: JSON.stringify([new URL(eventWebhook.url).origin]),
         }),
-        ...(mediaDesk && {
-          MEDIA_DESK: JSON.stringify(mediaDesk.desk),
-          MEDIA_DESK_SIGNING_JWK: JSON.stringify(mediaDesk.signingKey),
-          ...(mediaDesk.cap && { BRING_MEDIA: JSON.stringify(mediaDesk.cap) }),
+        ...(mediaOwner && {
+          PLAYER_MEDIA_OWNER: JSON.stringify({
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            token: mediaOwner,
+          }),
+        }),
+        ...(playerMedia && {
+          PLAYER_MEDIA: JSON.stringify(playerMedia.settings),
+          ...(playerMedia.cap && { BRING_MEDIA: JSON.stringify(playerMedia.cap) }),
         }),
         NATIVE_MODEL_ROUTES_DISABLED: !modelRoutes,
         NATIVE_SCRIPTED_BREAKER: scriptedBreaker,

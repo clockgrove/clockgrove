@@ -1,43 +1,23 @@
-import { withClientTransaction } from "@clockgrove/persistence";
-import { askDeskAnswer, deskErase, deskInventory } from "./media-desk.js";
-import type { MediaGonePorts } from "./media-gone.js";
+import { type R2ObjectEraser, withClientTransaction } from "@clockgrove/persistence";
+import { playerMediaKey, type playerMediaStore } from "./player-media-store.js";
 
-interface Removal {
-  digest: string;
-  sender: string;
-  upload: boolean;
-  subject: string;
-}
-
-/** No transaction spans a desk call. A crash after erase simply repeats an idempotent request. */
-export async function eraseExpiredMedia({ desk, sql }: Pick<MediaGonePorts, "desk" | "sql">) {
-  const query = (statement: string, values: string[]) =>
-    sql((client) => withClientTransaction(client, {}, () => client.query(statement, values)));
-  const page = await deskInventory(desk);
-  if (page.length) await query("SELECT clockgrove.queue_orphan_media($1)", [JSON.stringify(page)]);
-  const { rows } = await query("SELECT * FROM clockgrove.claim_expired_media()", []);
-  // An uncollected ticket and a storage entry can name the same file. Share its
-  // confirmation so two erases never race over a single GroveStore journal.
-  const confirmations = new Map<string, Promise<boolean>>();
-  async function erase(job: Removal) {
-    const { digest, sender, subject, upload } = job;
-    // Even 'waiting' identifies the file after its receipt has expired.
-    const item = upload ? (await askDeskAnswer(desk, { digest }, sender, subject))?.item : subject;
-    if (!item) return;
-    let confirmed = confirmations.get(item);
-    if (!confirmed) {
-      confirmed = deskErase(desk, { digest }, sender, item);
-      confirmations.set(item, confirmed);
+/** One cron page. A crash between delete and confirmation repeats an idempotent delete. */
+export async function sweepPlayerMedia(
+  connect: Parameters<typeof playerMediaStore>[0],
+  storage: R2ObjectEraser | undefined,
+) {
+  const query = (sql: string, values: readonly unknown[] = []) =>
+    connect((client) => withClientTransaction(client, {}, () => client.query(sql, values)));
+  const { rows } = await query("SELECT id FROM clockgrove.claim_player_media_removals()");
+  for (const { id } of rows as { id: string }[]) {
+    try {
+      if (!storage) throw new Error("artifact bucket unavailable");
+      await storage.delete(playerMediaKey(id));
+    } catch {
+      // The operator still needs a reference after the world's report disappears.
+      console.error(JSON.stringify({ event: "player-media-removal-pending", job: id }));
+      continue;
     }
-    if (await confirmed)
-      await query("SELECT clockgrove.confirm_expired_media($1,$2,$3)", [
-        digest,
-        String(upload),
-        subject,
-      ]);
+    await query("SELECT clockgrove.confirm_player_media_removal($1)", [id]);
   }
-  // Four concurrent requests leave room for SQL and other cron work. At most five
-  // groups of 10 s lookup + 30 s erase fit within the five-minute claim.
-  for (let at = 0; at < rows.length; at += 4)
-    await Promise.allSettled((rows.slice(at, at + 4) as Removal[]).map(erase));
 }

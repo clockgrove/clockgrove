@@ -370,6 +370,7 @@ it("separates a local AI decision from its private receipt and replays only the 
   const decision = settleVisitorReferee(context, prepared, reply, eventId);
   expect(decision.evidence).toEqual({
     action: call.action,
+    modelStatus: "picked",
     pair,
     receipt: record,
     interpreted: { kind: "mark", grade: 1, toolId: "hammer", targetId: "desk" },

@@ -23,12 +23,15 @@ import {
   parseVisitorPolicy,
   type SpaceEntry,
   VISITOR_POLICY_TYPE,
+  type VisitorPolicy,
 } from "@clockgrove/world-pack-sdk";
 import { skeleton } from "unicode-spoof-checker";
 
 export const VISITOR_DENIED = "You do not have permission to visit this world.";
 
-export function visitorPolicyOf(policies: readonly unknown[]) {
+export function visitorPolicyOf(
+  policies: readonly unknown[],
+): (VisitorPolicy & { readonly livingSounds?: boolean }) | undefined {
   const policy = policies.find(
     (value) =>
       typeof value === "object" &&
@@ -36,7 +39,9 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
       "type" in value &&
       value.type === VISITOR_POLICY_TYPE,
   );
-  return policy === undefined ? undefined : parseVisitorPolicy(policy);
+  if (policy === undefined) return undefined;
+  const declared = parseVisitorPolicy(policy);
+  return declared.standingSounds?.length ? { ...declared, livingSounds: true } : declared;
 }
 
 /** The world's behavior policy among its installed `policies`. */

@@ -26,7 +26,7 @@ const needed = [...actions.values()].flatMap(({ fields }) => fields);
 const optional = [...actions.values()].flatMap(({ optional = [] }) => optional);
 const fields = [...new Set([...needed, ...optional])];
 
-type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: string };
+type Args = Record<string, unknown> & { token?: string; kind?: string };
 
 /** What the acts of these families are for, as one sentence. */
 const toldOf = (told: typeof families) =>
@@ -62,16 +62,10 @@ defineSharedTool<Args>({
     }
     for (const field of taken?.optional ?? [])
       if (field !== "confirm" && args[field] !== undefined) action[field] = args[field];
-    // A name or description refused for personal details is sent again with its ticket, apart from
-    // the action (docs/protocols/personal-details.md).
-    const result: Fields = await perform(
-      token,
-      await scopeOf(token),
-      "commons",
-      { action, ...(args.confirm !== undefined && { confirmCommandId: args.confirm }) },
-      undefined,
-      args.ticket,
-    );
+    const result: Fields = await perform(token, await scopeOf(token), "commons", {
+      action,
+      ...(args.confirm !== undefined && { confirmCommandId: args.confirm }),
+    });
     const outcome = message(result.outcome);
     return outcome?.status === "committed"
       ? { ...result, outcome: { ...outcome, text: outcome.text ?? "Done." } }
@@ -86,9 +80,8 @@ for (const [act, { fields, optional = [], played: as }] of played.flatMap(({ act
     ...(as && { description: as.description }),
     properties: {
       ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemas.get(field)!])),
-      ticket,
     },
-    optional: [...optional, "ticket"],
+    optional,
     run: (shared, args, context) =>
       sharedRun("shared_commons")(shared, { ...args, kind: act }, context),
   });

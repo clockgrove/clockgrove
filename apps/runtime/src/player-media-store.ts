@@ -3,7 +3,6 @@ import {
   installAuthorization,
   joinsWorldCommandGroup,
   type PostgreSqlClient,
-  type R2ObjectEraser,
   withClientTransaction,
 } from "@clockgrove/persistence";
 
@@ -21,6 +20,7 @@ interface Report {
     at: string;
     status: Status;
   }[];
+  withdrawals: { item: string; attempts: number; next_at: string }[];
   removals: { job: string; attempts: number; next_at: string }[];
 }
 
@@ -39,7 +39,7 @@ type Answer =
       record(client: PostgreSqlClient, key: string): Promise<void | "discard">;
     };
 
-function key(job: string) {
+export function playerMediaKey(job: string) {
   return `player-media/${job}`;
 }
 
@@ -95,7 +95,7 @@ export function playerMediaStore(
           return false;
         let discarded = false;
         if (answer.record) {
-          discarded = (await answer.record(client, key(job))) === "discard";
+          discarded = (await answer.record(client, playerMediaKey(job))) === "discard";
           await installAuthorization(client, authorization);
         }
         const settled = await scalar<boolean>(
@@ -116,6 +116,12 @@ export function playerMediaStore(
           await client.query("SELECT clockgrove.drop_player_media($1,$2,$3,$4)", scope);
         return true;
       });
+    },
+    attached(job: string) {
+      return query<boolean>("SELECT clockgrove.player_media_attached($1,$2,$3) AS value", job);
+    },
+    queue(job: string) {
+      return query<boolean>("SELECT clockgrove.queue_player_media($1,$2,$3) AS value", job);
     },
     drop(job: string, sender: string) {
       return query<boolean>(
@@ -143,22 +149,4 @@ export function playerMediaStore(
       return query<Report>("SELECT clockgrove.player_media_report($1,$2) AS value");
     },
   };
-}
-
-/** One cron page. A crash between delete and confirmation repeats an idempotent delete. */
-export async function sweepPlayerMedia(connect: Connect, storage: R2ObjectEraser | undefined) {
-  const query = (sql: string, values: readonly unknown[] = []) =>
-    connect((client) => withClientTransaction(client, {}, () => client.query(sql, values)));
-  const { rows } = await query("SELECT id FROM clockgrove.claim_player_media_removals()");
-  for (const { id } of rows as { id: string }[]) {
-    try {
-      if (!storage) throw new Error("artifact bucket unavailable");
-      await storage.delete(key(id));
-    } catch {
-      // The operator still needs a reference after the world's report disappears.
-      console.error(JSON.stringify({ event: "player-media-removal-pending", job: id }));
-      continue;
-    }
-    await query("SELECT clockgrove.confirm_player_media_removal($1)", [id]);
-  }
 }
