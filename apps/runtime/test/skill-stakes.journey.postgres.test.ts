@@ -47,13 +47,19 @@ it("previews a warned strike with one result blocked by a private hand", async (
               poor: { happens: false, words: "You miss." },
             },
           ],
+          score: {
+            name: "Craft",
+            points: [
+              { id: "dent", worth: 1, when: { is: "tried", test: "carve", result: "fair" } },
+            ],
+          },
           endings: [
             {
               id: "done",
               name: "Done",
               how: "Make a dent.",
               says: "Finished.",
-              when: { is: "tried", test: "carve", result: "fair" },
+              when: { is: "score", atLeast: 1 },
               result: "win",
             },
           ],
@@ -86,7 +92,7 @@ it("previews a warned strike with one result blocked by a private hand", async (
     warning,
     results: {
       good: { code: "needs-piece", reason: "You need both woods." },
-      fair: { happens: true, words: "A dent.", score: 0, ending: "win" },
+      fair: { happens: true, words: "A dent.", score: 1, ending: "win" },
       poor: { happens: false, words: "You miss.", score: 0, ending: null },
     },
   });
