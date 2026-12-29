@@ -105,9 +105,14 @@ it("follows only the player's items and endings across disconnects", { timeout: 
     await act(player, { kind: "go", exit: "north" });
     await live({ outcome: "won" });
     const resumed = await feed.subscribe({ ...options, cursor: before });
-    expect((await resumed[Symbol.asyncIterator]().next()).value.data).toEqual({ outcome: "won" });
+    const iterator = resumed[Symbol.asyncIterator]();
+    expect((await iterator.next()).value.data).toEqual({ outcome: "won" });
+    // The SDK acknowledges a processed item on the next pull.
+    const quiet = iterator.next();
     const end = resumed.cursor;
+    expect(end).not.toBe(before);
     await resumed.cancel();
+    expect((await quiet).done).toBe(true);
     expect((await page(player, options.name, end)).events).toEqual([]);
   }
   expect((await page(other.token, "visitor.outcome", outsider.cursor)).events).toEqual([]);

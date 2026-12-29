@@ -21,6 +21,11 @@ const events = [
   ["visitor.left", "A person left the visitor's view here.", ["personId"]],
   ["visitor.place", "The visible place or its conditions or exits changed.", ["placeId"]],
   ["visitor.outcome", "A game this player is in reached its outcome.", ["outcome"]],
+  [
+    "visitor.perception",
+    "Each item this player perceives, as in play_look. Resume with the last cursor.",
+    ["category", "eventIds"],
+  ],
 ] as const;
 const text = { type: "string", minLength: 1 } as const;
 function fields<T = string>(
@@ -58,13 +63,27 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
       })
     : fields(["tenantId", "worldId", "timelineId", "spaceId"]);
   for (const [name, description, keys, optional] of events) {
-    if (!guest && name === "visitor.outcome") continue;
+    const items = name === "visitor.perception";
     extension.registerEvent(name, {
       description,
-      inputSchema,
-      payloadSchema: fields<unknown>(keys, optional),
+      inputSchema: guest && items ? fields(["token"]) : inputSchema,
+      payloadSchema: items
+        ? fromJsonSchema<Record<string, unknown>>({
+            type: "object",
+            properties: {
+              category: text,
+              eventIds: { type: "array", items: text },
+              private: { const: true },
+              text,
+              speech: { type: "object" },
+            },
+            required: ["category", "eventIds"],
+          })
+        : fields<unknown>(keys, optional),
       // A guest's only webhook is for news.
-      ...(guest && { delivery: { webhook: false } as const }),
+      ...((guest || items || name === "visitor.outcome") && {
+        delivery: { webhook: false } as const,
+      }),
       async check(ctx, args, cursor) {
         try {
           // SEP-3415 default page when the client supplies no maximum.
@@ -118,39 +137,6 @@ export function guestEvents(
     },
     true,
   );
-  extension.registerEvent("visitor.perception", {
-    description: "Each item this player perceives, as in play_look. Resume with the last cursor.",
-    inputSchema: fields(["token"]),
-    payloadSchema: fromJsonSchema<Record<string, unknown>>({
-      type: "object",
-      properties: {
-        category: text,
-        eventIds: { type: "array", items: text },
-        private: { const: true },
-        text,
-        speech: { type: "object" },
-      },
-      required: ["category", "eventIds"],
-    }),
-    delivery: { webhook: false },
-    async check(_ctx, { token }, cursor) {
-      if (!token || !runtime) throw new EventsError("forbidden", "Visitor unavailable");
-      try {
-        const scope = await scopeOf(token);
-        return await readVisitorEvents(
-          runtime,
-          token,
-          scope as Record<string, string>,
-          "visitor.perception",
-          cursor,
-          1,
-        );
-      } catch (error) {
-        if (error instanceof EventsError) throw error;
-        throw new EventsError("forbidden", "Visitor unavailable");
-      }
-    },
-  });
   if (news && runtime) registerNewsEvent(extension, fields<unknown>(["token"]));
   return extension;
 }
