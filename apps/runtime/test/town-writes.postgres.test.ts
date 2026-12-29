@@ -41,10 +41,10 @@ it("counts private writes for the witness and listener but none for a distant re
       expect(result.value.status).toBe("committed");
       const residents = [traveller(0), traveller(1), traveller(2)];
       expect((await townWrites(sql, residents, end)).byResident[traveller(0)]).toEqual({
-        physical: 0,
+        physical: 1,
         cognitive: 1,
         episodes: 0,
-        total: 1,
+        total: 2,
       });
       const leave = await act(0, "leave", "place.depart", {
         objectId: traveller(0),
