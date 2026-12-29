@@ -3,11 +3,11 @@
 // test-claim: Replaying an agreed wait gives the requester their own points through its release only.
 // test-reason: Guest keys, clock changes and game facts meet in the Worker and PostgreSQL.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
 it("returns the waiting player's points after a friend agrees", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call } = await start("agreement", true, undefined, {
+  const world = await start("agreement", true, undefined, {
     time: "play",
     policy: {
       games: [
@@ -39,6 +39,7 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
       ],
     },
   });
+  const { call } = world;
   const { token, invitation } = (await call("start_world", {})).value;
   const friend = (await call("enter_world", { invitation })).value;
   const wait = async () =>
@@ -48,7 +49,22 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
     (await call("shared_sleep", { token: friend.token, allowSkip: true })).value.outcome.status,
   ).toBe("committed");
   const answer = await wait();
-  expect(answer).toHaveProperty("waited");
+  const events = await journalOf(world).events();
+  expect(
+    events.filter((e) => e.payload.fact?.action === "game-points").map((e) => e.payload.fact.worth),
+  ).toEqual([4, 4]);
+  expect(
+    answer.scoreChanges,
+    JSON.stringify(
+      events
+        .filter((e) => e.type === "ClockPolicyChanged")
+        .map((e) => [
+          e.payload.reason,
+          JSON.stringify(e.payload).includes("requestId"),
+          JSON.stringify(e.payload).includes("agreement"),
+        ]),
+    ),
+  ).toBeDefined();
   expect(answer.scoreChanges).toMatchObject([{ gameId: "game-1", worth: 4, act: "world" }]);
   const why = async (token: string) =>
     (await call("play_why", { token, gameId: "game-1" })).value.score;

@@ -8,6 +8,7 @@ import { gallery, hall, hammer, journey, keeper } from "./living-play.js";
 import { HOUR, nightTown } from "./night-town.js";
 import { roundsGame } from "./rounds-game.js";
 
+process.env.NATIVE_RULE_EXECUTION = "on";
 function race(when: object) {
   return {
     id: "race",
@@ -46,7 +47,7 @@ it("names the resident on rounds", async (ctx) => {
     },
   });
   await act({ kind: "go", exit: "north" });
-  await act({ kind: "rest", minutes: 1 });
+  await run("shared_sleep", { token: ada.token, minutes: 1 });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
@@ -104,4 +105,29 @@ it("uses the executed sealed order for the point and bonus", async ({ onTestFini
       async () => (await call("play_why", { token: bo.token, gameId })).value.score.sharedChanges,
     )
     .toMatchObject([3, 2].map((worth) => ({ worth, act: "pickup", actor: { id: ada.personaId } })));
+});
+
+it("names the pilot who comes by rule when the player rings", async (ctx) => {
+  const pilot = "beacon.pilot";
+  const { act, run, ada } = await journey(ctx, {
+    bell: true,
+    steadyWeather: undefined,
+    policy: {
+      carrying: true,
+      games: [race({ is: "thing-in", thing: pilot, space: "beacon.tower" })],
+    },
+  });
+  const { token } = ada;
+  expect(
+    (await run("shared_carry", { token, act: "pickup", thingId: hammer })).outcome.status,
+  ).toBe("committed");
+  await act({ kind: "go", exit: "north" });
+  await act({ kind: "go", exit: "up" });
+  expect(
+    (await run("shared_use", { token, toolId: hammer, targetId: "beacon.bell", use: "strike" }))
+      .outcome.status,
+  ).toBe("committed");
+  await expect
+    .poll(async () => (await run("play_why", { token, gameId: "game-1" })).score.changes)
+    .toMatchObject([{ worth: 3, actor: { id: pilot }, act: "move" }]);
 });
