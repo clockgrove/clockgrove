@@ -114,6 +114,7 @@ import {
   isNestedTarget,
   sceneHierarchyOf,
 } from "./scene-navigation.js";
+import { sceneHistoryPage, scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
@@ -1399,7 +1400,7 @@ export function sceneActivities(
 /**
  * The scene projection of `state` for one audience decision: shared by the live scene stream and
  * a flashback's replayed frames (issue 273), so both draw a state by the same rules. `stored`
- * supplies the installed pack and routing; `feedCursor` is the partition sequence
+ * supplies the installed pack and routing; `feedCursor` is the public feed position
  * `state` covers.
  */
 export function sceneProjectionOf(
@@ -1520,12 +1521,20 @@ export class PostgreSqlSceneStreamReader {
       state.surfaces !== undefined || state.environment !== undefined
         ? await scenePolicy(this.reader, authorization, attachment.audience)
         : undefined;
+    const positions =
+      state.games &&
+      (await scenePositions(
+        this.client,
+        authorization,
+        { ...attachment.audience, partitionId: stored.partitionId },
+        stored.coveredHeadSequence,
+      ));
     const projection = sceneProjectionOf(
       stored,
       sensory ? sensoryState(state, sensory) : state,
       scene,
       decision,
-      stored.coveredHeadSequence,
+      positions?.visible(stored.coveredHeadSequence) ?? stored.coveredHeadSequence,
       policy,
     );
     const snapshot = {
@@ -1538,6 +1547,8 @@ export class PostgreSqlSceneStreamReader {
     };
     if (
       sensory ||
+      // A hidden edit cannot decide whether a reconnect gets a patch or a snapshot.
+      state.games?.open.some((game) => game.turn?.waits) ||
       fromRevision === null ||
       fromRevision < 0n ||
       fromRevision >= projection.revision
@@ -1723,21 +1734,17 @@ export class PostgreSqlEntitySelectionReader {
       earned.wellbeing.find((entry) => entry.objectId === input.objectId) ?? canonicalWellbeing;
     const currentPlant =
       earned.plants.find((entry) => entry.objectId === input.objectId) ?? canonicalPlant;
-    const before =
-      input.cursor === undefined
-        ? stored.coveredHeadSequence + 1n
-        : BigInt(input.cursor.beforeSequence);
-    if (before > stored.coveredHeadSequence + 1n) throw new EntitySelectionUnavailableError();
     const cut = await this.branches?.readHistoryCut(authorization, input);
-    const history = await new PostgreSqlObjectHistoryReader(this.client, cut).read(
+    const history = await sceneHistoryPage(
+      this.client,
+      new PostgreSqlObjectHistoryReader(this.client, cut),
       authorization,
-      {
-        tenantId: input.tenantId,
-        timelineId: input.timelineId,
-        partitionId: stored.partitionId,
-      },
-      before,
+      { tenantId: input.tenantId, timelineId: input.timelineId, partitionId: stored.partitionId },
+      stored.coveredHeadSequence,
+      Boolean(state.games),
+      input.cursor?.beforeSequence,
     );
+    if (!history) throw new EntitySelectionUnavailableError();
     const actions = history.events.flatMap((event) => {
       const payload = entityHistoryPayloadOf(event);
       if (payload === undefined) return [];
@@ -1778,7 +1785,7 @@ export class PostgreSqlEntitySelectionReader {
           actionId: event.attribution.causalRootActionId,
           commandId: event.commandId,
           type: event.type,
-          partitionSequence: event.partitionSequence.toString(),
+          partitionSequence: history.visible(event.partitionSequence).toString(),
           simulationTime: event.simulationTime.toString(),
           recordedAt: event.recordedAt,
           ...(decision ? { decision: true as const } : {}),

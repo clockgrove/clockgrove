@@ -46,7 +46,7 @@ const uploads = {
   rekognitionRegion: "us-west-2",
   describeModel: "claude-haiku-5-5",
   describePrice: { inputMicrousdPerToken: 1, outputMicrousdPerToken: 5 },
-  transcribeModel: "whisper-1",
+  transcribeModel: "deepgram/nova-3",
   transcribeBilling: { kind: "duration", microusdPerMinute: 6000 },
   judgeModel: "anthropic/claude-haiku-5.5",
   judgePriceUsdPerMtok: { input: 1, output: 5 },
@@ -78,7 +78,6 @@ const allSecrets = [
   "MEDIA_DESK_AWS_ACCESS_KEY_ID",
   "MEDIA_DESK_AWS_SECRET_ACCESS_KEY",
   "MEDIA_DESK_ANTHROPIC_API_KEY",
-  "MEDIA_DESK_OPENAI_API_KEY",
 ];
 const env = Object.fromEntries(allSecrets.map((name) => [name, secretValue(name)]));
 const declared = secretSchema.parse({
@@ -140,7 +139,7 @@ describe("each part asks only for the settings and secrets it uses", () => {
       AI_GATEWAY_API_KEY: env.MEDIA_DESK_AI_GATEWAY_API_KEY,
       MEDIA_DESK_KEEP_URI: `s3://${bucket}/kept?endpoint=https://${madeOnly.safeIds.cloudflareAccountId}.r2.cloudflarestorage.com&region=auto`,
     });
-    for (const name of ["AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "MEDIA_DESK_HOLD_URI"])
+    for (const name of ["AWS_ACCESS_KEY_ID", "ANTHROPIC_API_KEY", "MEDIA_DESK_HOLD_URI"])
       expect(desk).not.toHaveProperty(name);
     const all = schema.parse(
       await withDesk({ parts: ["uploads", "making"], budgetMicrousd: 1, making, uploads }),
@@ -268,7 +267,7 @@ describe("the deploy's check names each missing or wrong setting and its part, n
       {
         ...declared,
         secrets: declared.secrets
-          .filter(({ name }) => name !== "MEDIA_DESK_OPENAI_API_KEY")
+          .filter(({ name }) => name !== "MEDIA_DESK_AWS_SECRET_ACCESS_KEY")
           .map((secret) =>
             secret.name === "MEDIA_DESK_AI_GATEWAY_API_KEY"
               ? { ...secret, consumer: "runtime/model-gateway" as const }
@@ -280,8 +279,8 @@ describe("the deploy's check names each missing or wrong setting and its part, n
     expect(problems).toEqual([
       "MEDIA_DESK_OWNER_TOKEN: shorter than 16 characters (uploads)",
       "MEDIA_DESK_AI_GATEWAY_API_KEY: declared for runtime/model-gateway in development.secrets.json, not for media-desk (uploads)",
+      "MEDIA_DESK_AWS_SECRET_ACCESS_KEY: not declared in development.secrets.json (uploads)",
       "MEDIA_DESK_ANTHROPIC_API_KEY: missing from the deploy's environment (uploads)",
-      "MEDIA_DESK_OPENAI_API_KEY: not declared in development.secrets.json (uploads)",
     ]);
     for (const value of [...Object.values(env), "tiny-token"])
       expect(problems.join()).not.toContain(value);
@@ -593,4 +592,14 @@ it("expires the desk's held files after a day, in its bucket only", () => {
     /each\.key == "mediaDesk" \? \[\{[^\]]*prefix = "hold\/"[^\]]*max_age = 86400[^\]]*\}\] : \[\]/u,
   );
   expect(retention).toContain('prefix = "ephemeral/"');
+});
+
+it("names the offered transcription model even without media search", async () => {
+  const settings = { parts: ["uploads"], budgetMicrousd: 1, uploads };
+  expect(schema.parse(await withDesk(settings)).mediaDesk?.uploads?.transcribeModel).toBe(
+    "deepgram/nova-3",
+  );
+  expect(
+    await refusal(withDesk({ ...settings, uploads: { ...uploads, transcribeModel: "unlisted" } })),
+  ).toContain("deepgram/nova-3");
 });

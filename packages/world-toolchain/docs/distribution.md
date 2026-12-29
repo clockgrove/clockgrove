@@ -210,6 +210,32 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 1.0.x or 0.8.6
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+### Pictures in the world's style
+
+Install the [optional media peers](../README.md#run-a-local-world). From the directory
+containing your trusted `look.json`, build `style.json` with the look and all its
+assets. Each key in `files` is the relative path used in `pieces` or `sounds`.
+
+```sh
+node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const look = JSON.parse(readFileSync("look.json", "utf8"));
+const paths = [...Object.values(look.pieces), ...Object.values(look.sounds ?? {})];
+const files = Object.fromEntries(paths.map(p => [p, readFileSync(p, "base64")]));
+writeFileSync("style.json", JSON.stringify({ look, files }));
+JS
+```
+
+From the world directory, run `clockgrove dev --pack pack --media-file picture/style.json`
+if the style lives in `picture/`. This is shorthand for `clockgrove world dev` with the
+same options. From an engine checkout use
+`pnpm dev:world --pack <directory> --media-file <path-to-style.json>`.
+Paths resolve from the launch directory. The file takes precedence over `WORLD_MEDIA`.
+For a player allowed pictures, request `turnMedia: "pictures"` on a turn in a place
+named in the look.
+
+### Saves
+
 Stop with Ctrl-C. Run the same command again to continue your private worlds.
 Keep each guest's play token private and reuse it with the new origin. For signed-in play
 use the new credentials on the ready line. Scenarios run once when the world is created.

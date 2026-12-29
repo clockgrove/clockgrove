@@ -38,6 +38,7 @@ import {
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
+import { commonsRevision } from "../visitor/facts.js";
 import {
   undoActionOf,
   VISITOR_JOIN,
@@ -399,7 +400,7 @@ export function withGames(
   let { revision } = state;
   let injured: WorldState | undefined;
   for (const fact of settled.facts) {
-    revision += 1n;
+    revision = commonsRevision(revision, fact);
     add(VISITOR_COMMONS, {
       revision: revision.toString(),
       simulationTime: time.toString(),

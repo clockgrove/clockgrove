@@ -7,8 +7,7 @@ import { describeAmount } from "./amounts.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
 import { canCount } from "./body-senses.js";
 import { commonsVisitorMap } from "./commons-map.js";
-import { visibleInjury } from "./damage-matter.js";
-import { describeUseCondition } from "./effects.js";
+import { describeCondition, visitorCondition } from "./condition.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
@@ -26,7 +25,6 @@ import {
   visitorSpace,
 } from "./rooms.js";
 import {
-  ASH_DESCRIPTION,
   indexedItems,
   knownVisitorItem,
   nameReading,
@@ -282,8 +280,6 @@ function look(
         groups.add(item.group);
         return [view];
       }
-      if (!sightless && state.elements?.things[item.id]?.ash)
-        return [{ ...view, description: ASH_DESCRIPTION }];
       // A made amount’s article can reveal a count. Keep only its proper name without sight.
       if (sightless)
         return [
@@ -295,15 +291,14 @@ function look(
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
         ];
-      const { condition, injury } = visibleInjury(policy, entity);
+      const status = visitorCondition(policy, state, entity);
+      if (status.ash) return [{ ...view, description: status.ash }];
+      const { condition, injury } = status;
       return [
         {
           ...view,
           description:
-            view.description +
-            describeAmount(policy, entity) +
-            (injury ? ` It is ${injury}.` : "") +
-            describeUseCondition(condition) +
+            describeCondition(view.description + describeAmount(policy, entity), status) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               named(view),

@@ -1,6 +1,12 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
-import type { VisitorBody, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import {
+  type VisitorBody,
+  type VisitorCrossing,
+  visitedPlace,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   type CarryingFact,
   FACT_SENSES,
@@ -139,6 +145,7 @@ export function visitorPlaces(
   state: WorldState,
   body: VisitorBody | undefined,
   observer: VisitorObserver,
+  earlier: readonly { place: unknown; crossings: readonly VisitorCrossing[] }[] = [],
 ) {
   const places = new Map(body?.places?.map((place) => [place.spaceId, place]));
   if (body?.spaceId) {
@@ -150,7 +157,18 @@ export function visitorPlaces(
       JSON.stringify([fromSpaceId, exit, spaceId]),
     ),
   );
+  const previous = new Set<string>();
+  for (const { place: prior, crossings } of earlier) {
+    const place = visitedPlace.parse(prior);
+    if (places.has(place.spaceId)) continue;
+    places.set(place.spaceId, place);
+    previous.add(place.spaceId);
+    for (const { fromSpaceId, exit, spaceId } of crossings) {
+      taken.add(JSON.stringify([fromSpaceId, exit, spaceId]));
+    }
+  }
   return [...places.values()].map(({ spaceId, name, light, exits }) => ({
+    ...(previous.has(spaceId) && { fromBefore: true }),
     spaceId,
     name,
     light,

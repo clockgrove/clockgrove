@@ -6,6 +6,7 @@ export interface VisitorMapView extends ObservationRequest {
   readonly places: readonly {
     readonly spaceId: SpaceId;
     readonly name: string;
+    readonly fromBefore?: true;
     readonly light: "dark" | "lantern" | "daylight";
     readonly exits: readonly {
       readonly name: string;
@@ -24,7 +25,9 @@ export function decodeVisitorMap(value: unknown): VisitorMapView {
     "visitorMap.places",
     (entry, path): VisitorMapView["places"][number] => {
       const place = record(entry, path);
-      exactKeys(place, ["spaceId", "name", "light", "exits"], [], path);
+      exactKeys(place, ["spaceId", "name", "light", "exits"], ["fromBefore"], path);
+      if ("fromBefore" in place && place.fromBefore !== true)
+        throw new ContractDecodeError(`${path}.fromBefore`, "expected true");
       const { light } = place;
       if (light !== "dark" && light !== "lantern" && light !== "daylight")
         throw new ContractDecodeError(`${path}.light`, "unknown light");
@@ -46,7 +49,13 @@ export function decodeVisitorMap(value: unknown): VisitorMapView {
           ...("to" in exit ? { to: decodeOpaqueId(exit.to, "SpaceId") } : {}),
         };
       });
-      return { spaceId, light, name: string(place.name, `${path}.name`), exits };
+      return {
+        spaceId,
+        light,
+        ...(place.fromBefore === true && { fromBefore: true as const }),
+        name: string(place.name, `${path}.name`),
+        exits,
+      };
     },
   );
   for (const place of places)
