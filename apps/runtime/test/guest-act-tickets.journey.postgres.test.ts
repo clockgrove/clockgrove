@@ -15,7 +15,9 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
   onTestFinished,
 }) => {
   vi.stubEnv("MODERATION_SHADOW_CONFIG", JSON.stringify({ modelAlias: "judge", model: "j/j" }));
-  onTestFinished(() => vi.unstubAllEnvs());
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   await runNativeWorldOwnerJourney(
     "fixture+orders",
     async (town) => {
@@ -25,6 +27,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       const submitted: number[] = [];
       const shared = sharedPlay(
         {
+          retrySecret: crypto.randomUUID(),
           member: {
             credential: await town.token(PERSON),
             subject: "principal-outsider",
