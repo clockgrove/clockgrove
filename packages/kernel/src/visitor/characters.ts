@@ -204,9 +204,9 @@ function mayTake(
   if (!policy.mobility || things.length === 0) return true;
   // Only objects the pack shows visitors default to fixed. Unlisted hidden contents go along.
   const held = things.some(({ objectId, containment, archetypeId }) => {
-    const visible =
-      containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
-    return ceilingOf(policy, archetypeId, visible ? "anchored" : "world") !== "world";
+    const ceiling = ceilingOf(policy, archetypeId, null);
+    if (ceiling !== null) return ceiling !== "world";
+    return containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
   });
   if (held) return false;
   const { objectId, spaceId } = character;
