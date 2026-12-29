@@ -12,7 +12,6 @@ import {
   decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
-  doorSoundKey,
   gameEndingOf,
   installedWorldBehaviorPack,
   type MobilityPayload,
@@ -833,6 +832,7 @@ export async function readScenePerceptions(
   context: TrustedExecutionContext,
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
+    readonly worldMedia?: string | undefined;
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
     /**
      * The world reads this for a member who is away, whose own senses then decide what is perceived.
@@ -1134,6 +1134,18 @@ export async function readScenePerceptions(
   const readFacts = () => reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
   const factsOf = () => (facts ??= readFacts());
+  // Only the selected sound can cross the sight boundary. Read the trusted style
+  // lazily so a normal scene read never parses the world's media assets.
+  let acts: Record<string, Record<string, unknown>> | undefined;
+  function anonymousDoor(kind?: string, target?: string) {
+    if (!kind || !target || !request.worldMedia) return doorResolvers.door;
+    acts ??= JSON.parse(request.worldMedia).look?.radio?.acts ?? {};
+    const choices = acts[kind];
+    const effect = choices && Object.hasOwn(choices, target) ? choices[target] : undefined;
+    return anonymousDoorResolver(
+      typeof effect === "string" || effect === null ? effect : undefined,
+    );
+  }
   let secretElements: ReadonlySet<string> | undefined;
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
   /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
@@ -2227,7 +2239,7 @@ export async function readScenePerceptions(
         (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
       const anonymousLatch = () => {
         const target = visitors && unseenDoorTarget(event, visitors, spaceId);
-        return anonymousDoorResolver(door && target && doorSoundKey(door, target));
+        return anonymousDoor(door, target);
       };
       const projectHandling = async () => {
         const actor = actingPersona;
@@ -2666,7 +2678,7 @@ export async function readScenePerceptions(
           // says nothing about the target or whether it gave way.
           resolverVersion:
             sound.forcing && makerId !== personaId && (far || !(await seesChange(undefined)))
-              ? anonymousDoorResolver(sound.doorKey)
+              ? anonymousDoor("force", sound.doorTarget)
               : "visitor-sound@1",
           reasonCode: far ? "nearby-peer" : "space-contents",
           modality: "sound",

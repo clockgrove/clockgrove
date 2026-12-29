@@ -1120,7 +1120,11 @@ export class SpaceDO extends OwnerAdapter {
             composeWorldOwnerReader(this.environment, client),
             authority.context,
             attachment,
-            { ...request, artifacts: composeArtifactStore(this.environment, client) },
+            {
+              ...request,
+              worldMedia: this.environment.WORLD_MEDIA,
+              artifacts: composeArtifactStore(this.environment, client),
+            },
           ),
         ),
       ),

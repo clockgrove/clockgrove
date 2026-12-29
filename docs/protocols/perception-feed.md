@@ -57,9 +57,9 @@ When local handling is also heard, the resolver is `visitor-heard-fasten@1`,
 `visitor-heard-unfasten@1`, `visitor-heard-force@1` or `visitor-heard-bar@1`.
 Only an identified target supplies its public handle or exit name as `targetId`.
 A latch heard alone or a distant forcing crash uses `visitor-heard-door@1`
-without a target. Its optional slash suffix is the application payload hash of
-the act and target pair. The mixer matches this lookup against authored effects,
-including silence. The next radio turn plays the cue with its caption.
+without a target. The server selects the authored effect before delivery.
+Only `/effect/<sound key>` or `/silent` may follow the resolver. No suffix
+means the default door sound. The next radio turn plays the cue with its caption.
 
 A visitor's recorded use of a thing is heard from its event, live or replayed. A shared guest's
 read omits their own.

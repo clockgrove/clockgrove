@@ -114,6 +114,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -218,6 +219,7 @@ export async function readGuestPerceptions(
         describe: false,
         cues: [],
         ...(artifacts && { artifacts }),
+        worldMedia,
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow) && {

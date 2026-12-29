@@ -89,7 +89,7 @@ export interface ControlRecord {
   readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
     kind: "noise";
     forcing: true;
-    doorKey: string;
+    doorTarget: string;
     spaceId: SpaceId;
     carries: number;
     lengthMs: number;

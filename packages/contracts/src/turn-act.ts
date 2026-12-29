@@ -30,15 +30,18 @@ export const doorResolvers = {
   door: "visitor-heard-door@1",
 } as const;
 
-export function anonymousDoorResolver(key?: string) {
-  return key ? `${doorResolvers.door}/${key}` : doorResolvers.door;
+export function anonymousDoorResolver(effect?: string | null) {
+  if (effect === null) return doorResolvers.door + "/silent";
+  return effect ? doorResolvers.door + "/effect/" + effect : doorResolvers.door;
 }
 
 export function heardDoor(frame: import("./scene-connection.js").ScenePerception) {
-  const prefix = doorResolvers.door + "/";
+  const prefix = doorResolvers.door + "/effect/";
+  if (frame.resolverVersion === anonymousDoorResolver(null))
+    return { doorSound: { kind: "door" as const, effect: null } };
   if (frame.resolverVersion.startsWith(prefix))
     return {
-      doorSound: { kind: "door" as const, lookup: frame.resolverVersion.slice(prefix.length) },
+      doorSound: { kind: "door" as const, effect: frame.resolverVersion.slice(prefix.length) },
     };
   for (const kind of Object.keys(doorResolvers) as (keyof typeof doorResolvers)[]) {
     if (frame.resolverVersion !== doorResolvers[kind]) continue;
