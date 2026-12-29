@@ -293,7 +293,7 @@ const attributionOf = (request: VisitorRefereeRequest): ModelAttribution => ({
  * A player's words and every act open to them as one closed choice, by the private game's own step.
  * The act picked comes back as its place in the list, so nothing the model says reaches a command.
  */
-function listQuestion(request: WordsRequest) {
+export function listQuestion(request: WordsRequest) {
   const { menu, offers = [], conditions = [], action, callId } = request;
   const { acts, ...scene } = menu;
   const decision = visitorRefereeDecision({
