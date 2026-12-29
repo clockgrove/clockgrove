@@ -2599,7 +2599,7 @@ export interface RuntimeEnvironment {
   readonly MEDIA_CONTAINERS?: DurableObjectNamespace<{
     fetch(request: Request): Promise<Response>;
   }>;
-  /** Upload service credentials stay separate from generated media. */
+  /** JSON secret with tenantId, worldId and a dedicated review token. */
   readonly PLAYER_MEDIA_OWNER?: string;
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */

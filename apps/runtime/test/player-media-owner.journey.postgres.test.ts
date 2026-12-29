@@ -3,9 +3,12 @@
 // test-claim: Only the sender appeals a refusal over HTTP and MCP. A separate world credential reviews it and queues durable deletion.
 
 import { randomUUID } from "node:crypto";
-import type { PostgreSqlClient } from "@clockgrove/persistence";
+import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { installAuthorization, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { PostgreSqlMediaItems } from "../src/media-desk.js";
 import { playerMediaStore } from "../src/player-media-store.js";
+import type { RuntimeScope } from "../src/types.js";
 import { withClient } from "./world-fixture.js";
 import { nativeMcpClient } from "./world-owner/mcp.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -104,9 +107,27 @@ it("keeps appeals with their sender and reserves review and deletion for the med
         await mcp.client.close();
       }
       const item = await begin();
-      expect(await store.finish(item, sender, 5, { result: "file" })).toBe(true);
-      await owner.sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,words,state)
- VALUES ('${scope.tenantId}','${scope.worldId}','${item}','principal-runtime','sound','a bell','kept')`);
+      const authorization = {
+        tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(sender, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      } as const;
+      expect(
+        await store.finish(item, sender, 5, {
+          result: "file",
+          async record(client) {
+            await installAuthorization(client, authorization);
+            expect(
+              await new PostgreSqlMediaItems(client).keepInTransaction(
+                authorization,
+                decodeBrowserScope(scope) as RuntimeScope,
+                { item, kind: "sound", keep: "file", words: "a bell" },
+                "kept",
+              ),
+            ).toBe("kept");
+          },
+        }),
+      ).toBe(true);
       const key = "player-media/" + item;
       expect(
         (await owner.request("/artifacts", { op: "corrupt", key, text: "clean" })).status,

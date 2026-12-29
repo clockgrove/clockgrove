@@ -53,7 +53,7 @@ export const mediaRoutes: RouteGroup<"media"> = {
     ...MEDIA_ROUTES,
     "/v1/runtime/media/appeal": "appeal",
     "/v1/runtime/media/appeal-status": "appeal-status",
-  } as const).map(([path, kind]) =>
+  } as Readonly<Record<string, MemberMediaPath>>).map(([path, kind]) =>
     route({
       path,
       logs: "scene_observation_answered",
