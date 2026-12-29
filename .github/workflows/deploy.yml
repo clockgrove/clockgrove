@@ -211,17 +211,10 @@ jobs:
           # Optional: the OpenRouter key a world whose environment names modelGateway "openrouter"
           # publishes as its Worker secret; the deploy stops before publishing when it is missing.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # Optional: the media desk's secrets (docs/runbooks/media-desk-deploy.md, issue 2075). The
-          # deploy hands the desk only those its environment's mediaDesk parts use, and stops before
-          # anything is applied, naming each one, when one of those is missing. The desk's and the
-          # world's signing keys are the deploy's own, never secrets here.
-          MEDIA_DESK_OWNER_TOKEN: ${{ secrets.MEDIA_DESK_OWNER_TOKEN }}
-          MEDIA_DESK_STORE_ACCESS_KEY_ID: ${{ secrets.MEDIA_DESK_STORE_ACCESS_KEY_ID }}
-          MEDIA_DESK_STORE_SECRET_ACCESS_KEY: ${{ secrets.MEDIA_DESK_STORE_SECRET_ACCESS_KEY }}
-          MEDIA_DESK_AI_GATEWAY_API_KEY: ${{ secrets.MEDIA_DESK_AI_GATEWAY_API_KEY }}
-          MEDIA_DESK_AWS_ACCESS_KEY_ID: ${{ secrets.MEDIA_DESK_AWS_ACCESS_KEY_ID }}
-          MEDIA_DESK_AWS_SECRET_ACCESS_KEY: ${{ secrets.MEDIA_DESK_AWS_SECRET_ACCESS_KEY }}
-          MEDIA_DESK_ANTHROPIC_API_KEY: ${{ secrets.MEDIA_DESK_ANTHROPIC_API_KEY }}
+          PLAYER_MEDIA_OWNER: ${{ secrets.PLAYER_MEDIA_OWNER }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MEDIA_SEARCH_KEY: ${{ secrets.MEDIA_SEARCH_KEY }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
