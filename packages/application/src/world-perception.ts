@@ -12,6 +12,7 @@ import {
   beliefIdOf,
   cognitionHash,
   cognitionTime,
+  declaredActors,
   episodeEvidence,
   guessRulesOf,
   learningOn,
@@ -221,6 +222,8 @@ export interface PerceptionStorePort {
     scope: WorldPartitionScope,
     request: {
       readonly actorIds: readonly string[];
+      /** Also return current edges old enough for decay, under the same per-owner ceiling. */
+      readonly decayBefore?: number;
       readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
       readonly from: number;
       readonly afterRelationshipId?: string;
@@ -432,8 +435,8 @@ function relationshipInputs(
 }
 
 /**
- * The relationship revisions of a batch against the stored history of every edge the declared
- * actors hold and every edge its evidence bears on, from the last revision before the batch's
+ * The relationship revisions of a batch against the stored history of every edge due for decay
+ * and every edge its evidence bears on, from the last revision before the batch's
  * earliest evidence (so a redelivered or reordered perception finds the revision that already cites
  * it, and makes nothing).
  */
@@ -450,13 +453,19 @@ async function relationshipRevisions(
   readonly history: readonly RelationshipHistoryRevision[];
 }> {
   const { touched, from } = relationshipInputs(scope, perceived, relationships, end.simulationTime);
-  const history = [
-    ...(await store.relationshipHistory(authorization, scope, {
-      actorIds: policy.actors.filter((actorId) => !end.ownerDeaths?.has(actorId)),
+  const declared = declaredActors(policy);
+  const decayBefore = end.simulationTime - relationships.decayIntervalMs;
+  const history = (
+    await store.relationshipHistory(authorization, scope, {
+      actorIds: [],
+      ...(decayBefore >= 0 && { decayBefore }),
       touched: touched.filter((edge) => !end.ownerDeaths?.has(edge.actorId)),
       from,
-    })),
-  ];
+    })
+  ).filter(
+    ({ payload }) =>
+      declared.has(payload.fromActorId) && !end.ownerDeaths?.has(payload.fromActorId),
+  );
   // Death freezes every retained edge, including edges outside the ordinary read ceiling.
   for (const actorId of end.ownerDeaths?.keys() ?? []) {
     let afterRelationshipId: string | undefined;
