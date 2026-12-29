@@ -27,7 +27,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { explanation, ownAct, residentOrigin } from "./guest-why.js";
+import { explanation, guestCitation, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import {
   DANGER,
@@ -96,7 +96,7 @@ function openEvents(
 ) {
   // Resolve every hop against the listener's projection. Hidden and unknown ids are indistinguishable.
   const events = [];
-  for (const id of new Set(ids)) {
+  for (const id of new Set(ids.map(guestCitation))) {
     const event = evidence.get(id);
     if (!event) continue;
     const { cause, reasonCode, modality, visible } = event;
@@ -262,7 +262,10 @@ export async function readGuestPerceptions(
               if (event.partitionSequence > through) return;
               const mine = ownAct(event, context);
               if (mine && (admitted || event.type === VISITOR_TRANSITION))
-                own.set(event.eventId, { text: mine, cause: event.causationId });
+                own.set(guestCitation(event.eventId), {
+                  text: mine,
+                  cause: event.causationId && guestCitation(event.causationId),
+                });
             },
             transition(_before, _at, event, onRound) {
               current = { id: event.eventId, origin: residentOrigin(event, onRound) };
@@ -332,11 +335,13 @@ export async function readGuestPerceptions(
             }
             if (eventIds) {
               // A public description of the same event must not displace a personal injury.
-              if (!evidence.get(eventId)?.injury)
-                evidence.set(eventId, {
+              const citation = guestCitation(eventId);
+              const cause = causationId ?? source.attribution?.immediateCauseId;
+              if (!evidence.get(citation)?.injury)
+                evidence.set(citation, {
                   injury: frame.resolverVersion === HARM_RESOLVER,
-                  visible: { ...item, eventId },
-                  cause: causationId ?? source.attribution?.immediateCauseId,
+                  visible: { ...item, eventId: citation },
+                  cause: cause && guestCitation(cause),
                   origin:
                     frame.detailLevel === "full" && current?.id === eventId
                       ? current.origin
@@ -345,7 +350,10 @@ export async function readGuestPerceptions(
                   modality: frame.modality,
                 });
             } else {
-              items.push({ ...item, eventIds: [eventId] });
+              const citation = source.type?.startsWith("character.")
+                ? guestCitation(eventId)
+                : eventId;
+              items.push({ ...item, eventIds: [citation] });
               if (page) {
                 count++;
                 if (items.length > page.latest) items.shift();

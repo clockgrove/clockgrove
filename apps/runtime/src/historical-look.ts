@@ -2,6 +2,7 @@ import type { StoredEvent } from "@clockgrove/application";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import { livingLook, visitorsOf } from "@clockgrove/kernel";
+import { guestCitation } from "./guest-why.js";
 import type { Look } from "./visitor-looks/family.js";
 import { peopleHere, visiblePeople } from "./visitor-looks/people.js";
 
@@ -12,6 +13,8 @@ interface Moment {
 
 /** Track the cut separately from permission to see it. A guessed event id alone proves nothing. */
 export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, limit: number) {
+  const matches = (id: string) =>
+    id === at || (at.startsWith("perceived:") && guestCitation(id) === at);
   let recent: Speech[] = [];
   let speech: Speech[] = [];
   let current: WorldState | undefined;
@@ -23,7 +26,7 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
   return {
     // Private hearings have positions between the rows folded by sceneHistory.
     hearing(id: string, sequence: bigint) {
-      if (id === at) hearing = sequence;
+      if (matches(id)) hearing = sequence;
     },
     replayed(event: StoredEvent, before: WorldState, state: WorldState) {
       const through = event.partitionSequence;
@@ -35,7 +38,7 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
       if (at !== "last") {
         if (prior?.spaceId !== next?.spaceId) recent = [];
         if (hearing !== undefined) selected = { state, through: hearing };
-        if (event.eventId === at) selected = { state, through };
+        if (matches(event.eventId)) selected = { state, through };
         return;
       }
       // Leaving puts down what the player held before recording the transition.
@@ -62,7 +65,7 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
         recent.push(words);
         if (recent.length > limit) recent.shift();
       }
-      if (at === id) {
+      if (matches(id)) {
         witnessed = true;
         speech = recent.slice();
       }

@@ -123,5 +123,6 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
   const departure = await open(token, await last("character.left"));
   expect(departure).toMatchObject([{ why: { explanation: "They were making their rounds." } }]);
   expect(JSON.stringify(departure)).not.toMatch(/gallery|pilot/i);
+  expect(await open(token, departure[0].eventId)).toEqual(departure);
   expect(await open(token, await last("character.arrived"))).toEqual([]);
 });
