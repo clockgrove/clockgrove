@@ -1,3 +1,4 @@
+import { boundedId } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import { decodeTalkReceipt, type TalkReceipt } from "./conversations.js";
 import {
@@ -83,13 +84,6 @@ export type TalkStreamFrame =
   | { readonly type: "receipt"; readonly receipt: TalkReceipt }
   | { readonly type: "refused"; readonly status: number; readonly error: string };
 
-function id(value: unknown, path: string): string {
-  const text = string(value, path);
-  if (text.trim() !== text || new TextEncoder().encode(text).length > 1024)
-    throw new ContractDecodeError(path, "ID length out of range");
-  return text;
-}
-
 export function decodeTurnRequest(value: unknown, path = "turn"): TurnRequest {
   const v = record(value, path);
   exactKeys(
@@ -102,8 +96,8 @@ export function decodeTurnRequest(value: unknown, path = "turn"): TurnRequest {
   const { tenantId, worldId, timelineId, spaceId } = v;
   return Object.freeze({
     scope: decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
-    sessionId: id(v.sessionId, `${path}.sessionId`),
-    messageId: id(v.messageId, `${path}.messageId`),
+    sessionId: boundedId(v.sessionId, `${path}.sessionId`),
+    messageId: boundedId(v.messageId, `${path}.messageId`),
   });
 }
 
@@ -113,12 +107,14 @@ export function decodeTurnStatus(value: unknown, path = "turnStatus"): TurnStatu
   if (v.toolCallId !== undefined && !["tool_waiting", "approval_waiting"].includes(String(v.phase)))
     throw new ContractDecodeError(`${path}.toolCallId`, "expected a waiting turn");
   return Object.freeze({
-    sessionId: id(v.sessionId, `${path}.sessionId`),
-    messageId: id(v.messageId, `${path}.messageId`),
+    sessionId: boundedId(v.sessionId, `${path}.sessionId`),
+    messageId: boundedId(v.messageId, `${path}.messageId`),
     phase: literal(v.phase, TURN_PHASES, `${path}.phase`),
     attempt: nonNegativeInteger(v.attempt, `${path}.attempt`),
     outcomeCode: v.outcomeCode === null ? null : string(v.outcomeCode, `${path}.outcomeCode`),
-    ...(v.toolCallId === undefined ? {} : { toolCallId: id(v.toolCallId, `${path}.toolCallId`) }),
+    ...(v.toolCallId === undefined
+      ? {}
+      : { toolCallId: boundedId(v.toolCallId, `${path}.toolCallId`) }),
   });
 }
 
@@ -133,7 +129,7 @@ export function decodeTalkStreamFrame(value: unknown, path = "talkStream"): Talk
     exactKeys(v, ["type", "callId", "capability", "status"], [], path);
     return Object.freeze({
       type,
-      callId: id(v.callId, `${path}.callId`),
+      callId: boundedId(v.callId, `${path}.callId`),
       capability: string(v.capability, `${path}.capability`),
       status: literal(v.status, ["queued", "using", "completed", "failed"], `${path}.status`),
     });

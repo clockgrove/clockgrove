@@ -188,7 +188,50 @@ export function contactOf(payload: unknown) {
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
+/** Only successful changes have a door effect. A carried bar is recorded as a drop. */
+export function doorChange(event: StoredEvent) {
+  if (event.type === VISITOR_MOBILITY)
+    return (event.payload as MobilityPayload).barTarget ? "bar" : undefined;
+  if (event.type !== VISITOR_FASTENING) return;
+  switch ((event.payload as FasteningPayload).outcome) {
+    case "open":
+      return "unfasten";
+    case "fastened":
+      return "fasten";
+    case "forced":
+      return "force";
+    case "barred":
+      return "bar";
+    default:
+      return undefined;
+  }
+}
+
+function latchTarget(change: FasteningPayload, map: VisitorMap, here: SpaceId) {
+  const latch = change.latch;
+  const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
+  const id = on && "entityId" in on ? on.entityId : change.targetId;
+  const exit =
+    change.exit ??
+    (on && "spaceId" in on
+      ? on.spaceId === here
+        ? on.exit
+        : returnExit(map.spaces, on.spaceId, on.exit)
+      : undefined);
+  return { id, exit };
+}
+
+/** Only for matching an authored effect. Never name the unseen target in a description. */
+export function unseenDoorTarget(event: StoredEvent, map: VisitorMap, here: SpaceId) {
+  if (event.type === VISITOR_MOBILITY) return (event.payload as MobilityPayload).barTarget;
+  const change = event.payload as FasteningPayload;
+  if (change.bar) return change.bar.targetId;
+  const { id, exit } = latchTarget(change, map, here);
+  return exit ?? id;
+}
+
 interface Handling {
+  exit?: string | undefined;
   text: string;
   targetId?: string | undefined;
   related?: string | undefined;
@@ -248,16 +291,7 @@ export async function describeHandling(
     const change = event.payload as FasteningPayload;
     if (change.bar) return bar(change.bar.targetId, change.bar.objectId);
     if (change.tipped) return brace(change.tipped.objectId, change.tipped.exit);
-    const latch = change.latch;
-    const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
-    const id = on && "entityId" in on ? on.entityId : change.targetId;
-    const exit =
-      change.exit ??
-      (on && "spaceId" in on
-        ? on.spaceId === here
-          ? on.exit
-          : returnExit(map.spaces, on.spaceId, on.exit)
-        : undefined);
+    const { id, exit } = latchTarget(change, map, here);
     if (!id && !exit) return;
     const target = id ? await shown(id) : undefined;
     const tool = change.toolId ? await shown(change.toolId) : undefined;
@@ -268,7 +302,7 @@ export async function describeHandling(
         ? "tries to force"
         : change.outcome === "forced"
           ? "forces open"
-          : latch?.condition === "open"
+          : change.latch?.condition === "open"
             ? "unfastens"
             : "fastens";
     let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
@@ -277,7 +311,7 @@ export async function describeHandling(
         text += ` ${handlingName(await shown(displaced), "Something")} shifts aside.`;
       }
     }
-    return { text, targetId: target?.id, related: exit ?? tool?.id };
+    return { text, exit, targetId: target?.id, related: exit ?? tool?.id };
   }
   if (claim) {
     const thing = await shown(claim);

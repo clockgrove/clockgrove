@@ -115,6 +115,8 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
           prompt: request.prompt,
           route: route(reader, maxCostMicrousd),
           maxOutputTokens: request.maxOutputTokens,
+          // Reading a picture back needs little thought, and thinking is most of the wait and bill.
+          reasoning: "low",
           decode: request.decode,
         },
         context(maxCostMicrousd, signal),

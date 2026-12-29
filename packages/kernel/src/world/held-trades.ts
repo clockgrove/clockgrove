@@ -21,6 +21,7 @@ import {
   type TradeOffer,
   type TradeSide,
   tradeParties,
+  visitorTradeHolder,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -37,7 +38,7 @@ import { ceilingOf, givingDenial, type InstalledMap } from "../visitor/possessio
 import { visitorItemById } from "../visitor/things.js";
 import { passAmountPath } from "./amount-rules.js";
 import { executing } from "./executing.js";
-import { active, carriedHolder, heldBy } from "./things.js";
+import { active, availableForExchange, carriedHolder, heldBy } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 
 const thingIn = (state: WorldState, id: string): WorldEntity | undefined =>
@@ -45,18 +46,6 @@ const thingIn = (state: WorldState, id: string): WorldEntity | undefined =>
 
 /** Whose hands everything is in, as the things themselves say. */
 const possessionsIn = (state: WorldState) => state.entities.flatMap(possessionOf);
-
-/** The open plot store of `personaId` that `id` is: the can or basket of the plot they hold. */
-function isPlotStore(
-  policy: WorldBehaviorPolicy,
-  state: WorldState,
-  personaId: string,
-  id: string,
-): boolean {
-  const held = state.plots?.find((plot) => plot.holderPersonaId === personaId)?.plotId;
-  const plot = policy.plots?.entries.find((entry) => entry.id === held);
-  return plot !== undefined && (plot.waterObjectId === id || plot.foodObjectId === id);
-}
 
 /** A thing the pack gives a part in its plots or stores, which stays where that part is played. */
 function isFixture(policy: WorldBehaviorPolicy, id: string): boolean {
@@ -89,11 +78,14 @@ export function tradeGoods(
   side: TradeSide,
 ): WorldEntity | undefined {
   const thing = thingIn(state, side.objectId);
-  if (thing === undefined || !active(thing) || thing.useCondition?.consumed) return undefined;
+  if (thing === undefined || !availableForExchange(thing)) return undefined;
   if (state.ecology?.plants.some(({ objectId }) => objectId === thing.objectId)) return undefined;
   if (isTradeAmount(side)) {
     if (thing.resource?.kind !== side.kind) return undefined;
-    if (who.kind === "persona" && isPlotStore(policy, state, who.personaId, thing.objectId))
+    if (
+      who.kind === "persona" &&
+      visitorTradeHolder(policy, state, who.personaId, side.kind)?.objectId === thing.objectId
+    )
       return thing;
   } else if (
     thing.needs !== undefined ||
@@ -121,9 +113,8 @@ export function carriedStore(
         thing.resource?.kind === kind &&
         thing.individual === undefined &&
         thing.needs === undefined &&
-        !thing.useCondition?.consumed &&
         !plants.has(thing.objectId) &&
-        active(thing) &&
+        availableForExchange(thing) &&
         hasOnThem(state, who, thing),
     )
     .sort(

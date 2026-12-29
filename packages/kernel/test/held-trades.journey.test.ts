@@ -488,6 +488,51 @@ it("ends an offer of a store's food for a thing in a hand once the food runs sho
   expect(lapsed({ want: WATER, receiveObjectId: "ann-water" })).toBe(0);
 });
 
+it("trades plot water by kind or by can only while the can is in place", async () => {
+  const { state } = await roomOf(ADA, BEN);
+  const plot = {
+    id: "bed",
+    name: "Bed",
+    plantId: "plant",
+    waterObjectId: "can",
+    foodObjectId: "basket",
+  };
+  const rules = {
+    ...policy,
+    plots: { schemaVersion: 1 as const, wetnessPerWaterUnit: 1, entries: [plot] },
+  };
+  const offer = (give: string, placement: object) =>
+    decideVisitorTrade(
+      rules,
+      having(
+        state,
+        [
+          { ...near, objectId: "plant" },
+          { ...near, objectId: "basket", resource: { kind: "food", quantity: 0 } },
+          { ...near, objectId: "can", resource: { kind: "water", quantity: 3 }, ...placement },
+        ],
+        { plots: [{ plotId: "bed", grants: [], holderPersonaId: "ada" }] },
+      ),
+      { personaId: "ada", spaceId: body.spaceId },
+      { kind: "trade-offer", to: "ben", give, giveQuantity: 1, want: "hat" },
+    );
+  for (const give of ["can", "water"]) {
+    expect(offer(give, {})).toMatchObject({
+      ok: true,
+      fact: { offer: { give: { objectId: "can", kind: "water", quantity: 1 } } },
+    });
+    for (const placement of [
+      { containment: { kind: "object", capacity: 3, containerId: "subject" } },
+      { heldBy: ANN },
+    ]) {
+      expect(offer(give, placement)).toMatchObject({
+        ok: false,
+        code: give === "can" ? "short" : "no-plot",
+      });
+    }
+  }
+});
+
 it("lets a visitor name which of two piles they trade from", async () => {
   const room = await roomOf(ADA, BEN);
   const twigs = { objectId: "twigs", ...near, heldBy: ADA, resource: { kind: "log", quantity: 3 } };

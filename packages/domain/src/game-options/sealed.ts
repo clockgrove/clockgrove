@@ -26,19 +26,12 @@ export const MAX_ORDER_LENGTH = 1024;
 const MAX_WHY_LENGTH = 512;
 /** The longest name of an option: the sentence that says what became of it is kept as a reason. */
 const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
-/** Kinds of act a player can order that take no time in any world, and `take`, which names a pickup. */
+/** Names a turn or sealed phase can give an act besides its visitor kind. */
 // package-export
-export const UNTIMED_ORDERS: readonly string[] = [
-  "take",
-  "show",
-  "pass",
-  "play-piece",
-  "wait",
-  "say",
-  "whisper",
-  "listen",
-  "touch",
-];
+export const GAME_ACT_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["pickup", "take"],
+  ["play-piece", "play"],
+]);
 
 /**
  * Acts outside sealed play, including coming, going and taking back an act in person.
@@ -57,7 +50,6 @@ const NOT_ORDERED: ReadonlySet<string> = new Set([
   "leave",
   "name",
   "order",
-  "play",
   "question",
   "referee",
   "reply",
@@ -532,8 +524,10 @@ export function readSealed(
     const raw = record(row.orders, at, ["most", "kinds"], ["clashOn"]);
     const kinds = each(raw.kinds, `${at}.kinds`, acts.length, (value, where) => {
       const kind = oneOf(value, where, acts);
+      if (kind === "play")
+        fail(CODE, where, "Media play cannot be sealed. Use play-piece for a private piece");
       if (kind.startsWith("game-") || NOT_ORDERED.has(kind))
-        fail(CODE, where, "expected an act a player can order");
+        fail(CODE, where, `expected an act a player can order. ${kind} requires a direct command`);
       return kind;
     });
     distinct(kinds, `${at}.kinds`);

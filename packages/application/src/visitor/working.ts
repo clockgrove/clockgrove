@@ -4,6 +4,7 @@ import {
   practised,
   rested,
   tiredDenial,
+  visitorBodySenses,
   visitorsOf,
   workDone,
   workedOut,
@@ -99,6 +100,15 @@ export function afterPractice(
         ],
       },
     }),
+  };
+}
+
+/** Only the actor's own hearing can teach them what their act did. */
+export function soundPractice(act: VisitorAct): NonNullable<ControlRecord["onHearing"]> {
+  return (state, heard) => {
+    const person = actingHolder(act);
+    if (!visitorBodySenses(act.policy).includes("hearing") || !personIn(state, person)) return [];
+    return causedEvents(act, state, practised(act.policy, state, person, [], heard));
   };
 }
 

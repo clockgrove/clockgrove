@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: Living rounds and decision menus bind to real exits and placed characters, with a usable decision fallback.
+//   Residents named through trust or ownership must also be visible and safe from visitor use.
 import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -78,6 +79,7 @@ async function pack(
   time = "play",
   extra: object = {},
   unplaced?: string,
+  owner?: string,
 ) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, value: unknown) {
@@ -93,6 +95,21 @@ async function pack(
     );
   const type = "clockgrove.conversation-mode";
   const hall = fixture("spaces/hall") as object;
+  function withOwner(objectId: string) {
+    const behavior = fixture("policies/behavior") as { policy: { utility?: unknown } };
+    // The fixture's utility rules refer to actors outside this pack.
+    const { utility: _utility, ...base } = behavior.policy;
+    return resource("unit.behavior", {
+      ...behavior,
+      policy: {
+        ...base,
+        ownership: {
+          schemaVersion: 1,
+          belongings: [{ objectId: "port.pin", owner: { kind: "character", objectId } }],
+        },
+      },
+    });
+  }
   const manifest = {
     schemaVersion: 2,
     id: "unit.route",
@@ -122,9 +139,10 @@ async function pack(
       await resource("unit.clock", { ...(fixture("policies/clock") as object), time }),
       await resource("unit.visitors", {
         ...policy,
-        ...extra,
         residentRounds: [{ ...round, actorId }],
+        ...extra,
       }),
+      ...(owner ? [await withOwner(owner)] : []),
     ],
     spaces: await Promise.all(policy.spaces.map(({ id }) => resource(id, { ...hall, id }))),
     archetypes: [
@@ -329,6 +347,73 @@ function refusal(change: object, field: string) {
 }
 const describeEntity = (id: string, fields: object) =>
   policy.entities.map((entity) => (entity.id === id ? { ...entity, ...fields } : entity));
+
+it("protects required residents even when only another character names them", async () => {
+  const keeper = "port.keeper";
+  // Remove the handoff so the keeper has no round role.
+  const check = (fields: object, owner = false, mobility = policy.mobility) =>
+    pack(
+      "port.courier",
+      "port.hall",
+      "play",
+      {
+        residentRounds: [
+          {
+            ...round,
+            steps: round!.steps.filter(
+              (step) => step.kind !== "give" && step.objectId !== "port.letter",
+            ),
+          },
+        ],
+        mobility,
+        entities: describeEntity(keeper, fields).map((entity) =>
+          entity.id === "port.courier" && !owner
+            ? { ...entity, manner: { trusts: [{ resident: keeper, amount: 8000 }] } }
+            : entity,
+        ),
+      },
+      undefined,
+      owner ? keeper : undefined,
+    );
+  expect(await check({})).toMatchObject({ ok: true });
+  expect(await check({}, true)).toMatchObject({ ok: true });
+  const path = "manifest.policies[1].entities[0].manner.trusts[0].resident";
+  for (const [fields, reason] of [
+    [{ discoverBy: "touch" }, "hidden by discoverBy"],
+    [{ group: "crowd" }, "hidden in a group"],
+    [{ toolUses: ["strike"] }, "a tool"],
+    [{ targetUses: ["strike"], visitorUses: ["strike"] }, "something a visitor uses"],
+    [{ targetUses: ["consume"] }, "consumed"],
+    [{ light: true }, "a light"],
+    [{ media: { kind: "recording", transcript: "Words." } }, "media a visitor can carry"],
+  ] as const)
+    expect(await check(fields)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_POLICY",
+        path,
+        message: "a resident cannot be " + reason,
+      },
+    });
+  const world = policy.mobility.bindings[0]!;
+  expect(
+    await check({}, false, {
+      ...policy.mobility,
+      bindings: [world, { ...world, policyId: "carry", scopeType: "object", scopeId: keeper }],
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path, message: "a resident cannot be portable" },
+  });
+  expect(await check({ group: "crowd" }, true)).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[1].entities[1].id",
+      message: "a resident cannot be hidden in a group",
+    },
+  });
+});
 
 it("checks resident roles against visitor actions, movement and seeded mobility", async () => {
   for (const fields of [

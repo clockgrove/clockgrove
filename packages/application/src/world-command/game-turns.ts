@@ -14,7 +14,7 @@ import { type GameMove, gameActRefusal, piecesAsked, visitorActLength } from "@c
 import { refused, type VisitorAct } from "../visitor/act.js";
 import { isRecord } from "../visitor/reading.js";
 import { visitorActKind } from "./play-time.js";
-import { roundGate } from "./round-orders.js";
+import { orderKind, roundGate } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
 export function checkActRules(
@@ -106,13 +106,7 @@ export function playingGame(
       if (!game?.turns || judged.has(open.gameId)) continue;
       const { pieces, acts } = game.turns;
       const pass = kind === "game-pass" && action.gameId === open.gameId;
-      const named = acts.find(
-        (one) =>
-          one === kind ||
-          one === outer.use ||
-          (kind === "pickup" && one === "take") ||
-          (kind === "play-piece" && one === "play"),
-      );
+      const named = orderKind(acts, type, payload);
       const settles = open.gameId === settling?.gameId;
       const addressed =
         settles ||
@@ -144,7 +138,8 @@ export function playingGame(
             action.targetId,
             action.containerId,
             action.materialId,
-            type === "visitor.sense" && (kind === "light" || kind === "extinguish")
+            (type === "visitor.sense" && (kind === "light" || kind === "extinguish")) ||
+            (type === "visitor.fasten" && named === "fasten")
               ? action.target
               : undefined,
           ].includes(piece) ||

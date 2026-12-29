@@ -1,12 +1,19 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: The paid guide funds both painting reads and settings enforce Assetgrove's reservation.
+// test-claim: The paid guide funds a painting and both its reads, and settings enforce Assetgrove's reservation.
 import { readFileSync } from "node:fs";
-import { readPicture } from "@clockgrove/assetgrove-make";
+import { make, readPicture } from "@clockgrove/assetgrove-make";
 import { expect, test } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.ts";
-import { factBoard, readRequest } from "../src/picture/paint.ts";
-import { readMaking } from "../src/settings.ts";
+import { makingJobs } from "../src/making.ts";
+import {
+  BOARD_FACTS,
+  factBoard,
+  factsPrompt,
+  MAX_PIECES,
+  readRequest,
+} from "../src/picture/paint.ts";
+import { MIN_PAINTER_MICROUSD, readMaking } from "../src/settings.ts";
 
 const guide = readFileSync(new URL("../../../docs/protocols/settings.md", import.meta.url), "utf8");
 const example = JSON.parse(guide.split("```json\n")[1].split("```")[0]);
@@ -45,20 +52,81 @@ test("the documented reader can qualify and check a painting", async () => {
 });
 
 test("the settings reader refuses one below the least painting reservation and names it", async () => {
-  expect(await reserve(13_388)).toBe(false);
-  expect(await reserve(13_389)).toBe(true);
+  expect(await reserve(25_744)).toBe(false);
+  expect(await reserve(25_745)).toBe(true);
   const routes = (maxMicrousd) => ({ ...making, reader: { maxMicrousd } });
   const paid = (cap) => ({ ...example.paid, making: routes(cap) });
-  expect(() => readMaking(JSON.stringify(routes(13_388)))).toThrow(/reader.*maxMicrousd.*13389/);
-  expect(readMaking(JSON.stringify(routes(13_389))).reader.maxCostMicrousd).toBe(13_389);
-  expect(() => localFactory(JSON.stringify({ paid: paid(13_388) }), "offline")).toThrow(
-    /reader.*maxMicrousd.*13389/,
+  expect(() => readMaking(JSON.stringify(routes(25_744)))).toThrow(/reader.*maxMicrousd.*25745/);
+  expect(readMaking(JSON.stringify(routes(25_745))).reader.maxCostMicrousd).toBe(25_745);
+  expect(() => localFactory(JSON.stringify({ paid: paid(25_744) }), "offline")).toThrow(
+    /reader.*maxMicrousd.*25745/,
   );
-  expect(deployedFactory.parse({ ...example, paid: paid(13_389) }).paid).toEqual(paid(13_389));
+  expect(deployedFactory.parse({ ...example, paid: paid(25_745) }).paid).toEqual(paid(25_745));
 });
 
 test("the job limit covers qualification, painting and a check", () => {
   expect(limitMicrousd).toBeGreaterThanOrEqual(
     making.painter.maxMicrousd + 2 * making.reader.maxMicrousd,
   );
+});
+
+test("the documented painter covers a moment with every reference", async () => {
+  const { bytes, mediaType } = await factBoard();
+  const reserved = async (maxMicrousd, pieces) => {
+    const maxCostUsd = maxMicrousd / 1e6;
+    let submitted = false;
+    await make(
+      {
+        kind: "image",
+        prompt: factsPrompt(BOARD_FACTS),
+        style: "x".repeat(1000),
+        references: Array.from({ length: 1 + pieces }, (_, index) => ({
+          role: index ? "piece" : "layout",
+          label: "thing:cave.lantern",
+          mediaType,
+          bytes,
+        })),
+        route: { gateway: "vercel", model: making.painter.model, maxCostUsd },
+      },
+      {
+        apiKey: "offline",
+        signal: new AbortController().signal,
+        now: () => new Date(),
+        capUsd: maxCostUsd,
+        fetch: async () => {
+          submitted = true;
+          throw new Error("stop at submission");
+        },
+      },
+    );
+    return submitted;
+  };
+  expect(await reserved(making.painter.maxMicrousd, MAX_PIECES)).toBe(true);
+  expect(await reserved(MIN_PAINTER_MICROUSD, 0)).toBe(false);
+  const low = { ...making, painter: { ...making.painter, maxMicrousd: MIN_PAINTER_MICROUSD - 1 } };
+  expect(() => readMaking(JSON.stringify(low))).toThrow(/painter.*maxMicrousd.*77000/);
+  const paid = JSON.stringify({ paid: { ...example.paid, making: low } });
+  expect(() => localFactory(paid, "offline")).toThrow(/painter.*maxMicrousd.*77000/);
+});
+
+test("a painting its price cap refuses says budget and costs nothing", async () => {
+  const jobs = makingJobs(
+    {
+      painter: "painter",
+      reader: "reader",
+      speaks: false,
+      maxCostMicrousd: () => 1,
+      make: async () => ({ ok: false, error: "cap", costMicrousd: 0 }),
+    },
+    async (_, __, ___, work) => work(),
+    () => false,
+    () => false,
+    new Set(),
+  );
+  const { signal } = new AbortController();
+  expect(await jobs.make({ kind: "image", prompt: "x" }, { signal })).toEqual({
+    ok: false,
+    error: "budget",
+    costMicrousd: 0,
+  });
 });

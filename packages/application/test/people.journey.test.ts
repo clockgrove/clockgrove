@@ -576,11 +576,14 @@ it("plays the recorded teaching on the living path: one act teaches a visitor an
       person: { kind: "persona", personaId: PLAYERS.ana },
       knowHow: LOCKS.id,
       by: { kind: "read", objectId: "beacon.chest" },
+      source: "read",
     },
   ]);
-  expect(world.body("ana")).not.toHaveProperty("lessons");
+  expect(world.body("ana")?.lessons).toEqual([
+    { id: LOCKS.id, source: "read", objectId: "beacon.chest" },
+  ]);
   expect(knownTo(world.policy, world.state(), personaHolder(world.body("ana")!.personaId))).toEqual(
-    [{ id: LOCKS.id, name: LOCKS.name }],
+    [{ id: LOCKS.id, name: LOCKS.name, source: "read" }],
   );
   await world.play(play.hammer);
   expect(await world.play(play.strike)).toMatchObject({ learned: ["glass-cutting"] });

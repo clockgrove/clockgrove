@@ -65,6 +65,7 @@ import {
   serializeNamedRandomState,
   simulationTimeMs,
   TIMED_ACT_KINDS,
+  VISITOR_ACT_KINDS,
   type WorldCommand,
   type WorldKernelInput,
   worldRegistryIdentity,
@@ -213,6 +214,7 @@ export function createSimulatorPackPorts(ports: SimulatorPorts): WorldPackPorts 
     sha256: (bytes) => ports.sha256(bytes),
     commandCatalog: worldRegistryIdentity().commands.map(([type, version]) => ({ type, version })),
     visitorActs: TIMED_ACT_KINDS,
+    visitorActKinds: VISITOR_ACT_KINDS,
     eventCatalog: worldRegistryIdentity().events.map(([type]) => type),
     ...(ports.packLimits === undefined ? {} : { limits: ports.packLimits }),
   };

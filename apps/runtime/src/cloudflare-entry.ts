@@ -5006,6 +5006,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               scope,
               context,
               again,
+              env.WORLD_MEDIA,
             ),
           );
         },
