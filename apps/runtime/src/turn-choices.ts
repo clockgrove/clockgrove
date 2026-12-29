@@ -43,7 +43,7 @@ export type TurnLook = {
 type SavedLook = {
   answer: TurnLook["answer"];
   doors: Record<string, string>;
-  pendingDoor?: boolean;
+  pendingDoor?: "clip" | "both";
 };
 
 /** Serialize comparisons on the player's preference row, including concurrent first looks. */
@@ -70,9 +70,13 @@ export function rememberLook(
     // A late read must never rewind a partition, even after a trip elsewhere.
     const positions = new Map(Object.entries(prior?.doors ?? {}));
     const fresh = BigInt(doorSequence) > BigInt(positions.get(partitionId) ?? "0");
-    const door = prior?.pendingDoor || fresh;
+    const door = !!prior?.pendingDoor || fresh;
+    // A sighting first read on departure belongs to the old room's feed. Keep it
+    // for the ordinary clip without replaying it on the destination's radio.
+    const moved = prior && prior.answer.moves !== answer.moves;
+    const radioDoor = prior?.pendingDoor === "both" || (fresh && !moved);
     if (fresh) positions.set(partitionId, doorSequence);
-    const pendingDoor = door && !listening;
+    const pendingDoor = door && !listening ? (radioDoor ? "both" : "clip") : undefined;
     if (
       pendingDoor ||
       positions.size > 1 ||
@@ -83,6 +87,6 @@ export function rememberLook(
        WHERE (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)`,
         [...key, JSON.stringify({ answer, doors: Object.fromEntries(positions), pendingDoor })],
       );
-    return { before: prior?.answer, door };
+    return { before: prior?.answer, door, radioDoor };
   });
 }

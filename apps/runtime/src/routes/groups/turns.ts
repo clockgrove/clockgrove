@@ -170,7 +170,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     presents: shows,
                     answer,
                     ...(prior?.before && { before: prior.before }),
-                    ...(turn.hearing && prior?.door && { door: true }),
+                    ...(turn.hearing &&
+                      (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),
