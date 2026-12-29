@@ -1311,8 +1311,12 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
-    if (answered && member) await member.record();
-    return answered ?? refusedPass();
+    if (!answered) return refusedPass();
+    if (member) {
+      await member.record();
+      answered.endAfterReceipt?.();
+    }
+    return answered.response;
   }
 
   /**

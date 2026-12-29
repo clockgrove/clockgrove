@@ -8,10 +8,15 @@ import { adminSql } from "./admin-sql.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
 
 it("limits the roster and passes to current stays and records successful carry-on", async () => {
-  const { call, world, fixture } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
-    time: "either",
-    policy: { maximumPlayers: 6, steppedOutBody: "out" },
-  });
+  const { call, world, fixture } = await (await guestWorlds(onTestFinished))(
+    "town",
+    true,
+    undefined,
+    {
+      time: "either",
+      policy: { maximumPlayers: 6, steppedOutBody: "out" },
+    },
+  );
   const play = async (name: string, args: Record<string, unknown>) => {
     const { error, text, value } = await call(name, args);
     expect(error, text).toBe(false);

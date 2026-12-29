@@ -19,7 +19,11 @@ plain words that work once, for ten minutes. Unlike an
   a game its visitor is no longer in, answers the same 403
   `{"error":"pass-refused","reason":"This pass can't be used."}`.
 
-Living passes require current membership both when issued and when used. Invited watchers can carry on watching only. Stepping out preserves the stay. Leaving or removal ends it, even if the player returns. A failed membership check answers `pass-refused`. The owner's model call search with `clientReports: {}` includes each successful transfer as `carried-on`, reported by `runtime` with the player's world persona.
+Living passes require membership at issue and use. Watchers remain watchers. Stepping out preserves
+passes. Leaving or removal invalidates them even after rejoining. Failed membership checks answer
+`pass-refused`. Owners searching model calls with `clientReports: {}` see each transfer as
+`carried-on` from `runtime` with the player's persona. A failed receipt spends the pass but leaves
+the original token usable even with `endOld`.
 
 The token that asked for the pass keeps working. `"endOld": true` ends that token, and no other of
 the visitor's: from then on it answers 401 `invalid-token` everywhere, the shared space included.

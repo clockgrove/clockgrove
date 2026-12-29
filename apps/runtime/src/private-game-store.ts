@@ -1081,7 +1081,8 @@ export function openGameStore(db: GameSql, now: () => number) {
       });
     },
     /**
-     * Uses a pass once, in one transaction, and with `endOld` ends the token that asked for it.
+     * Consumes a pass once. For living transfers the caller must finish any requested token
+     * revocation after writing the receipt. Game transfers finish in this transaction.
      * A game's pass is answered by `run` from its visitor's own view, logged as their call. A used,
      * expired or unknown pass, or one to a game its visitor is no longer in, is undefined.
      */
@@ -1089,7 +1090,7 @@ export function openGameStore(db: GameSql, now: () => number) {
       pass: string,
       endOld: boolean,
       run: (saved?: RecordState) => { response: Response; call: Call },
-    ): Promise<Response | undefined> {
+    ): Promise<{ response: Response; endAfterReceipt?: () => void } | undefined> {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess((time) => {
         const row = passOf(digest);
@@ -1100,9 +1101,12 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (id !== undefined && typeof player?.state !== "string") return undefined;
         const { response, call } = run(player && visitorView(parsed(String(player.state)), viewer));
         forgetPass(digest);
-        if (endOld) endToken(row.token!, row.token_expires_at!);
-        if (id === undefined || !player) return response;
-        return log(id, viewer, call, response);
+        const end = () => endToken(row.token!, row.token_expires_at!);
+        if (id === undefined || !player) {
+          return { response, ...(endOld && { endAfterReceipt: () => passAccess(end) }) };
+        }
+        if (endOld) end();
+        return { response: log(id, viewer, call, response) };
       });
     },
     /** Whether its visitor ended this guest token as they carried on in another app. */
