@@ -88,7 +88,9 @@ plays from the character's hand and table moves. The game supplies the current
 game and round for lays, draws and sealed submissions. Declare particular bids
 or order lists this way. The player rules judge each candidate.
 
-A model chooses each act from the seat's current view.
+A model chooses each act from the seat's current view and recent accessible
+memories, newest first when space is short. Seeing a whisper gives no words.
+The model treats remembered speech as quotation.
 `model.options` restricts the kinds offered. With no usable answer,
 `fallback` names one preferred kind or a list in order.
 Otherwise the first legal move wins. Passing is last. Agreement requires

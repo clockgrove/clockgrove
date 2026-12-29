@@ -300,11 +300,29 @@ export async function runWorldCommand(
     perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn")
       ? { actors: learners, personaId }
       : undefined;
+  const gameActors =
+    ports.characterModel && perception && behavior
+      ? [
+          ...new Set(
+            installed?.games?.flatMap(
+              (game) =>
+                game.turns?.characters?.flatMap((seat) =>
+                  seat.model && perception.actors.includes(seat.actorId) ? [seat.actorId] : [],
+                ) ?? [],
+            ),
+          ),
+        ]
+      : [];
   const learning =
     request.clockCommand === undefined &&
-    (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
+    (gameActors.length > 0 ||
+      encounters.length > 0 ||
+      learners.length > 0 ||
+      guards.length > 0 ||
+      lead)
       ? {
           actorIds: learners,
+          ...(gameActors.length && { gameActors }),
           ...(encounters.length && { encounters }),
           ...(discretion && { discretion }),
           ...(guards.length && { guards }),

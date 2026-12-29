@@ -28,6 +28,7 @@ import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
 import { type CharacterChoice, type CharacterModel, characterChoices } from "./game-character.js";
 import type { GameResponse } from "./games.js";
+import { residentMemory } from "./resident-memory.js";
 import { bound, numbers, peopleHere, selectOperands, tableOffers } from "./resident-offers.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
@@ -363,17 +364,20 @@ function choicesFor(
       .filter(([, one]) => !seat.model?.options || seat.model.options.includes(one.kind))
       .map(([label, one]) => [label, one.says]),
   );
-  const context = JSON.stringify({
+  const context = {
     game: game.name,
     about: game.about,
     phase: phase.id,
     side: player.sideId,
     hand,
     seen,
-  });
+  };
+  const memory =
+    seat.model && !acting.locked.characterAnswers ? residentMemory(acting, step, seat.actorId) : [];
   return {
     options,
     context,
+    memory,
     legal,
     attempt,
     offers,
@@ -447,6 +451,7 @@ function* residentTurns(
                     phase: phase.id,
                     index: n,
                     state: menu.context,
+                    memory: menu.memory,
                     options: menu.options,
                   }
                 : undefined;
@@ -474,7 +479,8 @@ function* residentTurns(
                     phase: phase.id,
                     index: n,
                     operand: label + "_" + field++,
-                    state: menu.context + "\n" + offered.says,
+                    state: { ...menu.context, act: offered.says },
+                    memory: menu.memory,
                     options,
                   };
               next = fields.next(answer);
