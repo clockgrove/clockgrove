@@ -79,15 +79,15 @@ A condition, at most 128 in a game, is one of:
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
 | `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
-| `sensed` | `thing` or `sound` | this player discovered the thing by touch or listening, or heard the standing sound on listen |
-| `sound-stopped`, `sound-returned` | `sound` | the change reached this listener, whoever caused it |
-| `dropped` | `thing`, optional `space` | the player dropped it here, or anywhere if omitted |
-| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Use the target for strike or pry, the carried object for drop or pickup |
+| `sensed` | `thing` or `sound` | the player found, recognized or examined the thing, saw it individually on arrival, or heard the sound on arrival or by listening |
+| `sound-stopped`, `sound-returned` | `sound` | the player stopped the sound at its source, or heard it return, respectively |
+| `dropped` | `thing`, optional `space` | the player dropped it alone or with fellow bearers, here or anywhere if omitted |
+| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Name the resolved target or local exit for force or pry, the way for brace, the barred thing for bar, or the load for lift or drop. A pry tool also counts as force when forcing a fastening |
 | `earned` | `point` | the player earned this earlier point in this game. Combine with `all` or `any` for a subset. Points dependent on skill claims cannot gate a win |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
 | `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |
-| `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
+| `tried` | `test`, `result` | the player got this result, including fair for a plain act by hand, sealed order or standing instruction. Only for `points` |
 | `all`, `any` | `of`, a list | every one, or some one, holds |
 | `not` | `of`, one | it does not hold |
 

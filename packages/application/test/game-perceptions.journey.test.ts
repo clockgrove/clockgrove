@@ -174,10 +174,13 @@ it("scores plain sight and arrival hearing, and a fresh examination of a previou
   );
   await world.join("ada");
   expect(world.state().games!.open[0]!.players[0]!.awarded).toEqual(["heard", "seen"]);
-  const start = await editVisitorPolicy(await pack(), (policy) => ({
-    ...policy,
-    games: policy.games!.map((game) => ({ ...game, start: { on: "players" } })),
-  }));
+  const start = await editVisitorPolicy(
+    await pack([point("seen", { is: "sensed", thing: lamp })]),
+    (policy) => ({
+      ...policy,
+      games: policy.games!.map((game) => ({ ...game, start: { on: "players" } })),
+    }),
+  );
   const later = await living(start, [], {}, undefined, undefined, false, true);
   await later.join("ada");
   const play = async (type: string, payload: object) =>
@@ -186,8 +189,13 @@ it("scores plain sight and arrival hearing, and a fresh examination of a previou
   await play("visitor.commons", { action: { kind: "game-start", game: "humming" } });
   const awards = () => later.state().games!.open[0]!.players[0]!.awarded;
   expect(awards()).toEqual([]);
-  await play("visitor.examine", { target: "visitor-object-2", sense: "touch" });
-  expect(awards()).toEqual(["felt"]);
+  await play("visitor.examine", { target: lamp });
+  expect(awards()).toEqual(["seen"]);
+  await play("visitor.sense", { action: { kind: "touch" } });
+  expect(awards()).toEqual(["seen", "felt"]);
+  await play("visitor.move", { exit: "mouth" });
+  await play("visitor.move", { exit: "hut" });
+  expect(awards()).toEqual(["seen", "felt", "heard"]);
 });
 
 it("rejects impossible acts and subjects inside nested game conditions", async () => {
