@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 9.7
-// test-claim: Walking to the stairs and lighting the hut lantern still wins Quiet for both guests.
+// test-seconds: 19.4
+// test-claim: Both guests win Quiet, but only a lantern lighter who can hear learns Quieting.
 // test-reason: The lamp, the sound and the two players' results must agree after the runtime restarts.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,9 +16,9 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { serving } from "./wickerfold-world.js";
 
-it("wins Quiet for both guests when the lantern silences the hum in the hut", async ({
-  onTestFinished,
-}) => {
+const title = "wins Quiet for both guests when the lantern silences the hum in the hut (%s)";
+it.for(["with hearing", "without hearing"])(title, async (senses, { onTestFinished }) => {
+  const hears = senses === "with hearing";
   const work = await mkdtemp(join(tmpdir(), "quiet-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const pack = join(work, "pack");
@@ -31,7 +31,12 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
     by: { act: "sound-stopped" },
   };
   const when = { is: "sound-stopped", sound: "hum" };
-  const source = await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
+  const cave = await hummingCaveSource();
+  if (!hears)
+    cave.manifest.facts = [
+      { subject: "visitor", fact: "senses", status: "sealed", value: ["sight", "touch"] },
+    ];
+  const source = await editVisitorPolicy(cave, (policy) => ({
     ...policy,
     // The guest-together recording walks to the stairs by daylight.
     spaces: policy.spaces.map(({ dark: _, denyEntry: _flood, ...room }) => room),
@@ -95,17 +100,19 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
         action: { kind: "light", target: thing },
       });
       expect(lit.value.outcome).toMatchObject({ status: "committed" });
-      expect(lit.value.outcome.learned).toEqual(["quieting"]);
-      expect(lit.value.look.knowHow).toEqual([lesson]);
+      expect(lit.value.outcome.learned).toEqual(hears ? ["quieting"] : undefined);
+      expect(lit.value.look.knowHow).toEqual(hears ? [lesson] : []);
       const heard = (await call("play_look", { token: ada.token })).value;
       expect(heard.look.knowHow).toEqual([]);
-      expect(heard.perceived).toEqual(["The hum stops."]);
+      if (hears) expect(heard.perceived).toEqual(["The hum stops."]);
       for (const token of [ada.token, bo.token])
         expect((await call("play_games", { token })).value.ended).toMatchObject(ended);
       return [ada.token, bo.token];
     });
     await serve("resume", async (_world, call) => {
-      expect((await call("play_look", { token: tokens[1] })).value.look.knowHow).toEqual([lesson]);
+      expect((await call("play_look", { token: tokens[1] })).value.look.knowHow).toEqual(
+        hears ? [lesson] : [],
+      );
       for (const token of tokens)
         expect((await call("play_games", { token })).value.ended).toMatchObject(ended);
     });
