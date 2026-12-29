@@ -155,6 +155,11 @@ export function withPlayer(
         state.simulationTime,
         source.eventId,
         (payload) => {
+          // Recipes select their ingredients from the worker's hands at each completion.
+          if (isRecord(payload.action) && payload.action.kind === "amount-make")
+            return crossingInventory.length > 0;
+          const operands = workThings(payload);
+          if (!operands.length) return false;
           const visitors = visitorsOf(state);
           const { choices } = visitorNames(
             policy,
@@ -162,18 +167,14 @@ export function withPlayer(
             { ...visitor, senses: sensesOf(visitors, visitor) },
             to,
           );
-          const operands = workThings(payload);
-          return (
-            operands.length > 0 &&
-            operands.every((word) => {
-              const matches = visitorMatches(choices, word);
-              return (
-                matches.length === 1 &&
-                matches[0]!.held &&
-                crossingInventory.includes(matches[0]!.entity.objectId)
-              );
-            })
-          );
+          return operands.every((word) => {
+            const matches = visitorMatches(choices, word);
+            return (
+              matches.length === 1 &&
+              matches[0]!.held &&
+              crossingInventory.includes(matches[0]!.entity.objectId)
+            );
+          });
         },
       );
       if (standing !== body.standing)

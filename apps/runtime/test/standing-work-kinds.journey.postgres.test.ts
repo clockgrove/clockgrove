@@ -24,7 +24,7 @@ it("refuses impossible work and runs a timed reading lesson", async () => {
         const path = "policies/visitors.json";
         await putResource(source, "policies", path, {
           ...(decodeResource(source.resources[path]!, path) as object),
-          workActs: ["keep", "tear", "join", "say", "read", "unknown"],
+          workActs: ["keep", "tear", "join", "say", "read", "unknown", "amount-clash", "write"],
           actLengths: { join: 1000, read: 0 },
         });
         const pack = await validateWorldPack(
@@ -40,6 +40,8 @@ it("refuses impossible work and runs a timed reading lesson", async () => {
           "workActs[3]",
           "workActs[4]",
           "workActs[5]",
+          "workActs[6]",
+          "workActs[7]",
         ]);
         await editVisitorPolicy(source, (policy) => ({
           ...policy,

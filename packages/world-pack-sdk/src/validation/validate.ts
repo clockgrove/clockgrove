@@ -26,6 +26,7 @@ import {
   FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
   isBuiltInKind,
+  ordinaryWorkKind,
   ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
@@ -1225,7 +1226,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             "no such kind of act, or one that never takes time",
           );
       visitor.workActs?.forEach((kind, i) => {
-        if (ports.visitorActs?.includes(kind) === false || !ports.canRepeatAct?.(visitor, kind))
+        if (
+          ports.visitorActs?.includes(kind) === false ||
+          !(
+            ports.canRepeatAct?.(visitor, kind) ??
+            (ordinaryWorkKind(kind) && visitor.actLengths?.[kind] !== 0)
+          )
+        )
           conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.workActs[${i}]`,

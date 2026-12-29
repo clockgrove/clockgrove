@@ -1,3 +1,4 @@
+import { ordinaryWorkKind } from "@clockgrove/domain";
 import type { VisitorFamily, VisitorFamilyId } from "./family.js";
 import type { VisitorMap } from "./map.js";
 import { visitorFamilies } from "./registered.js";
@@ -41,12 +42,10 @@ export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: s
   return length;
 }
 
-/** Standing instructions cannot issue controls or confirm tearing up media. */
+/** Work needs an ordinary act with a positive duration in this pack. */
 // package-export
 export function canRepeatAct(policy: Pick<VisitorMap, "actLengths">, kind: string): boolean {
   return (
-    TIMED_ACT_KINDS.includes(kind) &&
-    !["stand", "join", "leave", "referee", "bring", "withdraw", "tear"].includes(kind) &&
-    visitorActLength(policy, kind) > 0
+    TIMED_ACT_KINDS.includes(kind) && ordinaryWorkKind(kind) && visitorActLength(policy, kind) > 0
   );
 }

@@ -121,6 +121,6 @@ it("offers whole and divided gifts repeatedly while the recipient is here", asyn
     expect(after.gifts).toBeUndefined();
     expect(
       after.visitors?.find((b) => b.principalId === identity.principalId)?.standing,
-    ).toHaveProperty("ended");
+    ).toHaveProperty("ended", "Choose another visitor in this room.");
   });
 });
