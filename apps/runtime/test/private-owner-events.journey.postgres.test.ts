@@ -60,16 +60,15 @@ it("follows private play once across undo, resumed delivery and a full town", as
     );
     return feed;
   };
-  const player = await connect(world.player.credential);
+
   const feed = await connect(world.owner.credential);
   const subscribe = (
     name: string,
     cursor: string | null = null,
     delivery: "poll" | "push" = "poll",
     idleMs?: number,
-    source = feed,
   ) =>
-    source.subscribe({
+    feed.subscribe({
       name: "private." + name,
       arguments: { ...town, ...(idleMs && { idleMs }) },
       delivery,
@@ -87,9 +86,15 @@ it("follows private play once across undo, resumed delivery and a full town", as
   const ended = await save("ended");
   const delay = 2000;
   const idle = await save("idle", delay);
-  await expect(subscribe("started", null, "poll", undefined, player)).rejects.toMatchObject({
+  await sql(
+    "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member'] WHERE principal_id='principal-runtime'",
+  );
+  await expect(subscribe("started")).rejects.toMatchObject({
     kind: "forbidden",
   });
+  await sql(
+    "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member','owner'] WHERE principal_id='principal-runtime'",
+  );
   await expect(subscribe("ended", won)).rejects.toMatchObject({ kind: "invalidParams" });
   await expect(subscribe("idle", idle, "poll", delay + 1)).rejects.toMatchObject({
     kind: "invalidParams",
