@@ -1,6 +1,6 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-desk-svg-pictures.md).
-import { changes, LIGHT, person, seen } from "./alt.js";
+import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import type { SeenPerson, SeenThing, View } from "./view.js";
 
@@ -31,7 +31,7 @@ export function label(x: number, y: number, words: string, anchor = "middle", si
 }
 
 /** Draws with the world's look file, or undefined when the current place is not in it. */
-function styled(view: View, look: Look): string | undefined {
+function styled(view: View, look: Look, captionChanges: boolean): string | undefined {
   const here = look.places.get(view.place);
   if (here === undefined) return undefined;
   const [width, height] = look.size;
@@ -151,6 +151,16 @@ function styled(view: View, look: Look): string | undefined {
   token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
+  const captions = captionChanges && view.since ? changesIn(view.since, view.light) : [];
+  if (captions.length > 0) {
+    const lines = lined(
+      `Since your last look: ${captions.join(", ")}`,
+      Math.max(1, width - 2 * EDGE),
+      14,
+    );
+    body.push(...block(lines, EDGE, height, "start"));
+    return svg(width, height + blockHeight(lines), body);
+  }
   return svg(width, height, body);
 }
 
@@ -315,8 +325,8 @@ export function plainMap(view: View): string {
 }
 
 /** The picture for a record: the world's look when it shows this place, else the plain map. */
-export function draw(view: View, look: Look | undefined): string {
-  return (look === undefined ? undefined : styled(view, look)) ?? plainMap(view);
+export function draw(view: View, look: Look | undefined, captionChanges = false): string {
+  return (look === undefined ? undefined : styled(view, look, captionChanges)) ?? plainMap(view);
 }
 
 const THREADS = {
