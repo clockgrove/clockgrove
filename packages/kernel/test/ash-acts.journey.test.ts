@@ -209,7 +209,9 @@ it("gives no keyhole hint for a carried burned key", async () => {
     code: "fastened",
     reason: expect.stringContaining("Something you carry might fit the keyhole."),
   });
-  expect(tryDoor(burned(state, "key"))).toEqual(tryDoor(state, []));
+  const locked = tryDoor(burned(state, "key"));
+  expect(locked).toMatchObject({ code: "fastened", reason: expect.not.stringContaining("keyhole") });
+  expect(locked).toEqual(tryDoor(state, []));
 });
 
 it("loads a box with only the chair's 100 grams of ash", async () => {
@@ -221,9 +223,14 @@ it("loads a box with only the chair's 100 grams of ash", async () => {
     breakable: true,
   });
   // A wooden box bears ten times its own mass. Check both sides of 100 g.
-  async function place(grams: number) {
+  async function place(grams: number, mendedMass?: number) {
     const { partition } = await spatialFixture([
-      thing("chair", { physics: wood(grams) }),
+      thing("chair", {
+        physics: wood(grams),
+        ...(mendedMass !== undefined && {
+          damage: { cause: "mend", step: "whole", mended: true, mass: mendedMass },
+        }),
+      }),
       thing("box", { physics: wood(10) }),
     ]);
     const state = burned(partition.state, "chair");
@@ -243,6 +250,10 @@ it("loads a box with only the chair's 100 grams of ash", async () => {
     "box",
   );
   expect(thingMass(policy, put.state, id("chair"))).toBe(100);
+  // Use the mended weight, rounding down before checking the load.
+  const mended = await place(10100, 10099);
+  expect(thingMass(policy, mended.state, id("chair"))).toBe(100);
+  expect(mended.changes).toEqual([]);
   expect((await place(10100)).changes).toMatchObject([
     { objectId: "box", how: "load", to: "marked" },
   ]);
@@ -264,6 +275,9 @@ it("recalls a coin beside its burned box for pickup", async () => {
   const back = recall(burned(state, "box"));
   if (!back.ok) throw new Error(back.reason);
   expect(back.fact).toEqual({ kind: "recalled", objectId: "coin" });
+  const landed = back.state.entities.find((t) => t.objectId === "coin");
+  expect(landed?.spaceId).toBe(spaceId);
+  expect(landed?.containment?.containerId).toBeUndefined();
   expect(
     decideVisitorMobility(policy, { state: back.state, possessions: [] }, visitor, {
       kind: "pickup",
