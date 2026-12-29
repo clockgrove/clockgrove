@@ -64,12 +64,19 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
   const attempt = await call("play_act", { token: a.token, words: gold });
   expect(attempt.value.outcome.code).toBe("no-effect");
   const sql = (query: string) => adminSql(fixture!.environment, query);
-  const words = () => sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}'`);
+  const words = () =>
+    sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}'`);
   expect(await words()).toBe("2");
-  expect(await sql(`DELETE FROM clockgrove.player_history WHERE act_id='${attempt.value.refusalId}' RETURNING summary->>'kind'`)).toBe("attempt");
+  expect(
+    await sql(
+      `DELETE FROM clockgrove.player_history WHERE act_id='${attempt.value.refusalId}' AND summary->>'kind'='attempt'`,
+    ),
+  ).toBe("DELETE 1");
   expect(await words()).toBe("1");
   expect((await call("play_recap", { token: a.token })).value.attempts.at(-1).words).toBeNull();
-  expect(await sql(`SELECT count(*) FROM clockgrove.command_receipts r
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove.command_receipts r
     JOIN clockgrove.authority_decisions d USING (tenant_id,command_id)
-    WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,d::text) LIKE '%${gold}%'`)).toBe("0");
+    WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,d::text) LIKE '%${gold}%'`),
+  ).toBe("0");
 });

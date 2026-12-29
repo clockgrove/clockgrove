@@ -43,8 +43,8 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
         }
         return undefined;
       },
-      // Their words became writing on a thing, which goes when the thing is torn up or deleted.
-      erasable: ({ ruling }) => message(message(ruling)?.act)?.kind === "write",
+      // The player can erase the attempt even when it became no writing.
+      erasable: () => true,
     },
   },
   answered({ value, events, plain }) {

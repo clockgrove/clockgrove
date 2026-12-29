@@ -55,7 +55,7 @@ BEGIN
     (tenant_id, world_id, timeline_id, principal_id, command_id, words)
     VALUES (NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.inputs->>'principalId',
             NEW.command_id, NEW.inputs#>>'{referee,action}');
-  NEW.inputs := NEW.inputs #- '{referee,action}';
+  NEW.inputs := jsonb_set(NEW.inputs, '{referee}', (NEW.inputs->'referee') - 'action');
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.separate_attempt_words() FROM PUBLIC;
