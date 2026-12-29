@@ -11,7 +11,7 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
   const { factory } = recordedFactory();
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last }) => {
+    async ({ tool, answers, last, post, live }) => {
       const { token } = await tool("play_join", { name: "Ada" });
       const picture = async (action?: Body) => {
         const result = await tool(action ? "play_act" : "play_look", {
@@ -29,6 +29,18 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
         return JSON.parse(answers.at(-1)!).content[1].text;
       };
       const bo = await tool("play_join", { name: "Bo" });
+      const availability = await post(
+        "/v1/runtime/visitors/turn",
+        {
+          scope: { version: 1, ...live.scope },
+          turnMedia: "available",
+        },
+        token,
+      );
+      expect(await availability.json()).toMatchObject({
+        available: expect.arrayContaining(["pictures"]),
+        content: [],
+      });
       expect(await picture()).toContain("Since your last look: now with you: Bo.");
       const arrival = last.carried!.data;
       expect(await picture()).toContain("Since your last look: nothing changed.");

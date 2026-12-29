@@ -45,6 +45,7 @@ import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
+import { withDoorWitnesses } from "./door-witnesses.js";
 import { meetResidents } from "./encounters.js";
 import {
   GamesUnreadError,
@@ -410,7 +411,7 @@ export async function runWorldCommand(
             );
           const finish = (result: WorldCommandAppend) => {
             const { after: _, ...done } = quotes ? quotes(journalRequest, result) : result;
-            return done;
+            return withDoorWitnesses(journalRequest, locked, installed, done);
           };
           const first = settle(step);
           if (

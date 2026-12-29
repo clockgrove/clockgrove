@@ -108,6 +108,17 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         expect.objectContaining({ words: "A door." }),
       );
       expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
+      for (const kind of ["unfasten", "fasten"]) {
+        const changed = await tool("play_act", {
+          token: other.token,
+          action: { kind, target: "beacon.larder" },
+        });
+        expect(changed.outcome.status).toBe("committed");
+      }
+      const reversed = await play({});
+      expect(reversed.world.performed).toBeUndefined();
+      expect(reversed.effects).toMatchObject([{ name: "A door." }]);
+      expect((await play({})).effects).toEqual([]);
       for (const [kind, fastening] of [
         ["unfasten", "open"],
         ["fasten", "fastened"],

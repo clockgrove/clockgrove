@@ -36,7 +36,7 @@ export function turnChoices(
 
 export type TurnLook = {
   answer: { guestId: string; moves: number };
-  openings: Record<string, boolean>;
+  doorSequence: string;
   pendingDoor?: boolean;
 };
 
@@ -59,12 +59,7 @@ export function rememberLook(
     );
     const { last_look: previous } = rows[0] as { last_look: TurnLook | null };
     if (!previous || previous.answer.guestId !== look.answer.guestId) return {};
-    const door =
-      previous.pendingDoor ||
-      (previous.answer.moves === look.answer.moves &&
-        Object.entries(look.openings).some(
-          ([key, open]) => Object.hasOwn(previous.openings, key) && previous.openings[key] !== open,
-        ));
+    const door = previous.pendingDoor || BigInt(look.doorSequence) > BigInt(previous.doorSequence);
     if (door && !listening)
       await client.query(
         `UPDATE clockgrove.turn_choices SET last_look=last_look || '{"pendingDoor":true}'::jsonb

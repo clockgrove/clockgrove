@@ -4,15 +4,12 @@
 import {
   burningSpaces,
   heardStandingSounds,
-  livingDoor,
   lookAsVisitor,
   nameReading,
-  thingFasteningHold,
   visitorBodySenses,
-  visitorHandle,
-  visitorItemById,
 } from "@clockgrove/kernel";
 
+import { latestDoorWitness } from "@clockgrove/persistence";
 import { radioRecord } from "./turn-radio.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -27,7 +24,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
       readonly ok: true;
       readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
       readonly radio: object;
-      readonly openings: Record<string, boolean>;
+      readonly doorSequence: string;
       readonly hearing: boolean;
     }
   | { readonly ok: false; readonly code: string; readonly reason: string }
@@ -46,21 +43,10 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   });
   const { policy, observer } = sight;
   const hearing = visitorBodySenses(policy).includes("hearing");
-  const openings: Record<string, boolean> = {};
-  if (hearing && lighting.light !== "dark") {
-    for (const { name } of ways) {
-      const hold = livingDoor(policy, state, view.spaceId, name);
-      if (hold?.condition)
-        openings[JSON.stringify([view.spaceId, "exit", name])] = hold.condition !== "fastened";
-    }
-    for (const [id, thing] of scene.shown) {
-      const item = visitorItemById(policy, id);
-      if (!item || thing.id !== visitorHandle(policy, item)) continue;
-      const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state);
-      if (hold)
-        openings[JSON.stringify([view.spaceId, "thing", thing.id])] = hold.condition !== "fastened";
-    }
-  }
+  const doorSequence =
+    hearing && policy.fastenings?.length
+      ? await latestDoorWitness(read.client, read.authorization, visitor, read.head)
+      : "0";
   const visitors = people.map(read.person);
   const radio = radioRecord({
     place: {
@@ -88,7 +74,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   });
   return {
     ok: true,
-    openings,
+    doorSequence,
     hearing,
     radio,
     answer: {

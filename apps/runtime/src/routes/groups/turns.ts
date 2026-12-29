@@ -135,11 +135,15 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const listening =
               !textOnly && (asked === "radio" || asked === "sound" || asked === "both");
             const prior =
-              !clip && !saved?.replay && factory && server.bindings.rememberLook
+              !clip &&
+              !saved?.replay &&
+              (asked !== "available" || saved) &&
+              factory &&
+              server.bindings.rememberLook
                 ? await server.bindings.rememberLook(
                     scope,
                     context,
-                    { answer, openings: turn.openings },
+                    { answer, doorSequence: turn.doorSequence },
                     listening,
                   )
                 : undefined;
