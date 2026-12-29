@@ -93,6 +93,7 @@ function choicesFor(
   open: OpenGame,
   seat: Seat,
   communicated: boolean,
+  used: ReadonlySet<string> | undefined,
 ) {
   const after = step.after!;
   const { state } = after;
@@ -330,7 +331,7 @@ function choicesFor(
     if (communicated && communication.has(move.type)) continue;
     // Stable across revalidation even if an earlier resident changed the other options.
     const label = "act_" + sha256Hex(canonicalBytes(move)).slice(0, 32);
-    if (checked.has(label)) continue;
+    if (used?.has(label) || checked.has(label)) continue;
     checked.add(label);
     let admitted;
     try {
@@ -452,11 +453,13 @@ function* residentTurns(
         if (!seat) break;
         remaining.delete(seat);
         let communicated = false;
+        // Repeating a move advances a count, but can cycle forever before a named end.
+        const used = phase.rule === "ordered" && "act" in phase.end ? new Set<string>() : undefined;
         // Bound chains even for free phases whose acts can create new operands.
         for (let n = 0; n < MAX_GAME_CONDITIONS; n++) {
           const now = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!now || gamePhase(game, now) !== phase) break;
-          const menu = choicesFor(acting, current, game, now, seat, communicated);
+          const menu = choicesFor(acting, current, game, now, seat, communicated, used);
           if (!menu?.fallback) break;
           const explore = acting.locked.exploreOutcome;
           const replies = Object.keys(menu.options).filter((key) => key !== menu.fallback);
@@ -476,6 +479,7 @@ function* residentTurns(
                 : undefined;
           const label = picked && Object.hasOwn(menu.options, picked) ? picked : menu.fallback;
           const { move, kind } = menu.legal.get(label)!;
+          used?.add(label);
           let done = menu.attempt(move);
           const order = move.payload.action;
           const inner =
