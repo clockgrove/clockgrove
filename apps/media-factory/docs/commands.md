@@ -81,7 +81,7 @@ For a Worker-owned container, override the image entrypoint with
 container port 8080. Never publish this port or forward player requests.
 `GET /ready` returns 204. POST the same frame to `/draw`, `/paint` or
 `/sound`. A 200 carries the complete command output. A busy container
-returns 503 before dispatch, oversized input 413 and command failure 502.
+returns 503 with `Retry-After: 5` before dispatch, oversized input 413 and command failure 502.
 Disconnecting cancels the child. The container stores no jobs or results.
 
 For uploads, start a **separate** container with

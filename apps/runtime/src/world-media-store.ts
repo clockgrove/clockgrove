@@ -48,7 +48,7 @@ interface MediaBill {
 
 export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
-  | { status: "refused" | "superseded" | "paused" | "spent" | "attempted" | "pending" }
+  | { status: "refused" | "superseded" | "paused" | "spent" | "attempted" | "busy" | "pending" }
   | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
@@ -120,7 +120,7 @@ export function worldMediaStore(
       | { status: "kept"; result: Uint8Array }
       | { status: "failed"; failure_reason: string }
       | {
-          status: "paused" | "spent" | "attempted" | "pending" | "refused" | "reserved";
+          status: "paused" | "spent" | "attempted" | "busy" | "pending" | "refused" | "reserved";
           qualified?: boolean;
         };
     if (admission.status === "kept")
@@ -174,7 +174,7 @@ export function worldMediaStore(
       )) as { settled: boolean };
       if (!settled) return { status: "refused" };
       if (bill.rejection === "budget") return { status: "spent" };
-      if (bill.rejection === "busy") return { status: "failed" };
+      if (bill.rejection === "busy") return { status: "busy" };
       if (!frame)
         return {
           status: "failed",
@@ -186,8 +186,14 @@ export function worldMediaStore(
     }
     const { current } = (await transaction(
       "SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5,$6) AS current",
-      [dispatch, cost, frame ?? null, bill.providerRefusal ?? null],
+      [
+        dispatch,
+        cost,
+        frame ?? null,
+        bill.rejection === "busy" ? "busy" : (bill.providerRefusal ?? null),
+      ],
     )) as { current: boolean };
+    if (bill.rejection === "busy") return { status: "busy" };
     if (!current) return { status: "superseded" };
     if (!frame) return { status: "failed" };
     return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
