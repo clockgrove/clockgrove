@@ -388,7 +388,10 @@ it.each([
     const map = {
       ...CARRYING,
       consent: true,
-      entities: [{ id: "cup", name: "Cup", description: "A cup" }],
+      entities: [
+        { id: "bag", name: "Bag", description: "A bag" },
+        { id: "cup", name: "Cup", description: "A cup" },
+      ],
       mobility: {
         ...CARRYING.mobility,
         // The actual latch overrides the archetype in either direction.
