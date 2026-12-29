@@ -1,7 +1,7 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { answerFromPaper, citations, paperDay } from "./paper.js";
 import { defineGuestTool } from "./registry.js";
-import { game, kind, object, text } from "./schema.js";
+import { FILE_WORDS, game, kind, object, text } from "./schema.js";
 
 defineGuestTool({
   names: ["why"],
@@ -10,7 +10,8 @@ defineGuestTool({
       "why",
       {
         description:
-          "Explain a perceived event by its position from recap, or ask about the score or last refusal (default). Pass thing, the id in look of a photo, recording or film before the player, for who left it there, on which turn, and the recorded acts that say so. Or pass a gazette item's eventIds with its day for their causes in that day's public feed.",
+          "Explain a perceived event by its position from recap, or ask about the score or last refusal (default). Pass thing, the id in look of a photo, recording or film before the player, for who left it there, on which turn, and the recorded acts that say so. Or pass a gazette item's eventIds with its day for their causes in that day's public feed." +
+          FILE_WORDS,
         annotations: { readOnlyHint: true },
         inputSchema: fromJsonSchema({
           ...object({

@@ -1,6 +1,6 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { defineGuestTool } from "./registry.js";
-import { game, object } from "./schema.js";
+import { FILE_WORDS, game, object } from "./schema.js";
 
 defineGuestTool({
   names: ["wait_for_perceptions"],
@@ -9,7 +9,8 @@ defineGuestTool({
       "wait_for_perceptions",
       {
         description:
-          "Without taking a turn, read perceptions after a journal position (initially 0). Wait up to waitMs milliseconds for the next one. Resume from the last returned position.",
+          "Without taking a turn, read perceptions after a journal position (initially 0). Wait up to waitMs milliseconds for the next one. Resume from the last returned position." +
+          FILE_WORDS,
         annotations: { readOnlyHint: true },
         inputSchema: fromJsonSchema({
           ...object({

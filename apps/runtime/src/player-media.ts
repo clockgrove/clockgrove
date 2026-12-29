@@ -436,8 +436,15 @@ export async function mediaNotice(
 }
 
 /** The version of the notice a player says yes to now, if it says finders can open their files. */
-export async function findersNotice(view: BringingView | undefined, expires?: true) {
-  return keepsFiles(view) ? (await mediaNotice(view, expires)).version : undefined;
+export async function findersNotice(
+  view: BringingView | undefined,
+  expires?: true,
+  searchable = false,
+  privateWorld = false,
+) {
+  return keepsFiles(view)
+    ? (await mediaNotice(view, expires, searchable, privateWorld)).version
+    : undefined;
 }
 
 /** What the world answered a player's upload: one of its refusal categories. */
@@ -1209,7 +1216,7 @@ export async function answerMedia(
       store.issue(authorization, scope, { id: uploadId, kind, lifetimeS: UPLOAD_LIFETIME_S }, rule),
     );
     if (refusal !== undefined) return notTaken(`media_${refusal}`);
-    const mode = await port.mode(scope, context);
+    const mode = privateWorld ? "invited" : await port.mode(scope, context);
     const filters = mediaFilters(view);
 
     const passed = await passToCheck(
