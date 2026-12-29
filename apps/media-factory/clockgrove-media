@@ -6,7 +6,9 @@ import "../../packages/client/conformance/typescript-hooks.mjs";
 
 // A fresh command has only the turn's foreground wait. Compile the SDK in one
 // pass instead of making a synchronous compiler round trip for every module.
-const bundled = new Set(["@clockgrove/client", "@clockgrove/contracts"].map(name=>import.meta.resolve(name)));
+const bundled = new Set(
+  ["@clockgrove/client", "@clockgrove/contracts"].map((name) => import.meta.resolve(name)),
+);
 registerHooks({
   load(url, context, nextLoad) {
     if (!bundled.has(url)) return nextLoad(url, context);
