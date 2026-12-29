@@ -116,6 +116,8 @@ import {
   type PreviewRuleExperiment,
   type PrincipalId,
   type RecordedWhy,
+  type ResidentBeliefs,
+  type ResidentBeliefsRequest,
   type ResidentHistory,
   type ResidentHistoryRequest,
   type RuleFiringReadRequest,
@@ -561,6 +563,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     PreviewDecisionComparisonRequest,
     PreviewDecisionComparison
   >;
+  readonly residentBeliefs?: AuditedPort<ResidentBeliefsRequest, ResidentBeliefs>;
   readonly actorHousehold?: AuditedPort<ActorHouseholdRequest, ActorHouseholdView>;
   readonly ruleFirings?: AuditedPort<RuleFiringReadRequest, RuleFiringView>;
   /** The audited runtime-state inspector, under the same grant, limit and audit. */

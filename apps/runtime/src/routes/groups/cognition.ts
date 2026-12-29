@@ -9,6 +9,7 @@ import {
 import { decodeActorHouseholdInput } from "../../actor-household.js";
 import { ActorMuteTargetNotFoundError, GOVERN_GRANT } from "../../cognition.js";
 import { INSPECT_GRANT } from "../../inspector.js";
+import { decodeResidentBeliefsInput } from "../../resident-beliefs.js";
 import { cognitionRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import { jsonResponse, type RequestNote, refusal } from "../requests.js";
@@ -64,6 +65,32 @@ export const cognitionRoutes: RouteGroup<"cognition"> = {
           decodeDecisionCognitionRequest,
           server.bindings.decisionCognition,
         ),
+    }),
+    route({
+      path: "/v1/runtime/residents/beliefs",
+      logs: "causal_chain_inspection_answered",
+      right: { grant: INSPECT_GRANT, access: "recorded-read" },
+      handle: (server, request, note, right) =>
+        cognitionRead(
+          server,
+          request,
+          note,
+          right,
+          decodeResidentBeliefsInput,
+          server.bindings.residentBeliefs,
+        ),
+    }),
+    route({
+      path: "/v1/runtime/actor-documents/change",
+      logs: "runtime_action_answered",
+      right: { grant: GOVERN_GRANT },
+      handle: documentChange,
+    }),
+    route({
+      path: "/v1/runtime/actor-mute",
+      logs: "runtime_action_answered",
+      right: { grant: GOVERN_GRANT },
+      handle: actorMute,
     }),
     route({
       path: "/v1/runtime/actors/household",

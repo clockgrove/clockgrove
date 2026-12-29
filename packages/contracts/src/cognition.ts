@@ -1,5 +1,5 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
-import type { RelationshipRevisedPayload } from "./cognitive-events.js";
+import { decodeBeliefRevised, type RelationshipRevisedPayload } from "./cognitive-events.js";
 import type { GraphEvidenceStep } from "./graph/index.js";
 import { type CommandId, decodeOpaqueId, type EventId, type ObjectId } from "./ids.js";
 import type { BoundPolicyEvaluation, CompiledPolicyProposal } from "./learning.js";
@@ -643,6 +643,80 @@ export function decodeActorHouseholdRequest(value: unknown): ActorHouseholdReque
     after: freeze({
       kind: literal(after.kind, HOUSEHOLD_EDGE_KINDS, `${path}.after.kind`),
       edgeId,
+    }),
+  });
+}
+
+export interface ResidentBeliefsRequest {
+  readonly scope: BrowserScope;
+  readonly actorId: ObjectId;
+}
+
+export function decodeResidentBeliefsRequest(value: unknown): ResidentBeliefsRequest {
+  const { v, scope } = scoped(value, "residentBeliefs", ["actorId"], []);
+  return freeze({ scope, actorId: decodeOpaqueId(v.actorId, "ObjectId") });
+}
+
+export type ResidentBeliefs = ReturnType<typeof decodeResidentBeliefs>;
+export function decodeResidentBeliefs(value: unknown) {
+  const path = "residentBeliefs";
+  const { v, scope } = scoped(value, path, ["actorId", "beliefs", "regard"], []);
+  const actorId = decodeOpaqueId(v.actorId, "ObjectId");
+  return freeze({
+    version: 1 as const,
+    ...scope,
+    actorId,
+    beliefs: array(v.beliefs, "beliefs", (item, p) => {
+      const b = record(item, p);
+      exactKeys(b, ["revision", "words", "perceptions"], [], p);
+      const revision = decodeBeliefRevised(b.revision, p + ".revision");
+      if (revision.provenance.ownerActorId !== actorId)
+        throw new ContractDecodeError(p, "wrong resident");
+      return {
+        revision,
+        words: string(b.words, p + ".words"),
+        perceptions: array(b.perceptions, p + ".perceptions", (item, key) => {
+          const source = record(item, key);
+          exactKeys(source, ["eventId", "eventType", "modality"], [], key);
+          return {
+            eventId: string(source.eventId, key),
+            eventType: string(source.eventType, key),
+            modality: string(source.modality, key),
+          };
+        }),
+      };
+    }),
+    regard: array(v.regard, "regard", (item, p) => {
+      const r = record(item, p);
+      exactKeys(
+        r,
+        [
+          "personId",
+          "name",
+          "trust",
+          "affection",
+          "fear",
+          "familiarity",
+          "distrust",
+          "response",
+          "wrongs",
+          "kindnesses",
+        ],
+        [],
+        p,
+      );
+      return {
+        personId: string(r.personId, p),
+        name: string(r.name, p),
+        trust: nonNegativeInteger(r.trust, p),
+        affection: nonNegativeInteger(r.affection, p),
+        fear: nonNegativeInteger(r.fear, p),
+        familiarity: nonNegativeInteger(r.familiarity, p),
+        distrust: nonNegativeInteger(r.distrust, p),
+        response: literal(r.response, ["welcome", "question", "avoid", "refuse"] as const, p),
+        wrongs: array(r.wrongs, p, string),
+        kindnesses: array(r.kindnesses, p, string),
+      };
     }),
   });
 }
