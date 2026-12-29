@@ -1,25 +1,34 @@
 import {
   decodeVisitorSpeech,
   type StoredEvent,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
+  VISITOR_REPLIED,
   VISITOR_SOUND,
+  VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WRITTEN,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
 const visitorActs = new Set<string>([
+  VISITOR_BROUGHT,
+  VISITOR_EXAMINED,
+  VISITOR_REPLIED,
+  VISITOR_WRITTEN,
   VISITOR_COMMONS,
   VISITOR_FASTENING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_SOUND,
+  VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
-  "VisitorSpeech",
 ]);
 
 // A visitor's command can also carry a resident's reply and the effects of elapsed time.
@@ -31,18 +40,18 @@ export function ownAct(event: StoredEvent, context: TrustedExecutionContext) {
     event.attribution.worldMembershipId !== context.worldMembershipId
   )
     return;
-  if (event.type === "VisitorSpeech") {
+  if (event.type === VISITOR_SPEECH) {
     const speech = decodeVisitorSpeech(event);
     if (speech.speakerActorId) return;
     return speech.kind === "emote" ? "You made this gesture." : "You spoke.";
   }
-  if (event.type === VISITOR_TRANSITION) return "You changed where you were.";
+  if (event.type === VISITOR_TRANSITION) return "You arrived.";
   return "You did this.";
 }
 
 export function residentOrigin(event: StoredEvent, onRound?: boolean) {
   if (onRound) return "round";
-  if (event.type === "VisitorSpeech" && decodeVisitorSpeech(event).speakerActorId) return "choice";
+  if (event.type === VISITOR_SPEECH && decodeVisitorSpeech(event).speakerActorId) return "choice";
   if (!event.type.startsWith("character.") && event.type !== "exchange.ended") return;
   if (event.ruleFiringId) return "rule";
   const { response } = event.payload as { response?: unknown };

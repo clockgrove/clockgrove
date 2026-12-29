@@ -39,6 +39,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
         {
           actorId: keeper,
           startSpaceId: hall,
+          // The fixture starts at 100 s. The round falls inside the minute of rest.
           intervalMs: 140000,
           steps: [{ kind: "go", exit: "north" }],
         },
@@ -59,7 +60,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
   const { call } = world;
   const run = async (name: string, args: object = {}) => {
     const result = await call(name, { ...args });
-    expect(result.error, result.text).toBe(false);
+    expect(result.error, result.value.reason).toBe(false);
     return result.value;
   };
   const { token } = await run("play_join", { name: "Ada" });
@@ -115,16 +116,12 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     expect(JSON.stringify(theirs)).not.toMatch(
       /trust|confide|"you":true|Private reason|Secret place/,
     );
-    expect(await open(token, await last("visitor.decision"))).toEqual([]);
+    expect(JSON.stringify(mine)).not.toMatch(/Private reason|Secret place|No model requested/);
   }
+  expect(await open(token, await last("visitor.decision"))).toEqual([]);
   await act({ kind: "rest", minutes: 1 });
-  expect(
-    (await read("SELECT event_type FROM clockgrove.events ORDER BY journal_position")).map(
-      (e) => e.event_type,
-    ),
-  ).toContain("character.left");
-  expect(await open(token, await last("character.left"))).toMatchObject([
-    { why: { explanation: "They were making their rounds." } },
-  ]);
+  const departure = await open(token, await last("character.left"));
+  expect(departure).toMatchObject([{ why: { explanation: "They were making their rounds." } }]);
+  expect(JSON.stringify(departure)).not.toMatch(/gallery|pilot/i);
   expect(await open(token, await last("character.arrived"))).toEqual([]);
 });

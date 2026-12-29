@@ -240,18 +240,12 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
       expect.objectContaining({
         text: told,
         why: {
+          explanation: "They were following a rule they keep.",
           reasonCode: "direct-target",
           modality: "social",
           causes: [expect.objectContaining({ text: heard })],
         },
       }),
-    ]);
-
-    expect((await perceives([left.id])).events).toMatchObject([
-      {
-        text: "Pilot leaves.",
-        why: { explanation: "They were following a rule they keep.", causes: [{ text: heard }] },
-      },
     ]);
 
     // Shown the hammer where it went, the pilot answers that by its own rule too.

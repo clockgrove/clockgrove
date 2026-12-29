@@ -2,7 +2,11 @@
 // perceptions, as a live scene delivers them, read from the guest's last reported place through the
 // partition's head. The server stores the last consumed sequence, including private hearings.
 
-import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
+import {
+  type ArtifactStore,
+  AuthorizationRefusedError,
+  VISITOR_TRANSITION,
+} from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import { heardDoor } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -249,11 +253,13 @@ export async function readGuestPerceptions(
             },
           }),
           ...(eventIds && {
-            transition(_before, _at, event, onRound) {
+            replayed(event) {
               if (event.partitionSequence > through) return;
               const mine = ownAct(event, context);
-              if (mine && (admitted || event.type === "VisitorTransition"))
+              if (mine && (admitted || event.type === VISITOR_TRANSITION))
                 own.set(event.eventId, mine);
+            },
+            transition(_before, _at, event, onRound) {
               current = { id: event.eventId, origin: residentOrigin(event, onRound) };
             },
           }),

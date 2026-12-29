@@ -505,6 +505,8 @@ export function worldReactionDispatches(
  * payload (typed-node encoded, so bigints survive storage); its journal event ID derives from the
  * journal command ID and the event's position in the result.
  */
+export type ResidentResponse = "choice" | "trust" | "doubt" | "rule";
+
 export function draftOf(
   request: JournalExecuteRequest,
   attribution: AttributionEnvelope,
@@ -514,7 +516,7 @@ export function draftOf(
   firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
   /** The event of another place the whole command answers. */
   answered?: EventId,
-  response?: "choice" | "trust" | "doubt" | "rule",
+  response?: ResidentResponse,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");

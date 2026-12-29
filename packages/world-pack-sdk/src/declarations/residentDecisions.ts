@@ -111,23 +111,21 @@ function readDecisions(
     if (triggers.has(key)) fail("INVALID_POLICY", at + ".when", "duplicate trigger in this space");
     triggers.add(key);
     const names = new Set<string>();
-    const choices = list(raw.choices, at + ".choices").map((item, j) => {
-      const here = at + ".choices[" + j + "]";
-      const choice = exact(item, ["id", "label", "effect"], ["cue"], here, "INVALID_POLICY");
-      const cue = choice.cue;
-      if (cue !== undefined && cue !== "trust" && cue !== "doubt")
-        fail("INVALID_POLICY", here + ".cue", "expected trust or doubt");
-      return {
-        id: unique(choice.id, here + ".id", names),
-        ...(cue === "trust"
-          ? { cue: "trust" as const }
-          : cue === "doubt"
-            ? { cue: "doubt" as const }
-            : {}),
-        label: spokenLine(choice.label, here + ".label"),
-        effect: effect(choice.effect, here + ".effect", exits),
-      };
-    });
+    const choices: ResidentDecision["choices"] = list(raw.choices, at + ".choices").map(
+      (item, j) => {
+        const here = at + ".choices[" + j + "]";
+        const choice = exact(item, ["id", "label", "effect"], ["cue"], here, "INVALID_POLICY");
+        const cue = choice.cue;
+        if (cue !== undefined && cue !== "trust" && cue !== "doubt")
+          fail("INVALID_POLICY", here + ".cue", "expected trust or doubt");
+        return {
+          id: unique(choice.id, here + ".id", names),
+          ...(cue !== undefined && { cue }),
+          label: spokenLine(choice.label, here + ".label"),
+          effect: effect(choice.effect, here + ".effect", exits),
+        };
+      },
+    );
     if (choices.length < 2)
       fail("INVALID_POLICY", at + ".choices", "expected at least two alternatives");
     const fallback = text(raw.fallback, at + ".fallback", "INVALID_POLICY");
