@@ -1,5 +1,10 @@
 import type { EventId, ObjectId, SpatialFrameId } from "@clockgrove/contracts";
-import { findEntity, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
+import {
+  findEntity,
+  type VisitorIdentity,
+  type WorldState,
+  withResourceQuantity,
+} from "@clockgrove/domain";
 import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
@@ -91,7 +96,10 @@ export function decideBodyAction(
       const left = needs[key] >= serving.urgent && value < serving.urgent;
       const entities = state.entities.map((entity) =>
         entity === thing
-          ? { ...thing, resource: { ...thing.resource!, quantity: thing.resource!.quantity - 1 } }
+          ? {
+              ...thing,
+              resource: withResourceQuantity(thing.resource!, thing.resource!.quantity - 1),
+            }
           : entity,
       );
       const next = withBody(

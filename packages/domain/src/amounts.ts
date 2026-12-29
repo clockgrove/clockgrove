@@ -480,7 +480,7 @@ export function withResourceQuantity(
 
 /** The damage each unit of a group shows: how often it was used as a tool stays the group's. */
 export function wornBy({ damage }: WorldEntity): WorldEntity["damage"] {
-  if (damage === undefined) return undefined;
+  if (!damage || damage.holder || damage.piece) return undefined;
   const { uses: _, ...worn } = damage;
   return worn;
 }
@@ -573,7 +573,7 @@ function changedThings(
       const part = { ...payload, partOf, ...(physics && { physics }) };
       const { ownership } = from;
       // Units of a cracked group are cracked wherever they go.
-      const damage = from.made ? wornBy(from) : undefined;
+      const damage = wornBy(from);
       const kept = {
         ...(ownership && { ownership }),
         ...(damage && { damage }),

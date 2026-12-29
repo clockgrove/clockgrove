@@ -63,7 +63,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -331,6 +331,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     takenIds().add(id);
     return oneOf(policy, group, id);
   };
+  // Replay has no pack facts with which to distinguish a purse from a pile of coins.
+  const holderDamage = (thing: WorldEntity) =>
+    thing.resource && !isAmount(policy, thing) ? { holder: true as const } : {};
+
   function strain(
     thing: WorldEntity,
     steps: number,
@@ -375,7 +379,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     }
     if (to !== "broken") {
       changes.push(change);
-      replace({ ...thing, damage: { ...damage, cause, step: to } });
+      replace({ ...thing, damage: { ...damage, ...holderDamage(thing), cause, step: to } });
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
@@ -643,7 +647,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           ...rest,
           ...(useCondition?.opened && { useCondition: { opened: true } }),
           ...(rest.physics && { physics: { ...rest.physics, mass } }),
-          damage: { ...rest.damage, cause, step: "whole", mended: true, mass },
+          damage: {
+            ...rest.damage,
+            ...holderDamage(rest),
+            cause,
+            step: "whole",
+            mended: true,
+            mass,
+          },
         });
       }
     }
