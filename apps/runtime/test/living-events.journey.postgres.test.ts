@@ -185,6 +185,16 @@ it("replays a personal ending once in a world with separate places", async ({ on
     },
     policy: {
       game: { fire: true },
+      standingSounds: [
+        {
+          id: "tick",
+          entityId: "beacon.hammer",
+          radius: 0,
+          description: "A ticking hammer",
+          stopped: "The ticking stops.",
+          returned: "The ticking returns.",
+        },
+      ],
       games: [
         {
           id: "visit",
@@ -253,6 +263,25 @@ it("replays a personal ending once in a world with separate places", async ({ on
     eventIds: [expect.any(String)],
   });
   expect((await follow(items.next)).items).toEqual([]);
+  await call("play_look", { token });
+  const paused = await feed.subscribe({ ...options, name: "visitor.perception" });
+  const checkpoint = paused.cursor;
+  await paused.cancel();
+  const other = (await call("play_join")).value;
+  for (const action of [
+    { kind: "carry", act: "pickup", thingId: "beacon.hammer" },
+    { kind: "go", exit: "north" },
+  ])
+    expect((await call("play_act", { token: other.token, action })).value.outcome.status).toBe(
+      "committed",
+    );
+  const downstairs = (await call("play_look", { token })).value.items;
+  expect(downstairs).toContainEqual(
+    expect.objectContaining({
+      category: "hearing",
+      change: expect.objectContaining({ sound: "A ticking hammer", kind: "sound-returned" }),
+    }),
+  );
   const crossing = (await call("play_act", { token, action: { kind: "go", exit: "up" } })).value;
   expect(crossing.outcome).toMatchObject({
     status: "committed",
@@ -269,6 +298,15 @@ it("replays a personal ending once in a world with separate places", async ({ on
     await call("play_view_perceptions", { token: crossing.token, after: start.next })
   ).value;
   expect(upstairs.items.slice(0, items.items.length)).toEqual(items.items);
+  const resumed = await feed.subscribe({
+    ...options,
+    name: "visitor.perception",
+    arguments: { token: crossing.token },
+    cursor: checkpoint,
+  });
+  const stream = resumed[Symbol.asyncIterator]();
+  for (const item of downstairs) expect((await stream.next()).value.data).toEqual(item);
+  await resumed.cancel();
   const replay = await feed.subscribe({ ...options, arguments: { token: crossing.token }, cursor });
   expect((await replay[Symbol.asyncIterator]().next()).value.data).toEqual({ outcome: "ended" });
   await replay.cancel();

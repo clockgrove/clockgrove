@@ -9,7 +9,6 @@ import {
   hidesVisitorItems,
   lookAsVisitor,
   prepareClash,
-  standingSoundHeard,
   usesVisitorSenses,
   type VisitorMap,
   type VisitorSenses,
@@ -20,6 +19,7 @@ import {
 } from "@clockgrove/kernel";
 import { type HydratedWorldOwner, type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { describePast, type PastLook } from "../../historical-look.js";
+import { describeHearing } from "../../visitor-hearing.js";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import { readVisitorTurn } from "../../visitor-turn.js";
@@ -78,28 +78,11 @@ function heardIn(
     new Set(burningSpaces(state, senses, policy)),
     state,
   );
-  const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
+  const describe = describeHearing(policy, state);
   return {
     sounds: heard.map(({ text }) => text),
     heard,
-    soundChanges: changes.map(({ change, ...hearing }) => {
-      const { soundId, spaceId: at, distanceM } = hearing;
-      const source = declared.get(soundId);
-      const sound = source?.description;
-      // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
-      // but where a thing's sound came from then is not known.
-      const exit =
-        hearing.exit ??
-        (source?.entityId === undefined
-          ? standingSoundHeard(policy, soundId, at, state)?.exit
-          : undefined);
-      return {
-        ...change,
-        ...(sound === undefined ? {} : { sound }),
-        ...(exit === undefined ? {} : { exit }),
-        ...(distanceM === undefined ? {} : { distanceM }),
-      };
-    }),
+    soundChanges: changes.map((hearing) => ({ ...hearing.change, ...describe(hearing) })),
   };
 }
 

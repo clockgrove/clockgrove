@@ -184,6 +184,7 @@ import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
+import { describeHearing } from "./visitor-hearing.js";
 import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import {
@@ -690,6 +691,7 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = {
+  readonly hearing?: ReturnType<ReturnType<typeof describeHearing>>;
   readonly outcome?: "won" | "ended";
   readonly eventId: string;
   readonly wait?: string;
@@ -1236,6 +1238,7 @@ export async function readScenePerceptions(
   const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
   const observerId = `scene:${personaId}`;
   const hearings: {
+    hearing?: PerceivedSource["hearing"];
     eventId: string;
     sequence: bigint;
     simulationTime: bigint;
@@ -1250,7 +1253,10 @@ export async function readScenePerceptions(
         ? []
         : undefined
       : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
-  for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
+  const describe =
+    sensing && heard?.length && request.guestEvidence ? describeHearing(sensing, state) : undefined;
+  for (const row of heard ?? []) {
+    const { change, sequence, simulationTime, spaceId } = row;
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
     // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
@@ -1266,6 +1272,7 @@ export async function readScenePerceptions(
         : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
     request.guestEvidence?.hearing?.(change.eventId, sequence);
     hearings.push({
+      hearing: describe?.(row),
       eventId: change.eventId,
       sequence,
       simulationTime,
@@ -1277,8 +1284,9 @@ export async function readScenePerceptions(
   let nextHearing = 0;
   const hearThrough = async (through: bigint) => {
     while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
-      const { eventId, sequence, simulationTime, description, spaceId } = hearings[nextHearing++]!;
-      await emit(sequence, { eventId }, "hearing", {
+      const { eventId, sequence, simulationTime, description, spaceId, hearing } =
+        hearings[nextHearing++]!;
+      await emit(sequence, { eventId, hearing }, "hearing", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(sequence),

@@ -361,6 +361,7 @@ export async function readGuestPerceptions(
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
                     ...heardDoor(frame),
+                    ...(subscription && source.hearing && { change: source.hearing }),
                     ...subject,
                   };
             const { eventId } = source;
@@ -631,12 +632,6 @@ export async function readVisitorPage(
     // Give each item its own checkpoint, including siblings of one journal event.
     const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
     const after = Number(previous?.scene ?? 0);
-    const changes = new Map(
-      look.soundChanges?.map(({ eventId, kind, sound, exit, distanceM }) => [
-        String(eventId),
-        { kind, sound, exit, distanceM },
-      ]),
-    );
     const read = await readGuestPerceptions(
       client,
       reader,
@@ -652,11 +647,10 @@ export async function readVisitorPage(
         live: !previous,
         received(item, position, outcome) {
           if (!previous || events.length) return;
-          const change = changes.get(item.eventIds[0]!);
           events.push({
             eventId: digest([subject, position, item.eventIds]),
             timestamp: nowDate().toISOString(),
-            data: name === "visitor.outcome" ? { outcome } : { ...item, ...(change && { change }) },
+            data: name === "visitor.outcome" ? { outcome } : item,
           });
         },
       },
