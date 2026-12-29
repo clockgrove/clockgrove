@@ -14,10 +14,10 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { comeInAmounts, putResource, visitorFixture } from "./visitor-fixture.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
-const objectId = "beacon.axe-01";
+const objectId = "beacon.hammer";
 
 async function configure(source: FixtureSource) {
-  await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["board", 12] }, [
+  await comeInAmounts(source, { hammer: ["log", 20], "axe-01": ["board", 12] }, [
     {
       id: "saw",
       name: "Saw boards",
