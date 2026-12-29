@@ -9,11 +9,10 @@ import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import {
-  type ForgetGone,
   type MediaDeskSettings,
   type PrivateGameDesk,
   privateGameDesk,
-  sweepMediaDesk,
+  sweepGameMedia,
 } from "./private-game-media.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames, type RefereePort, type TalkPort } from "./private-games.js";
@@ -98,7 +97,6 @@ type Served = {
   readonly digest: string;
   readonly fetch: (request: Request) => Promise<Response>;
   readonly verify: CallerVerifier;
-  readonly forgetGone: ForgetGone;
   readonly pause: (on: boolean) => void;
 };
 
@@ -181,20 +179,11 @@ export class PrivateGameHost {
   }
 
   /**
-   * The object's alarm: retire what expired, do the desk work that is due, and wait for the next. It
-   * needs only the settings and the store, so a superseded definition's object still erases; taking a
-   * thing out of a saved game needs the definition too, which waits if it can't be read.
+   * A superseded definition's games still expire and erase their files.
    */
   async alarm(): Promise<void> {
     this.store.expiry();
-    if (this.desk) {
-      const digest = this.store.media.served();
-      if (digest !== undefined) this.served ??= this.open(digest);
-      const served = await this.served?.catch(() => undefined);
-      if (served === undefined || served instanceof Response) this.served = undefined;
-      const forget = served instanceof Response ? undefined : served?.forgetGone;
-      await sweepMediaDesk(this.store, this.desk, forget);
-    }
+    if (this.desk) await sweepGameMedia(this.store, this.desk);
     const next = this.due();
     if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));
   }
@@ -242,8 +231,7 @@ export class PrivateGameHost {
       undefined,
       this.talk?.(definition),
     );
-    this.store.media.served(digest);
-    return { digest, fetch, verify: verifyToken, forgetGone: games.forgetGone, pause: games.pause };
+    return { digest, fetch, verify: verifyToken, pause: games.pause };
   }
 
   async fetch(request: Request): Promise<Response> {

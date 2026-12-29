@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { startDesk } from "../../media-desk/test/recorded.js";
+
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import {
   authoredLighthouse,
@@ -31,27 +31,12 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     "asset.tide": "audio/mp4",
     "asset.gull": "video/mp4",
   };
-  // The desk's files as the deploy stages them are proved in tests/infra/media-desk-world.
-  const authored = {
-    open: (assetId: string) => {
-      const [file, contentType] = [files[assetId], types[assetId]];
-      if (!file || !contentType) return undefined;
-      return { contentType, size: file.length, bytes: new Blob([file.slice()]).stream() };
-    },
-  };
-  const desk = await startDesk("clear", { authored });
   let open = true;
-  const close = async () => {
-    if (open) await desk.close();
-    open = false;
-  };
-  onTestFinished(close);
   const pack = await authoredLighthouse(files);
   const games = await temporary("authored-games");
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const stop = Promise.withResolvers<void>();
     const ready = Promise.withResolvers<LocalWorldReady>();
-    const { kty, crv, x } = desk.tickets.deskPublicKey;
     const running = runLocalWorld(
       {
         database: { fixture, mode: "provision" },
@@ -60,9 +45,14 @@ it("gives the author's picture or sound with its words to whoever viewed or play
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: () => {},
-        mediaDesk: {
-          desk: { url: desk.url, publicKey: { kty, crv, x } },
-          signingKey: desk.worldSigningKey,
+        playerMedia: {
+          settings: { providers: { judge: {} }, limitMicrousd: 1, allowanceMicrousd: 1 },
+          async asset(id: string) {
+            const bytes = files[id];
+            return open && bytes
+              ? new Response(new Uint8Array(bytes), { headers: { "content-type": types[id]! } })
+              : new Response(null, { status: 404 });
+          },
         },
       } as Parameters<typeof runLocalWorld>[0],
       ready.resolve,
@@ -142,10 +132,10 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     expect((await file(ada.token, bos))[0]).toBe(404);
     expect((await file("none", bos))[0]).toBe(401);
     expect((await file(bo.token, { ...bos, presents: "text" }))[0]).toBe(403);
-    // The desk's own address gives it to no one but the world's signature.
+    // The internal assets are not exposed as public files.
     for (const address of ["asset", "file", "asset/asset.moons", "0"])
       for (const method of ["GET", "POST"]) {
-        const direct = await fetch(`${desk.url}/${address}`, { method });
+        const direct = await fetch(`${live.origin}/${address}`, { method });
         expect([401, 404, 405]).toContain(direct.status);
       }
 
@@ -164,7 +154,7 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     expect(carried).toEqual(photo);
 
     // With the desk away, all the words, why, and the id a client with the files plays.
-    await close();
+    open = false;
     expect((await tool("shared_play", { ...view, key: "view-2" })).media).toEqual({
       ...picture,
       reason: expect.stringContaining("can't be opened just now"),

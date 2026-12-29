@@ -2,7 +2,7 @@
 // test-seconds: 20
 // test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private world: its words
 //  always, its file only in the answer to their own request while it is kept, and who left it and when.
-// Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
+// Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; recorded check slot and bucket.
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld, PAINTED, TAPED } from "./lighthouse-world.js";
 
@@ -53,9 +53,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(shown.media).toEqual({ kind: "picture", words: WORDS, file: "attached" });
     expect(last.carried).toEqual(PHOTO);
     expect(last.caching).toBe("private, no-store");
-    // The world asked the desk for that one item, for Bo, in a request that dies in five minutes.
-    const [asked] = desk.asked as Body[];
-    expect(asked).toMatchObject({ item, exp: asked!.iat + 300 });
+    expect(desk.asked).toEqual([item]);
     const inWords = await tool("shared_play", play);
     expect(inWords.perceived).toEqual(shown.perceived);
     expect(inWords.media).toEqual({
@@ -112,7 +110,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       reason: expect.stringContaining("too large"),
     });
     expect(last.carried).toBeUndefined();
-    // Deleted at the desk before the world hears of it: no line of the answer has its words, in a
+    // Deleted in the bucket before the world hears of it: no line of the answer has its words, in a
     // repeat or in a new play whose answer also tells of Ada's.
     desk.files.delete(item);
     const unheard = await tool("shared_play", { ...play, presents: "pictures" });
@@ -170,7 +168,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(tape.outcome).toMatchObject({ status: "refused", code: "no-player" });
     expect(JSON.stringify(tape)).not.toContain(TAPED);
 
-    // With the desk away the words still come; from another room, nothing does.
+    // With the bucket away the words still come; from another room, nothing does.
     desk.state.down = true;
     const away = await tool("shared_play", {
       token: bo.token,
@@ -242,7 +240,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       expect(last.carried).toEqual(presents === "both" ? PHOTO : undefined);
     }
     await go(di, "south");
-    // Deleted at the desk before the world hears of it, a repeat holds none of its words.
+    // Deleted in the bucket before the world hears of it, a repeat holds none of its words.
     await view(di, { key: "unheard" });
     const kept = desk.files.get(mine)!;
     desk.files.delete(mine);
@@ -322,8 +320,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(logged.length).toBeGreaterThan(0);
     const said = [...answers, ...logged].join("\n");
     const urls = new Set(said.match(/https?:\/\/[^\s"'\\<>]+/gu));
-    // The desk's address never leaves the world.
-    expect(said).not.toContain(JSON.parse(desk.settings.MEDIA_DESK).url);
+    expect(said).not.toContain("https://factory/check");
     for (const url of urls)
       if (new URL(url).hostname === "127.0.0.1")
         for (const method of ["GET", "POST"])

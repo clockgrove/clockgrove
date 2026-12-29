@@ -142,7 +142,7 @@ REVOKE ALL ON FUNCTION clockgrove.queue_player_media_removal() FROM PUBLIC;
 CREATE TRIGGER player_media_removal AFTER DELETE ON clockgrove.player_media_checks
   FOR EACH ROW WHEN (OLD.state IN ('pending','file')) EXECUTE FUNCTION clockgrove.queue_player_media_removal();
 
--- Same page and retry interval as claim_expired_media. An unanswered check
+-- An unanswered check
 -- keeps its full charge. Never hold a database lock while erasing an object.
 CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

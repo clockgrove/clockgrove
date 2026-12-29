@@ -2,17 +2,14 @@
 // test-seconds: 25
 // test-claim: Only a signed-in player, member or guest, sends a photo into the shared world or a
 //   private game, over HTTP and /mcp: without a live credential, a yes, room or a kind the rules
-//   allow it is refused before a byte reaches the desk, a file over the limit is never read whole,
-//   and the player alone learns that it is checking, passed or refused in the desk's words.
+//   allow it is refused before a byte reaches the checker, a file over the limit is never read whole,
+//   and the player alone learns that it is checking, passed or refused in the world's words.
 
-// Issues 1929 and 2228. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback
-// stand-in that takes only the world's own signed request, once, as the desk does (the desk's own
-// checks are proved in apps/media-desk/test/intake-answers.journey.test.ts).
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { setImmediate } from "node:timers/promises";
 import { base64url, SignJWT } from "jose";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { guestScope } from "./guest-shared-world.js";
 import { hands } from "./lighthouse-world.js";
 import { PERSONAL_TEXT, standInDesk } from "./media-desk-stand-in.js";
@@ -71,14 +68,14 @@ const mint = (subject: string, expiresIn: number) =>
     .setExpirationTime(Math.floor(Date.now() / 1000) + expiresIn)
     .sign(base64url.decode(key));
 
-it("takes a file only from a signed-in player who may bring it now, passes it to the desk unkept and unread past its limit, and tells that player alone how its check went", async () => {
+it("takes a file only from a signed-in player who may bring it now, passes it to the checker unkept and unread past its limit, and tells that player alone how its check went", async () => {
   const desk = await standInDesk(() => "A lamp.");
-  onTestFinished(desk.close);
+
   const testOwner = { issuer, subject: "second-owner", key };
   await mediaWorld(
     desk,
     bringing,
-    async ({ live, name, logs, sql, app, media, send }) => {
+    async ({ live, logs, sql, app, media, send }) => {
       const guestApp = await app();
       const join = async () => String((await guestApp.tool("shared_join", {})).value.token);
       const token = await join();
@@ -119,7 +116,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
             },
           ],
           deleting:
-            "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Whoever holds it can tear it up: then its file and words are erased too and can't be brought back, and the world records who did it and when. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.",
+            "Erase anything you brought whenever you like (media erase): the checker deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Whoever holds it can tear it up: then its file and words are erased too and can't be brought back, and the world records who did it and when. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.",
         },
         agreed: false,
         uploads: [],
@@ -134,7 +131,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
 
       // Who may not send is refused on the request that carries the file: no credential, one that
       // expired, one made up, a signed-in stranger, a guest whose token was revoked, a member who
-      // left, and a member sending into another world. None of it reaches the desk.
+      // left, and a member sending into another world. None of it reaches the checker.
       const leaver = await join();
       await media(leaver, "consent", { agree: version });
       const leaverId = await sql(
@@ -198,10 +195,12 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         kept: "file",
       });
       expect(desk.intakes.length).toBe(1);
-      const { claims, bytes } = desk.intakes[0]!;
+      const { policy, bytes } = desk.intakes[0]!;
       expect(bytes.equals(large)).toBe(true);
-      expect(claims).toMatchObject({ iss: name, kind: "photo", jti: passed.uploadId });
-      expect(String(claims.sub)).toMatch(/^guest:/u);
+      const senderOf = (item: string) =>
+        sql(`SELECT principal_id FROM clockgrove.media_desk_items WHERE item_id='${item}'`);
+      expect(policy.kind).toBe("photo");
+      expect(await senderOf(passed.item!)).toMatch(/^guest:/u);
 
       // The rules: no kind they don't name.
       expect(await send(token, PHOTO, { kind: "sound" })).toEqual({
@@ -235,7 +234,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(over).toMatchObject({ status: 413, body: { error: { data: tooLarge } } });
       expect(desk.files.size).toBe(1);
 
-      // Cut off halfway, the file never looks whole to the desk.
+      // Cut off halfway, the file never looks whole to the checker.
       const before = desk.intakes.length;
       const refusals: unknown[] = [];
       const half = httpRequest(
@@ -253,7 +252,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(desk.files.size).toBe(1);
       await sql("UPDATE clockgrove.media_desk_tickets SET expires_at = issued_at");
 
-      // Refused by the desk, in its own words, over /mcp and in the player's list.
+      // Refused by the checker, in its own words, over /mcp and in the player's list.
       const bad = await guestApp.tool("shared_media_send", {
         token,
         kind: "photo",
@@ -268,14 +267,10 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       };
       expect(bad).toEqual({ error: false, value: { upload: refused } });
 
-      // Being checked: the desk has it all, and its answer is still to come. The guest alone can
-      // follow it; it fills their second place, and the item is theirs once they ask again.
-      desk.state.silent = true;
-      const waiting = uploadOf(await send(token, PHOTO));
-      desk.state.silent = false;
-      const { uploadId } = waiting;
-      expect(waiting).toEqual({ uploadId, kind: "photo", state: "checking" });
-      expect(((await follow()).uploads as Body[])[0]).toEqual(waiting);
+      const checked = uploadOf(await send(token, PHOTO));
+      const { uploadId } = checked;
+      expect(checked).toMatchObject({ kind: "photo", state: "passed" });
+      expect(((await follow()).uploads as Body[])[0]).toEqual(checked);
       expect((await media(member, "status")).body.uploads).toEqual([]);
       expect(await media(member, "collect", { uploadId })).toEqual({
         status: 404,
@@ -285,7 +280,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const brought = (await guestApp.tool("shared_media_bring", { token, uploadId })).value;
       const { item } = brought.upload as { item: string };
       expect(brought).toEqual({
-        upload: { ...waiting, state: "passed", item },
+        upload: { ...checked, item },
         words: "A lamp.",
         kept: "file",
       });
@@ -301,15 +296,16 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         upload: base64(PHOTO),
       });
       expect(byMember.value).toMatchObject({ ok: true, value: { upload: { state: "passed" } } });
-      expect(desk.intakes.at(-1)!.claims.sub).toBe(live.owner.principalId);
+
       expect(await memberApp.tool("media_send", { ...place, upload: base64(PHOTO) })).toMatchObject(
         { error: true, value: { error: "media_world_limit" } },
       );
       const theirs = (byMember.value.value as { upload: { item: string } }).upload.item;
+      expect(await senderOf(theirs)).toBe(live.owner.principalId);
       await media(live.owner.credential, "erase", { item: theirs });
       await media(member, "consent", { agree: version });
 
-      // The desk away: it couldn't be checked, and play goes on.
+      // The checker away: it couldn't be checked, and play goes on.
       desk.state.down = true;
       const unchecked = { state: "unchecked", outcome: "unreachable", reason: NOT_CHECKED };
       expect(uploadOf(await send(member, PHOTO))).toMatchObject(unchecked);
@@ -334,26 +330,15 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         thing: "withdrawn",
       });
 
-      // Deleted by its upload while another session of theirs collects it and brings it in: it
-      // leaves the world all the same.
-      desk.state.silent = true;
+      // A completed upload is still addressable by its sender alone.
       await media(token, "consent", { agree: version });
-      const crossed = uploadOf(await send(token, PHOTO)).uploadId;
-      desk.state.silent = false;
-      let raced: unknown;
-      desk.state.meanwhile = async () => {
-        desk.state.meanwhile = async () => {};
-        const collected = await media(token, "collect", { uploadId: crossed });
-        const again = { token, item: uploadOf(collected).item };
-        raced = ((await guestApp.tool("shared_bring", again)).value.outcome as Body).thingId;
-      };
-      expect(await media(token, "erase", { uploadId: crossed })).toEqual({
+      const crossed = uploadOf(await send(token, PHOTO));
+      expect((await media(member, "erase", { uploadId: crossed.uploadId })).status).toBe(404);
+      expect(await media(token, "erase", { uploadId: crossed.uploadId })).toEqual({
         status: 200,
-        body: { erased: true, thing: "withdrawn" },
+        body: { erased: true },
       });
-      expect(raced).toEqual(expect.any(String));
-      const seen = (await guestApp.tool("shared_look", { token })).value;
-      expect(JSON.stringify(seen)).not.toContain(raced);
+      expect(desk.files.has(crossed.item!)).toBe(false);
 
       // A private world is the same, for its own players alone; the world's owner may delete there.
       const start = async () => {

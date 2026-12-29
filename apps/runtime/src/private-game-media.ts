@@ -1,5 +1,3 @@
-// Photos and recordings brought into private games (issue 1930): the media desk's world routes
-// (media-desk.ts) over one game's own items and uploads, and the desk work a game leaves behind.
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingCap,
@@ -16,41 +14,34 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { broughtObjectId } from "@clockgrove/kernel";
+import { sha256Hex } from "@clockgrove/persistence";
 import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
-  askDeskAnswer,
   type DeskAccess,
   decodeMediaRequest,
-  deskErase,
-  deskMissing,
   findersNotice,
   MEDIA_ROUTES,
   type MediaAnswer,
-  type MediaDeskService,
   type MediaRoute,
   type MediaWorld,
-  mediaDeskConfig,
-  mediaDeskFetch,
-  mediaDeskSigner,
   mediaFile,
   mediaOpening,
   NOT_OPENED,
   type Openable,
   ownMedia,
+  refusedUpload,
   type SentFile,
 } from "./media-desk.js";
-import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
+import { type PlayerMediaEnvironment, playerMediaAccess } from "./player-media-access.js";
+import { checkPlayerMedia } from "./player-media-intake.js";
+import { playerMediaStore } from "./player-media-store.js";
+import { deskSender, everBrought } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
 
-/** The deployment's media desk settings, which the shared world reads too. */
-export interface MediaDeskSettings {
-  readonly MEDIA_DESK?: string;
-  readonly MEDIA_DESK_SIGNING_JWK?: string;
-  readonly MEDIA_DESK_SERVICE?: MediaDeskService;
+export interface MediaDeskSettings extends PlayerMediaEnvironment {
   readonly BRING_MEDIA?: string;
-  readonly RUNTIME_ORIGIN?: string;
 }
 
 /** The world's desk as its private games use it, with the deployment's cap on what may be brought. */
@@ -58,10 +49,11 @@ export interface PrivateGameDesk extends DeskAccess {
   readonly cap: BringingCap | undefined;
 }
 
-/** The desk the settings turn on; undefined when it is off or they can't be read. */
-export function privateGameDesk(env: MediaDeskSettings): PrivateGameDesk | undefined {
-  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
-  if (config === undefined || config === "invalid") return undefined;
+export function privateGameDesk(
+  env: MediaDeskSettings,
+  access = playerMediaAccess(env),
+): PrivateGameDesk | undefined {
+  if (!access) return undefined;
   let cap: BringingCap | undefined;
   if (env.BRING_MEDIA)
     try {
@@ -70,12 +62,7 @@ export function privateGameDesk(env: MediaDeskSettings): PrivateGameDesk | undef
       // An unreadable cap lets nothing in, as in the shared world.
       cap = { level: "off" };
     }
-  return {
-    url: config.url,
-    signer: mediaDeskSigner(config, env.RUNTIME_ORIGIN ?? "clockgrove-local"),
-    fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
-    cap,
-  };
+  return { ...access, cap };
 }
 
 const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z]+)$/u;
@@ -211,7 +198,7 @@ export async function answerGameMedia(
     readonly withdraw: (
       journal: GameEvent[],
       thing: string,
-      by: "bringer" | "owner" | "desk",
+      by: "bringer" | "owner",
     ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined;
   },
   route: MediaRoute,
@@ -224,9 +211,7 @@ export async function answerGameMedia(
   const input = decodeMediaRequest(route, { ...body, ...scope });
   const { media } = store;
   const items = media.items(gameId, viewer, world);
-  const uploads = media.uploads(gameId, viewer, world);
-  // One rule for the whole deletion, decided from the item before the desk is asked: its bringer or
-  // the world's owner. What they are admitted to, they finish.
+  const uploads = media.uploads(gameId, viewer);
   const deletable = (key: string) => {
     const found = media.holder(gameId, key);
     if (!found) return undefined;
@@ -237,10 +222,67 @@ export async function answerGameMedia(
   let admitted: NonNullable<ReturnType<typeof deletable>> | undefined;
   const { cap, ...access } = desk;
   const context = { principalId: deskSender(gameId, viewer) } as TrustedExecutionContext;
-  return answerMedia(
+  const answer = await answerMedia(
     {
       ...access,
       expires: true,
+      async take(input) {
+        const { intake } = access;
+        const { sender, kind, mode, upload, authorization } = input;
+        const account = playerMediaStore(intake.connect, world, intake.allowanceMicrousd);
+        const item = await account.begin(sender, kind, mode, intake.limitMicrousd);
+        const refuse = (category: string) =>
+          uploads.answer(authorization, scope, upload, refusedUpload(category));
+        if (!item) {
+          await refuse("budget");
+          return {};
+        }
+        const result = await checkPlayerMedia(intake, input);
+        if (result.status === "refused") {
+          const outcome = refusedUpload(result.category);
+          const appealable =
+            kind === "sound" && !["too-large", "budget", "busy"].includes(outcome.outcome);
+          const finished = await account.finish(item, sender, result.cost, {
+            result: "refused",
+            reason: outcome.outcome,
+            appealable,
+          });
+          await refuse(result.category);
+          return finished && appealable ? { appealToken: item } : {};
+        }
+        const current = await input.current();
+        const keep = current?.keep === "file" && input.keep === "file" ? "file" : "words";
+        // A crash after PostgreSQL commits but before SQLite publishes the item leaves cleanup due.
+        media.reserve(item, sender, world);
+        const finished = await account.finish(item, sender, result.cost, {
+          result: keep,
+          async record(_client, key) {
+            if (!current) return "discard";
+            if (keep === "file")
+              await intake.bucket.put(key, result.bytes, {
+                sha256: await sha256Hex(result.bytes),
+                httpMetadata: { contentType: result.contentType },
+              });
+            return undefined;
+          },
+        });
+        if (!current || !finished) {
+          await uploads.answer(authorization, scope, upload, {
+            state: "refused",
+            outcome: "not-allowed",
+          });
+          return {};
+        }
+        media.finish(
+          gameId,
+          viewer,
+          upload,
+          world,
+          { item, kind, words: result.words, keep },
+          current.limits,
+        );
+        return {};
+      },
       mode: async () => "invited",
       bringing: async () => policy && capBringing(policy, cap),
       items: (operation) => operation(items),
@@ -262,14 +304,11 @@ export async function answerGameMedia(
         },
         async begin(_authorization, _asked, item) {
           admitted = deletable(item);
-          // An item the game never kept is the caller's by their own upload, or the desk's receipt for it.
-          return admitted !== undefined || route !== "erase" || input.uploadId !== undefined;
+          return admitted !== undefined;
         },
         async forget(_authorization, _asked, item, own) {
           const target = admitted ?? (own && { item, kind: own.kind, viewer });
           if (!target) return undefined;
-          // The sender of an upload is its bringer, also of one they brought while the desk was
-          // asked: the journal in this transaction says if they did.
           const deletesAs = admitted?.deletesAs ?? "bringer";
           const thing = broughtObjectId(item);
           let brought = false;
@@ -289,80 +328,21 @@ export async function answerGameMedia(
     {} as RuntimeAuthorizationContext,
     file,
   );
+  if (route === "erase") await sweepGameMedia(store, desk);
+  return answer;
 }
 
-// Decision: one sweep asks the desk for at most this many things, one after another, so an alarm
-// ends in time; what is left is due at once and the next sweep takes it.
-const SWEEP = 20;
-
-// Decision: comparing is cheap for the desk, so a sweep takes more items of it.
-const COMPARED = 200;
-
-/** Forgets an item the desk no longer keeps and takes out what it became; false if that must wait. */
-export type ForgetGone = (job: MediaDeskJob) => boolean;
-
-/**
- * Does the desk work that is due: erases the files of expired games, looks up uploads nobody
- * collected so that they are erased too, and compares what the games keep with what the desk does,
- * to delete what it no longer has. What the desk doesn't confirm is asked again later.
- */
-export async function sweepMediaDesk(
-  store: GameStore,
-  desk: DeskAccess,
-  forget?: ForgetGone,
-): Promise<void> {
-  await compareWithDesk(store, desk);
-  for (const job of store.media.due(SWEEP)) await finishDeskJob(store, desk, job, forget);
-}
-
-/** Does one thing at the desk, or leaves it for later; true once it is done. */
-export async function finishDeskJob(
-  store: GameStore,
-  desk: DeskAccess,
-  job: MediaDeskJob,
-  forget?: ForgetGone,
-): Promise<boolean> {
-  const done = await settled(store, desk, job, forget).catch(() => false);
-  if (done) store.media.done(job);
-  else store.media.retry(job);
-  return done;
-}
-
-async function compareWithDesk(store: GameStore, desk: DeskAccess): Promise<void> {
-  const due = store.media.toCompare(COMPARED);
-  for (const [, kept] of Map.groupBy(due, ({ world }) => JSON.stringify(world))) {
-    const items = kept.map(({ item }) => item);
-    const missing = await deskMissing(desk, kept[0]!.world, items);
-    // No answer says nothing about any item.
-    if (missing === undefined) return;
-    for (const one of kept) store.media.compared(one, missing.includes(one.item));
+export async function sweepGameMedia(store: GameStore, { intake }: DeskAccess) {
+  for (const job of store.media.due(20)) {
+    try {
+      await playerMediaStore(intake.connect, job.world, intake.allowanceMicrousd).drop(
+        job.item,
+        job.sender,
+      );
+      await intake.bucket.delete("player-media/" + job.item);
+      store.media.done(job);
+    } catch {
+      store.media.retry(job);
+    }
   }
-}
-
-async function settled(
-  store: GameStore,
-  desk: DeskAccess,
-  job: MediaDeskJob,
-  forget?: ForgetGone,
-): Promise<boolean> {
-  const { gameId, viewer, world, subject } = job;
-  const sender = deskSender(gameId, viewer);
-  if (job.kind === "erase") return deskErase(desk, world, sender, subject);
-  // Whatever the desk still has goes first, its kept answer included.
-  if (job.kind === "gone") {
-    if (!(await deskErase(desk, world, sender, subject))) return false;
-    if (forget) return forget(job);
-    const held = store.media.holder(gameId, subject);
-    // The game went, and its media with it.
-    if (!held) return true;
-    // Without the game's definition its words go now, and what it became when that can be read.
-    store.eraseMedia(gameId, held, world, () => undefined);
-    return false;
-  }
-  const answer = await askDeskAnswer(desk, world, sender, subject);
-  if (answer === undefined) return false;
-  // `waiting` is no sign that nothing was sent: the desk keeps an answer a day. It still says which
-  // item the upload gives.
-  if (answer.status !== "refused") store.media.abandon(job, answer.item);
-  return true;
 }

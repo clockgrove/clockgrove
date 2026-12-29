@@ -1,16 +1,16 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: Whoever brought a photo or recording, or the world's owner, really deletes it: the
-//  desk is asked to erase the file as its sender's, the words are erased, a `visitor.withdrawn`
+//  world retires the sender's file, the words are erased, a `visitor.withdrawn`
 //  event the deleting caller caused takes the thing out, and nobody else can. Characters no longer
 //  recall it or decide by it, the prompts that quoted it are erased, also a running turn's, one no
 //  turn claimed and one that quoted a reply or its sources, their replies stay, no table holds its words outside
 //  those replies, every line those turns noted goes and no other line does, one said twice included,
 //  a turn committing what an earlier attempt left finishes, a look back or a branch doesn't show it,
-//  one brought while the desk is asked or only on a branch is deleted too, an owner demoted meanwhile
-//  completes it, and the notice says what deleting can't undo.
+//  one brought only on a branch is deleted too, a demoted owner cannot
+//  delete it, and the notice says what deleting can't undo.
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+
 import {
   broughtObjectId,
   createPartitionSnapshot,
@@ -24,22 +24,16 @@ import {
   readTimelineLearnedCognition,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { decodeJwt, type JWK } from "jose";
-import { expect, it, onTestFinished } from "vitest";
-import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
-import { mediaDeskSigner, PostgreSqlMediaItems } from "../src/media-desk.js";
+import { expect, it } from "vitest";
 import { fixtureIssuer } from "./living-hall-fixture.js";
+import { passFile, standInDesk } from "./media-desk-stand-in.js";
 import { advanceCommand } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 const SIGN = "A shop sign reads PLANTED-SIGN-4417";
 const TAPE = "PLANTED-TAPE-9023, a voice counts the stairs";
-// The runtime origin the harness gives the world, as which it signs to the desk.
-const ORIGIN = "https://runtime.example.test";
 const OTHER = "outsider-session-token";
-const ed = ({ kty, crv, x, d }: JWK) => ({ kty, crv, x, ...(d && { d }) });
-
 type Sql = (statement: string) => Promise<string>;
 const holding = async (sql: Sql, needle: string) => {
   const found = await sql(`CREATE OR REPLACE FUNCTION pg_temp.hits(needle text) RETURNS text
@@ -58,41 +52,7 @@ const holding = async (sql: Sql, needle: string) => {
 };
 
 it("deletes a brought thing for its bringer and for the world's owner, and characters forget it", async () => {
-  // The real desk, behind a loopback that passes on the world's requests and may be down.
-  const desk = await startDesk("clear", {
-    describer: {
-      maxCostMicrousd: () => 0,
-      describe: async () => ({ text: SIGN, costMicrousd: 0 }),
-    },
-    transcriber: {
-      maxCostMicrousd: () => 0,
-      transcribe: async () => ({ text: TAPE, costMicrousd: 0 }),
-    },
-  });
-  onTestFinished(() => desk.close());
-  const config = { worldKey: desk.worldSigningKey, deskKey: desk.tickets.deskPublicKey };
-  const signer = mediaDeskSigner({ url: desk.url, ...config }, ORIGIN);
-  const erased: unknown[] = [];
-  let down = false;
-  // What happens in the world while the desk is asked to erase.
-  let meanwhile = async () => {};
-  const server = createServer(async (request, response) => {
-    const { authorization } = request.headers;
-    await meanwhile();
-    const answer = down
-      ? Response.json({ error: "store" }, { status: 503 })
-      : await fetch(`${desk.url}${request.url}`, {
-          method: "POST",
-          headers: { authorization: authorization! },
-        });
-    if (answer.status === 200) erased.push(decodeJwt(authorization!.slice(7)));
-    response.writeHead(answer.status, { "content-type": "application/json" });
-    response.end(await answer.text());
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const { port } = server.address() as { port: number };
-
+  const desk = standInDesk((kind) => (kind === "photo" ? SIGN : TAPE));
   await runNativeWorldOwnerJourney(
     "fixture+recordings",
     async (owner) => {
@@ -184,37 +144,29 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         ),
       );
       const trial = await forkAsFixtureMember(owner, "trial");
-      // Sent through the desk's own intake, which keeps the file and signs the receipt.
-      const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
-        const sender = "principal-runtime" as PrincipalId;
-        const filters = { violence: false, hate: false, words: null };
-        const world = { tenantId, worldId };
-        const request = await signer.intake(
-          ...([world, sender, kind, "invited", "file", filters, randomUUID()] as const),
+      const passed = (kind: "photo" | "sound") =>
+        passFile(
+          desk,
+          owner.withSqlClient,
+          owner.scope as Parameters<typeof passFile>[2],
+          {
+            tenantId,
+            principalId: "principal-runtime" as PrincipalId,
+            privacyCeiling: JSON.parse(ceiling),
+          } as RuntimeAuthorizationContext,
+          kind,
+          "file",
+          Buffer.from(kind),
         );
-        const sent = await fetch(`${desk.url}/intake`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${request}` },
-          body: new Uint8Array(file),
-        });
-        const { receipt: signed } = (await sent.json()) as { receipt: string };
-        const receipt = await signer.receipt(world, signed, sender);
-        const authorization = {
-          tenantId,
-          principalId: sender,
-          privacyCeiling: JSON.parse(ceiling),
-        } as unknown as RuntimeAuthorizationContext;
-        const scope = owner.scope as unknown as Parameters<PostgreSqlMediaItems["keep"]>[1];
-        await owner.withSqlClient((client) =>
-          new PostgreSqlMediaItems(client).keep(authorization, scope, receipt, "kept"),
-        );
-        expect(desk.items.has(receipt.item)).toBe(true);
-        return receipt.item;
-      };
-      const [photo, sound] = [
-        await passed("photo", await smallPhoto()),
-        await passed("sound", deskFile("voice-memo.m4a")),
-      ];
+      const attached = async (id: string) =>
+        (
+          await sql(
+            `SELECT count(*) FROM clockgrove.player_media_checks WHERE job='${id}' AND state='file'`,
+          )
+        ).trim() === "1";
+      const photo = await passed("photo");
+      const sound = await passed("sound");
+      expect(await attached(photo)).toBe(true);
       const [print, cassette] = [broughtObjectId(photo), broughtObjectId(sound)];
       await submit("bring-photo", "visitor.bring", { item: photo });
       await submit("bring-sound", "visitor.bring", { item: sound });
@@ -479,7 +431,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await shownIn("/v1/runtime/scene", branch)).toContain(print);
 
       // Another member learns nothing of it and can't take it out; its bringer can't by the command
-      // alone, while the desk still keeps it.
+      // alone, while it is still attached.
       const missing = { status: 404, body: { error: "media_item_not_found" } };
       expect(await erase({ item: photo }, OTHER)).toEqual(missing);
       expect(await erase({ thing: print }, OTHER)).toEqual(missing);
@@ -488,16 +440,6 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(refusal(await send("early", "visitor.withdraw", { thing: print }))).toBe(
         "unavailable",
       );
-      // While the desk can't confirm, all of it stays.
-      down = true;
-      expect(await erase({ thing: print })).toEqual({
-        status: 502,
-        body: { error: "media_desk_unreachable" },
-      });
-      expect(await words(photo)).toBe(`kept|${SIGN}`);
-      expect(await withdrawals()).toEqual([]);
-      down = false;
-
       // A turn whose owner was lost still runs when the photo is deleted.
       await sql(
         `ALTER TABLE clockgrove.agent_runs DISABLE TRIGGER USER;
@@ -511,8 +453,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased).toMatchObject([{ item: photo, sub: "principal-runtime" }]);
-      expect([desk.items.has(photo), desk.items.has(sound)]).toEqual([false, true]);
+      expect([await attached(photo), await attached(sound)]).toEqual([false, true]);
       expect(await words(photo)).toBe("erased|-");
       const first = {
         thing: print,
@@ -616,7 +557,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(after.stateHash).toBe(recorded.stateHash);
 
       // A right to repair the world is not its owner's: only the owner, who may merely observe here,
-      // deletes what another player brought; the desk knows it as its sender's.
+      // deletes what another player brought.
       const member = (who: string, fields: string) =>
         sql(
           `UPDATE clockgrove.world_memberships SET ${fields} WHERE principal_id='principal-${who}'`,
@@ -634,15 +575,14 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await erase({ item: sound })).toEqual(missing);
       await member("runtime", "roles=array_remove(roles,'actor')");
       expect(await words(sound)).toBe(`kept|${TAPE}`);
-      expect(desk.items.has(sound)).toBe(true);
+      expect(await attached(sound)).toBe(true);
       // The owner by their verified token alone, whose membership is a player's.
       await member("outsider", "grants=ARRAY['runtime:world-observe'], roles=ARRAY['player']");
       expect(await erase({ thing: cassette }, claiming)).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased.slice(1)).toMatchObject([{ item: sound, sub: "principal-runtime" }]);
-      expect(desk.items.has(sound)).toBe(false);
+      expect(await attached(sound)).toBe(false);
       expect(await words(sound)).toBe("erased|-");
       expect((await withdrawals())[1]).toMatchObject({
         thing: cassette,
@@ -651,7 +591,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
 
       // The owner by their membership.
-      const owned = await passed("photo", await smallPhoto());
+      const owned = await passed("photo");
       await submit("bring-owned", "visitor.bring", { item: owned });
       await member("outsider", "roles=ARRAY['owner']");
       expect(await erase({ item: owned }, OTHER)).toEqual({
@@ -661,27 +601,19 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await words(owned)).toBe("erased|-");
       expect((await withdrawals())[2]).toMatchObject({ item: owned, by: "owner" });
 
-      // An owner made a player while the desk is asked completes the deletion they were allowed. One
-      // made a player before that, when the desk couldn't confirm, erases nothing.
-      const demoted = await passed("photo", await smallPhoto());
+      // The same authority is checked anew after demotion.
+      const demoted = await passed("photo");
       await submit("bring-demoted", "visitor.bring", { item: demoted });
-      down = true;
-      expect((await erase({ item: demoted }, OTHER)).status).toBe(502);
-      down = false;
       await member("outsider", "roles=ARRAY['player']");
       expect(await erase({ item: demoted }, OTHER)).toEqual(missing);
       expect(await words(demoted)).toBe(`kept|${SIGN}`);
       await member("outsider", "roles=ARRAY['owner']");
-      meanwhile = async () => {
-        meanwhile = async () => {};
-        await member("outsider", "roles=ARRAY['player']");
-      };
       expect(await erase({ item: demoted }, OTHER)).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
       expect(await words(demoted)).toBe("erased|-");
-      expect(desk.items.has(demoted)).toBe(false);
+      expect(await attached(demoted)).toBe(false);
       expect((await withdrawals())[3]).toMatchObject({
         item: demoted,
         by: "owner",
@@ -689,7 +621,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       });
 
       // A file and words erased whose withdrawal was lost: deleting again only takes the thing out.
-      const lost = await passed("photo", await smallPhoto());
+      const lost = await passed("photo");
       await submit("bring-lost", "visitor.bring", { item: lost });
       await sql(
         `UPDATE clockgrove.media_desk_items SET state='erased', words=NULL WHERE item_id='${lost}'`,
@@ -698,15 +630,10 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
-      expect(erased).toHaveLength(4);
       expect(await withdrawals()).toHaveLength(5);
 
-      // Brought while the desk is asked to erase it, it still leaves.
-      const raced = await passed("photo", await smallPhoto());
-      meanwhile = async () => {
-        meanwhile = async () => {};
-        await submit("bring-raced", "visitor.bring", { item: raced });
-      };
+      const raced = await passed("photo");
+      await submit("bring-raced", "visitor.bring", { item: raced });
       expect(await erase({ item: raced })).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
@@ -714,7 +641,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await withdrawals()).toHaveLength(6);
 
       // One brought only on a branch is deleted there; the live world never had it.
-      const tried = await passed("photo", await smallPhoto());
+      const tried = await passed("photo");
       const onTrial = { timelineId: trial.branchTimelineId };
       const line = [{ item: tried }, trial.branchTimelineId] as const;
       const brought = await send("bring-tried", "visitor.bring", ...line);
@@ -736,9 +663,9 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await shownIn("/v1/runtime/scene", onTrial)).not.toContain(broughtObjectId(tried));
       expect(await words(tried)).toBe("erased|-");
 
-      // One brought only on a branch since archived, which can record no withdrawal: once the desk no
+      // One brought only on a branch since archived, which can record no withdrawal: once the world no
       // longer keeps it, nothing is left to finish and no reading of the branch shows it.
-      const filed = await passed("photo", await smallPhoto());
+      const filed = await passed("photo");
       const late = await send(
         "bring-filed",
         "visitor.bring",
@@ -772,12 +699,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
     },
     {
       referenceModel: true,
-      mediaDesk: {
-        desk: { url: `http://127.0.0.1:${port}`, publicKey: ed(config.deskKey) },
-        signingKey: ed(config.worldKey),
-        // The operator's cap decides what a receipt may keep, not what was already let in.
-        cap: { level: "off" },
-      },
+      playerMedia: { settings: desk.playerMedia.settings, cap: { level: "off" } },
     },
   );
 });

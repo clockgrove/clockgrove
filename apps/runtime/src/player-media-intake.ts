@@ -24,7 +24,7 @@ import {
 import { playerMediaStore } from "./player-media-store.js";
 import type { RuntimeScope } from "./types.js";
 
-interface Intake {
+export interface Intake {
   connect: Parameters<typeof playerMediaStore>[0];
   bucket: Pick<R2BucketLike, "put">;
   slot(): Parameters<typeof checkUpload>[0];
@@ -39,7 +39,8 @@ interface Intake {
   };
 }
 
-interface Upload {
+export interface Upload {
+  sender: string;
   authorization: RuntimeAuthorizationContext;
   scope: RuntimeScope;
   upload: string;
@@ -80,10 +81,26 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
   return { status: "passed", words, times, bytes, contentType, cost } as const;
 }
 
+export async function checkPlayerMedia(intake: Intake, input: Upload) {
+  const { kind, mode, filters, keep, body, signal } = input;
+  const policy = {
+    ...intake.providers,
+    kind,
+    mode,
+    filters,
+    keep,
+    limitMicrousd: intake.limitMicrousd,
+  };
+  return checked(await checkUpload(intake.slot(), policy, body, signal), kind, keep);
+}
+
 /** After consent and upload admission. The job identifies the clean object, item and
  * any appeal. Only the upload id comes from the player's existing status record. */
-export async function takePlayerMedia(intake: Intake, input: Upload) {
-  const { authorization, scope, upload, kind, mode, filters, keep, body, signal } = input;
+export async function takePlayerMedia(
+  intake: Intake,
+  input: Omit<Upload, "sender">,
+): Promise<{ appealToken?: string }> {
+  const { authorization, scope, upload, kind, mode, keep } = input;
   const sender = authorization.principalId;
   const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
   const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
@@ -98,15 +115,7 @@ export async function takePlayerMedia(intake: Intake, input: Upload) {
     );
     return {};
   }
-  const policy = {
-    ...intake.providers,
-    kind,
-    mode,
-    filters,
-    keep,
-    limitMicrousd: intake.limitMicrousd,
-  };
-  const result = await checked(await checkUpload(intake.slot(), policy, body, signal), kind, keep);
+  const result = await checkPlayerMedia(intake, { ...input, sender });
   async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
     const row = await new PostgreSqlMediaUploads(client).answerInTransaction(
       authorization,

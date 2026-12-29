@@ -57,7 +57,7 @@ import {
 } from "./hosted-fixture.js";
 import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
-import { localMedia } from "./media.js";
+import { localCheck, localMedia } from "./media.js";
 import type { openPrivateGames } from "./private-games.js";
 import {
   hintDecisions,
@@ -73,6 +73,7 @@ import {
   localWorldBirth,
   localWorldSource,
   packInput,
+  packMediaFiles,
   standalone,
 } from "./world-pack.js";
 
@@ -200,8 +201,14 @@ export interface LocalWorldOptions {
   readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
   readonly mediaCommand?: Parameters<typeof localMedia>[1];
   readonly mediaSearch?: { readonly url: string; readonly key: string };
-  /** Turns the media desk on: `MEDIA_DESK` and the world's signing key (docs/protocols/media-desk.md). */
-  readonly mediaDesk?: { readonly desk: object; readonly signingKey: object } | undefined;
+  readonly playerMedia?:
+    | {
+        settings: import("../src/player-media-access.js").PlayerMediaSettings;
+        slot?: { fetch(request: Request): Promise<Response> };
+        bucket?: import("../src/cloudflare-entry.js").R2BucketBinding;
+        asset?: (id: string) => Promise<Response>;
+      }
+    | undefined;
 }
 
 /** What a client needs to connect, printed as the ready line. */
@@ -449,6 +456,27 @@ export async function runLocalWorld(
   bundling.catch(() => undefined);
   try {
     const pack = await realpath(options.pack);
+    const files = options.playerMedia;
+    const check =
+      files && (files.slot ?? { fetch: localCheck({ ...process.env, AI_GATEWAY_API_KEY: key }) });
+    const assets = files && !files.asset ? await packMediaFiles(pack) : [];
+    const asset =
+      files?.asset ??
+      (async (id: string) => {
+        const file = assets.find((f) => f.assetId === id);
+        return file
+          ? new Response(new Uint8Array(file.bytes), {
+              headers: { "content-type": file.mediaType },
+            })
+          : new Response(null, { status: 404 });
+      });
+    let playerStorage = files?.bucket;
+    let playerConnection = "";
+    const allowanceMicrousd =
+      (typeof options.mediaFactory === "object"
+        ? options.mediaFactory.paid?.allowanceMicrousd
+        : undefined) ?? files?.settings.allowanceMicrousd;
+
     const showcase = await isReferenceShowcase(pack, options.scenario);
     const source = await localWorldSource(pack, options.seed, options.scenario);
     const { artifact, birth } = await localWorldBirth(source);
@@ -541,14 +569,26 @@ export async function runLocalWorld(
         spaces,
         telemetry,
         worldId: scope.worldId,
-        // The desk the shared world uses, asked as the local world whatever its port, so a later
-        // run can still erase what an earlier one left there.
-        ...(options.mediaDesk && {
-          mediaDesk: privateGameDesk({
-            MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
-            MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+        ...(files &&
+          check && {
+            mediaDesk: privateGameDesk(
+              {},
+              {
+                asset,
+                intake: {
+                  ...files.settings,
+                  allowanceMicrousd: allowanceMicrousd!,
+                  slot: () => check,
+                  connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
+                  bucket: {
+                    get: (key) => playerStorage!.get(key),
+                    put: (key, value, options) => playerStorage!.put(key, value, options),
+                    delete: (key) => playerStorage!.delete(key),
+                  },
+                },
+              },
+            ),
           }),
-        }),
         ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
       });
       break;
@@ -667,6 +707,7 @@ export async function runLocalWorld(
             )
           : undefined;
         const serve = async (port: number) => {
+          playerConnection = adminConnection(fixture.environment);
           if (media && options.mediaFactory) {
             const settings: WorldMedia["settings"] =
               options.mediaFactory === true ? {} : options.mediaFactory;
@@ -798,6 +839,30 @@ export async function runLocalWorld(
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
                 ...(media ? { MEDIA_FACTORY: media } : {}),
+                ...(check && {
+                  MEDIA_CHECK_SLOT: (request: Request) => check.fetch(request),
+                  PLAYER_MEDIA_ASSET: (request: Request) =>
+                    asset(decodeURIComponent(new URL(request.url).pathname.slice(1))),
+                }),
+                ...(files?.bucket && {
+                  LOCAL_PLAYER_FILES: async (request: Request) => {
+                    const key = new URL(request.url).pathname.slice(1);
+                    const bucket = files.bucket!;
+                    if (request.method === "DELETE") await bucket.delete(key);
+                    else if (request.method === "PUT")
+                      await bucket.put(key, new Uint8Array(await request.arrayBuffer()), {
+                        sha256: request.headers.get("sha256")!,
+                        httpMetadata: { contentType: request.headers.get("content-type")! },
+                      });
+                    else {
+                      const item = await bucket.get(key);
+                      return item
+                        ? new Response(await item.arrayBuffer())
+                        : new Response(null, { status: 404 });
+                    }
+                    return new Response(null, { status: 204 });
+                  },
+                }),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(privateGames
                   ? {
@@ -934,11 +999,7 @@ export async function runLocalWorld(
                   }),
                   MEDIA_SEARCH_KEY: options.mediaSearch.key,
                 }),
-                ...(options.mediaDesk && {
-                  MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
-                  MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
-                  MEDIA_DESK_ISSUER: "clockgrove-local",
-                }),
+                ...(files && { PLAYER_MEDIA: JSON.stringify(files.settings) }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.
@@ -956,6 +1017,8 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (files && !files.bucket)
+              playerStorage = await runtime.getR2Bucket("ARTIFACTS_BUCKET");
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             if (options.onGuestFixture) {
               const open = (url: string) => {

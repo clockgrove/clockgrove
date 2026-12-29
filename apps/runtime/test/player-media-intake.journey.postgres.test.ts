@@ -65,7 +65,11 @@ it("keeps only the checked recording and charges the governing world's media all
     const store = playerMediaStore(connect, scope, allowanceMicrousd);
     const source: Buffer = file("voice-memo.m4a");
     let starts = 0;
-    async function send(keep: "file" | "words", bytes: Buffer, revoked = false) {
+    async function send(
+      keep: "file" | "words",
+      bytes: Buffer,
+      revoked: boolean | "lowered" = false,
+    ) {
       const upload = randomUUID();
       expect(
         await connect((client) =>
@@ -109,7 +113,8 @@ it("keeps only the checked recording and charges the governing world's media all
           keep,
           upload,
           filters: { violence: false, hate: false, words: null },
-          current: async () => (revoked ? undefined : { keep, limits }),
+          current: async () =>
+            revoked === true ? undefined : { keep: revoked === "lowered" ? "words" : keep, limits },
           signal: new AbortController().signal,
           body: new Blob([new Uint8Array(bytes)]).stream(),
         },
@@ -138,7 +143,7 @@ it("keeps only the checked recording and charges the governing world's media all
         );
       expect(await find(id)).toMatchObject({ words, state: "kept", kind: "sound" });
       expect(await find(id, decodeOpaqueId("principal-runtime", "PrincipalId"))).toBeUndefined();
-      const transcript = await send("words", source);
+      const transcript = await send("file", source, "lowered");
       expect(await find(transcript.item!)).toMatchObject({ words, state: "words" });
       expect(await send("file", source, true)).toMatchObject({
         state: "refused",

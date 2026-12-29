@@ -1,10 +1,10 @@
-import { sweepMediaDesk } from "../src/private-game-media.js";
+import { sweepGameMedia } from "../src/private-game-media.js";
 import { openPrivateGames as openHandler } from "../src/private-games.js";
 import { openGameStore } from "./private-game-store.js";
 
 type HandlerOptions = Parameters<typeof openHandler>[0];
 
-// Decision: a running local world looks once a minute for games that expired and desk work due.
+// Decision: a running local world looks once a minute for games that expired and media cleanup due.
 const SWEEP_MS = 60 * 1000;
 
 /** The local world's private games, kept in `directory` across server restarts. */
@@ -24,11 +24,11 @@ export function openPrivateGames(
   });
   const { mediaDesk } = options;
   let sweeping: Promise<void> | undefined;
-  /** Retires expired games and does the desk work due, one sweep at a time. */
+  /** Retires expired games and does the media cleanup due, one sweep at a time. */
   const sweep = () => {
     sweeping ??= (async () => {
       store.expiry();
-      if (mediaDesk) await sweepMediaDesk(store, mediaDesk, games.forgetGone);
+      if (mediaDesk) await sweepGameMedia(store, mediaDesk);
     })()
       // The next sweep tries again; the store keeps what is left to do.
       .catch(() => undefined)

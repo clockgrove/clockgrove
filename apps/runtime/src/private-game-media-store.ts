@@ -1,6 +1,3 @@
-// What the games' SQLite store keeps of photos and recordings brought into private games (issue
-// 1930): each player's yes and uploads, each item's kind and words, and the desk work still to do.
-// The first three belong to a game and go with it; a desk erase outlives it until the desk confirms.
 import { broughtObjectId } from "@clockgrove/kernel";
 import type { GameEvent } from "@clockgrove/simulator";
 import {
@@ -19,44 +16,17 @@ import type { GameSql, SqlValue } from "./private-game-store.js";
 
 type Row = Record<string, SqlValue>;
 
-/** The desk's name for a player of one game, so no other game's receipt or item is ever theirs. */
 export const deskSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
-/** The game and player a `deskSender` names; undefined for a sender of the shared world. */
-export function gameSender(sender: string) {
-  const [, gameId, viewer] = /^game:([0-9a-f-]{36}):(.+)$/u.exec(sender) ?? [];
-  return gameId && viewer ? { gameId, viewer } : undefined;
-}
-
-// Decision: a player has nearly the day the desk keeps its answer to collect what they
-// sent. An upload nobody collected is then looked up at the desk, now or however much later the
-// desk is reached, and erased.
-const UNCOLLECTED_MS = 23 * 60 * 60 * 1000;
 const FIRST_RETRY_MS = 60 * 1000;
 const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
 /** What a deleted item's words leave behind in what a player's app reported of its model calls. */
 const ERASED_INPUT = "erased";
 
-// As the shared world compares (28_media_desk_gone.sql): hourly, and soon after a first miss.
-const COMPARE_MS = 60 * 60 * 1000;
-const COMPARE_AGAIN_MS = 10 * 60 * 1000;
-const COMPARE_AT = `coalesce(compared_at, recorded_at)
-  + CASE WHEN missing = 1 THEN ${COMPARE_AGAIN_MS} ELSE ${COMPARE_MS} END`;
-const COMPARED = "game_media LEFT JOIN game_media_compared USING (game_id, item)";
-
-/**
- * One thing left to do at the desk: erase an item, look up an upload nobody collected, or finish
- * deleting an item the desk no longer keeps.
- */
-export interface MediaDeskJob {
-  readonly id: number;
-  readonly kind: "erase" | "collect" | "gone";
-  /** The desk's item id to erase or that it no longer keeps, or the upload id to look up. */
-  readonly subject: string;
-  readonly gameId: string;
-  readonly viewer: string;
-  readonly world: MediaWorld;
-  /** The kind of the upload to look up. */
-  readonly media: MediaKind | null;
+interface Removal {
+  id: number;
+  item: string;
+  sender: string;
+  world: MediaWorld;
 }
 
 export type GameMediaStore = ReturnType<typeof openGameMediaStore>;
@@ -87,27 +57,16 @@ export function openGameMediaStore(
       shown_at INTEGER, erased_through INTEGER,
       PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS served_definition (
-      only INTEGER PRIMARY KEY CHECK (only = 1), digest TEXT NOT NULL
+    -- Reserve cleanup before writing bytes. Committing the item cancels this reservation.
+    CREATE TABLE IF NOT EXISTS game_media_removals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT NOT NULL UNIQUE,
+      sender TEXT NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS game_media_compared (
-      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-      item TEXT NOT NULL, compared_at INTEGER NOT NULL, missing INTEGER NOT NULL,
-      PRIMARY KEY (game_id, item)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS media_desk_jobs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL,
-      game_id TEXT NOT NULL, viewer TEXT NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
-      attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, media TEXT, UNIQUE (kind, subject)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS media_desk_jobs_next ON media_desk_jobs(next_at);
-    -- A game that goes leaves each file the desk still keeps for it to be erased, due at once, in
-    -- the transaction that deletes it.
     CREATE TRIGGER IF NOT EXISTS games_leave_media BEFORE DELETE ON games BEGIN
-      INSERT OR IGNORE INTO media_desk_jobs
-          (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at)
-        SELECT 'erase', item, game_id, viewer, tenant_id, world_id, 0, 0 FROM game_media
-        WHERE game_id = OLD.id AND state = 'kept';
+      INSERT OR IGNORE INTO game_media_removals(item,sender,tenant_id,world_id,next_at)
+        SELECT item,'game:' || game_id || ':' || viewer,tenant_id,world_id,0 FROM game_media
+        WHERE game_id = OLD.id AND state <> 'erased';
     END;
   `);
   const first = (sql: string, ...params: SqlValue[]): Row | undefined =>
@@ -116,44 +75,17 @@ export function openGameMediaStore(
     first("SELECT 1 AS hit FROM games WHERE id = ?", id) !== undefined;
   const row = (id: string, item: string) =>
     first("SELECT * FROM game_media WHERE game_id = ? AND item = ?", id, item);
-  function queue(
-    kind: MediaDeskJob["kind"],
-    subject: string,
-    { gameId, viewer, world }: Pick<MediaDeskJob, "gameId" | "viewer" | "world">,
-    at: number,
-    media: MediaKind | null = null,
-  ) {
+  function queue(item: string, sender: string, world: MediaWorld, at: number) {
     db.query(
-      `INSERT OR IGNORE INTO media_desk_jobs
-         (kind, subject, game_id, viewer, tenant_id, world_id, attempts, next_at, media)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-      kind,
-      subject,
-      gameId,
-      viewer,
+      `INSERT INTO game_media_removals(item,sender,tenant_id,world_id,next_at)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(item) DO UPDATE SET next_at=excluded.next_at`,
+      item,
+      sender,
       world.tenantId,
       world.worldId,
       at,
-      media,
     );
   }
-  const jobOf = (job: Row): MediaDeskJob => ({
-    id: Number(job.id),
-    kind: job.kind as MediaDeskJob["kind"],
-    subject: String(job.subject),
-    gameId: String(job.game_id),
-    viewer: String(job.viewer),
-    world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
-    media: job.media as MediaKind | null,
-  });
-  const compared = (kept: { gameId: string; item: string }, missing: boolean, time: number) =>
-    db.query(
-      "INSERT OR REPLACE INTO game_media_compared VALUES (?, ?, ?, ?)",
-      kept.gameId,
-      kept.item,
-      time,
-      missing ? 1 : 0,
-    );
   const uploadRow = (found: Row): MediaUploadRow => ({
     uploadId: String(found.id),
     kind: found.kind as MediaKind,
@@ -214,6 +146,7 @@ export function openGameMediaStore(
     const kept = row(id, item);
     if (!hasGame(id) || kept?.state === "erased") return;
     const bringer = String(kept?.viewer ?? viewer);
+    if (kept) queue(item, deskSender(id, bringer), world, time);
     const through =
       first("SELECT max(sequence) AS last FROM game_calls WHERE game_id = ?", id)?.last ?? 0;
     db.query(
@@ -305,7 +238,7 @@ export function openGameMediaStore(
         words: typeof found.words === "string" ? found.words : "",
       };
     },
-    /** Whose item `key` names, by its desk id or by the thing it became, and whether it is kept. */
+    /** Whose item `key` names, by its id or by the thing it became, and whether it is kept. */
     holder(id: string, key: string) {
       return access(() => {
         for (const found of db.query("SELECT * FROM game_media WHERE game_id = ?", id)) {
@@ -330,12 +263,7 @@ export function openGameMediaStore(
       return {
         keep: async (_authorization, _scope, receipt, state, room) =>
           access((time) => {
-            // The game ended while the desk checked the file: nothing of it is kept anywhere.
-            if (!hasGame(id)) {
-              if (state === "kept")
-                queue("erase", receipt.item, { gameId: id, viewer, world }, time);
-              return "erased";
-            }
+            if (!hasGame(id)) return "erased";
             const found = row(id, receipt.item);
             if (found) return found.state as MediaItemState;
             const full =
@@ -368,7 +296,7 @@ export function openGameMediaStore(
       };
     },
     /** The yes and uploads of one player of one game. */
-    uploads(id: string, viewer: string, world: MediaWorld): MediaUploads {
+    uploads(id: string, viewer: string): MediaUploads {
       return {
         agreed: async () => {
           const notice = access(() =>
@@ -423,7 +351,6 @@ export function openGameMediaStore(
               time,
               time + lifetimeS * 1000,
             );
-            queue("collect", uploadId, { gameId: id, viewer, world }, time + UNCOLLECTED_MS, kind);
             return undefined;
           }),
         list: async () =>
@@ -461,105 +388,88 @@ export function openGameMediaStore(
           }),
       };
     },
-    /** The desk work due now, the longest due first. */
-    due(limit: number): MediaDeskJob[] {
-      return access((time) =>
-        db
-          .query(
-            "SELECT * FROM media_desk_jobs WHERE next_at <= ? ORDER BY next_at, id LIMIT ?",
-            time,
-            limit,
-          )
-          .map(jobOf),
-      );
+    reserve(item: string, sender: string, world: MediaWorld) {
+      access((time) => queue(item, sender, world, time + LAST_RETRY_MS));
     },
-    /** When the next desk work is due, a comparison included; undefined when none is left. */
-    next(): number | undefined {
-      const next = first(
-        `SELECT min(at) AS next FROM (SELECT min(next_at) AS at FROM media_desk_jobs
-           UNION ALL SELECT min(${COMPARE_AT}) FROM ${COMPARED} WHERE state = 'kept')`,
-      )?.next;
-      return next === null || next === undefined ? undefined : Number(next);
-    },
-    /**
-     * Takes up to `limit` kept items due to be compared with the desk. Taking one counts as asking,
-     * so an item whose desk didn't answer waits its turn again.
-     */
-    toCompare(limit: number) {
-      return access((time) =>
-        db
-          .query(
-            `SELECT game_id, item, viewer, tenant_id, world_id, coalesce(missing, 0) AS missing
-               FROM ${COMPARED} WHERE state = 'kept' AND ${COMPARE_AT} <= ?
-              ORDER BY ${COMPARE_AT} LIMIT ?`,
-            time,
-            limit,
-          )
-          .map((found) => {
-            const kept = {
-              gameId: String(found.game_id),
-              viewer: String(found.viewer),
-              item: String(found.item),
-              world: { tenantId: String(found.tenant_id), worldId: String(found.world_id) },
-              missing: found.missing === 1,
-            };
-            compared(kept, kept.missing, time);
-            return kept;
-          }),
-      );
-    },
-    /** Records the desk's answer about an item taken: one missing for the second time is gone. */
-    compared(
-      kept: Pick<MediaDeskJob, "gameId" | "viewer" | "world"> & { item: string; missing: boolean },
-      missing: boolean,
+    finish(
+      id: string,
+      viewer: string,
+      uploadId: string,
+      world: MediaWorld,
+      receipt: MediaReceipt,
+      limits: { perVisitor: number; worldTotal: number },
     ) {
       access((time) => {
-        if (row(kept.gameId, kept.item)?.state !== "kept") return;
-        compared(kept, missing, time);
-        if (missing && kept.missing) queue("gone", kept.item, kept, time);
-      });
-    },
-    /** Queues an item the desk says is gone, and answers with the work; undefined if it isn't kept. */
-    gone(gameId: string, viewer: string, item: string): MediaDeskJob | undefined {
-      return access((time) => {
-        const found = row(gameId, item);
-        if (found?.state !== "kept" || found.viewer !== viewer) return undefined;
-        const world = { tenantId: String(found.tenant_id), worldId: String(found.world_id) };
-        queue("gone", item, { gameId, viewer, world }, time);
-        return jobOf(
-          first("SELECT * FROM media_desk_jobs WHERE kind = 'gone' AND subject = ?", item)!,
+        const { item, kind, words, keep } = receipt;
+        const ticket = upload(id, viewer, uploadId);
+        const refusal = noRoom(id, viewer, kind, limits, time, uploadId);
+        if (
+          !ticket ||
+          ticket.state !== "checking" ||
+          Number(ticket.expires_at) <= time ||
+          refusal
+        ) {
+          if (refusal)
+            db.query(
+              "UPDATE game_media_tickets SET state='refused', outcome=? WHERE game_id=? AND id=? AND state='checking'",
+              refusal.replace("_", "-"),
+              id,
+              uploadId,
+            );
+          queue(item, deskSender(id, viewer), world, time);
+          return;
+        }
+        db.query(
+          "INSERT INTO game_media VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+          id,
+          item,
+          viewer,
+          kind,
+          keep === "file" ? "kept" : "words",
+          words,
+          time,
+          world.tenantId,
+          world.worldId,
         );
+        db.query(
+          "UPDATE game_media_tickets SET state='passed', item=? WHERE game_id=? AND id=?",
+          item,
+          id,
+          uploadId,
+        );
+        db.query("DELETE FROM game_media_removals WHERE item=?", item);
       });
     },
-    /**
-     * The item of an upload its player never collected: refused from here on, in any game still
-     * there, and queued to be erased at the desk. An item the game holds is left as it is.
-     */
-    abandon({ gameId, viewer, world, media }: MediaDeskJob, item: string) {
-      access((time) => {
-        if (row(gameId, item)) return;
-        eraseWords(gameId, viewer, world, { item, kind: media! }, time);
-        queue("erase", item, { gameId, viewer, world }, time);
-      });
+    due(limit: number): Removal[] {
+      return access((time) =>
+        db
+          .query(
+            "SELECT * FROM game_media_removals WHERE next_at <= ? ORDER BY next_at, id LIMIT ?",
+            time,
+            limit,
+          )
+          .map((job) => ({
+            id: Number(job.id),
+            item: String(job.item),
+            sender: String(job.sender),
+            world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
+          })),
+      );
     },
-    /** The digest of the definition a hosted store's games play, kept so its alarm can read it. */
-    served(digest?: string): string | undefined {
-      if (digest !== undefined)
-        db.query("INSERT OR REPLACE INTO served_definition VALUES (1, ?)", digest);
-      const kept = first("SELECT digest FROM served_definition")?.digest;
-      return typeof kept === "string" ? kept : undefined;
+    next(): number | undefined {
+      const next = first("SELECT min(next_at) AS next FROM game_media_removals")?.next;
+      return next == null ? undefined : Number(next);
     },
-    done(job: MediaDeskJob) {
-      db.query("DELETE FROM media_desk_jobs WHERE id = ?", job.id);
+    done(job: Removal) {
+      db.query("DELETE FROM game_media_removals WHERE id = ?", job.id);
     },
-    /** The desk did not confirm: ask again after a wait that doubles from a minute up to a day. */
-    retry(job: MediaDeskJob) {
+    retry(job: Removal) {
       const attempts = Number(
-        first("SELECT attempts FROM media_desk_jobs WHERE id = ?", job.id)?.attempts ?? 0,
+        first("SELECT attempts FROM game_media_removals WHERE id = ?", job.id)?.attempts ?? 0,
       );
       const wait = Math.min(FIRST_RETRY_MS * 2 ** Math.min(attempts, 20), LAST_RETRY_MS);
       db.query(
-        "UPDATE media_desk_jobs SET attempts = attempts + 1, next_at = ? WHERE id = ?",
+        "UPDATE game_media_removals SET attempts = attempts + 1, next_at = ? WHERE id = ?",
         now() + wait,
         job.id,
       );

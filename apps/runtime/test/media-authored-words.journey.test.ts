@@ -13,7 +13,7 @@ import { standInDesk } from "./media-desk-stand-in.js";
 
 it("gives all the words with no file, no desk, media off or a text-only app", async () => {
   const desk = await standInDesk(() => "");
-  onTestFinished(desk.close);
+
   const definitionOf = async (files: Record<string, Uint8Array>) =>
     (await privateGameDefinition(await localWorldSource(await authoredLighthouse(files))))!
       .definition;
