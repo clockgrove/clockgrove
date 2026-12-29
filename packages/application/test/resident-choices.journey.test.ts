@@ -174,3 +174,16 @@ it("confirms breaking a chair and chooses its material to mend the desk", async 
   expect(menus[3]).toContainEqual(expect.stringMatching(/mend .*desk.*using board/i));
   expect(world.thing("beacon.desk")?.damage).toMatchObject({ mended: true });
 });
+
+it("addresses another resident with words and a sound before taking a turn", async () => {
+  const { menus, play } = await table(["say","sound","take"], [hammer], [/to Pilot, who answers.*Play\./, /pick up Hammer/, /knock or bang toward Pilot/]);
+  const first = await play();
+  expect(menus[0]).toContain("say these very words to Pilot, who answers: Play.");
+  expect(first).toContainEqual(expect.objectContaining({
+    type: "VisitorSpeech", attribution: expect.objectContaining({personaId:actorId}),
+    payload:expect.objectContaining({kind:"say",text:"Play."}),
+  }));
+  expect(await play()).toContainEqual(expect.objectContaining({
+    type:"visitor.sound", payload:expect.objectContaining({kind:"knock",at:{kind:"character",characterId:"beacon.pilot"}}),
+  }));
+});
