@@ -372,6 +372,84 @@ const holds = (state: WorldState, id: string) =>
 const FOOD = { objectId: "ann-food", kind: "food", quantity: 4 };
 const WATER = { objectId: "peer-water", kind: "water", quantity: 3 };
 
+it.each([
+  [
+    "fastened",
+    "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
+  ],
+  [
+    "open",
+    "The cup belongs to another player, who has not said you may. You could ask them first.",
+  ],
+] as const)(
+  "names bag contents only when visible in gifts, offers and acceptance (%s)",
+  async (lid, reason) => {
+    const room = await roomOf(ADA, BEN);
+    const map = {
+      ...CARRYING,
+      consent: true,
+      entities: [{ id: "cup", name: "Cup", description: "A cup" }],
+      mobility: {
+        ...CARRYING.mobility,
+        // The actual latch overrides the archetype in either direction.
+        archetypes: [{ ...CARRYING.mobility.archetypes[0], container: { open: lid !== "open" } }],
+      },
+      fastenings: [{ id: "strap", kind: "latch", on: { entityId: "bag" }, withstands: 5 }],
+    } as unknown as InstalledMap;
+    const state = having(
+      room.state,
+      [
+        {
+          ...near,
+          objectId: "bag",
+          heldBy: ADA,
+          ...ownedBy(ADA),
+          containment: { kind: "object", capacity: 1 },
+        },
+        {
+          ...near,
+          objectId: "cup",
+          ...ownedBy(player("cy")),
+          containment: { kind: "object", capacity: 1, containerId: "bag" },
+        },
+      ],
+      { fastenings: { latches: { strap: lid }, braces: [] } },
+    );
+    const ada = {
+      personaId: "ada" as WorldPersonaId,
+      spaceId: body.spaceId,
+      roles: [],
+      presentPersonas: ["ben" as WorldPersonaId],
+      policy: map,
+    };
+    const gift = decideVisitorMobility(
+      map,
+      { state, possessions: state.entities.flatMap(possessionOf) },
+      ada,
+      { kind: "give", objectId: "bag" as ObjectId, recipient: BEN },
+    );
+    const offer = decideVisitorTrade(policy, state, ada, {
+      kind: "trade-offer",
+      to: "ben",
+      give: "bag",
+      want: "hat",
+    });
+    const counter = decideVisitorTrade(
+      policy,
+      state,
+      { personaId: "ben", spaceId: body.spaceId, policy: map },
+      { kind: "trade-offer", to: "ada", give: "hat", want: "bag" },
+    );
+    if (!counter.ok) throw new Error(counter.reason);
+    const accept = decideVisitorTrade(policy, counter.state, ada, {
+      kind: "trade-accept",
+      tradeId: counter.state.trades![0]!.tradeId,
+    });
+    const refused = { ok: false, reason };
+    expect([gift, offer, accept]).toMatchObject([refused, refused, refused]);
+  },
+);
+
 it("passes all that is in a bag that is handed over, and nothing of a third's", async () => {
   const room = await roomOf(ANN, PEER);
   /** A bag of `who`'s, with two cups in it, the second of them `whose`. */
