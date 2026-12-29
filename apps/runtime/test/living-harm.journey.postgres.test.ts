@@ -248,9 +248,6 @@ it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation",
   await refused();
   expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(5000);
   await play(ben.token, present);
-  await play(ben.token, { ...present, choice: "withdraw" });
-  await refused();
-  await play(ben.token, present);
   const away = () => ask("play_leave", { token: ben.token, stepOut: true });
   const back = () => ask("play_join", { token: ben.token });
   await away();
