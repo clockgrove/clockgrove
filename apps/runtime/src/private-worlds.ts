@@ -30,6 +30,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { isGuestPrincipal } from "./guest-shared.js";
+import { deletionReceipt } from "./player-history.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
@@ -297,7 +298,9 @@ export function privateWorldsPort(
     arrive: async (scope, context) => {
       const { worldId, timelineId } = scope;
       if (timelineId.startsWith("branch:")) return;
-      if (await letIn(context, { worldId })) await liveThrough(scope, context);
+      // An authorized read for a deletion may need to catch up, but it isn't a return to play.
+      if (deletionReceipt in context || (await letIn(context, { worldId })))
+        await liveThrough(scope, context);
     },
     invite: (context, worldId, kind, invitation) =>
       store((kept) => kept.invite(worldAuthorization(context), worldId, kind, invitation)),

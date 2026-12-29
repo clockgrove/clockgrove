@@ -113,3 +113,15 @@ BEGIN
   RETURN gone;
 END $$;
 
+CREATE OR REPLACE FUNCTION clockgrove.world_unattended(t text, w text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT k.played_at <= statement_timestamp() - make_interval(hours => 1)
+      AND NOT EXISTS (SELECT FROM clockgrove.authority_decisions d
+        WHERE d.tenant_id = t AND d.world_id = w AND d.outcome = 'allow'
+          AND d.decided_at > statement_timestamp() - make_interval(hours => 1)
+          AND d.inputs ->> 'principalId' NOT LIKE 'system:%' AND NOT (d.inputs -> 'roles' ? 'actor')
+          AND NOT EXISTS (SELECT FROM clockgrove.journal_events e
+            WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id) AND e.event_type = 'visitor.withdrawn'))
+    FROM clockgrove_birth.kept_worlds k
+   WHERE clockgrove.has_runtime_context(t) AND k.tenant_id = t AND k.world_id = w
+$$;
