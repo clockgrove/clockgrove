@@ -16,6 +16,7 @@ import {
   upgradeSql,
 } from "./lib.mjs";
 
+const fixture = "db/fixtures/current-schema.sql";
 const migrations = "db/migrations";
 const registry = `${migrations}/releases.json`;
 const releases = JSON.parse(readFileSync(path.join(repositoryRoot, registry), "utf8"));
@@ -191,7 +192,6 @@ async function definition(tools, environment) {
 }
 
 /** Loads the rows `commit` of `main` kept as its representative world. */
-const fixture = "db/fixtures/current-schema.sql";
 const loadFixture = ({ tools, environment }, commit) =>
   psql(tools, environment, git("show", `${commit}:${fixture}`).toString(), [
     "--single-transaction",
@@ -291,8 +291,9 @@ async function verifyFrom(server, commit, later, fresh) {
   // The queue assigns starts newest first. Claim fixtures before the first await so worker
   // timing cannot pick an older start. A start may qualify for only some intermediate states.
   const candidates = later.filter(({ names }) => overtaken.some((name) => names.includes(name)));
-  const blob = candidates.length && git("rev-parse", `${commit}:${fixture}`).toString().trim();
+  let blob;
   const between = candidates.filter(({ fixtures }) => {
+    blob ??= git("rev-parse", `${commit}:${fixture}`).toString().trim();
     if (fixtures.has(blob)) return false;
     fixtures.add(blob);
     return true;
