@@ -18,7 +18,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import { recognisesVisitorsAt } from "../../scene-perceptions.js";
-import { actsOf, type Look, type LookFamily } from "../family.js";
+import { actsOf, type Look, type LookFamily, type LookFields } from "../family.js";
 
 type Participant = { readonly id: string; readonly name: string };
 type HelpAction =
@@ -84,7 +84,9 @@ type LiftView = Pick<Look, "state" | "person" | "introductions"> & {
   sight: Pick<Look["sight"], "policy" | "observer">;
 };
 
-export const liftingLookFamily = {
+export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
+  readonly looks: readonly { order: number; show(view: LiftView): Partial<LookFields> }[];
+} = {
   id: "lifting",
   acts({ installed: { policy }, state, visitor, authorization }) {
     const { personaId } = visitor;
@@ -269,4 +271,4 @@ export const liftingLookFamily = {
       },
     },
   ],
-} satisfies LookFamily<"lifting">;
+};

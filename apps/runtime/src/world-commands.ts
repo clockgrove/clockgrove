@@ -211,7 +211,6 @@ import {
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
-import { recognisedLook } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -1361,6 +1360,7 @@ export class PostgreSqlCommandOwner {
     return {
       read: {
         authorization,
+        reader: this.reader,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
@@ -1410,11 +1410,11 @@ export class PostgreSqlCommandOwner {
   private async projectLook(
     read: Pick<
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
-      "authorization" | "resources" | "visitor" | "watching"
+      "reader" | "authorization" | "resources" | "visitor" | "watching"
     > & {
       readonly playerNames?: ReadonlyMap<string, string> | undefined;
       readonly state:
-        | HydratedWorldOwner
+        | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]
         | {
             readonly document: { readonly state: WorldState };
             readonly coveredHeadSequence: bigint;
@@ -1439,32 +1439,28 @@ export class PostgreSqlCommandOwner {
     );
     if (!view.ok) return view;
 
-    const look = await recognisedLook(
-      {
-        play,
-        client: this.client,
-        authorization,
-        visitor,
-        head: state.coveredHeadSequence,
-        state: world,
-        resources,
-        sight,
-        person: (id) => publicVisitor(world, id, read.playerNames),
-        view,
-        ...(!watching && { roles: context.roles }),
-        watching,
-        clockPolicy: state.clockPolicy,
-      },
-      watching
-        ? undefined
-        : { reader: this.reader, context, ...("partitionId" in state && { stored: state }) },
-    );
-    const fields = await lookFields(look);
+    const fields = await lookFields({
+      play,
+      client: this.client,
+      authorization,
+      visitor,
+      head: state.coveredHeadSequence,
+      state: world,
+      resources,
+      sight,
+      person: (id) => publicVisitor(world, id, read.playerNames),
+      view,
+      ...(!watching && {
+        roles: context.roles,
+        history: { reader: read.reader, context, ...("partitionId" in state && { stored: state }) },
+      }),
+      watching,
+      clockPolicy: state.clockPolicy,
+    });
     await onSeen?.(visitor.partitionId, state.coveredHeadSequence);
     return {
       ...view,
       moves: sight.moves,
-      ...(look.introductions && { introductions: [...look.introductions] }),
       ...fields,
       ...(!watching &&
         "opening" in sight.policy &&
