@@ -107,7 +107,7 @@ test("the first line stays billed when the next line or its check is refused", a
     1,
     24000,
     "16",
-    Int16Array.from({ length: 24000 }, (_, i) => 10000 * Math.sin(i / 10)),
+    Int16Array.from({ length: 24000 }, (_, i) => (i < 12000 ? 3000 : 10000) * Math.sin(i / 10)),
   );
   const audio = Buffer.from(wav.toBuffer()).toString("base64");
   const line = {
