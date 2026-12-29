@@ -1455,7 +1455,9 @@ export class PostgreSqlCommandOwner {
         watching,
         clockPolicy: state.clockPolicy,
       },
-      { reader: this.reader, context, ...("partitionId" in state && { stored: state }) },
+      watching
+        ? undefined
+        : { reader: this.reader, context, ...("partitionId" in state && { stored: state }) },
     );
     const fields = await lookFields(look);
     await onSeen?.(visitor.partitionId, state.coveredHeadSequence);

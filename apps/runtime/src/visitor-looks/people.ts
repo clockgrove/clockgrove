@@ -49,21 +49,17 @@ const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,
-  {
-    reader,
-    context,
-    stored,
-  }: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
+  history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
 ): Promise<T & Look> {
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
   const introductions = new Set<string>([visitor.personaId]);
   if (
-    !look.watching &&
-    context.privacyCeiling.allowedCategories.includes("public_scene") &&
-    (!stored ||
-      stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
+    history?.context.privacyCeiling.allowedCategories.includes("public_scene") &&
+    (!history.stored ||
+      history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
+    const { reader, context, stored } = history;
     const since = await visitorSince(client, authorization, visitor);
     if (since !== undefined && since <= head) {
       const { tenantId, worldId, timelineId, spaceId } = visitor;
