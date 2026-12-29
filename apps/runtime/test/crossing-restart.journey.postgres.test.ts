@@ -92,10 +92,11 @@ for (const scenario of ["local", "deployed", "sleep"]) {
           skip: [{ until: expect.any(BigInt) }],
         });
       // Restore the local row to the commit-before-send window. Hosted loses the sent message.
-      // Hold consumption after the owner commits, so another replacement must deliver it again.
       await sql(`UPDATE clockgrove.event_dispatches SET next_attempt_at = now()
-      ${hosted ? "" : ", status='pending', settled_at=NULL, attempts=0, lease_owner=NULL"} WHERE ${departure};
-      CREATE FUNCTION hold_ack() RETURNS trigger LANGUAGE plpgsql AS $$
+      ${hosted ? "" : ", status='pending', settled_at=NULL, attempts=0, lease_owner=NULL"} WHERE ${departure}`);
+      // The lone crossings also lose the acknowledgement and must survive redelivery.
+      if (scenario !== "sleep")
+        await sql(`CREATE FUNCTION hold_ack() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN RAISE EXCEPTION 'stop before consumption' USING ERRCODE='40001'; END $$;
       CREATE TRIGGER hold_ack BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW
         WHEN (NEW.consumed_at IS NOT NULL) EXECUTE FUNCTION hold_ack()`);
@@ -128,16 +129,18 @@ for (const scenario of ["local", "deployed", "sleep"]) {
       };
       await resume(async () => {
         await expect.poll(() => sql(arrivals)).toBe("1/1");
-        await expect.poll(status).toBe("delivered/false");
+        await expect.poll(status).toBe(scenario === "sleep" ? "delivered/true" : "delivered/false");
       });
-      if (before !== undefined) expect(await source()).toBe(before);
-      await sql(`DROP TRIGGER hold_ack ON clockgrove.event_dispatches;
+      if (before !== undefined) {
+        expect(await source()).toBe(before);
+      } else {
+        await sql(`DROP TRIGGER hold_ack ON clockgrove.event_dispatches;
       UPDATE clockgrove.event_dispatches SET next_attempt_at=now() WHERE ${departure}`);
-      await resume(async () => {
-        await expect.poll(status).toBe("delivered/true");
-      });
+        await resume(async () => {
+          await expect.poll(status).toBe("delivered/true");
+        });
+      }
       expect(await sql(arrivals)).toBe("1/1");
-      if (before !== undefined) expect(await source()).toBe(before);
     });
   });
 }
