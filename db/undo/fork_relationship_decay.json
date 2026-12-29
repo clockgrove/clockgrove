@@ -1,0 +1,4 @@
+{
+  "kind": "stays",
+  "reason": "The preview keeps the relationship revisions pinned at its fork when the parent world undoes an act."
+}

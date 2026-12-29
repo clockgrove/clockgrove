@@ -15,6 +15,7 @@ import {
   kernelPayloadOf,
   PostgreSqlLivingSceneReader,
 } from "./observation.js";
+import { sceneHistoryPage } from "./scene-positions.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** A page of retained canonical life facts; no raw event or lifecycle payload crosses this boundary. */
@@ -39,18 +40,17 @@ export class PostgreSqlResidentHistoryReader {
       (entity === undefined && links === undefined)
     )
       throw new EntitySelectionUnavailableError();
-    const before =
-      input.beforeSequence === undefined
-        ? stored.coveredHeadSequence + 1n
-        : BigInt(input.beforeSequence);
-    if (before < 1n || before > stored.coveredHeadSequence + 1n)
-      throw new EntitySelectionUnavailableError();
     const cut = await this.branches?.readHistoryCut(authorization, input);
-    const page = await new PostgreSqlObjectHistoryReader(this.client, cut).read(
+    const page = await sceneHistoryPage(
+      this.client,
+      new PostgreSqlObjectHistoryReader(this.client, cut),
       authorization,
       { tenantId: input.tenantId, timelineId: input.timelineId, partitionId: stored.partitionId },
-      before,
+      stored.coveredHeadSequence,
+      Boolean(state.games),
+      input.beforeSequence,
     );
+    if (!page) throw new EntitySelectionUnavailableError();
     const inspecting =
       context.grants.some((grant) => grant === INSPECT_GRANT) &&
       context.privacyCeiling.allowedCategories.includes("operator_evidence");

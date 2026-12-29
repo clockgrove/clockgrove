@@ -375,9 +375,13 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
     const senses = { ...emptyVisitorSenses, burning: play.burning } as never;
     const dark = visitorDark(play.pack as never, "cellar", play.state, senses);
     const lookup = (id: string) => play.state.entities.find((thing) => thing.objectId === id);
-    const rooms = [play.state, lookup].map((state) =>
-      burningSpaces(state, senses, play.pack as never),
-    );
+    const rooms = [play.state, lookup].map((state) => {
+      expect(burningSpaces(state, senses, play.pack as never, "lamp")).toEqual(
+        fastened ? [] : ["cellar"],
+      );
+      expect(burningSpaces(state, senses, play.pack as never, "box")).toEqual([]);
+      return burningSpaces(state, senses, play.pack as never);
+    });
     await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
     await play.until(200);
     return { dark, rooms, words: play.words() };

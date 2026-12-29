@@ -15,6 +15,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors } from "../perception/declarations.js";
 import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { goingAlong } from "../visitor/characters.js";
@@ -81,7 +82,7 @@ function observe(
       entityIsActive(thing) &&
       !thing.containment?.containerId,
   );
-  if (uses("sight") && (!perception || perception.actors.includes(actor.objectId))) {
+  if (uses("sight") && (!perception || declaredActors(perception).has(actor.objectId))) {
     const flame = held.find((thing) => heldLightReaches(map, state, thing, actor.spaceId));
     if (flame && !kept("sight")) return { spaceId, sense: "light", sourceId: flame.objectId };
     if (

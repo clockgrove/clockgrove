@@ -77,10 +77,12 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  burningSpaces,
   CANDIDATE_SOURCES,
   characterSeat,
   comesIn,
   commonsVisitorMap,
+  declaredActors,
   elementImpressions,
   elementOutcomes,
   emptyVisitorSenses,
@@ -90,6 +92,7 @@ import {
   identifiableItem,
   isBroughtArchetype,
   knownVisitorItem,
+  litFrom,
   lookAsVisitor,
   mediaModality,
   nameReading,
@@ -169,6 +172,7 @@ import {
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
+import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
@@ -469,7 +473,7 @@ export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>
       : ending.result === "loss"
         ? "You lost."
         : "You neither won nor lost.";
-  return `${ending.gameId} ended. ${ending.says} ${result}`;
+  return `${ending.says} ${result}`;
 }
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
@@ -1033,7 +1037,7 @@ export async function readScenePerceptions(
         .filter(
           (entry) =>
             entry.conversationMode ||
-            policy?.actors.includes(entry.objectId) ||
+            (policy && declaredActors(policy).has(entry.objectId)) ||
             (entry.needs !== undefined &&
               (state.lifecycle === undefined || entry.lifecycle?.status !== "dead")),
         )
@@ -1102,8 +1106,26 @@ export async function readScenePerceptions(
     scope.interest.operator,
     installed.contentHash,
   ]);
-  const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
-  const cursor = position(head);
+  const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
+  const parts = request.cursor && /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  // Only a cursor for this audience, within the partition, can select a replay prefix.
+  const candidate = parts ? BigInt(parts[1]!) : undefined;
+  const resume =
+    candidate !== undefined && candidate <= head && token(candidate) === request.cursor
+      ? candidate
+      : undefined;
+  const positions =
+    state.games &&
+    (await scenePositions(
+      client,
+      authorization,
+      scope,
+      head,
+      request.after === undefined ? resume : 0n,
+    ));
+  const feedHead = positions?.visible(head) ?? head;
+  const position = (n: bigint) => token(positions?.visible(n) ?? n);
+  const cursor = token(feedHead);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
   const readFacts = () => reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
@@ -1132,20 +1154,27 @@ export async function readScenePerceptions(
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
-  const finish = () => ({ cursor, start: { cursor, state }, frames });
-  const requested = request.after === undefined ? request.cursor : position(request.after);
-  if (!requested || requested === cursor) return finish();
-  const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
-  const previous = parts ? BigInt(parts[1]!) : -1n;
-  if (previous < 0n || previous > head || position(previous) !== requested) {
+  const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
+  if (
+    request.after === undefined
+      ? !request.cursor || request.cursor === cursor
+      : request.after === head
+  )
+    return finish();
+  const floor = request.after === undefined && feedHead > windowSize ? feedHead - windowSize : 0n;
+  const previous =
+    request.after ??
+    (resume !== undefined && resume <= feedHead
+      ? (positions?.sequence(resume) ?? resume)
+      : undefined);
+  if (previous === undefined || previous < 0n || previous > head) {
     frames.push(gap);
     return finish();
   }
   let after = previous;
-  if (after < floor) {
+  if (request.after === undefined && resume !== undefined && resume < floor) {
     frames.push(gap);
-    after = floor;
+    after = positions?.sequence(floor) ?? floor;
   }
   const page = request.guestEvidence?.page;
   const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
@@ -1723,38 +1752,43 @@ export async function readScenePerceptions(
       }
     }
     if (media && event.type !== VISITOR_MOBILITY) continue;
-    if (kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") {
-      // Resolve the last flicker while the flame itself still lights the room.
-      const { objectId, quantity, extinguish } = kernelEvent.payload;
-      const { before } = entry;
-      const lamp = findEntity(before.entities, objectId);
-      const fuel = lamp?.resource;
-      const words = fuel?.lightNotices;
-      if (
-        lamp?.burning &&
-        fuel &&
-        words &&
-        quantity > 0 &&
-        lamp.spaceId === spaceId &&
-        !lamp.containment?.containerId &&
-        (!lamp.lifecycle || lamp.lifecycle.status === "active")
-      ) {
-        const description = extinguish
-          ? words.out
-          : !fuel.lowReported && findEntity(at.entities, objectId)?.resource?.lowReported
-            ? words.low
-            : undefined;
-        if (
-          description &&
-          visitors &&
+    if (visitors && visitor && entry.fuelSources.length) {
+      // A guest pour is nested in commons. Resolve both it and a scheduled burn
+      // against the flame and lid as they were at the start of this journal step.
+      const prior = observerIn(before, heard !== undefined)!;
+      for (const objectId of entry.fuelSources) {
+        const lamp = findEntity(before.entities, objectId);
+        const fuel = lamp?.resource;
+        if (!lamp || !fuel?.quantity) continue;
+        const next = findEntity(at.entities, objectId);
+        const out = !next?.burning && !next?.resource?.quantity;
+        const low = !fuel.lowReported && next?.resource?.lowReported;
+        if (!out && !low) continue;
+        const local = lamp.spaceId === spaceId;
+        if (!local && !litFrom(visitors, spaceId, before)?.includes(lamp.spaceId)) continue;
+        if (!burningSpaces(before, prior.senses, visitors, objectId).length) continue;
+        const named =
+          local &&
           !(secretElements ??= secretElementsOf(await factsOf())).has(objectId) &&
-          identifiableItem(visitors, visitor, objectId, true) &&
+          identifiableItem(visitors, prior, objectId, true, false, lamp) &&
           (!policy ||
             hasFullDetail(
               senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
               observerId,
-            ))
-        ) {
+            ));
+        // Light can reach this room without a view of its source. Resolve the
+        // anonymous change at the observer's position before reporting it.
+        if (!named && policy && !perceivesVisitor(before, policy, anchor, event.eventId, "sight"))
+          continue;
+        const description =
+          named && fuel.lightNotices
+            ? out
+              ? fuel.lightNotices.out
+              : fuel.lightNotices.low
+            : out
+              ? dark && "It is dark here now."
+              : "The light grows dim.";
+        if (description) {
           await emit(event.partitionSequence, event, "light", {
             protocolVersion: 1,
             type: "perception",

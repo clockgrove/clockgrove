@@ -44,13 +44,19 @@ export function burningSpaces(
   state: WorldState | ThingLookup,
   senses: VisitorSenses,
   policy?: VisitorMap,
+  sourceId?: string,
 ) {
-  return flameRooms(state, senses.burning, policy);
+  return flameRooms(state, senses.burning, policy, sourceId);
 }
 
 type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
 
-function flameRooms(state: WorldState | ThingLookup, ids: readonly string[], policy?: Lids) {
+function flameRooms(
+  state: WorldState | ThingLookup,
+  ids: readonly string[],
+  policy?: Lids,
+  sourceId?: string,
+) {
   const burning = new Set<string>();
   for (const id of ids) {
     visit();
@@ -81,12 +87,15 @@ function flameRooms(state: WorldState | ThingLookup, ids: readonly string[], pol
     for (const { id } of state.elements?.fuels ?? [])
       if (state.elements?.things[id]?.heat === "burning") burning.add(id);
     for (const id of burning) {
+      if (sourceId && id !== sourceId) continue;
       const entity = state(id);
       // Physical settlement can spend the last fuel while sharing pre-act flame ids.
       if (entity) add(entity, !!entity.burning);
     }
   } else {
-    for (const entity of state.entities) {
+    const candidates = sourceId ? [findEntity(state.entities, sourceId)] : state.entities;
+    for (const entity of candidates) {
+      if (!entity) continue;
       visit();
       add(entity, op(burning.has(entity.objectId)));
     }

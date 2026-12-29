@@ -37,6 +37,7 @@ import {
   consolidationProposals,
   consolidationProposalsHash,
   consolidationSlot,
+  declaredActors,
   freezeConsolidationManifest,
   sha256Hex,
 } from "@clockgrove/kernel";
@@ -88,20 +89,19 @@ export function consolidationCadenceOf(
   if (perceptions === undefined || state === undefined || spaceId === undefined) return undefined;
   if (append.continuation != null) return undefined;
   const { tenantId, worldId, timelineId } = request.command.target;
-  const { actors } = perceptions.policy;
-  const spaces = append.perceiverSpaces ?? storedSpaces(state.rows, actors);
+  const spaces =
+    append.perceiverSpaces ?? storedSpaces(state.rows, declaredActors(perceptions.policy));
   return {
     scope: { tenantId, worldId, timelineId, spaceId },
     simulationTime: state.simulationTime,
-    present: actors.filter((actor) => spaces.get(actor) === spaceId),
+    present: [...spaces].flatMap(([actor, room]) => (room === spaceId ? [actor] : [])),
   };
 }
 
 function storedSpaces(
   rows: readonly EncodedStateRow[],
-  ids: readonly string[],
+  wanted: ReadonlySet<string>,
 ): ReadonlyMap<string, string | undefined> {
-  const wanted = new Set(ids);
   return new Map(
     rows.flatMap(({ table, key, value }) =>
       table === "thing" && wanted.has(key)

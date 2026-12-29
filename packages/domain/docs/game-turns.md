@@ -83,12 +83,13 @@ Characters join with the first players and fill the least occupied sides first.
 }]
 ```
 
-Optional `moves` give concrete visitor commands before ordinary visible offers,
-plays from the character's hand and table moves. The game supplies the current
-game and round for lays, draws and sealed submissions. Declare particular bids
-or order lists this way. The player rules judge each candidate.
+Optional `moves` precede visible offers, hand plays and table moves. Use them for
+specific bids or orders. The game supplies game and round for lays, draws and
+sealed submissions. Player rules judge each candidate.
 
-A model chooses each act from the seat's current view.
+A model chooses each act from the seat's current view and recent accessible
+memories, newest first when space is short. Seeing a whisper gives no words.
+Remembered words are quoted as data.
 `model.options` restricts the kinds offered. With no usable answer,
 `fallback` names one preferred kind or a list in order.
 Otherwise the first legal move wins. Passing is last. Agreement requires

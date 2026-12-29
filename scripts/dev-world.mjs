@@ -19,7 +19,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { runMedia } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
+import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
 
 const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
@@ -28,7 +30,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
-                     [--grant-player-move-object] [--referee-script <file>]
+                     [--grant-player-move-object] [--referee-script <file>] [--media-file <file>]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
@@ -38,6 +40,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the server and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
+  --media-file
+              read local media settings (look, base64 files, optional paid) from JSON instead of WORLD_MEDIA
   --referee-script
               private-game rulings keyed by exact attempt text in a JSON file; no key needed;
               a list of rulings answers repeats of that text in order, its last repeating
@@ -68,6 +72,7 @@ async function launch() {
   let refereeScript;
   let mediaDesk;
   let mediaFactory;
+  let executable;
   try {
     const { values } = parseArgs({
       options: {
@@ -78,6 +83,7 @@ async function launch() {
         port: { type: "string" },
         hours: { type: "string" },
         "spend-cap": { type: "string" },
+        "media-file": { type: "string" },
         "referee-script": { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
@@ -110,7 +116,11 @@ async function launch() {
         .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
         .parse(JSON.parse(json));
     }
-    mediaFactory = localFactory(process.env.WORLD_MEDIA, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    const mediaFile = values["media-file"];
+    const media =
+      mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
+    if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
+    mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
     delete process.env.WORLD_MEDIA;
     if (process.env.MEDIA_DESK) {
       try {
@@ -189,8 +199,13 @@ async function launch() {
         throw new Error(
           `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
         );
+    if (standalone && mediaFactory)
+      executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",
+      // A playtest owns its cluster. Let successive guest operations reuse reset
+      // sessions on its socket bridge without sharing a database across runs.
+      reuseSessions: values.ephemeral && process.env.CLOCKGROVE_PLAYTEST === "1",
       pack,
       spendCapMicrousd,
       clientOrigins,
@@ -224,7 +239,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory });
+  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory, executable });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -277,6 +292,10 @@ async function child(options) {
         ...options,
         refereeScript: startup.refereeScript,
         mediaFactory: startup.mediaFactory,
+        ...(startup.executable && {
+          mediaCommand: (job, frame, options) =>
+            runMedia(job, frame, { ...options, executable: startup.executable }),
+        }),
         ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
       },
       (ready) => !stopping && process.send?.(ready),

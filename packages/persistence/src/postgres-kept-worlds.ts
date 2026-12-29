@@ -305,9 +305,9 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     worldId: string,
     kind: EnteredWorld["as"],
-    invitation: string,
-  ): Promise<"invited" | "refused" | "one"> {
-    const words = await digest(invitation);
+    invitation: string | null,
+  ): Promise<"invited" | "withdrawn" | "refused" | "one"> {
+    const words = invitation === null ? null : await digest(invitation);
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query("SELECT clockgrove.invite_to_world($1, $2, $3, $4) AS answer", [
         authorization.tenantId,
@@ -316,7 +316,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         words,
       ]),
     );
-    return (rows[0] as { answer: "invited" | "refused" | "one" }).answer;
+    return (rows[0] as { answer: "invited" | "withdrawn" | "refused" | "one" }).answer;
   }
 
   /**

@@ -34,24 +34,32 @@ Set only the listed environment variables for each run. The caller supplies trus
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":20000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":60000},"reader":{"maxMicrousd":20000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
-jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"fable",words:"Welcome home."}' | "$media" sound > checked
+jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"luna",words:"Welcome home."}' | "$media" sound > checked
 ```
+
+For a line or a radio look, choose a `deepgram/aura-2` voice by name. Use `luna` for friendly, natural speech, `thalia` for clear, energetic speech, `orion` for a calm, steady voice or `apollo` for a confident, relaxed voice. For delivery instructions in a look, use `{"model":"google/gemini-3.8-flash-tts","voice":"Charon","delivery":"quietly"}`. Gemini offers Charon (informative), Kore (firm), Puck (upbeat) and Zephyr (bright).
+
+Radio splits Aura speech at word boundaries where possible to fit the speech limit (30 µUSD per UTF-8 byte). Each piece has its own speech reservation and check.
 
 A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
 
 In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
 
+For a drop in darkness, set the floor by place handle in `radio.places`, for example `"beacon.gallery": {"floor": "stone"}`. The clip uses the carried thing’s material and says “Something” without naming the room. The usual place name still selects the floor in light.
+
+Use JSON `null` for a silent act. For example, `"ways": {"north": null}` in `radio` silences footsteps going north. `"acts": {"unfasten": {"east": null}, "drop": {"beacon.lamp": null}}` silences that latch and the lamp’s impact. A sound key in `drop` replaces the floor sound, including when bracing with a carried object. Omit a mapping to keep the usual sound. Speech and background sounds continue.
+
 ## Uploads and filter report
 
-Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and `OPENAI_API_KEY` for recordings. Duration pricing bounds the transcription before dispatch.
+Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and recordings. Set the [Nova-3 rate](https://vercel.com/ai-gateway/models/deepgram/nova-3) in micro-USD per minute. The gateway rounds each recording up to whole seconds.
 
 ```bash
 policy='{"limitMicrousd":50000,"mode":"open","keep":"file","filters":{"violence":true,"hate":true,"words":null},"judge":{"model":"openai/gpt-4.1-mini","input":0.4,"output":1.6}}'
-{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"whisper-1",billing:{kind:"duration",microusdPerMinute:6000}}'; cat recording.m4a; } | "$media" check > clean
+{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"deepgram/nova-3",billing:{kind:"duration",microusdPerMinute:(260000/60)}}'; cat recording.m4a; } | "$media" check > clean
 jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
 ```
 

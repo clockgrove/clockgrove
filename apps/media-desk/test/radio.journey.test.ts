@@ -48,7 +48,7 @@ it("plays a turn as a radio play: the look file's voices, every line checked, so
   client.sound(true);
   const play = (await client.turn(now as never).play) as Record<string, any>;
   expect(play).toMatchObject({ madeBy: "ai", label: "Made by AI.", type: "audio/mpeg" });
-  expect(speechVoices(calls)).toEqual(["fable", "onyx"]);
+  expect(speechVoices(calls)).toEqual(["luna", "apollo"]);
   expect(calls.every((c) => c.kind !== "speech" || Object.hasOwn(VOICE_STYLES, c.voice!.id))).toBe(
     true,
   );
@@ -91,7 +91,7 @@ it("checks a line of up to 30 seconds within the least the owner may set, and no
   let calls = 0;
   const route = { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 };
   const maker = assetgroveMaker({
-    painter: { ...route, model: "openai/gpt-image-2" },
+    painter: { ...route, model: "openai/gpt-image-2.6-sunburst" },
     sound: route,
     reader: { maxCostMicrousd: 5_000 },
     speech: { maxCostMicrousd: 5_000 },
@@ -482,7 +482,7 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
     ["Narrator", "The hum breaks off."],
     ["Narrator", "Guest ada waves"],
   ]);
-  expect(speechVoices(calls)).toEqual(["fable", "fable", "nova", "fable", "fable"]);
+  expect(speechVoices(calls)).toEqual(["luna", "luna", "thalia", "luna", "luna"]);
   const hum = play.transcript.filter((l: { name?: string }) => l.name === HUM.text);
   expect(hum).toHaveLength(1);
   expect(hum[0].end).toBeCloseTo(
@@ -665,7 +665,7 @@ it("speaks every line of a long turn, each checked, one after another in one cli
 it("speaks a description longer than a line's check takes in pieces, each checked, with every word", async () => {
   const { post, calls } = await radioDesk();
   // Over 33 seconds in one voice: the check takes 30. The last sentence alone is over a piece.
-  const description = `${"The passage bends and drips. ".repeat(35)}Past it${" and on".repeat(60)}.`;
+  const description = `${"The passage bends and drips. ".repeat(35)}${"Écho ".repeat(32)}fades. Past it${" and on".repeat(60)}.`;
   const look = { ok: true, name: "Cave mouth", description, exits: [], entities: [] };
   const { body } = await post("/radio", { answer: answer(1, "Cave mouth", { look }) });
   expect(body.sent).toBe(true);
@@ -673,6 +673,7 @@ it("speaks a description longer than a line's check takes in pieces, each checke
   const spoken = body.transcript.filter((l: { words?: string }) => l.words !== undefined);
   expect(spoken.map(({ words }: { words: string }) => words).join(" ")).toBe(description);
   expect(spoken[0].words.endsWith("drips.")).toBe(true);
+  for (const line of spoken) expect(Buffer.byteLength(line.words) * 30).toBeLessThanOrEqual(5_000);
   expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(spoken.length);
 });
 

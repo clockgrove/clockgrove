@@ -5,7 +5,7 @@
 | Tool | Version | Needed for |
 | --- | --- | --- |
 | Node | 26.15.0 | Everything (`mise.toml`, `package.json` `engines`) |
-| pnpm | 12.9.1 | Everything (`packageManager`, through Corepack) |
+| pnpm | 12.31.0 | Everything (`packageManager`, through Corepack) |
 | PostgreSQL with pgvector | PostgreSQL 18 (any minor release) with pgvector 1.0.x or 0.8.6+, on `PATH` | `test:db`, `test:runtime`, `db:verify`, `dev:world`; see [database.md](database.md) |
 | Python 3 | any | `verify:docs` |
 | Git and Git LFS | any | LFS inputs of the checks |
@@ -25,7 +25,7 @@
   command -v git >/dev/null || { echo 'Git is required.' >&2; exit 1; }
   command -v git-lfs >/dev/null || { echo 'Git LFS is required (git-lfs.com).' >&2; exit 1; }
   corepack enable
-  pnpm --version | grep -qx '12.9.1' || { echo 'pnpm 12.9.1 is required (packageManager in package.json).' >&2; exit 1; }
+  pnpm --version | grep -qx '12.31.0' || { echo 'pnpm 12.31.0 is required (packageManager in package.json).' >&2; exit 1; }
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
@@ -254,10 +254,12 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 - the production Worker in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`. Its entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator, governed research over it, and the `local-external-effects` queue that runs actors' tool calls;
 - a deterministic MCP server for that operator, `apps/runtime/local/mcp-fixture.ts`.
 
+Pass `--media-file style.json` for [a look and its base64 files](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
+
 It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
+pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |

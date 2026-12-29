@@ -18,6 +18,8 @@ export interface TurnLine {
 }
 
 export interface HeardTurn {
+  readonly placeId?: string;
+  readonly completed?: readonly Pick<HeardTurn, "performed" | "door" | "moved" | "dropped">[];
   /** What makes this turn's moment its own, besides what is said and heard in it. */
   readonly moment: readonly unknown[];
   readonly place: string;
@@ -35,7 +37,7 @@ export interface HeardTurn {
   readonly withoutHearing?: true;
   /** Something that fastens a way or a thing in view opened or shut this turn. */
   readonly door: boolean;
-  /** Things put down this turn that lie on the floor in view now. */
+  /** A hidden impact carries only its material lookup key and a generic noun. */
   readonly dropped: readonly { readonly id: string; readonly name: string }[];
 }
 
@@ -208,31 +210,47 @@ function worldTurn(
   const { place } = turn;
   const loose = turn.things.filter(({ contained }) => !contained);
   if (place.name.trim() === "") return "nothing";
+  const dark = darkPlace(place);
+  function impact(id: string) {
+    return dark ? [{ id, name: "Something" }] : loose.filter((thing) => thing.id === id);
+  }
+  const door = (act: WorldTurnRecord["performed"]) =>
+    act?.kind === "fasten" ||
+    act?.kind === "unfasten" ||
+    act?.kind === "force" ||
+    act?.kind === "bar";
+  const completed = (turn.completed ?? []).map((performed) => ({
+    performed,
+    moved: performed.kind === "move",
+    door: door(performed),
+    dropped: performed.kind === "drop" ? impact(performed.target) : [],
+  }));
+  const walked = completed.some((act) => act.moved);
   const moved =
-    turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
+    walked ||
+    turn.performed?.kind === "move" ||
+    (before !== undefined && before.place.id !== place.id);
   return {
     moment: ["world", turn, before],
     place: place.name,
-    dark: darkPlace(place),
+    dark,
+    placeId: place.id,
+    completed,
     lines: [
       ...(before === undefined || moved || before.place.name !== place.name ? arrival(turn) : []),
       ...turn.lines,
     ],
     heard: turn.heard,
     earlier: before?.heard ?? [],
-    moved,
+    moved: walked ? turn.performed?.kind === "move" : moved,
     performed: turn.performed,
     fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
-    door:
-      turn.performed?.kind === "fasten" ||
-      turn.performed?.kind === "unfasten" ||
-      turn.performed?.kind === "force" ||
-      turn.performed?.kind === "bar",
+    door: door(turn.performed),
     dropped:
       turn.performed?.kind === "drop"
-        ? loose.filter(({ id }) => id === turn.performed?.target)
-        : before === undefined || moved || turn.performed?.kind === "bar"
+        ? impact(turn.performed.target)
+        : before === undefined || moved || completed.length > 0 || turn.performed?.kind === "bar"
           ? []
           : putDown(
               loose,

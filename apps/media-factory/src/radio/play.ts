@@ -70,7 +70,7 @@ export interface Radio {
 }
 
 export interface RadioDeps {
-  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers">;
+  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
   readonly look: Look & { readonly radio: LookRadio };
   readonly mixer: Mixer;
   readonly sounds: SoundSource;
@@ -218,59 +218,62 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: span.from === undefined ? 0 : { line: span.from },
       ...(span.until === undefined ? {} : { until: { line: span.until } }),
     });
-  const floor = place?.floor;
-  const act = turn.performed;
-  const effect =
-    act?.kind === "move"
-      ? radio.ways.get(act.target)
-      : act && radio.acts.get(act.kind)?.get(act.target);
-  if (effect !== undefined) {
-    wants.push({
-      key: effect,
-      kind: "sound-effect",
-      prompt: keyWords(effect),
-      name: act?.kind === "move" ? "Movement." : `${keyWords(effect)}.`,
-      role: "effect",
-      from: 0,
-    });
-  } else if (turn.moved) {
-    const surface = turn.fromDark ? undefined : floor;
-    const key =
-      turn.dark || turn.fromDark
-        ? "footsteps.dark"
-        : surface === undefined
-          ? "footsteps"
-          : `footsteps.${surface}`;
-    wants.push({
-      key,
-      kind: "sound-effect",
-      prompt: `footsteps${surface === undefined ? "" : ` on ${surface}`}`,
-      name: "Footsteps.",
-      role: "effect",
-      from: 0,
-    });
-  }
-  if (turn.door && effect === undefined)
-    wants.push({
-      key: "door",
-      kind: "sound-effect",
-      prompt: "a door",
-      name: "A door.",
-      role: "effect",
-      from: 0,
-    });
-  if (floor !== undefined) {
-    for (const thing of turn.dropped) {
-      const material = radio.things.get(thing.id);
-      if (material === undefined) continue;
+  const floor = turn.dark && turn.placeId ? radio.places.get(turn.placeId)?.floor : place?.floor;
+  for (const action of [...(turn.completed ?? []), turn]) {
+    const act = action.performed;
+    const effect =
+      act?.kind === "move"
+        ? radio.ways.get(act.target)
+        : act && radio.acts.get(act.kind)?.get(act.target);
+    if (effect !== undefined && effect !== null) {
       wants.push({
-        key: `drop.${material}.${floor}`,
+        key: effect,
         kind: "sound-effect",
-        prompt: `something made of ${keyWords(material)} dropped on a ${keyWords(floor)} floor`,
-        name: `${thing.name} falls on the ${keyWords(floor)} floor.`,
+        prompt: keyWords(effect),
+        name: act?.kind === "move" ? "Movement." : `${keyWords(effect)}.`,
         role: "effect",
         from: 0,
       });
+    } else if (action.moved && effect === undefined) {
+      const surface = turn.fromDark ? undefined : place?.floor;
+      const key =
+        turn.dark || turn.fromDark
+          ? "footsteps.dark"
+          : surface === undefined
+            ? "footsteps"
+            : `footsteps.${surface}`;
+      wants.push({
+        key,
+        kind: "sound-effect",
+        prompt: `footsteps${surface === undefined ? "" : ` on ${surface}`}`,
+        name: "Footsteps.",
+        role: "effect",
+        from: 0,
+      });
+    }
+    if (action.door && effect === undefined)
+      wants.push({
+        key: "door",
+        kind: "sound-effect",
+        prompt: "a door",
+        name: "A door.",
+        role: "effect",
+        from: 0,
+      });
+    if (floor !== undefined) {
+      for (const thing of action.dropped) {
+        if (act?.kind === "drop" && act.target === thing.id && effect !== undefined) continue;
+        const material = radio.things.get(thing.id);
+        if (material === undefined) continue;
+        wants.push({
+          key: `drop.${material}.${floor}`,
+          kind: "sound-effect",
+          prompt: `something made of ${keyWords(material)} dropped on a ${keyWords(floor)} floor`,
+          name: `${thing.name} falls on the ${keyWords(floor)} floor.`,
+          role: "effect",
+          from: 0,
+        });
+      }
     }
   }
   return wants;
@@ -425,9 +428,10 @@ export function createRadio(deps: RadioDeps): Radio {
     async play(holder, body, signal) {
       const turn = readTurn(body);
       if (typeof turn === "string") return turn;
-      const script = scriptOf(turn, radio);
       const words = turn.lines.map(({ text }) => text).filter((text) => text.trim() !== "");
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
+      const script = scriptOf(turn, radio, desk.maxSpeechBytes);
+      if (script === "budget") return unsent("budget");
       const wants = wantsOf(turn, radio, script);
       if (
         script.length === 0 &&

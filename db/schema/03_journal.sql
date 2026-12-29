@@ -2308,6 +2308,12 @@ CREATE INDEX events_mobility_idx ON clockgrove.journal_events (tenant_id,timelin
 CREATE INDEX events_brought_idx ON clockgrove.journal_events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
 
 -- The score several games between the same players carry, by its key, once the state no longer keeps it.
+CREATE INDEX events_sealed_edits_idx ON clockgrove.journal_events
+  (tenant_id, timeline_id, partition_id, partition_sequence)
+  WHERE event_type = 'visitor.commons' AND
+    (payload #>> '{fact,action}' = 'game-orders' OR
+     (payload #>> '{fact,action}' = 'game-turn' AND payload #>> '{fact,turn,closed}' = 'everyone'));
+
 CREATE INDEX events_game_table_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, (payload #>> '{fact,table,key}'), partition_sequence DESC)
   WHERE event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' IS NOT NULL;
 

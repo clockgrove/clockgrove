@@ -26,6 +26,7 @@ import {
   characterRooms,
   createDeterministicIdSource,
   DEFAULT_RELATIONSHIP_POLICY,
+  declaredActors,
   emptyVisitorSenses,
   executeWorldKernel,
   goingAlong,
@@ -61,6 +62,7 @@ import {
 } from "../partition-state.js";
 import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -87,11 +89,10 @@ import {
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./errors.js";
-import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import { commandPerceptions } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { bindPhysicalContacts, settlePlayerClock } from "./player-clock.js";
-import { perceptionNames } from "./reads/perception.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -335,7 +336,7 @@ export function runKernel(
       ...(resident?.answeredCall && { answeredCall: resident.answeredCall }),
       ...(locked.encounters?.beliefs.length &&
         perception?.policy.deeds?.encounters?.includes("fetch") && {
-          attending: attendingCalls(state, perception.policy.actors, {
+          attending: attendingCalls(state, locked.encounterActors ?? [], {
             ...locked.encounters,
             deeds: perception.policy.deeds,
             policy: perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
@@ -456,13 +457,24 @@ export function runKernel(
         refusal: { code: "precondition-failed", path: named.path, check: "place.name-taken" },
       },
     };
+  // The cadence belongs to the routed room, including residents who witnessed nothing.
+  const present = () => {
+    const room = request.route?.spaceId;
+    if (!room || !world || !perception) return {};
+    const declared = declaredActors(perception.policy);
+    const ids = world
+      .occupants(room)
+      .filter((id) => declared.has(id))
+      .sort();
+    return { perceiverSpaces: new Map(ids.map((id) => [id, room])) };
+  };
   if (visit) {
     const seeds =
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     const shared = locked.sharedWorld === true || (live?.visitors ?? visitorsOf(state)).shared();
-    return runVisit(
+    const append = runVisit(
       visit,
       request,
       locked,
@@ -473,6 +485,7 @@ export function runKernel(
       perception,
       shared,
     );
+    return append.perceptions ? { ...append, ...present() } : append;
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   // Without standing sounds the command has no listener roster or locked sense list.
@@ -484,7 +497,8 @@ export function runKernel(
     placed?.burning && perception?.policy.actors.length
       ? readPlace({
           things: [placed.objectId],
-          referenced: [...perceptionNames(perception.policy)],
+
+          localInteraction: true,
           personas: authorityDecision.inputs.personaId ? [authorityDecision.inputs.personaId] : [],
         })
       : undefined;
@@ -700,6 +714,7 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
+  locked.checkDecisionActors?.(drafts.map(({ decision }) => decision.objectId));
   const contacts = playerClock?.harmSteps
     ? bindPhysicalContacts(result.events, request, residentOffset ?? 0)
     : undefined;
@@ -891,17 +906,12 @@ export function runKernel(
       : {
           perceptions: commandPerceptions(
             perception,
-            // An act on part of a live world is perceived there: it holds every actor.
-            result.place !== undefined && holdsAll(result.place, perception.policy.actors)
-              ? result.place
-              : locked.document.state,
+            result.place ?? locked.document.state,
             after,
             journalEvents,
             command.commandId,
           ),
-          ...(world === undefined
-            ? {}
-            : { perceiverSpaces: spacesOf(perception.policy.actors, (id) => world.thing(id)) }),
+          ...present(),
         }),
   };
   return roused ? wakened(request, locked, roused, after.simulationTime, append) : append;

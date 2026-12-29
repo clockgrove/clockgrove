@@ -7,34 +7,6 @@ import { build } from "esbuild";
 export async function stageLocalWorld(root, scratch, stage, inputs) {
   // database/lib.mjs resolves db/schema and db/migrations two levels above its module.
   const local = path.join(stage, "bin/local");
-  // Keep native codecs and the provider library replaceable. Use exactly the
-  // command's published dependencies, bundling only workspace code and the entry.
-  const manifest = JSON.parse(
-    await readFile(path.join(root, "apps/media-factory/package.json"), "utf8"),
-  );
-  const optionalDependencies = Object.fromEntries(
-    Object.entries(manifest.dependencies).filter(
-      ([, version]) => !version.startsWith("workspace:"),
-    ),
-  );
-  const media = await build({
-    absWorkingDir: root,
-    stdin: {
-      contents: 'import {main} from "./apps/media-factory/src/command.ts"; await main();',
-      resolveDir: root,
-    },
-    outfile: path.join(local, "clockgrove-media"),
-    external: Object.keys(optionalDependencies),
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    metafile: true,
-    bundle: true,
-    minify: true,
-    banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
-    },
-  });
   const host = await build({
     absWorkingDir: root,
     entryPoints: ["scripts/dev-world.mjs"],
@@ -94,7 +66,6 @@ export async function stageLocalWorld(root, scratch, stage, inputs) {
   await copyFile(path.join(output, "world-entry.js"), path.join(local, "world-entry.js"));
   const worker = JSON.parse(await readFile(meta, "utf8"));
   for (const [manifest, base] of [
-    [media.metafile, root],
     [host.metafile, root],
     [worker, scratch],
   ]) {
@@ -102,5 +73,4 @@ export async function stageLocalWorld(root, scratch, stage, inputs) {
       for (const [name, contribution] of Object.entries(file.inputs))
         if (contribution.bytesInOutput > 0) inputs.add(path.resolve(base, name));
   }
-  return optionalDependencies;
 }

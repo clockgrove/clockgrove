@@ -40,7 +40,7 @@ export function anthropicDescriber() {
     },
   };
 }
-export function openaiTranscriber() {
+export function gatewayTranscriber() {
   return {
     maxCostMicrousd: () => 800,
     async transcribe() {
@@ -100,7 +100,10 @@ export function assetgroveMaker(config) {
         return {
           requestId,
           costUsd: 0.0002,
-          text: JSON.stringify({ clear: true, transcript: checking.getStore() ?? "Rock." }),
+          text: JSON.stringify({
+            clear: true,
+            transcript: process.env.RECORDED_TRANSCRIPT ?? checking.getStore() ?? "Rock.",
+          }),
         };
       if (call.kind === "speech" || (scenario === "lighthouse" && call.kind !== "image")) {
         const wav = new wavefile.WaveFile();

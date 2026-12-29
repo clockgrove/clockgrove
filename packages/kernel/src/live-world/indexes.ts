@@ -2,6 +2,7 @@ import {
   componentInstances,
   derivedComponentHost,
   type MovementRecord,
+  ObserverIndex,
   pendingPortalSteps,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -180,6 +181,7 @@ const NAMES = Object.keys(PLACE_INDEXES) as PlaceIndexName[];
  */
 export class PlaceIndexes {
   readonly residents = new ResidentIndex();
+  readonly observers = new ObserverIndex();
   readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
     NAMES.map((name) => [name, new Map()]),
   );
@@ -192,6 +194,8 @@ export class PlaceIndexes {
   /** The row observer that keeps the indexes; give it to the row store. */
   readonly observe = (table: string, key: string, before: unknown, after: unknown): void => {
     this.residents.observe(table, key, before, after);
+    if (table === "thing")
+      this.observers.update(before as WorldEntity | undefined, after as WorldEntity | undefined);
     for (const name of NAMES) {
       const index = PLACE_INDEXES[name];
       if (index.table !== table) continue;

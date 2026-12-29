@@ -1,6 +1,6 @@
 {
   "name": "invite_to_world",
-  "description": "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
+  "description": "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter. Use withdraw: true to end the invitation of that kind without replacing it.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -14,6 +14,9 @@
           "play",
           "watch"
         ]
+      },
+      "withdraw": {
+        "type": "boolean"
       }
     },
     "required": [

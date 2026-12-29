@@ -14,11 +14,22 @@ export function plain(code: unknown, reason: unknown) {
 }
 
 // Keep receipt facts off the guest answer while a command awaits its matching look.
-const receipts = new WeakMap<Fields, Fields>();
+const receipts = new WeakMap<Fields, { value: Fields; commandId: unknown }>();
+
+export function receiptId(outcome: Fields) {
+  return receipts.get(outcome)?.commandId;
+}
 
 export function performedOf(command: GuestCommand | undefined, sent: SentCommand, outcome: Fields) {
+  return performedFromReceipt(command, sent, receipts.get(outcome)?.value ?? {});
+}
+
+export function performedFromReceipt(
+  command: GuestCommand | undefined,
+  sent: SentCommand,
+  receipt: Fields,
+) {
   if (!command) return;
-  const receipt = receipts.get(outcome) ?? {};
   const underlying = command.underlying?.(sent, receipt);
   if (underlying)
     return guestCommands
@@ -28,7 +39,11 @@ export function performedOf(command: GuestCommand | undefined, sent: SentCommand
 }
 
 /** What a committed command says of its act; one whose `status` is refused is the whole answer. */
-export function committedOutcome(value: Fields, events: readonly Fields[]): Fields {
+export function committedOutcome(
+  value: Fields,
+  events: readonly Fields[],
+  commandId: unknown,
+): Fields {
   const said: Fields = Object.assign(
     {
       ...(value.others !== undefined && {
@@ -48,7 +63,7 @@ export function committedOutcome(value: Fields, events: readonly Fields[]): Fiel
     ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };
-  receipts.set(outcome, value);
+  receipts.set(outcome, { value, commandId });
   return outcome;
 }
 
@@ -73,9 +88,17 @@ export function waitingOutcome(id: unknown, { status: _status, ...waiting }: Fie
 }
 
 /** One of a look's `acts`, told as its call would have been had it not waited. */
-export function lookedAct({ commandId: id, act, status, value, events, ...rest }: Fields): Fields {
+export function lookedAct(
+  { commandId: id, act, status, value, events, ...rest }: Fields,
+  includeEffect: boolean,
+): Fields {
   if (status === "committed")
-    return { id, act, ...committedOutcome(message(value) ?? {}, list(events)) };
+    return {
+      id,
+      act,
+      ...(includeEffect && rest.performed !== undefined && { performed: rest.performed }),
+      ...committedOutcome(message(value) ?? {}, list(events), id),
+    };
   if (status !== "refused") return { id, act, status, ...rest };
   return {
     id,

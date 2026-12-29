@@ -165,6 +165,8 @@ export interface Maker {
   readonly reader: string;
   /** Whether speech and the line check are set; without both no line is spoken. */
   readonly speaks: boolean;
+  /** Route-specific UTF-8 limit per line, when tighter than the speech check. */
+  maxSpeechBytes?(model: string): number | undefined;
   maxCostMicrousd(call: MakeKind | "read" | "speech" | "check"): number;
   make(request: MakeRequest, options: CallOptions): Promise<MakeAnswer<MadeMedia>>;
   read<T>(request: ReadRequest<T>, options: CallOptions): Promise<MakeAnswer<T | null>>;

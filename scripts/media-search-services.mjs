@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
+import recorded from "../apps/media-desk/test/fixtures/recorded-http.json" with { type: "json" };
 import { startDesk } from "../apps/media-desk/test/recorded.ts";
+import { gatewayTranscriber } from "../apps/media-factory/src/adapters/transcription.ts";
 
 const bin = process.env.PATH.split(path.delimiter)
   .map((p) => path.join(p, "gidx"))
@@ -43,17 +45,12 @@ export async function services() {
   const free = { maxCostMicrousd: () => 0 };
   const desk = await startDesk("clear", {
     describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    transcriber: {
-      ...free,
-      transcribe: async () => ({
-        text: "Red lantern. Yellow cat.",
-        times: [
-          [12, 1000, 2000],
-          [24, 6100, 8100],
-        ],
-        costMicrousd: 0,
-      }),
-    },
+    transcriber: gatewayTranscriber({
+      apiKey: "recorded",
+      model: "deepgram/nova-3",
+      billing: { kind: "duration", microusdPerMinute: 0 },
+      fetch: async () => Response.json(recorded.deepgram),
+    }),
     tellWorld: async () => false,
   });
   onTestFinished(() => desk.close());

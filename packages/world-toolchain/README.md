@@ -38,12 +38,10 @@ npm install --save-dev "wrangler@$(node -p "require('clockgrove/package.json').p
 npx clockgrove world dev --pack pack --port 0
 ```
 
-For local turn pictures and sound, install the CLI's optional media peers alongside Wrangler.
-Run this once in the world directory before setting `WORLD_MEDIA`.
-
-```sh
-npm install --save-dev $(node -p "Object.entries(require('clockgrove/package.json').peerDependencies).map(([name,v]) => name+'@'+v).join(' ')")
-```
+For local turn pictures, set `WORLD_MEDIA='{}'` when running `clockgrove world dev`
+or [load a picture style with `--media-file`](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
+The first media launch downloads the matching factory with npm. If a local factory
+comes from a different engine revision, run the exact install command in the error.
 
 The `clockgrove.world.ready` JSON line contains the origin, scope and player credential
 for your client. Keep it private. Press Ctrl-C to stop. Run the same command again

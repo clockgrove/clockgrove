@@ -15,6 +15,7 @@ CREATE TABLE clockgrove_birth.world_invitations (
   world_id text NOT NULL,
   kind text NOT NULL CONSTRAINT world_invitations_kind_check CHECK (kind IN ('play', 'watch')),
   digest text NOT NULL CONSTRAINT world_invitations_digest_check CHECK (digest ~ '^[0-9a-f]{64}$'),
+  issued_at timestamptz NOT NULL DEFAULT '-infinity',
   PRIMARY KEY (tenant_id, world_id, kind),
   UNIQUE (tenant_id, digest),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove_birth.kept_worlds ON DELETE CASCADE
@@ -147,10 +148,12 @@ BEGIN
      WHERE i.tenant_id = t AND i.world_id = kept.world_id AND i.digest = words
   ) THEN RETURN; END IF;
   IF invited.kind = 'play' THEN
-    -- Only a fresh invitation to play lifts a removal. Other bans remain in force.
+    -- Removal clears invitations. Someone who left for good needs a later invitation,
+    -- even though others may still use the outstanding one. Other bans stay in force.
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
-      AND m.banned_at IS NOT NULL AND 'player-removed' = ANY (m.roles);
+      AND m.banned_at IS NOT NULL AND ('player-removed' = ANY (m.roles)
+        OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at));
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
       AND clockgrove.membership_in_force(m);
@@ -192,9 +195,9 @@ CREATE INDEX events_player_join_idx ON clockgrove.journal_events
   (tenant_id,timeline_id,principal_id,journal_position)
   WHERE event_type='VisitorTransition' AND payload->>'kind'='joined';
 
-CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
-RETURNS TABLE(id text, name text, self boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+CREATE FUNCTION clockgrove.world_leader_candidates(t text, w text, tl text)
+RETURNS TABLE(principal_id text, persona_id text, player_name text, starter boolean, latest bigint)
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
   WITH members AS (
     SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id,
            m.principal_id, m.membership_id, m.persona_id
@@ -221,7 +224,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       OFFSET 0
     ) e
     ORDER BY body.identity->>0, e.journal_position DESC
-  ), players AS MATERIALIZED (
+  )
     SELECT m.principal_id, m.persona_id,
       (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName') AS player_name,
       m.principal_id=k.person_id AND arrival.first IS NOT DISTINCT FROM arrival.latest AS starter,
@@ -242,6 +245,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       AND ((m.principal_id=k.person_id AND arrival.latest IS NULL) OR b.crossing
         OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
           WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.world_leader_candidates(text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
+RETURNS TABLE(id text, name text, self boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH players AS MATERIALIZED (
+    SELECT * FROM clockgrove.world_leader_candidates(t,w,tl)
   )
   -- Only players learn the leader's public identity. Never return the roster.
   SELECT persona_id, coalesce(player_name,persona_id), principal_id=clockgrove.runtime_principal_id()
@@ -268,9 +279,15 @@ BEGIN
     WHERE l.tenant_id=t AND l.world_id=w AND l.kind='live' AND leader.self
   ) THEN RETURN 'refused'; END IF;
   IF who = 'one' THEN RETURN 'one'; END IF;
-  INSERT INTO clockgrove_birth.world_invitations (tenant_id, world_id, kind, digest)
-    VALUES (t, w, invitation_kind, words)
-    ON CONFLICT ON CONSTRAINT world_invitations_pkey DO UPDATE SET digest = excluded.digest;
+  IF words IS NULL THEN
+    DELETE FROM clockgrove_birth.world_invitations i
+      WHERE i.tenant_id=t AND i.world_id=w AND i.kind=invitation_kind;
+    RETURN 'withdrawn';
+  END IF;
+  INSERT INTO clockgrove_birth.world_invitations (tenant_id, world_id, kind, digest, issued_at)
+    VALUES (t, w, invitation_kind, words, clock_timestamp())
+    ON CONFLICT ON CONSTRAINT world_invitations_pkey DO UPDATE
+      SET digest = excluded.digest, issued_at = excluded.issued_at;
   RETURN 'invited';
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.invite_to_world(text,text,text,text) FROM PUBLIC;
@@ -387,3 +404,37 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.player_memberships(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.player_memberships(text,text,text,text) TO clockgrove_runtime;
+
+-- Lock before begin_command like removal. Only a committed leave gives up the caller's return.
+CREATE FUNCTION clockgrove.give_up_return(t text, w text, tl text, departing boolean) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  person text := clockgrove.runtime_principal_id();
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN false; END IF;
+  PERFORM FROM clockgrove_birth.kept_worlds k
+    WHERE k.tenant_id=t AND k.world_id=w AND NOT k.surrendered FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+      AND l.kind='live' AND l.state='active' AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+      AND person NOT LIKE 'system:%'
+    FOR UPDATE OF m;
+  IF NOT FOUND THEN RETURN false; END IF;
+  -- A watcher or a player who can return but has left cannot invite anyone back.
+  IF NOT EXISTS (
+    SELECT FROM clockgrove.world_leader_candidates(t,w,tl) candidate
+    WHERE candidate.principal_id <> person
+  ) THEN RETURN false; END IF;
+  IF departing THEN
+    UPDATE clockgrove.world_memberships m SET revoked_at=clock_timestamp(), banned_at=statement_timestamp(),
+           roles=array_append(m.roles,'player-left')
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+        AND clockgrove.membership_in_force(m);
+  END IF;
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.give_up_return(text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.give_up_return(text,text,text,boolean) TO clockgrove_runtime;

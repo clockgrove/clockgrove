@@ -37,7 +37,7 @@ const photo = {
 const sound = {
   ...policy,
   kind: "sound",
-  transcribe: "recorded",
+  transcribe: "deepgram/nova-3",
   billing: { kind: "duration", microusdPerMinute: 1000 },
 };
 async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
@@ -57,7 +57,6 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
         AWS_REGION: "us-east-1",
         ANTHROPIC_API_KEY: randomUUID(),
       });
-    if (body.kind === "sound") env.OPENAI_API_KEY = randomUUID();
   }
   const start = performance.now();
   const task = promisify(execFile)(command, [job], {
@@ -238,7 +237,7 @@ const cases = [
       );
       const line = await invoke(
         "sound",
-        { kind: "line", words: "Rock.", voice: "fable", ...paid },
+        { kind: "line", words: "Rock.", voice: "luna", ...paid },
         undefined,
         "clear",
       );

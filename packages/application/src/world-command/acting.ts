@@ -6,7 +6,6 @@ import type {
 } from "@clockgrove/domain";
 import { findEntity } from "@clockgrove/domain";
 import {
-  actingAs,
   actingHolder,
   bodyKind,
   FACT_SENSES,
@@ -17,6 +16,7 @@ import {
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
 import type { ActPerception, VisitorAct } from "../visitor/act.js";
+import { characterHands } from "../visitor/bodies.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { familiesOf } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
@@ -63,7 +63,12 @@ export function admittedOrder(
 ): AdmittedVisitorAct | undefined {
   for (const family of familiesOf(type)) {
     const decide = family.decode({ type, payload, installed, personaId });
-    if (decide) return { family, decide };
+    if (!decide) continue;
+    const inner = family.carries?.({ payload });
+    if (!inner) return { family, decide };
+    const carried = admittedOrder(inner, installed, personaId);
+    if (carried) return { family, decide, carried: { ...carried, command: inner } };
+    return undefined;
   }
   return undefined;
 }
@@ -124,15 +129,7 @@ export function actFor(
   // Adapt only the hand projection. The entity and the journal retain character holders.
   const hands =
     person.kind === "character"
-      ? actingAs(
-          {
-            state: after.state,
-            possessions: possessions.filter(
-              ({ holder }) => holder.kind !== "persona" || holder.personaId !== body.personaId,
-            ),
-          },
-          person.objectId,
-        ).theirs.possessions
+      ? characterHands(after.state, possessions, person.objectId).possessions
       : possessions;
   const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
     const here = visitors.body(v)?.spaceId;
@@ -145,45 +142,66 @@ export function actFor(
       ? listeners.filter((one) => one.personaId === to.personaId && one.spaceId === body.spaceId)
       : [];
   const recipient = local.length === 1 ? local[0] : undefined;
-  return runVisit(
-    { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
-    {
-      ...attributed,
-      command: {
-        ...attributed.command,
-        type,
-        payload,
-        expected: { partitionRevision: after.state.revision },
+  // Only a character can confirm here. A player's standing instruction never
+  // inherits either the initiating player's receipt or the character's consent.
+  const { warningActHash: _previous, ...snapshot } = locked;
+  const visit = (
+    admitted: AdmittedVisitorAct,
+    payload: Readonly<Record<string, unknown>>,
+    warningActHash?: string,
+  ) =>
+    runVisit(
+      { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
+      {
+        ...attributed,
+        command: {
+          ...attributed.command,
+          type,
+          payload,
+          expected: { partitionRevision: after.state.revision },
+        },
       },
-    },
-    {
-      ...locked,
-      document: after,
-      visitorAnchor: body.spaceId,
-      visitorListeners: listeners,
-      holdings: {
-        possessions: hands,
-        presentPersonas: [],
-        ...(recipient && {
-          presentRecipient: {
-            recipientPersonaId: recipient.personaId,
-            recipientPrincipalId: recipient.principalId,
-            recipientWorldMembershipId: recipient.worldMembershipId,
-          },
-        }),
+      {
+        ...(actor ? snapshot : locked),
+        ...(warningActHash && { warningActHash }),
+        document: after,
+        visitorAnchor: body.spaceId,
+        visitorListeners: listeners,
+        holdings: {
+          possessions: hands,
+          presentPersonas: actor
+            ? listeners
+                .filter((one) => one.spaceId === body.spaceId && one.personaId !== body.personaId)
+                .map((one) => one.personaId)
+            : [],
+          ...(recipient && {
+            presentRecipient: {
+              recipientPersonaId: recipient.personaId,
+              recipientPrincipalId: recipient.principalId,
+              recipientWorldMembershipId: recipient.worldMembershipId,
+            },
+          }),
+        },
       },
-    },
-    {
-      ...attributed.command.attribution,
-      authorityDecisionId: request.authorityDecision.authorityDecisionId,
-    },
-    behavior,
-    after.state,
-    sensesOf(visitors, body),
-    perception,
-    locked.sharedWorld === true || visitors.shared(),
-    { visitor: body, offset, roles, ...(inspect && { inspect }), ...(settling && { settling }) },
-  );
+      {
+        ...attributed.command.attribution,
+        authorityDecisionId: request.authorityDecision.authorityDecisionId,
+      },
+      behavior,
+      after.state,
+      sensesOf(visitors, body),
+      perception,
+      locked.sharedWorld === true || visitors.shared(),
+      { visitor: body, offset, roles, ...(inspect && { inspect }), ...(settling && { settling }) },
+    );
+  const result = visit(admitted, payload);
+  if (!actor || result.outcome !== "rejected" || "confirmCommandId" in payload) return result;
+  const warning = (result.stableResult as { refusal?: { code?: string; actHash?: string } } | null)
+    ?.refusal;
+  if (warning?.code !== "confirmation-required" || !warning.actHash) return result;
+  const confirmed = { ...payload, confirmCommandId: attributed.command.commandId };
+  const retry = admittedOrder({ type, payload: confirmed }, rules, body.personaId);
+  return retry ? visit(retry, confirmed, warning.actHash) : result;
 }
 
 /** `step` with the players' acts it brought about, whose `events` and state follow its own. */

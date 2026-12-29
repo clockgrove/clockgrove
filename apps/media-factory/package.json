@@ -15,16 +15,16 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@ai-sdk/gateway": "4.0.176",
     "@anthropic-ai/sdk": "1.23.0",
     "@aws-sdk/client-rekognition": "3.1195.0",
     "@clockgrove/application": "workspace:*",
-    "@clockgrove/assetgrove-make": "1.6.0",
+    "@clockgrove/assetgrove-make": "1.8.1",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/model-gateway": "workspace:*",
     "@clockgrove/runtime": "workspace:*",
     "heic-decode": "2.1.0",
     "mediabunny": "1.66.8",
-    "openai": "7.80.0",
     "sharp": "0.35.6",
     "wavefile": "11.0.0"
   },
