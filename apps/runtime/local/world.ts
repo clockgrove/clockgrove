@@ -202,6 +202,13 @@ export interface LocalWorldOptions {
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
   /** Enable the private factory binding. Paid commands also require capped gateway access. */
+  readonly paintings?: {
+    settings: Pick<
+      import("../src/world-media.js").WorldMediaSettings,
+      "shipped" | "pictureLookDigest" | "thingIds"
+    >;
+    objects: readonly { key: string; bytes: Uint8Array }[];
+  };
   readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
   readonly mediaCommand?: Parameters<typeof localMedia>[1];
   readonly mediaSearch?: { readonly url: string; readonly key: string };
@@ -735,10 +742,16 @@ export async function runLocalWorld(
             )
           : undefined;
         const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
-        const mediaSettings = rawMedia && {
-          ...rawMedia,
-          ...pictureSettings(rawMedia.look as Record<string, unknown> | undefined, rawMedia.files),
-        };
+        const mediaSettings = rawMedia
+          ? {
+              ...rawMedia,
+              ...pictureSettings(
+                rawMedia.look as Record<string, unknown> | undefined,
+                rawMedia.files,
+              ),
+              ...options.paintings?.settings,
+            }
+          : options.paintings && { ...options.paintings.settings, shippedOnly: true };
         const serve = async (port: number) => {
           if (media && options.mediaFactory) {
             const settings = mediaSettings!;
@@ -963,7 +976,10 @@ export async function runLocalWorld(
               hyperdrives: {
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
               },
-              r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+              r2Buckets: {
+                ARTIFACTS_BUCKET: "local-artifacts",
+                ...(options.paintings && { ASSETS_BUCKET: "local-scenes" }),
+              },
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
@@ -1017,7 +1033,7 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
-                ...(media && {
+                ...(mediaSettings && {
                   WORLD_MEDIA: JSON.stringify(mediaSettings),
                 }),
                 ...(options.mediaSearch && {
@@ -1047,6 +1063,10 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (options.paintings) {
+              const assets = await runtime.getR2Bucket("ASSETS_BUCKET");
+              for (const { key, bytes } of options.paintings.objects) await assets.put(key, bytes);
+            }
             let bucket: (R2BucketLike & R2ObjectEraser) | undefined;
             openPlayerBucket = async () =>
               (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));

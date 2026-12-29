@@ -146,10 +146,10 @@ const WORLD_START_LIMIT = 10 * 60_000;
  * removes its state.
  * @param {string} pack
  * @param {AbortSignal} interrupt stops the world when aborted
- * @param {{args?: string[], env?: NodeJS.ProcessEnv}} [options] extra world dev flags and environment
+ * @param {{args?: string[], env?: NodeJS.ProcessEnv, launcher?:string}} [options] extra world dev flags and environment
  * @returns {Promise<{ready:any, secrets:string[], close:() => Promise<void>}>}
  */
-export async function startWorld(pack, interrupt, { args = [], env: extra = {} } = {}) {
+export async function startWorld(pack, interrupt, { args = [], env: extra = {}, launcher } = {}) {
   // world dev normally retains worlds between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
@@ -162,7 +162,15 @@ export async function startWorld(pack, interrupt, { args = [], env: extra = {} }
   try {
     const world = spawn(
       process.execPath,
-      [process.argv[1], "world", "dev", "--pack", pack, "--ephemeral", "--port", "0", ...args],
+      [
+        ...(launcher ? [launcher] : [process.argv[1], "world", "dev"]),
+        "--pack",
+        pack,
+        "--ephemeral",
+        "--port",
+        "0",
+        ...args,
+      ],
       { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "ignore"] },
     );
     const closed = new Promise((resolve) => world.once("close", resolve));
