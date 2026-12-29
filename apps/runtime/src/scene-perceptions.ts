@@ -2371,7 +2371,7 @@ export async function readScenePerceptions(
         );
         continue;
       }
-      const speakerPersonaId = actingPersona;
+      const speakerPersonaId: WorldPersonaId | undefined = actingPersona;
       if (
         request.after !== undefined &&
         event.principalId === principalId &&
@@ -2619,7 +2619,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_SOUND) {
-      const makerId = actingPersona;
+      const makerId: WorldPersonaId | undefined = actingPersona;
       if (!makerId) continue;
       // A shared guest is told of its own sound by the act's answer.
       if (
@@ -2668,7 +2668,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_EXAMINED) {
-      const lookerId = actingPersona;
+      const lookerId: WorldPersonaId | undefined = actingPersona;
       const { objectId, spaceId: lookedAt } = decodeVisitorExamined(event);
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;

@@ -188,7 +188,7 @@ export function contactOf(payload: unknown) {
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
-/** Only successful changes have a door effect. Barring with a carried object is a drop. */
+/** Only successful changes have a door effect. A carried bar is recorded as a drop. */
 export function doorChange(event: StoredEvent) {
   if (event.type === VISITOR_MOBILITY)
     return (event.payload as MobilityPayload).barTarget ? "bar" : undefined;
@@ -202,6 +202,8 @@ export function doorChange(event: StoredEvent) {
       return "force";
     case "barred":
       return "bar";
+    default:
+      return undefined;
   }
 }
 
