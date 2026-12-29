@@ -3,7 +3,8 @@ import { assistsOff } from "../player-assists.js";
 import type { GuestCommonsAction } from "./family.js";
 import { guestFamilies, inOrder } from "./listed-families.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
-import { type Fields, kind, list, message, text, ticket } from "./schema.js";
+import { requestReplies } from "./request-reply.js";
+import { type Fields, kind, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 const families = inOrder(
@@ -81,20 +82,22 @@ defineSharedTool<Args>({
         !(action.help === "lift" ? action.objectId : action.exit))
     ) {
       const look = await lookAt(token, scope);
-      const matches = [...list(look.lifts), ...list(look.wayHelp)]
-        .flatMap((request) => list(request.actions))
-        .filter((choice) =>
-          Object.entries(action).every(([field, value]) => choice[field] === value),
-        );
+      const matches = requestReplies(look, action);
       if (matches.length !== 1)
         return {
           outcome: {
             status: "refused",
             code: "request-unclear",
-            reason: "Choose one request from lifts or wayHelp in your look.",
+            reason: "Choose one request from lifts, wayHelp, gifts or holdsFor in your look.",
           },
         };
-      Object.assign(action, matches[0]);
+      const match = matches[0]!;
+      if (match.command === "mobility")
+        return perform(token, scope, "mobility", { action: match.action });
+      return perform(token, scope, "commons", {
+        action: match.action,
+        ...(args.confirm !== undefined && { confirmCommandId: args.confirm }),
+      });
     }
     const result: Fields = await perform(token, scope, "commons", {
       action,

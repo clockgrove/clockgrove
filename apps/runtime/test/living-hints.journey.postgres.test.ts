@@ -95,8 +95,12 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
   expect((await call("play_hint", { token: guided, backTo: "beacon.hall" })).value.outcome).toEqual(
     off,
   );
-  const other = await begin("guided");
-  expect((await other.ask("nudge")).hint.text).toBe("Look again.");
+  const { ask: alone } = await begin("alone");
+  expect((await alone("nudge")).outcome).toEqual({
+    status: "refused",
+    code: "no-hint",
+    reason: "You are on your own.",
+  });
   expect((await call("play_look", { token: guided })).value).toMatchObject({
     assists: false,
     may: { act: [] },
@@ -108,12 +112,6 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
   expect((await ask("nudge")).hint.text).toBe("Look again.");
   expect((await ask("pointer")).hint.text).toBe("Think it over.");
   expect((await ask("answer")).hint.text).toBe("Think it over.");
-  const { ask: alone } = await begin("alone");
-  expect((await alone("nudge")).outcome).toEqual({
-    status: "refused",
-    code: "no-hint",
-    reason: "You are on your own.",
-  });
   const { token, ask: secret } = await begin("secret");
   const recap = (await call("play_recap", { token })).value;
   expect(recap.games[0].endsWhen[0]).toEqual({

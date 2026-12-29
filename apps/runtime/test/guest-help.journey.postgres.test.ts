@@ -119,7 +119,13 @@ it("shows both sides, visible requests and answers, and ends help on release, mo
   expect((await cy.play({ kind: "decline", personId: ada.id })).outcome.status).toBe("committed");
   expect((await ada.look()).lifts).toBeUndefined();
   await ada.act({ ...steady, personId: cy.id });
-  const agreed = await cy.play({ kind: "accept" });
+  await di.go("south");
+  await di.act({ ...lift, personId: cy.id });
+  expect((await cy.play({ kind: "accept" })).outcome).toMatchObject({
+    status: "refused",
+    code: "request-unclear",
+  });
+  const agreed = await cy.play({ kind: "accept", personId: ada.id });
   expect(agreed.outcome.status).toBe("committed");
   expect(agreed.look.wayHelp[0]).toMatchObject({ exit: "rope", actions: [release] });
   await journalOf(world).replays();
@@ -167,10 +173,20 @@ it("answers a remembered way in darkness without teaching its name to the helper
 it("greets a visible resident without a topic", async ({ onTestFinished }) => {
   const world = await (await guestWorlds(onTestFinished))("greet", true, undefined, {
     tellDeeds: true,
+    policy: { carrying: true },
   });
   const ada = await player(world, "Ada");
   const bo = await player(world, "Bo");
   const greeting = await ada.play({ kind: "talk", personId: "beacon.master" });
   expect(greeting.outcome).toMatchObject({ status: "committed", talkId: expect.any(String) });
   expect((await bo.look()).speech).toContainEqual(expect.objectContaining({ text: "Hello." }));
+
+  const hammer = "beacon.hammer";
+  const carry = (act: string) =>
+    ada.play({ kind: "carry", act, thingId: hammer, ...(act === "give" && { toId: bo.id }) });
+  expect((await carry("pickup")).outcome.status).toBe("committed");
+  await ada.play({ kind: "ask-hold", objectId: hammer, personId: bo.id });
+  expect((await bo.play({ kind: "decline" })).outcome.status).toBe("committed");
+  expect((await carry("give")).outcome.status).toBe("committed");
+  expect((await bo.play({ kind: "accept", personId: ada.id })).look.inventory).toContain(hammer);
 });
