@@ -138,13 +138,40 @@ export function archetype(entity: WorldEntity) {
   return entity.archetypeId.split("@")[0]!;
 }
 
-/** How far an archetype lets a thing go, which no binding widens. */
+type Ceiling = VisitorMobility["archetypes"][number]["mobility"];
+const ceilings = new WeakMap<VisitorMobility["archetypes"], ReadonlyMap<string, Ceiling>>();
+
+/** Index once per pack, since a scene checks every visible thing for several offers. */
+function ceilingByKind({ archetypes }: VisitorMobility) {
+  let index = ceilings.get(archetypes);
+  if (!index) {
+    index = new Map(archetypes.map(({ id, mobility }) => [id, mobility]));
+    ceilings.set(archetypes, index);
+  }
+  return index;
+}
+
+/** Pack limits take precedence over portable engine kinds and the caller's unlisted default. */
 // package-export
-export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetypeId: string) {
+export function ceilingOf(
+  policy: Pick<InstalledMap, "mobility">,
+  archetypeId: string,
+  unlisted?: "anchored" | "world",
+): Ceiling;
+export function ceilingOf(
+  policy: Pick<InstalledMap, "mobility">,
+  archetypeId: string,
+  unlisted: null,
+): Ceiling | null;
+export function ceilingOf(
+  { mobility }: Pick<InstalledMap, "mobility">,
+  archetypeId: string,
+  unlisted: "anchored" | "world" | null = "anchored",
+) {
   const id = archetypeId.split("@")[0]!;
   return (
-    mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
-    (isBroughtArchetype(archetypeId) || archetypeId === PIECE_ARCHETYPE ? "world" : "anchored")
+    (mobility && ceilingByKind(mobility).get(id)) ??
+    (isBroughtArchetype(archetypeId) || archetypeId === PIECE_ARCHETYPE ? "world" : unlisted)
   );
 }
 

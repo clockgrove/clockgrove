@@ -12,7 +12,13 @@ import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityState,
+  resolve,
+  type Visitor,
+} from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 import { exitDenial } from "./ways.js";
@@ -132,16 +138,15 @@ export function onLead(state: WorldState, spaceId: string, held: readonly string
 }
 
 /** Whether the pack's mobility keeps someone in their room: a ceiling, or a denial naming them. */
-export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
-  const denied = mobility?.bindings.some(
+export function staysInRoom(policy: VisitorMap, body: WorldEntity) {
+  const denied = policy.mobility?.bindings.some(
     ({ scopeType, scopeId, rules }) =>
       rules.crossSpace === "deny" &&
       ((scopeType === "object" && scopeId === body.objectId) ||
         (scopeType === "archetype" && scopeId === bodyKind(body))),
   );
   if (denied) return true;
-  const profile = mobility?.archetypes.find(({ id }) => id === bodyKind(body));
-  return profile !== undefined && profile.mobility !== "world";
+  return ceilingOf(policy, body.archetypeId, "world") !== "world";
 }
 
 /** Why a body cannot climb `exit`, from the hands its kind has; undefined when it can take it. */
@@ -198,13 +203,11 @@ function mayTake(
   resident: boolean,
 ) {
   if (!policy.mobility || things.length === 0) return true;
-  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
-  // With no ceiling of its own, a contained thing the pack shows visitors is fixed in place.
-  const fixed = ({ objectId, containment }: WorldEntity) =>
-    containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
-  const held = things.some((thing) => {
-    const ceiling = ceilings.get(bodyKind(thing));
-    return ceiling === undefined ? fixed(thing) : ceiling !== "world";
+  // Only objects the pack shows visitors default to fixed. Unlisted hidden contents go along.
+  const held = things.some(({ objectId, containment, archetypeId }) => {
+    const ceiling = ceilingOf(policy, archetypeId, null);
+    if (ceiling !== null) return ceiling !== "world";
+    return containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
   });
   if (held) return false;
   const { objectId, spaceId } = character;
