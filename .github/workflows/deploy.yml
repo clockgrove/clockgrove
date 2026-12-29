@@ -106,7 +106,7 @@ jobs:
         with:
           node-version: 26.15.0
           package-manager-cache: false
-      - name: Require the cave engine's five passing manual shares
+      - name: Require the cave engine's complete set of passing manual shares
         if: github.repository == 'clockgrove/cave-crawl'
         env:
           GH_TOKEN: ${{ secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
