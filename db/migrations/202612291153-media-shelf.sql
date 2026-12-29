@@ -33,6 +33,17 @@ CREATE TABLE clockgrove.media_shelf (
 ALTER TABLE clockgrove.media_shelf ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.media_shelf FORCE ROW LEVEL SECURITY;
 
+-- Private-game withdrawals bar stale looks without ending the host world's undo history.
+CREATE TABLE clockgrove.media_shelf_withdrawals (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  object_id text NOT NULL,
+  PRIMARY KEY (tenant_id,world_id,object_id),
+  FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
+);
+ALTER TABLE clockgrove.media_shelf_withdrawals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.media_shelf_withdrawals FORCE ROW LEVEL SECURITY;
+
 CREATE FUNCTION clockgrove.begin_media_shelf(t text,w text,player text,m text,
   job uuid,allowance bigint,reserve bigint,details jsonb)
 RETURNS TABLE(status text,result bytea,failure_reason text)
@@ -56,6 +67,8 @@ BEGIN
     PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
     IF EXISTS (SELECT FROM clockgrove.media_forgettings
                WHERE tenant_id=t AND world_id=w AND object_id=ANY(shown))
+       OR EXISTS (SELECT FROM clockgrove.media_shelf_withdrawals
+                  WHERE tenant_id=t AND world_id=w AND object_id=ANY(shown))
        OR EXISTS (SELECT FROM clockgrove.journal_events
                   WHERE tenant_id=t AND world_id=w AND event_type='visitor.withdrawn'
                     AND payload->>'objectId'=ANY(shown)) THEN
@@ -185,8 +198,8 @@ BEGIN
   -- Private games sweep their own media in SQLite. The insert trigger removes
   -- existing paintings and the marker bars a look read before withdrawal.
   PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  INSERT INTO clockgrove.media_forgettings(tenant_id,world_id,object_id,swept_at)
-    VALUES(t,w,id,statement_timestamp()) ON CONFLICT DO NOTHING;
+  INSERT INTO clockgrove.media_shelf_withdrawals(tenant_id,world_id,object_id)
+    VALUES(t,w,id) ON CONFLICT DO NOTHING;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.delete_media_shelf_thing(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.delete_media_shelf_thing(text,text,text) TO clockgrove_runtime;
@@ -195,7 +208,7 @@ CREATE FUNCTION clockgrove.forget_shelf_thing() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE gone text;
 BEGIN
-  IF TG_TABLE_NAME='media_forgettings' THEN
+  IF TG_TABLE_NAME IN ('media_forgettings','media_shelf_withdrawals') THEN
     gone := NEW.object_id;
   ELSE
     gone := NEW.payload->>'objectId';
@@ -205,6 +218,8 @@ BEGIN
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_shelf_thing() FROM PUBLIC;
+CREATE TRIGGER private_withdrawal_forget_shelf AFTER INSERT ON clockgrove.media_shelf_withdrawals
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_shelf_thing();
 CREATE TRIGGER media_forgotten_forget_shelf AFTER INSERT ON clockgrove.media_forgettings
   FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_shelf_thing();
 CREATE TRIGGER media_withdrawn_forget_shelf AFTER INSERT ON clockgrove.journal_events
@@ -378,6 +393,7 @@ BEGIN
   d135_checks AS (DELETE FROM clockgrove.player_media_checks WHERE tenant_id = t AND world_id = ANY (doomed)),
   d135_counts AS (DELETE FROM clockgrove.player_media_counts WHERE tenant_id = t AND world_id = ANY (doomed)),
   d135_media AS (DELETE FROM clockgrove.world_media WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d135_shelf_withdrawals AS (DELETE FROM clockgrove.media_shelf_withdrawals WHERE tenant_id = t AND world_id = ANY (doomed)),
   d135_shelf AS (DELETE FROM clockgrove.media_shelf WHERE tenant_id = t AND world_id = ANY (doomed)),
   d136 AS (DELETE FROM clockgrove.world_memberships WHERE tenant_id = t AND world_id = ANY (doomed)),
   d137 AS (DELETE FROM clockgrove.world_modes WHERE tenant_id = t AND world_id = ANY (doomed)),

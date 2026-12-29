@@ -41,6 +41,7 @@ BEGIN
       VALUES (hostile,clockgrove.media_world_digest(hostile,hostile),gen_random_uuid());
     INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
       VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
+    INSERT INTO clockgrove.media_shelf_withdrawals VALUES (hostile, hostile, 'withdrawn');
     INSERT INTO clockgrove.media_shelf
       (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,
        personas,things,place,light,scene)

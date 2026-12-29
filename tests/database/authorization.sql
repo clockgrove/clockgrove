@@ -236,6 +236,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_forgettings', 'none'),
   ('clockgrove', 'media_search_items', 'none'),
   ('clockgrove', 'media_shelf', 'none'),
+  ('clockgrove', 'media_shelf_withdrawals', 'none'),
   ('clockgrove', 'media_writings', 'none'),
   ('clockgrove', 'member_news', 'none'),
   ('clockgrove', 'member_news_addresses', 'none'),
