@@ -25,6 +25,7 @@ import {
   withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
+  actingAs,
   actingHolder,
   applyPlayerStart,
   emptyVisitorSenses,
@@ -44,6 +45,23 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { VisitorFactEvent } from "./family.js";
 import { decodeVisitorSense } from "./senses.js";
 import { decodeVisitorTransition } from "./transitions.js";
+
+/** Present a character's hands to visitor rules without borrowing a namesake visitor's things. */
+export function characterHands(
+  state: WorldState,
+  possessions: readonly Possession[],
+  actorId: ObjectId,
+) {
+  return actingAs(
+    {
+      state,
+      possessions: possessions.filter(
+        ({ holder }) => holder.kind !== "persona" || holder.personaId !== String(actorId),
+      ),
+    },
+    actorId,
+  ).theirs;
+}
 
 /** The visitor a recorded event is of. */
 export function visitorOf(

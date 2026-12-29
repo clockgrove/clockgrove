@@ -4,15 +4,16 @@
 // test-reason: The OS launch boundary, installed renderer, workerd and PostgreSQL must all participate.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { lighthouseSource, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
+import { mediaRegistry } from "./media-registry.js";
 
 const root = resolve(import.meta.dirname, "../../..");
 const factory = join(root, "apps/media-factory");
@@ -21,16 +22,8 @@ const sharp = createRequire(join(factory, "package.json"))("sharp");
 it("draws the lighthouse in a large local style through both launchers", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "local-media-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-  const { env } = await installRuntime(cwd);
-  // Supply the published optional media peers from the offline installation.
-  const installed = join(cwd, "node_modules/clockgrove");
-  const { peerDependencies } = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
-  for (const name of Object.keys(peerDependencies)) {
-    if (name === "wrangler") continue;
-    const target = join(cwd, "node_modules", name);
-    await mkdir(dirname(target), { recursive: true });
-    await symlink(join(factory, "node_modules", name), target, "dir");
-  }
+  const [options, registryEnv] = await Promise.all([installRuntime(cwd), mediaRegistry(cwd)]);
+  const env = { ...options.env, ...registryEnv };
   await writePack(
     join(cwd, "pack"),
     await lighthouseSource((policy) => ({

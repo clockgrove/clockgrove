@@ -100,47 +100,63 @@ const FLOOR: Record<(typeof SET_FLOORS)[number], [number, number]> = {
 
 // Decision: four soft heel strikes at the usual walking pace. A longer decay than
 // the stone click keeps the steps audible alongside a short spoken line.
-function plainSteps(): SetSound {
+function plainSteps(): Float32Array {
   const samples = new Float32Array(2 * RATE);
   for (const at of [0.1, 0.55, 1, 1.45]) strike(samples, at, 180, 0.1, 0.2, Math.round(at * 10));
-  return { bytes: wav(samples) };
+  return samples;
+}
+
+function doorSamples() {
+  const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
+  strike(door, 1.05, 70, 0.12, 0.6);
+  return door;
 }
 
 export function doorSound() {
-  const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
-  strike(door, 1.05, 70, 0.12, 0.6);
-  return wav(door);
+  return wav(doorSamples());
 }
 
 /** The ready-made set, made by code: the same bytes on every start. */
 export function readySet(): SoundSet {
   const set = new Map<string, SetSound>();
-  const add = (key: string, samples: Float32Array) => set.set(key, { bytes: wav(samples) });
-  add(
-    "wind",
-    noise(4, 11, 0.02, (t) => 0.5 + 0.3 * Math.sin(t * 1.3)),
-  );
-  const water = noise(4, 12, 0.3, () => 0.15);
-  const drip = random(13);
-  for (let i = 0; i < 12; i++) strike(water, drip() * 3.8, 600 + drip() * 900, 0.03, 0, i + 20);
-  add("water", water);
+  // A command constructs a fresh set for one play. Encode only the cues it reads.
+  function add(key: string, samples: () => Float32Array) {
+    let bytes: Uint8Array | undefined;
+    set.set(key, {
+      get bytes() {
+        return (bytes ??= wav(samples()));
+      },
+    });
+  }
+  add("wind", () => noise(4, 11, 0.02, (t) => 0.5 + 0.3 * Math.sin(t * 1.3)));
+  add("water", () => {
+    const water = noise(4, 12, 0.3, () => 0.15);
+    const drip = random(13);
+    for (let i = 0; i < 12; i++) strike(water, drip() * 3.8, 600 + drip() * 900, 0.03, 0, i + 20);
+    return water;
+  });
   for (const floor of SET_FLOORS) {
-    const steps = new Float32Array(2 * RATE);
-    const [hz, decay] = FLOOR[floor];
-    for (const at of [0.1, 0.55, 1.0, 1.45]) strike(steps, at, hz, decay, 0.5, Math.round(at * 10));
-    add(`footsteps.${floor}`, steps);
+    add(`footsteps.${floor}`, () => {
+      const steps = new Float32Array(2 * RATE);
+      const [hz, decay] = FLOOR[floor];
+      for (const at of [0.1, 0.55, 1.0, 1.45])
+        strike(steps, at, hz, decay, 0.5, Math.round(at * 10));
+      return steps;
+    });
   }
   set.set("footsteps", set.get("footsteps.stone") as SetSound);
-  set.set("footsteps.dark", plainSteps());
-  set.set("door", { bytes: doorSound() });
+  add("footsteps.dark", plainSteps);
+  add("door", doorSamples);
   for (const material of SET_MATERIALS)
     for (const floor of SET_FLOORS) {
-      const fall = new Float32Array(Math.round(1 * RATE));
-      const [hz, decay, bright] = MATERIAL[material];
-      const [floorHz, floorDecay] = FLOOR[floor];
-      strike(fall, 0.02, floorHz, floorDecay, 0.2);
-      strike(fall, 0.02, hz, decay, bright);
-      add(`drop.${material}.${floor}`, fall);
+      add(`drop.${material}.${floor}`, () => {
+        const fall = new Float32Array(Math.round(1 * RATE));
+        const [hz, decay, bright] = MATERIAL[material];
+        const [floorHz, floorDecay] = FLOOR[floor];
+        strike(fall, 0.02, floorHz, floorDecay, 0.2);
+        strike(fall, 0.02, hz, decay, bright);
+        return fall;
+      });
     }
   return set;
 }
@@ -205,7 +221,7 @@ export function soundSource(
     async sound(key, want, signal) {
       const ready = set.get(key);
       if (ready !== undefined) return ready;
-      if (key === "footsteps.dark") return set.get("footsteps") ?? plainSteps();
+      if (key === "footsteps.dark") return set.get("footsteps") ?? { bytes: wav(plainSteps()) };
       // Kept by key and kind: a sound heard from another side is the same sound.
       const name = sha256(JSON.stringify([key, want.kind]));
       const kept = await shelf.read(name).catch(() => undefined);

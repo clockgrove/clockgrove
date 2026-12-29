@@ -69,7 +69,10 @@ async function check(
         acceptsGifts: [],
         archetypes: policy.mobility!.archetypes.map((a) => ({
           ...a,
-          mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
+          mobility:
+            a.id === "beacon.hammer-kind" || (mode === "resident" && a.id === "beacon.chair-kind")
+              ? "world"
+              : "anchored",
         })),
         bindings: [
           ...policy.mobility!.bindings,
@@ -100,7 +103,7 @@ async function check(
           ...(resident && {
             turns: {
               acts: ["take"],
-              pieces: [hammer],
+              pieces: mode === "resident" ? [hammer, "beacon.chair"] : [hammer],
               leaveOnExit: false,
               characters: [
                 { actorId: "beacon.master", model: { alias: "choose", maxCostMicrousd: 1 } },
