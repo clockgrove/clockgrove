@@ -1772,7 +1772,7 @@ export async function readScenePerceptions(
             handled?.(event, item, verb, other);
           }
         }
-        if (media || event.type !== VISITOR_USE) continue;
+        if (media || (event.type !== VISITOR_USE && event.type !== VISITOR_REFEREE)) continue;
       } else if (own && handled && (!dark || event.type === VISITOR_SENSE)) {
         noteHandling(event, visitors, visitor, handled);
       }
@@ -2260,16 +2260,16 @@ export async function readScenePerceptions(
       const projectHandling = async () => {
         const actor = actingPersona;
         if (!visitors || !actor || !(await sees())) return;
-        if (
+        const skipOwnAct =
           actor === personaId &&
           event.attribution.worldMembershipId === worldMembershipId &&
           !(
             (event.type === VISITOR_USE || event.type === VISITOR_MOBILITY) &&
             (event.payload as { damage?: unknown }).damage
           ) &&
-          !askedResident(event)
-        )
-          return;
+          !askedResident(event);
+        // The actor's notebook also records what moved on their side of the way.
+        if (skipOwnAct && !(handled && event.type === VISITOR_FASTENING)) return;
         if (claim) {
           const thing = at.entities.find(({ objectId }) => objectId === claim);
           if (!thing || thing.spaceId !== spaceId || dark) return;
@@ -2313,6 +2313,7 @@ export async function readScenePerceptions(
             });
           }
         }
+        if (skipOwnAct) return;
         const act =
           visible &&
           (await describeHandling(
@@ -2389,7 +2390,12 @@ export async function readScenePerceptions(
         });
       }
       if (described && event.type === VISITOR_USE) continue;
-      if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
+      if (
+        event.type !== VISITOR_USE &&
+        event.type !== VISITOR_FASTENING &&
+        event.type !== VISITOR_REFEREE
+      )
+        continue;
     }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
