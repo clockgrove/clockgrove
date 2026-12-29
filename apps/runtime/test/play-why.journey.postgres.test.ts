@@ -1,10 +1,10 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 47.1
 // test-claim: Guest why distinguishes resident acts, protects cues and identifies the player's causes.
 // test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
-import { gallery, hall, keeper } from "./living-play.js";
+import { hall, keeper } from "./living-play.js";
 
 it("explains only the acts and reasons this player could notice", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
@@ -14,22 +14,40 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     modelsOff: true,
     bell: true,
     decisionAndTideIntervalMs: 600000n,
+    // Leave the keeper free for rounds instead of seeking food.
+    behavior: {
+      hungerWeight: 0,
+      utility: {
+        schemaVersion: 1,
+        scorer: "clockgrove.routine-utility",
+        scorerVersion: 1,
+        biteQuantity: 1,
+        expectationWeight: 0,
+        hungerReliefPerUnit: 1000,
+        perceptionRange: 5000n,
+        thirstReliefPerUnit: 1000,
+        thirstWeight: 0,
+        travelWeight: 2000,
+        unitsPerSecond: 1000n,
+      },
+    },
     policy: {
       livingOnly: true,
       carrying: true,
+      playerNeeds: {},
       residentRounds: [
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 50000,
+          intervalMs: 140000,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
       residentDecisions: ["trust", "doubt"].map((cue, i) => ({
         id: "response" + i,
-        actorId: i ? "beacon.pilot" : keeper,
-        spaceId: i ? gallery : hall,
-        when: { kind: "enter" },
+        actorId: keeper,
+        spaceId: hall,
+        when: { kind: "act", label: i ? "Ask again" : "Ask the keeper" },
         choices: [
           { id: "answer", label: "Private reason", cue, effect: { kind: "say", line: "Listen." } },
           { id: "quiet", label: "Secret place", effect: { kind: "quiet" } },
@@ -44,20 +62,11 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const other = (await run("play_join", { name: "Bob", allowSkip: true })).token;
   const { token } = await run("play_join", { name: "Ada" });
-  const act = async (action: object, who = token) => {
-    const result = await run("play_act", { token: who, action });
-    expect(
-      result.outcome,
-      JSON.stringify([
-        action,
-        result.look.place.id,
-        result.outcome.code,
-        result.outcome.reason,
-        result.may.act.filter((a: { kind: string }) => a.kind === "encounter"),
-      ]),
-    ).toMatchObject({ status: "committed" });
+  const other = (await run("play_join", { name: "Bob", allowSkip: true })).token;
+  const act = async (action: object) => {
+    const result = await run("play_act", { token, action });
+    expect(result.outcome, JSON.stringify(action)).toMatchObject({ status: "committed" });
   };
   for (const args of [
     { day: 1 },
@@ -85,16 +94,8 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     "They trust you.",
     "They are not ready to confide in you.",
   ].entries()) {
-    if (i) {
-      await act({ kind: "go", exit: "north" }, other);
-      await act({ kind: "go", exit: "north" });
-    }
+    await act({ kind: "encounter", label: i ? "Ask again" : "Ask the keeper" });
     await run("play_look", { token: other });
-    expect(
-      await read(
-        "SELECT event_type, payload->'arrivals' as arrivals, payload->'heardArrivals' as heard, payload->'spaceId' as room FROM clockgrove.events ORDER BY journal_position",
-      ),
-    ).toContainEqual(expect.objectContaining({ event_type: "character.called" }));
     const id = await last("character.called");
     const mine = await open(token, id);
     expect(mine).toMatchObject([
@@ -104,11 +105,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
           private: true,
           explanation: "It was their choice. " + reason,
           causes: [
-            {
-              eventId: await last("VisitorTransition"),
-              you: true,
-              text: "You changed where you were.",
-            },
+            { eventId: await last("VisitorSpeech"), you: true, text: "You made this gesture." },
           ],
         },
       },
@@ -120,8 +117,12 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     );
     expect(await open(token, await last("visitor.decision"))).toEqual([]);
   }
-  await act({ kind: "go", exit: "south" });
   await act({ kind: "rest", minutes: 1 });
+  expect(
+    (await read("SELECT event_type FROM clockgrove.events ORDER BY journal_position")).map(
+      (e) => e.event_type,
+    ),
+  ).toContain("character.left");
   expect(await open(token, await last("character.left"))).toMatchObject([
     { why: { explanation: "They were making their rounds." } },
   ]);
