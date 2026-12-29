@@ -4,7 +4,7 @@
 // test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
-import { hall, keeper } from "./living-play.js";
+import { gallery, hall, keeper } from "./living-play.js";
 
 it("explains only the acts and reasons this player could notice", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
@@ -13,7 +13,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     steadyWeather: true,
     modelsOff: true,
     bell: true,
-    decisionAndTideIntervalMs: 60000n,
+    decisionAndTideIntervalMs: 600000n,
     policy: {
       livingOnly: true,
       carrying: true,
@@ -21,15 +21,15 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 10000,
+          intervalMs: 50000,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
       residentDecisions: ["trust", "doubt"].map((cue, i) => ({
         id: "response" + i,
-        actorId: keeper,
-        spaceId: hall,
-        when: { kind: "act", label: i ? "Ask again" : "Ask the keeper" },
+        actorId: i ? "beacon.pilot" : keeper,
+        spaceId: i ? gallery : hall,
+        when: { kind: "enter" },
         choices: [
           { id: "answer", label: "Private reason", cue, effect: { kind: "say", line: "Listen." } },
           { id: "quiet", label: "Secret place", effect: { kind: "quiet" } },
@@ -44,10 +44,10 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const { token } = await run("play_join", { name: "Ada" });
   const other = (await run("play_join", { name: "Bob", allowSkip: true })).token;
-  const act = async (action: object) => {
-    const result = await run("play_act", { token, action });
+  const { token } = await run("play_join", { name: "Ada" });
+  const act = async (action: object, who = token) => {
+    const result = await run("play_act", { token: who, action });
     expect(
       result.outcome,
       JSON.stringify([
@@ -85,7 +85,10 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     "They trust you.",
     "They are not ready to confide in you.",
   ].entries()) {
-    await act({ kind: "encounter", label: i ? "Ask again" : "Ask the keeper" });
+    if (i) {
+      await act({ kind: "go", exit: "north" }, other);
+      await act({ kind: "go", exit: "north" });
+    }
     await run("play_look", { token: other });
     const id = await last("character.called");
     const mine = await open(token, id);
@@ -96,7 +99,11 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
           private: true,
           explanation: "It was their choice. " + reason,
           causes: [
-            { eventId: await last("VisitorSpeech"), you: true, text: "You made this gesture." },
+            {
+              eventId: await last("VisitorTransition"),
+              you: true,
+              text: "You changed where you were.",
+            },
           ],
         },
       },
@@ -108,6 +115,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     );
     expect(await open(token, await last("visitor.decision"))).toEqual([]);
   }
+  await act({ kind: "go", exit: "south" });
   await act({ kind: "rest", minutes: 1 });
   expect(await open(token, await last("character.left"))).toMatchObject([
     { why: { explanation: "They were making their rounds." } },
