@@ -33,7 +33,7 @@ export interface LookReads {}
 
 type View = ReturnType<typeof lookAsVisitor>;
 
-export type VisitorLook = View & { readonly premise?: string; readonly moves?: number } & {
+export type VisitorLook = View & { readonly premise?: string; readonly introductions?: readonly string[]; readonly moves?: number } & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
 };
 
@@ -89,6 +89,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
+  readonly introductions?: ReadonlySet<string>;
   readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
 

@@ -6,9 +6,10 @@ import {
   visitorHandle,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { presentVisitors } from "@clockgrove/persistence";
-import { recognisesVisitorsAt } from "../scene-perceptions.js";
-import type { Look } from "./family.js";
+import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import { presentVisitors, visitorSince } from "@clockgrove/persistence";
+import { readScenePerceptions, recognisesVisitorsAt } from "../scene-perceptions.js";
+import type { Look, SightedRead } from "./family.js";
 
 function withoutSight({ sight, view, state }: Look) {
   return (
@@ -45,29 +46,62 @@ export function visiblePeople(look: Look, people: readonly string[]) {
 // Sensing and care use the same authorised roster within a single look.
 const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 
-/**
- * A visitor can recognise voices in darkness, but that does not let them count cards in other hands.
- * A sightless body learns speakers through actual hearings, never from silent presence.
- */
+/** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
+export async function recognisedLook<T extends Look>(
+  look: T,
+  { reader, context }: Pick<SightedRead, "reader" | "context">,
+): Promise<T & Look> {
+  if (!withoutSight(look)) return look;
+  const { client, visitor, authorization, head, sight } = look;
+  const introductions = new Set<string>([visitor.personaId]);
+  if (!look.watching && context.privacyCeiling.allowedCategories.includes("public_scene")) {
+    const since = await visitorSince(client, authorization, visitor);
+    if (since !== undefined && since <= head) {
+      const { tenantId, worldId, timelineId, spaceId } = visitor;
+      const senses = visitorBodySenses(sight.policy);
+      await readScenePerceptions(client, reader, context, {
+        principalId: authorization.principalId,
+        acknowledgedRevision: null,
+        connectionVersion: 1,
+        audience: { tenantId, worldId, timelineId, spaceId, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
+      }, {
+        after: since > 0n ? since - 1n : 0n,
+        describe: false,
+        cues: [],
+        guestEvidence: {
+          page: { through: head, complete: () => false },
+          sawPlayer(id) { introductions.add(id); },
+          joined() {
+            introductions.clear();
+            introductions.add(visitor.personaId);
+          },
+          perceived(frame, _sequence, source, _category, subject, _said, people) {
+            if (frame.detailLevel !== "full") return;
+            if (frame.modality === "sound" && !senses.includes("hearing")) return;
+            if ("speech" in frame && frame.speech && !source.residentSpeaker)
+              introductions.add(frame.speech.speakerPersonaId);
+            if (subject) introductions.add(subject.personId);
+            for (const one of people ?? [])
+              if (one.kind === "persona") introductions.add(one.personaId);
+          },
+        },
+      });
+    }
+  }
+  return {
+    ...look, introductions,
+    person: (id: string) => introductions.has(id) ? look.person(id) : { id, name: "Someone", kind: "visitor" },
+  };
+}
+
 export async function peopleHere(
   look: Look,
   sightOnly = false,
 ): ReturnType<typeof presentVisitors> {
-  const { client, authorization, visitor, state, resources, view, sight } = look;
+  const { client, authorization, visitor, state, resources, view, sight, introductions } = look;
   if (!sight.beside?.length) return [];
-  const senses = visitorBodySenses(sight.policy);
-  if (!senses.includes("sight")) return [];
   const dark = withoutSight(look);
-  if (
-    (dark && (sightOnly || !senses.includes("hearing"))) ||
-    !recognisesVisitorsAt(
-      state,
-      resources,
-      view.spaceId,
-      visitor.personaId,
-      dark ? "sound" : "sight",
-    )
-  )
+  if (dark ? sightOnly || !introductions : !recognisesVisitorsAt(state, resources, view.spaceId, visitor.personaId, "sight"))
     return [];
   const previous = rosters.get(look);
   if (previous) return previous;
@@ -75,7 +109,7 @@ export async function peopleHere(
     client,
     authorization,
     visitor,
-    sight.beside.filter((body) => !screenedByCover(state, view.spaceId, body.coverId)),
+    sight.beside.filter((body) => (!dark || introductions?.has(body.personaId)) && !screenedByCover(state, view.spaceId, body.coverId)),
   );
   rosters.set(look, people);
   return people;

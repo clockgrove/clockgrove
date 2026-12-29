@@ -152,7 +152,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             sameHolder(invitation(lift, lifter.person)?.by ?? bearers[0]!, person),
           );
           const asker = invitation(lift, lifter.person)?.by;
-          const id = by?.id ?? (asker?.kind === "persona" ? asker.personaId : undefined);
+          const id = by?.id ?? (asker?.kind === "persona" ? asker.personaId : pendingLift(lift, lifter.person));
           if (!id) return [];
           return (["accept", "decline"] as const).map((kind) => {
             const action = {
@@ -202,9 +202,14 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     if ("exit" in lifting) return helpAtWay(act, lifting);
 
     if (lifting.kind === "hold-for") return askHold(act, lifting.objectId, lifting.personId);
-    const other = findPerson(act, lifting.personId);
-    if (!other) return refused({ code: "not-present", reason: "That person is not here." });
     const reply = lifting.kind !== "lift";
+    // A hidden resident can be addressed only by the invitation to this helper.
+    const guided = reply && /^pending-lift-\d+$/u.test(lifting.personId)
+      ? openLifts(state).find((lift) => pendingLift(lift, lifter.person) === lifting.personId)
+      : undefined;
+    const inviter = guided && invitation(guided, lifter.person)?.by;
+    const other = inviter?.kind === "character" ? inviter : findPerson(act, lifting.personId);
+    if (!other) return refused({ code: "not-present", reason: "That person is not here." });
     const request = reply
       ? openLifts(state).find((lift) => {
           const ask = invitation(lift, lifter.person);

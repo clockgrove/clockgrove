@@ -5,7 +5,7 @@
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
 //   perceive a lift once, naming bearers only in sight. Silent gestures need sight too.
-//   Pack rules govern bodies while players step out.
+//   Pack rules govern bodies while players step out. An unseen resident gets both lift replies.
 
 import { decodePerceptionRecorded, describePerception } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
@@ -621,6 +621,32 @@ it("tires whoever works, refuses them more, and rests them by world time and not
   expect((await mobility("pickup")).code).toBe("tired");
   world.later(60_000n);
   expect((await mobility("pickup")).refusal).toBeUndefined();
+});
+
+it("answers an unseen resident by the invitation to this player", async () => {
+  const world = await living((policy) => ({
+    ...lifting(policy),
+    spaces: lifting(policy).spaces.map((room) => ({ ...room, dark: true })),
+    entities: policy.entities.map((entity) =>
+      entity.id === "beacon.master" ? { ...entity, manner: { heeds: ["lift"] } } : entity,
+    ),
+  }), CARRIED);
+  await world.join("ada");
+  let previous: string | undefined;
+  for (const kind of ["decline", "accept"]) {
+    const request = "pending-lift-" + world.state().revision;
+    const asked = await world.act("beacon.master", "character.lift", {
+      objectId: "beacon.chest", personId: PLAYERS.ada,
+    });
+    expect(asked.types).toEqual(["lift.asked"]);
+    const answer = (id: string) => world.act("ada", "visitor.commons", {
+      action: { kind, personId: id, help: "lift", objectId: id },
+    });
+    if (previous) expect((await answer(previous)).types).toEqual([]);
+    expect((await answer(request)).types).toEqual(kind === "decline"
+      ? ["lift.answered"] : ["lift.answered", "lift.raised"]);
+    previous = request;
+  }
 });
 
 it("lets a character lift with a visitor, lead the way and let go by its own rules", async () => {

@@ -49,7 +49,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
         visitorRead(server, request, note, right, {
           name: "look",
           ask: async (read, scope, context) => {
-            const { premise, ...answer } = await read(
+            const { premise, introductions, ...answer } = await read(
               scope,
               context,
               !request.headers.has("clockgrove-defer-opening"),
@@ -62,7 +62,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               !request.headers.has("clockgrove-defer-opening") &&
               (await server.bindings.worldCommands?.claimOpening?.(scope, context, premise));
             const look = opening ? { opening: premise, ...answer } : answer;
-            if (!leader) return { answer: look, ok: true };
+            if (!leader || (!leader.self && introductions && !introductions.includes(leader.id))) return { answer: look, ok: true };
             const { id, name, self } = leader;
             const notice = "You lead this world. You can invite and remove players.";
             return {

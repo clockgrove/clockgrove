@@ -209,6 +209,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { recognisedLook } from "./visitor-looks/people.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
@@ -1435,7 +1436,7 @@ export class PostgreSqlCommandOwner {
     );
     if (!view.ok) return view;
 
-    const fields = await lookFields({
+    const look = await recognisedLook({
       play,
       client: this.client,
       authorization,
@@ -1449,11 +1450,13 @@ export class PostgreSqlCommandOwner {
       ...(!watching && { roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
-    });
+    }, { reader: this.reader, context });
+    const fields = await lookFields(look);
     await onSeen?.(visitor.partitionId, state.coveredHeadSequence);
     return {
       ...view,
       moves: sight.moves,
+      ...(look.introductions && { introductions: [...look.introductions] }),
       ...fields,
       ...(!watching &&
         "opening" in sight.policy &&

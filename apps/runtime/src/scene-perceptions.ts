@@ -868,6 +868,7 @@ export async function readScenePerceptions(
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
+      sawPlayer?(id: string): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
         frame: ScenePerception,
@@ -1712,11 +1713,18 @@ export async function readScenePerceptions(
           spaceId,
           detailLevel: "full",
           description: clipped(description),
-        });
+        }, undefined, undefined, [personaHolder(hold.asker.personaId), hold.helper]);
       }
     }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
+    const saw = request.guestEvidence?.sawPlayer;
+    if (saw && !dark && placeIn(at) && (await sees()) &&
+        (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+      for (const body of at.visitors ?? [])
+        if (body.spaceId === spaceId && !screenedByCover(at, spaceId, body.coverId))
+          saw(body.personaId);
+    }
     const doer: WorldPersonaId | undefined = actingPersona;
     if ((handled || media) && visitors && doer) {
       const own =
@@ -1887,6 +1895,8 @@ export async function readScenePerceptions(
             ...(shown && { targetId: shown.id }),
           },
           { personId: from.personaId, placeId: gift.spaceId },
+          undefined,
+          [personaHolder(to.personaId)],
         );
       }
     }
@@ -2958,7 +2968,7 @@ export async function readScenePerceptions(
         },
         undefined,
         undefined,
-        unknown ? [] : people,
+        unknown || !knownPeople ? [] : people,
       );
       continue;
     }

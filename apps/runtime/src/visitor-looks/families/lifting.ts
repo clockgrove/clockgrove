@@ -179,7 +179,9 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         const lifts = openLifts(state).flatMap((lift) => {
           const { objectId, people, bearers, asked, up } = lift;
           const ask = invitation(lift, self);
-          const askedBy = ask && participant(ask.by);
+          const askedBy = ask && (participant(ask.by) ?? {
+            id: pendingLift(lift, self), name: "Someone",
+          });
           const unknown = !identifiableItem(policy, observer, objectId, lit);
           const thing = unknown
             ? { id: ask ? pendingLift(lift, self) : "shared-load", name: "something" }
