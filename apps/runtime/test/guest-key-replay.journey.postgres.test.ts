@@ -56,7 +56,7 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
 }) => {
   let skew = 0;
   let pause: (() => Promise<void>) | undefined;
-  const { call, world } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
+  const { call } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
     tellDeeds: true,
     privateGameNow: () => Date.now() + skew,
     onGuestAction(step) {
@@ -66,11 +66,11 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
       return held?.();
     },
   });
-  const { token } = (await call("play_join")).value;
+  const { token, look } = (await call("play_join")).value;
   const other = (await call("play_join")).value;
   for (const [key, action] of [
     ["wait", { kind: "wait" }],
-    ["place", { kind: "wait", placeId: world.scope.spaceId }],
+    ["place", { kind: "wait", placeId: look.place.id }],
     ["talk", { kind: "talk", personId: "beacon.master", text: "Hello." }],
   ] as const) {
     const claimed = Promise.withResolvers<void>();
