@@ -306,17 +306,26 @@ function describe(
     pointer = kind === "listen" ? "Trust your ears." : "Trust your hands.";
     answer = kind === "listen" ? "Listen here." : "Feel around here.";
   } else if (kind === "use" && tool && target) {
+    nudge = "Consider what a tool could do.";
+    pointer = "Pay attention to " + target[1].name + ".";
     answer = `Use ${tool[1].name} to ${act.use} ${target[1].name}.`;
     progress.step = {
       event: type,
       payload: { toolId: tool[0], targetId: target[0], use: act.use },
     };
   } else if ((kind === "light" || kind === "extinguish") && target) {
+    nudge = "Think about the light here.";
+    pointer = "Pay attention to " + target[1].name + ".";
+    if (kind === "extinguish") answer = "Extinguish " + target[1].name + ".";
     progress.step = {
       event: type,
       payload: { kind: "light-changed", objectId: target[0], burning: kind === "light" },
     };
   } else if (type === "visitor.mobility" && object) {
+    if (kind === "pickup" || kind === "take-out") nudge = "Look for something you can take.";
+    else nudge = "Think about what you carry.";
+    if (kind === "drop") answer = "Drop " + object[1].name + ".";
+    if (kind === "put" && container) answer = `Put ${object[1].name} in ${container[1].name}.`;
     if (kind === "take-out" && container)
       answer = `Take ${object[1].name} from ${container[1].name}.`;
     progress.step = {
@@ -334,7 +343,7 @@ function describe(
 }
 
 type Document = Parameters<typeof previewGame>[1];
-type Position = { document: Document; first?: VisitorOffer; help?: boolean };
+type Position = { document: Document; first?: VisitorOffer; help?: boolean; deferred?: boolean };
 
 export async function walkthroughHint(
   read: SightedRead,
@@ -400,14 +409,18 @@ export async function walkthroughHint(
     "here",
     (...snapshot) => {
       const queue: Position[] = [{ document: { ...read.stored.document, state } }];
+      // For a local object goal, try the player's own path and current bearers first.
+      // Before declaring exhaustion, revisit these positions for other visitors' moves.
+      const deferred: Position[] = [];
       const visited = new Set<string>();
       let remaining = config.maxAttempts;
       let uncertain =
-        (!!game.question && !open.accountHeld && !answer) ||
-        scope.conditions.has("amount") ||
+        (!!game.question && !open.accountHeld && (!answer || open.players.length > 1)) ||
         !!game.turns?.characters?.length ||
         !!sight.policy.fastenings?.some((f) => f.word);
-      for (const at of queue) {
+      for (let i = 0; i < queue.length || deferred.length; i++) {
+        if (i === queue.length) queue.push(...deferred.splice(0));
+        const at = queue[i]!;
         const current = at.document.state;
         const playing = current.games?.open.find((g) => g.gameId === open.gameId);
         if (!playing) continue;
@@ -444,8 +457,10 @@ export async function walkthroughHint(
           ],
           (_, v) => (typeof v === "bigint" ? String(v) : v),
         );
-        if (visited.has(key)) continue;
-        visited.add(key);
+        if (!at.deferred) {
+          if (visited.has(key)) continue;
+          visited.add(key);
+        }
         const helpers = bodies.filter(
           (v) =>
             v !== caller &&
@@ -460,7 +475,12 @@ export async function walkthroughHint(
                   e.heldBy.personaId === v.personaId,
               )),
         );
-        for (const body of [caller, ...helpers]) {
+        const others =
+          scope.things.size && !scope.joint
+            ? bodies.filter((v) => v !== caller && !helpers.includes(v))
+            : [];
+        if (!at.deferred && others.length) deferred.push({ ...at, deferred: true });
+        for (const body of at.deferred ? others : [caller, ...helpers]) {
           const simulation = previewGame(
             snapshot,
             at.document,
@@ -479,6 +499,17 @@ export async function walkthroughHint(
                   const other = o.act.personId ?? o.act.to;
                   return typeof other !== "string" || nearby.has(other);
                 });
+          if (
+            offers.some(
+              (o) =>
+                scope.relevant(o) &&
+                o.asks &&
+                Object.values(o.asks).some(
+                  (a) => a.kind !== "amount" || a.most === Number.MAX_SAFE_INTEGER,
+                ),
+            )
+          )
+            uncertain = true;
           const offered = candidates(offers, current, read, scope, playing, body);
           const steps = (function* () {
             if (answer && body === caller && !playing.accountHeld) yield answer;
@@ -501,13 +532,7 @@ export async function walkthroughHint(
           }
         }
       }
-      if (
-        uncertain ||
-        (scope.things.size &&
-          state.visitors?.some((v) => v.spaceId && !samePerson(v, actor)) &&
-          !scope.joint)
-      )
-        return;
+      if (uncertain) return;
       return config.unwinnable ?? "You can no longer win from here.";
     },
     true,
