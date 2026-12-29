@@ -13,11 +13,13 @@ it("recaps the player's own words and interpretations alone", async ({ onTestFin
   });
   const { token } = (await call("shared_join")).value;
   const other = (await call("shared_join")).value.token;
+  await call("shared_attempt", { token, text: "Try again." });
   await call("play_act", { token, words: gold, toolId: "beacon.hammer" });
   await call("shared_attempt", { token, text: "Mark the moon." });
   for (const text of [gold, scratch, go]) await call("shared_attempt", { token, text });
   const recap = (await call("play_recap", { token })).value;
   expect(recap.attempts).toEqual([
+    { words: "Try again.", interpretation: { kind: "undecided" } },
     { words: gold, interpretation: { kind: "none" } },
     { words: "Mark the moon.", interpretation: { kind: "undecided" } },
     { words: gold, interpretation: { kind: "none" } },
@@ -30,5 +32,6 @@ it("recaps the player's own words and interpretations alone", async ({ onTestFin
   const witness = (await call("play_recap", { token: other })).value;
   expect(witness.look).toBeDefined();
   expect(witness).not.toHaveProperty("attempts");
-  for (const text of [gold, scratch, go]) expect(JSON.stringify(witness)).not.toContain(text);
+  for (const text of ["Try again.", "Mark the moon.", gold, scratch, go])
+    expect(JSON.stringify(witness)).not.toContain(text);
 });

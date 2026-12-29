@@ -284,7 +284,8 @@ export interface RefereeEvidence {
   readonly chosen?: VisitorOffer["act"];
   /** A ruling made directly, with only the handles its author learned. */
   readonly interpreted?: VisitorOffer["act"];
-  readonly receipt: Receipt;
+  /** No model receipt exists when dispatch itself was refused. */
+  readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
   readonly operandsReceipt?: Receipt;
 }
@@ -874,6 +875,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (!answer.ok)
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
+        referee: {
+          ...(!decision.prepared.request.menu?.acts.some(takesApart) && { action }),
+          interpreted: { kind: "undecided" },
+        },
         // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
         visitorDenial: "unavailable",
       };
