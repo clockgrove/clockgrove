@@ -611,13 +611,20 @@ it("counts unjoined observers in the speaker's room across a shared partition", 
     await sql(`INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other')`);
     await live.join(room(0), "house", guest);
     await live.join(room(1), "observer", ["runtime:world-observe"], "other");
-    const watched = async (index = 0) => (await sql(`SET ROLE clockgrove_runtime;
+    const watched = async (index = 0) =>
+      (
+        await sql(`SET ROLE clockgrove_runtime;
       SET app.tenant_id = '${tenantId}';
       SET app.principal_id = '${provisioned.authorization.principalId}';
-      SELECT clockgrove.watched_entry('${tenantId}', '${worldId}', '${timelineId}', '${room(index)}')`)).split("\n").at(-1);
+      SELECT clockgrove.watched_entry('${tenantId}', '${worldId}', '${timelineId}', '${room(index)}')`)
+      )
+        .split("\n")
+        .at(-1);
     await done(live.submit(room(0), "in", "visitor.join", {}));
     expect(await watched()).toBe("f");
-    await done(live.submit(room(0), "on", "visitor.move", { exit: "on" }, await played.revisionOf(0)));
+    await done(
+      live.submit(room(0), "on", "visitor.move", { exit: "on" }, await played.revisionOf(0)),
+    );
     expect(await watched()).toBe("t");
     await done(live.submit(room(0), "out", "visitor.leave", {}));
     await live.join(room(1), "away", guest);
@@ -985,7 +992,7 @@ async function undoAcrossPlaces(alreadyHome: boolean) {
     const { timelineId } = scopeOf(room(0));
     const asked = await sql(`SET app.tenant_id = '${tenantId}'; SET app.principal_id = 'other';
       SELECT concat_ws(' ', undo_id, asked_by, needs_you)
-        FROM clockgrove.asked_undo('${worldId}', '${timelineId}', '${room(index)}')`)).split("\n").at(-1);
+        FROM clockgrove.asked_undo('${worldId}', '${timelineId}', '${room(0)}')`);
     expect(asked.split("\n").at(-1)).toBe("ask me-0-persona t");
     const yes = { action: { kind: "undo-agree", undoId: "ask" } };
     expect((await act(me, 2, "repeat", "commons", yes)).value).toMatchObject({
