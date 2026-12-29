@@ -47,7 +47,7 @@ import { perceptionReplayPorts } from "../src/perceptions.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js";
-import { rememberLook } from "../src/turn-choices.js";
+import { rememberLook, type TurnAudio } from "../src/turn-choices.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -1284,25 +1284,26 @@ it("consumes each place's door sightings once across crossings and late looks", 
     expect(above).toBeTruthy();
     await withClient(fixture.environment, async (client) => {
       const answer = { guestId: world.identity.personaId, moves: 0 };
-      const cue = async (partitionId: string, doorSequence: string, listening = true) =>
-        (
-          await rememberLook(
-            client,
-            scope,
-            context,
-            { answer, partitionId, doorSequence },
-            listening,
-          )
-        ).door;
+      const look = (partitionId: string, doorSequence: string, audio: TurnAudio) =>
+        rememberLook(client, scope, context, { answer, partitionId, doorSequence }, audio);
+      const cue = async (partitionId: string, doorSequence: string) =>
+        (await look(partitionId, doorSequence, "clip")).door;
       expect(await cue(below!, "100")).toBe(true);
       expect(await cue(above!, "0")).toBe(false);
       expect(await cue(below!, "100")).toBe(false);
       expect(await cue(above!, "4")).toBe(true);
       expect(await cue(below!, "99")).toBe(false);
       expect(await cue(below!, "100")).toBe(false);
-      expect(await cue(above!, "5", false)).toBe(true);
+      expect((await look(above!, "5", undefined)).door).toBe(true);
       expect(await cue(below!, "100")).toBe(true);
       expect(await cue(above!, "5")).toBe(false);
+
+      // Destination radio cannot play a sighting first read on departure.
+      answer.moves++;
+      expect(await look(above!, "6", undefined)).toMatchObject({ door: true, radioDoor: false });
+      expect((await look(above!, "6", "radio")).radioDoor).toBe(false);
+      expect(await cue(above!, "6")).toBe(true);
+      expect(await cue(above!, "6")).toBe(false);
     });
   });
 });

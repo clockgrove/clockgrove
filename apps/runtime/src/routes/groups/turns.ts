@@ -7,7 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { story } from "../../turn-art.js";
-import type { rememberLook, TurnChoices, TurnLook } from "../../turn-choices.js";
+import type { rememberLook, TurnAudio, TurnChoices, TurnLook } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
@@ -23,7 +23,7 @@ declare module "../group.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       look: TurnLook,
-      listening: boolean,
+      audio: TurnAudio,
     ) => ReturnType<typeof rememberLook>;
     readonly turnChoices?: (
       scope: RuntimeScope,
@@ -132,11 +132,9 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
             const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
-            const listening =
-              !textOnly &&
-              (asked === "sound" ||
-                asked === "both" ||
-                (asked === "radio" && (shows === "both" || shows === "sound")));
+            let audio: TurnAudio;
+            if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
+            if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
             const prior =
               !clip &&
               !saved?.replay &&
@@ -147,7 +145,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     scope,
                     context,
                     { answer, partitionId: turn.partitionId, doorSequence: turn.doorSequence },
-                    listening,
+                    audio,
                   )
                 : undefined;
             if (asked === "available")

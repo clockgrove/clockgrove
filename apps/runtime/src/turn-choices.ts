@@ -40,6 +40,8 @@ export type TurnLook = {
   doorSequence: string;
 };
 
+export type TurnAudio = "clip" | "radio" | undefined;
+
 type SavedLook = {
   answer: TurnLook["answer"];
   doors: Record<string, string>;
@@ -52,7 +54,7 @@ export function rememberLook(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   look: TurnLook,
-  listening: boolean,
+  audio: TurnAudio,
 ) {
   return withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
     const key = [scope.tenantId, scope.worldId, scope.timelineId, context.principalId];
@@ -76,7 +78,8 @@ export function rememberLook(
     const moved = prior && prior.answer.moves !== answer.moves;
     const radioDoor = prior?.pendingDoor === "both" || (fresh && !moved);
     if (fresh) positions.set(partitionId, doorSequence);
-    const pendingDoor = door && !listening ? (radioDoor ? "both" : "clip") : undefined;
+    const consumed = audio === "clip" || (audio === "radio" && radioDoor);
+    const pendingDoor = door && !consumed ? (radioDoor ? "both" : "clip") : undefined;
     if (
       pendingDoor ||
       positions.size > 1 ||

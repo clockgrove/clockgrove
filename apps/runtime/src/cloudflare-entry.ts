@@ -4334,9 +4334,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         if (ports) await finishDue(ports, thing);
       },
       ...(worldMedia && { worldMedia }),
-      rememberLook: (scope, context, look, listening) =>
+      rememberLook: (scope, context, look, audio) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
-          rememberLook(client, scope, context, look, listening),
+          rememberLook(client, scope, context, look, audio),
         ),
       turnChoices: (scope, context, choices) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
