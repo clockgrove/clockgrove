@@ -144,7 +144,8 @@ export function playingGame(
             action.targetId,
             action.containerId,
             action.materialId,
-            type === "visitor.sense" && (kind === "light" || kind === "extinguish")
+            (type === "visitor.sense" && (kind === "light" || kind === "extinguish")) ||
+            (type === "visitor.fasten" && named === "fasten")
               ? action.target
               : undefined,
           ].includes(piece) ||

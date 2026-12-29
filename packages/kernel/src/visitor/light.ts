@@ -72,12 +72,7 @@ function flameRooms(
       return;
     }
     // Only a declared open lid exposes a flame directly inside an exposed box.
-    if (
-      !policy?.fastenings ||
-      !policy.mobility ||
-      (entity.lifecycle && entity.lifecycle.status !== "active")
-    )
-      return;
+    if (!policy?.fastenings || (entity.lifecycle && entity.lifecycle.status !== "active")) return;
     lids ??= lidStates(policy, state);
     if (!lids.get(parent)) return;
     const box = typeof state === "function" ? state(parent) : findEntity(state.entities, parent);
