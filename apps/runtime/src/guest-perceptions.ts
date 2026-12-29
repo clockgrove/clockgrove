@@ -3,8 +3,8 @@
 // partition's head. The server stores the last consumed sequence, including private hearings.
 
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
-import { heardDoor } from "@clockgrove/contracts/client";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import { heardDoor } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
 import { nameReading, screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";

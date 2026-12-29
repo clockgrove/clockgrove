@@ -221,8 +221,10 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
   // Put each listener effect at its caption, even if several arrived together.
   for (const [line, { doorSound }] of script.entries()) {
     if (!doorSound) continue;
-    const effect = doorSound.target === undefined ? undefined :
-      radio.acts.get(doorSound.kind)?.get(doorSound.target);
+    const effect =
+      doorSound.target === undefined
+        ? undefined
+        : radio.acts.get(doorSound.kind)?.get(doorSound.target);
     if (effect === null) continue;
     wants.push({
       key: effect ?? "door",

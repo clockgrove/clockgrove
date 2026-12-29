@@ -39,7 +39,10 @@ const decodePerformed = fields({
   ),
   target: string,
 });
-const doorSound = fields({ kind: choice("fasten", "unfasten", "bar", "force", "door") }, { target: string });
+const doorSound = fields(
+  { kind: choice("fasten", "unfasten", "bar", "force", "door") },
+  { target: string },
+);
 const soundChange = choice("sound-stopped", "sound-returned");
 
 /** Decodes the named fields and leaves out any other: a look carries more than a client needs. */
@@ -225,7 +228,8 @@ export function worldPerceptions(
         text: frame.description,
       };
     const said = frame.detailLevel === "full" ? frame.speech : undefined;
-    if (said === undefined) return { category: frame.modality, text: frame.description, ...heardDoor(frame) };
+    if (said === undefined)
+      return { category: frame.modality, text: frame.description, ...heardDoor(frame) };
     const { kind, text, speakerPersonaId: id } = said;
     const mark = kind === "whisper" ? { private: true as const } : {};
     return {
@@ -392,7 +396,8 @@ export function worldTurnRecord(
         );
     } else if (text !== undefined && category !== HEARING) {
       const words = spoken(text);
-      if (words) lines.push({ text: words, ...(doorSound && !look.withoutHearing && {doorSound}) });
+      if (words)
+        lines.push({ text: words, ...(doorSound && !look.withoutHearing && { doorSound }) });
     }
   }
   if (before !== undefined)

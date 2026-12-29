@@ -194,10 +194,14 @@ export function doorChange(event: StoredEvent) {
     return (event.payload as MobilityPayload).barTarget ? "bar" : undefined;
   if (event.type !== VISITOR_FASTENING) return;
   switch ((event.payload as FasteningPayload).outcome) {
-    case "open": return "unfasten";
-    case "fastened": return "fasten";
-    case "forced": return "force";
-    case "barred": return "bar";
+    case "open":
+      return "unfasten";
+    case "fastened":
+      return "fasten";
+    case "forced":
+      return "force";
+    case "barred":
+      return "bar";
   }
 }
 

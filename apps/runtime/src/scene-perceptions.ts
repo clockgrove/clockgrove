@@ -49,6 +49,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
+import { doorResolvers } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   assignedStartOf,
@@ -173,7 +174,6 @@ import {
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
-import { doorResolvers } from "@clockgrove/contracts/client";
 import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -2215,8 +2215,12 @@ export async function readScenePerceptions(
     ) {
       // Sight can identify the latch. Hearing is a separate decision at the event cut.
       const door = doorChange(event);
-      const audible = door && !media && actingPersona && actingPersona !== personaId &&
-        before.visitors?.some(v => v.personaId === actingPersona && v.spaceId === spaceId) &&
+      const audible =
+        door &&
+        !media &&
+        actingPersona &&
+        actingPersona !== personaId &&
+        before.visitors?.some((v) => v.personaId === actingPersona && v.spaceId === spaceId) &&
         (await bodySensesOf()).includes("hearing") &&
         (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
       const projectHandling = async () => {
@@ -2648,8 +2652,10 @@ export async function readScenePerceptions(
           cursor: position(event.partitionSequence),
           // A visible local force already sounded with the handling. A crash alone
           // says nothing about the target or whether it gave way.
-          resolverVersion: sound.forcing && makerId !== personaId &&
-            (far || !(await seesChange(undefined))) ? doorResolvers.door : "visitor-sound@1",
+          resolverVersion:
+            sound.forcing && makerId !== personaId && (far || !(await seesChange(undefined)))
+              ? doorResolvers.door
+              : "visitor-sound@1",
           reasonCode: far ? "nearby-peer" : "space-contents",
           modality: "sound",
           simulationTime: event.simulationTime,
