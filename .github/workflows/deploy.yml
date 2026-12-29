@@ -106,6 +106,12 @@ jobs:
         with:
           node-version: 26.15.0
           package-manager-cache: false
+      - name: Require the cave engine's five passing manual shares
+        if: github.repository == 'clockgrove/cave-crawl'
+        env:
+          GH_TOKEN: ${{ secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: node scripts/ci/nightly-tier1.mjs admit
       - id: admit
         env:
           GITHUB_TOKEN: ${{ github.token }}

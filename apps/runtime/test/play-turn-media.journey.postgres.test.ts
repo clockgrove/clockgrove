@@ -125,7 +125,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         type: "text",
         text: `Clip transcript: Made by AI. A low hum from the north. Narrator: ${plain.look.place.description} Narrator: Here: ${[...plain.look.people, ...plain.look.things].map(({ name }: Body) => name).join(", ")}.`,
       };
-      expect(await collect(pending.clip)).toEqual([transcript]);
+      expect(await collect(pending.clip)).toEqual([
+        transcript,
+        {
+          type: "text",
+          text: expect.stringContaining("Your app can't show this kind of media"),
+        },
+      ]);
       await denied();
       expect(await collect(pending.clip, "sound")).toEqual([
         transcript,

@@ -136,17 +136,17 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 
 | Workflow | When | What |
 | --- | --- | --- |
-| Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `tests-simulator`, `tests-toolchain`, `runtime`, `runtime-2`, `runtime-3`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
+| Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, queue, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `tests-simulator`, `tests-toolchain`, `runtime`, `runtime-2`, `runtime-3`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
 | Qualification (`.github/workflows/qualification.yml`) | Daily 10:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
-- Quality runs only package tests and `test:runtime` files a change can affect; `runtime.yml` runs all on main. After the queue, main runs only `checks`.
+- Quality runs affected packages and edited runtime database and tier 1 files. See [test tiers](testing.md#test-tiers).
 - Only `templates/game-target/` launches a browser in Quality: its tier 0 side-on journey, per PR. Qualification's nightly `game-target-replay` runs `replay:quest`. Local runs reuse `~/.cache/ms-playwright`. The browser checker enforces this ([testing.md](testing.md#lasting-tests)).
 - Only `pnpm-lock.yaml` or `scripts/supply-chain.mjs` changes trigger `verify:supply-chain`. Infrastructure checks require changes to `infra/`, `tests/infra/`, `tests/cloud/`, deploy workflows or a file their scripts import.
 - Candidates allow only `test:runtime` in `extensions.missingCommands`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
 - Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
-- Nightly skips previously qualified main commits. Failures open or update one `qualification-red` P0 issue.
+- Nightly runs even on unchanged main. P0 alerts use `tier1-red` for journey failures, otherwise `qualification-red`.
 - Release cuts build wave manifests from a dispatched run's retained receipts.
 
 [word-budget]: # (273)

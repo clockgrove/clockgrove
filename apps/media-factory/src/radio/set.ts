@@ -106,6 +106,16 @@ function plainSteps(): Float32Array {
   return samples;
 }
 
+function doorSamples() {
+  const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
+  strike(door, 1.05, 70, 0.12, 0.6);
+  return door;
+}
+
+export function doorSound() {
+  return wav(doorSamples());
+}
+
 /** Use the ready-made wind at clip length for author previews without recorded beds. */
 export function previewWind(seconds: number) {
   return wav(noise(seconds, 11, 0.02, (t) => 0.5 + 0.3 * Math.sin(t * 1.3)));
@@ -141,11 +151,7 @@ export function readySet(): SoundSet {
   }
   set.set("footsteps", set.get("footsteps.stone") as SetSound);
   add("footsteps.dark", plainSteps);
-  add("door", () => {
-    const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
-    strike(door, 1.05, 70, 0.12, 0.6);
-    return door;
-  });
+  add("door", doorSamples);
   for (const material of SET_MATERIALS)
     for (const floor of SET_FLOORS) {
       add(`drop.${material}.${floor}`, () => {

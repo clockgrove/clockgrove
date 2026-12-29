@@ -539,6 +539,7 @@ export function readsEveryone(
 ): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
+      policy?.fastenings?.length ||
       policy?.games?.length ||
       policy?.holdings?.length ||
       type === VISITOR_WAIT ||
@@ -770,6 +771,29 @@ export interface VisitorHeard {
   readonly distanceM?: number;
   /** The exit it was heard through then, where the journal recorded one. */
   readonly exit: string | undefined;
+}
+
+/** Only the position of the latest fastening this visitor saw, never its source or other witnesses. */
+export function latestDoorWitness(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  through: bigint,
+): Promise<string> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await withVisitorEvidence(client, authorization, () =>
+      client.query(
+        `SELECT partition_sequence::text AS sequence
+           ${lineage} AND event_type='visitor.sense' AND payload->>'kind'='door-seen'
+           AND payload->>'principalId'=clockgrove.runtime_principal_id()
+           AND payload->>'worldMembershipId'=$8 AND payload->>'personaId'=$9
+           AND partition_sequence<=$10 ORDER BY partition_sequence DESC LIMIT 1`,
+        [...values, through.toString()],
+      ),
+    );
+    return (rows[0] as { sequence: string } | undefined)?.sequence ?? "0";
+  });
 }
 
 /** Every change of a standing sound the caller heard through `through`, in the order heard. */

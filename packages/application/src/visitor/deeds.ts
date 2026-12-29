@@ -1,10 +1,11 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import type {
-  AmountChange,
-  OwningFact,
-  PerceivedAct,
-  VisitorAmountFact,
-  WorldState,
+import {
+  type AmountChange,
+  isCharacter,
+  type OwningFact,
+  type PerceivedAct,
+  type VisitorAmountFact,
+  type WorldState,
 } from "@clockgrove/domain";
 import {
   type ActDone,
@@ -214,7 +215,10 @@ export function deedOfUse(
   { targetId, use, condition, lost }: Pick<RecordedUse, "targetId" | "use" | "condition" | "lost">,
   asked?: Asked,
 ): RecordedDeed | undefined {
-  if (use === "shove") return recorded(act, { kind: "shoved", ownerId: targetId });
+  if (use === "shove")
+    return isCharacter(at(act, targetId))
+      ? recorded(act, { kind: "shoved", ownerId: targetId })
+      : undefined;
   if (!act.perception || targetId === asked) return undefined;
   const target = at(act, targetId);
   const { ownerId, ...leave } = ownerIn(act, targetId, asked);

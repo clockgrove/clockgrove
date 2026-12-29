@@ -46,6 +46,8 @@ async function lighthouse(
   effects: boolean,
   hearing: boolean,
   art: boolean,
+  darkTower: boolean,
+  witnesses: boolean,
   games?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
@@ -70,12 +72,25 @@ async function lighthouse(
     ...policy,
     entities: policy.entities.map((item) => ({ ...item, ...media[item.id] })),
     spaces: policy.spaces.map((space) =>
-      space.id === "beacon.upper" ? { ...space, dark: true } : space,
+      space.id === "beacon.upper" || (darkTower && space.id === "beacon.tower")
+        ? { ...space, dark: true }
+        : space,
     ),
     livingOnly: true,
     ...(games && { games }),
     ...(effects && {
       fastenings: [
+        ...(witnesses
+          ? [
+              {
+                id: "tower-lock",
+                kind: "lock",
+                on: { spaceId: "beacon.upper", exit: "up" },
+                word: "Seabird",
+                withstands: 30,
+              },
+            ]
+          : []),
         {
           id: "catch",
           kind: "latch",
@@ -93,6 +108,7 @@ async function lighthouse(
           kind: "latch",
           on: { entityId: "beacon.larder" },
           withstands: 80,
+          ...(witnesses && { fastened: false }),
         },
       ],
     }),
@@ -158,6 +174,8 @@ export async function lighthouseWorld(
     effects = false,
     hearing = true,
     art = false,
+    darkTower = false,
+    witnesses = false,
     games: tables,
     testOwner,
     factory,
@@ -168,6 +186,8 @@ export async function lighthouseWorld(
     effects?: boolean;
     hearing?: boolean;
     art?: boolean;
+    darkTower?: boolean;
+    witnesses?: boolean;
     games?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
@@ -178,7 +198,7 @@ export async function lighthouseWorld(
 ) {
   const checks = await standInMedia(() => words);
 
-  const pack = await lighthouse(hum, effects, hearing, art, tables);
+  const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));

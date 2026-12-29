@@ -9,13 +9,9 @@ name: Quality
 # the receipts into the evidence manifest; the Guarded release takes only such a run. Nightly
 # Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
-# 726): the change checks run tier 0, and on a pull request also the tier 1 files the change itself
-# edits, by name; the merge queue runs all of tier 1; the runtime, database and replay suites only when
-# scripts/ci/affected.mjs says the change can affect them; test-runtime then runs only the tier 0
-# files Vitest's module graph relates to the change (issue 1142), over three runtime shares beside
-# the package tests' shares (issue 1146), which run side by side and only the packages the change
-# can affect. runtime.yml runs every tier 0 runtime file on the newest main; a red run opens a P0
-# issue there. Tier 2 is qualification.yml. The merge queue moves main to the commit it tested, so
+# 726): PRs and merge groups run affected quick suites and name edited runtime database and
+# tier 1 files. Qualification runs the five journey shares nightly. runtime.yml covers tier 0
+# runtime tests on main. The merge queue moves main to the commit it tested, so
 # that push's test shares run nothing ("Look for the merge queue's Quality run").
 on:
   pull_request:
@@ -106,7 +102,7 @@ jobs:
         timeout-minutes: 3
         with:
           lfs: ${{ matrix.share != 'checks' || github.event_name == 'workflow_dispatch' }}
-          fetch-depth: ${{ (matrix.share == 'checks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')) && 2 || 0 }}
+          fetch-depth: ${{ matrix.share == 'checks' && github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
 
       # A pull request's checkout is its merge into current main, and a merge queue's is its commit on
@@ -134,7 +130,9 @@ jobs:
       - name: Choose the checks this change runs
         id: scope
         if: ${{ matrix.share == 'checks' && github.event_name != 'workflow_dispatch' }}
-        run: node scripts/ci/change-checks.mjs scope "$CONTRACT_BASE_COMMIT"
+        env:
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/ci/change-checks.mjs scope "${GROUP_BASE:-$CONTRACT_BASE_COMMIT}"
 
       # PostgreSQL, pgvector and OpenTofu: the checks share needs them only for the infrastructure
       # checks or a cut candidate.
@@ -187,7 +185,8 @@ jobs:
         if: ${{ steps.queued.outputs.skip != 'true' && github.event_name != 'workflow_dispatch' }}
         env:
           SHARE: ${{ matrix.share }}
-        run: node scripts/ci/change-checks.mjs run "$SHARE" "$CONTRACT_BASE_COMMIT"
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: node scripts/ci/change-checks.mjs run "$SHARE" "${GROUP_BASE:-$CONTRACT_BASE_COMMIT}"
 
       # A cut candidate records every share's receipts; only its checks share records the install.
       - name: Bootstrap canonical local capability (${{ matrix.share }})
@@ -267,68 +266,8 @@ jobs:
       - name: Test the client and run a world with the installed packages
         run: node scripts/ci/node24.mjs
 
-  # Tier 1 (issue 726): the real-stack journeys, on every commit the merge queue tests, so a change
-  # that breaks one never reaches main (owner decision, 2026-12-28). It runs as five shares side by
-  # side, dealt by each file's `test-seconds` (owner decisions, 2026-12-25 and 2026-12-28, issue
-  # 2371); 10 minutes is each share's budget, and a file over 60 s is reported by name
-  # (scripts/test-file-limit.mjs). A pull request runs only the tier 1 files it edits.
-  tier1:
-    if: ${{ github.event_name == 'merge_group' }}
-    name: tier1 (${{ matrix.share }}/5)
-    strategy:
-      fail-fast: false
-      matrix:
-        share: [1, 2, 3, 4, 5]
-    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
-    timeout-minutes: 20
-    env:
-      TURBO_FORCE: "true"
-      CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
-    steps:
-      # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
-      - name: Record runner facts
-        env:
-          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
-          RUNNER_NAME: ${{ runner.name }}
-        run: printf 'runner=%s label=%s cpus=%s cpu=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)"
-
-      - name: Check out the commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 3
-        with:
-          lfs: true
-          persist-credentials: false
-
-      - name: Set up pinned toolchain
-        uses: ./.github/actions/toolchain
-
-      - name: Initialize test timing evidence
-        run: |
-          directory="$RUNNER_TEMP/test-timings"
-          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
-          node scripts/test-timings-artifact.mjs init "$directory"
-
-      - name: Install the locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Run tier 1
-        timeout-minutes: 10
-        run: pnpm run test:tier1 --share=${{ matrix.share }}/5
-
-      - name: Assemble test timing artifact
-        if: ${{ always() }}
-        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
-
-      - name: Retain test timings including failed runs
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
-          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
-          if-no-files-found: error
-
   quality:
-    needs: [commands, node24, tier1]
+    needs: [commands, node24]
     if: ${{ always() && !cancelled() }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
@@ -404,13 +343,11 @@ jobs:
         env:
           RESULT: ${{ needs.commands.result }}
           NODE24: ${{ needs.node24.result }}
-          TIER1: ${{ needs.tier1.result }}
         run: |
           test "$RESULT" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             test "$NODE24" = success
           fi
-          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
           fi
