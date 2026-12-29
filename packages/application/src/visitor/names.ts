@@ -1,5 +1,7 @@
-import { amountKind, commonsClaimsOf, isBuiltInKind, isCharacter } from "@clockgrove/domain";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { amountKind, isBuiltInKind, isCharacter } from "@clockgrove/domain";
 import {
+  commonsVisitorMap,
   lookAsVisitor,
   visitorBodySenses,
   visitorDark,
@@ -10,7 +12,7 @@ import {
   visitorSpace,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
-import type { VisitorAccepted, VisitorActFields } from "./family.js";
+import type { VisitorAccepted, VisitorActFields, VisitorPlace } from "./family.js";
 import { isRecord } from "./reading.js";
 
 type Decision = VisitorAccepted & VisitorActFields;
@@ -49,6 +51,70 @@ const people = new Set([
 ]);
 const hands = new Set(["drop", "give", "wear", "remove", "eat", "drink"]);
 
+export function exitMatches(
+  exits: readonly { name: string; destination?: string }[],
+  word: string,
+) {
+  return visitorMatches(
+    exits.map((way) => ({ id: way.name, name: way.destination ?? way.name })),
+    word,
+  );
+}
+
+// Before the locked look, include every possible match, even a remembered name
+// that differs from today's. Only the look can decide which names are visible.
+export function exitDestinations(
+  { policy, world, personaId, anchor, places }: VisitorPlace,
+  word: unknown,
+) {
+  if (typeof word !== "string" || anchor === undefined) return [];
+  const { spaces } = commonsVisitorMap(
+    policy,
+    world.commons,
+    personaId,
+    world.simulationTime,
+    anchor,
+  );
+  const exits = spaces.find((room) => room.id === anchor)?.exits ?? [];
+  return exits.flatMap(({ name, to }) => {
+    const current = spaces.find((room) => room.id === to)?.name ?? name;
+    const remembered = places?.find((place) => place.spaceId === to)?.name ?? name;
+    return exitMatches(
+      [
+        { name, destination: current },
+        { name, destination: remembered },
+      ],
+      word,
+    ).length
+      ? [decodeOpaqueId(to, "SpaceId")]
+      : [];
+  });
+}
+
+export function roomMatches(
+  {
+    policy,
+    world,
+    personaId,
+    anchor,
+  }: Pick<VisitorPlace, "policy" | "world" | "personaId" | "anchor">,
+  word: string,
+) {
+  const mine = new Set(
+    world.commons?.owners
+      .filter((owner) => owner.personaIds.includes(personaId))
+      .map((owner) => owner.spaceId),
+  );
+  if (anchor) mine.add(anchor);
+  const aliases = [
+    ...policy.spaces.filter(({ id }) => mine.has(id)).map(({ id, name }) => ({ id, name })),
+    ...(world.commons?.rooms ?? [])
+      .filter(({ spaceId }) => mine.has(spaceId))
+      .map(({ spaceId: id, name }) => ({ id, name })),
+  ];
+  return [...new Map(visitorMatches(aliases, word).map((room) => [room.id, room])).values()];
+}
+
 /** Name the operands after admission, using only this visitor's locked view. */
 export function namedAct(act: VisitorAct, decision: Decision) {
   const { policy, current, spaceId, state } = act;
@@ -62,20 +128,22 @@ export function namedAct(act: VisitorAct, decision: Decision) {
   ) => {
     if (question) return word;
     if (field === "exit" && part.kind !== "build") {
-      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
-      if (!room.ok) return word;
-      const ways = visitorMatches(
-        room.exits.map((way) => ({ id: way.name, name: way.destination ?? way.name })),
-        word,
+      const map = commonsVisitorMap(
+        policy,
+        state.commons,
+        act.personaId,
+        state.simulationTime,
+        spaceId,
       );
+      const room = lookAsVisitor(map, spaceId, state, current.possessions, act);
+      if (!room.ok) return word;
+      const ways = exitMatches(room.exits, word);
       if (ways.length > 1) question = visitorQuestion(ways);
       return ways[0]?.id ?? word;
     }
     if (family === "commons" && field === "spaceId") {
-      const mine = new Set(commonsClaimsOf(state, act.personaId).map(({ id }) => id));
-      mine.add(spaceId);
-      const matches = visitorMatches(
-        policy.spaces.filter((room) => mine.has(room.id)),
+      const matches = roomMatches(
+        { policy, world: state, personaId: act.personaId, anchor: spaceId },
         word,
       );
       if (matches.length > 1) question = visitorQuestion(matches);

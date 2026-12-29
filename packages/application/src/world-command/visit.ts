@@ -136,7 +136,7 @@ export function visitorPlace(
     command: request.command,
   };
   const places =
-    type === "visitor.move"
+    type === "visitor.move" || type === "visitor.ask"
       ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places
       : undefined;
   const input = { policy, anchor, personaId, world, behavior, places };
