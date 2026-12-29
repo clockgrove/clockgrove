@@ -648,7 +648,12 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
     maxInstances: number;
   };
   const store = mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings);
-  const common = { settings, store, retain: waitUntil, assets: env.ASSETS_BUCKET };
+  const common = {
+    settings,
+    store,
+    retain: waitUntil,
+    ...(env.ASSETS_BUCKET && { assets: env.ASSETS_BUCKET }),
+  };
   if (settings.shippedOnly)
     return { ...common, service: { fetch: async () => new Response(null, { status: 404 }) } };
   if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, ...common };

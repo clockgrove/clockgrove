@@ -4,24 +4,16 @@
 // test-reason: Run local and deployed manifest selections in workerd with PostgreSQL and replay the pack golden.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { type PaintingScene, paintingKey } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.js";
 // @ts-expect-error -- installed command sources are JavaScript.
-import {
-  savePainting,
-  sceneAssets,
-  sceneInputs,
-} from "../../../packages/world-toolchain/src/shipped-scenes.mjs";
+import * as files from "../../../packages/world-toolchain/src/shipped-scenes.mjs";
 // @ts-expect-error -- deploy runs directly in Node.
-import {
-  bindFactory,
-  planFactory,
-  publishFactoryAssets,
-} from "../../../scripts/ci/media-factory-deploy.mjs";
+import * as deploy from "../../../scripts/ci/media-factory-deploy.mjs";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -61,7 +53,7 @@ async function save(
   recipe = 1,
 ) {
   const key = await paintingKey(scene, pictureLookDigest, model, recipe);
-  await savePainting(
+  await files.savePainting(
     join(pack, "picture/scenes"),
     key,
     {
@@ -112,8 +104,14 @@ it("checks local pairs and serves only matching scenes from the selected release
         const touched = await tool("play_act", { token, action: { kind: "touch" } });
         expect(touched.look.things.map((thing: Body) => thing.name)).toContain("Cistern");
         const prior = await counts();
-        expect((await ask()).content).toContainEqual(image(replacement));
-        expect(await counts()).toBe(prior);
+        if (version === "new") {
+          expect((await ask()).content).not.toContainEqual(
+            expect.objectContaining({ type: "image" }),
+          );
+        } else {
+          expect((await ask()).content).toContainEqual(image(replacement));
+          expect(await counts()).toBe(prior);
+        }
         await tool("play_join", { name: "Another" });
         expect((await ask()).content).not.toContainEqual(
           expect.objectContaining({ type: "image" }),
@@ -124,10 +122,10 @@ it("checks local pairs and serves only matching scenes from the selected release
         paintings: async (pack) => {
           if (version === "local") {
             const key = await save(pack, hall);
-            await save(pack, found, replacement);
+            const findKey = await save(pack, found, replacement);
             const file = join(pack, "picture/scenes", key + ".png");
             await writeFile(file, "damaged");
-            const plan = () => planFactory({}, {}, {}, root, pack);
+            const plan = () => deploy.planFactory({}, {}, {}, root, pack);
             await expect(plan()).rejects.toThrow(key + ": image digest mismatch");
             await expect(
               promisify(execFile)(process.execPath, [
@@ -150,7 +148,7 @@ it("checks local pairs and serves only matching scenes from the selected release
                 { people: [] },
               ].map((change) => save(pack, { ...hall, ...change })),
             );
-            const stale = await planFactory(
+            const stale = await deploy.planFactory(
               { mediaFactory: { look: { pieces: {}, style: "ink" } } },
               {},
               {},
@@ -158,7 +156,7 @@ it("checks local pairs and serves only matching scenes from the selected release
               pack,
             );
             expect(stale.plan.reports).toContain("Lighthouse hall " + key + " out of date");
-            const local = await sceneAssets(await sceneInputs(pack));
+            const local = await files.sceneAssets(await files.sceneInputs(pack));
             const goldens = join(pack, "playtest-goldens");
             await mkdir(goldens);
             await writeFile(
@@ -177,6 +175,10 @@ it("checks local pairs and serves only matching scenes from the selected release
               }),
             );
             for (const bytes of [original, replacement]) {
+              if (bytes === replacement) {
+                await rm(goldens, { recursive: true });
+                gone.push(findKey);
+              }
               await save(pack, hall, bytes);
               const deployment = await plan();
               expect(deployment.plan.reports.sort()).toEqual(
@@ -190,9 +192,9 @@ it("checks local pairs and serves only matching scenes from the selected release
                 durable_objects: { bindings: [] },
                 vars: { WORLD_MEDIA: "" },
               };
-              bindFactory(worker, deployment);
+              deploy.bindFactory(worker, deployment);
               plans.push(JSON.parse(worker.vars.WORLD_MEDIA));
-              await publishFactoryAssets(
+              await deploy.publishFactoryAssets(
                 deployment,
                 async (_name: string, _bin: string, args: string[]) => {
                   const name = args[3]!.slice("assets/".length);

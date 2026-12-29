@@ -742,7 +742,7 @@ export async function runLocalWorld(
             )
           : undefined;
         const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
-        const mediaSettings = rawMedia
+        const mediaSettings: WorldMedia["settings"] | undefined = rawMedia
           ? {
               ...rawMedia,
               ...pictureSettings(

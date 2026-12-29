@@ -751,7 +751,7 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt, capture, la
     if (!client || (town && townUsed)) {
       await client?.close();
       await world?.close();
-      world = await openWorld(pack, interrupt.signal, { args, env, launcher });
+      world = await openWorld(pack, interrupt.signal, { args, env, ...(launcher && { launcher }) });
       client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
       await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
       townUsed = false;

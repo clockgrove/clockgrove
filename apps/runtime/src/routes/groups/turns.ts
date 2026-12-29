@@ -198,8 +198,15 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     { type: "text", text: "Pictures and sound unavailable. Media is off." },
                   ],
                 };
-            if (painting) media.content = [...painting, ...media.content];
-            return { answer: { version: 1, ...(!clip && { answer }), ...media }, ok: true };
+            return {
+              answer: {
+                version: 1,
+                ...(!clip && { answer }),
+                ...media,
+                ...(painting && { content: [...painting, ...media.content] }),
+              },
+              ok: true,
+            };
           },
         });
         response.headers.set("cache-control", "private, no-store");

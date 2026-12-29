@@ -227,7 +227,7 @@ export async function lighthouseWorld(
           },
         }),
         ...factory,
-        paintings: scenes,
+        ...(scenes && { paintings: scenes }),
         ...(uploads && {
           playerMedia: checks.playerMedia,
         }),
