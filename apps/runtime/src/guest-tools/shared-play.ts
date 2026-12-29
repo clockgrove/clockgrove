@@ -300,7 +300,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     scope: Fields,
     look?: SharedLook,
     entry?: { entering: true },
+    held?: Claim["held"],
   ) {
+    // A look or report can outlive a claim. Check just before advancing the player's cursor.
+    if (held) await held();
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry);
     let items = list(read.items);
     if (look)
@@ -583,6 +586,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     type?: unknown,
     payload?: Fields,
     listener?: string,
+    held?: Claim["held"],
   ) {
     const command = guestCommands.get(String(type));
     const words = outcome.status === "committed" ? command : undefined;
@@ -607,12 +611,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
-        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
+        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true }, held);
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
       if (!consumes) return { outcome, look };
       const report = await words?.report?.(observe, token, scope, payload);
-      const unread = await perceptions(token, scope, look);
+      const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
@@ -627,6 +631,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...unread,
       };
     } catch (error) {
+      if (error instanceof Superseded) throw error;
       return {
         outcome,
         unobserved:
@@ -671,8 +676,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const outcome =
       guestCommands.get(type)?.refuse?.(payload) ??
       (await command(token, scope, kind, payload, listener, ticket, claim));
-    await claim?.held();
-    return observed(token, scope, outcome, type, payload, listener);
+    return observed(token, scope, outcome, type, payload, listener, claim?.held);
   }
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */
@@ -769,7 +773,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
-        await held();
         result = await observed(
           token,
           scope,
@@ -777,6 +780,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           sent?.type,
           message(sent?.payload),
           listener,
+          held,
         );
       } else
         result = await run({
@@ -969,6 +973,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         made = await run(
           {
             ...context.shared,
+            perceptions: (token, scope, look, entry) =>
+              context.shared.perceptions(token, scope, look, entry, claim.held),
+            observed: (token, scope, outcome, type, payload, listener) =>
+              context.shared.observed(token, scope, outcome, type, payload, listener, claim.held),
             act: (token, kind, payload, ticket) =>
               context.shared.act(token, kind, payload, ticket, claim),
             perform: (token, scope, kind, payload, listener, ticket) =>
