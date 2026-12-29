@@ -61,6 +61,19 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.world_leader_candidates(text,text,text) FROM PUBLIC;
 
+CREATE OR REPLACE FUNCTION clockgrove.world_leader(t text, w text, tl text)
+RETURNS TABLE(id text, name text, self boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH players AS MATERIALIZED (
+    SELECT * FROM clockgrove.world_leader_candidates(t,w,tl)
+  )
+  -- Only players learn the leader's public identity.
+  SELECT persona_id, coalesce(player_name,persona_id), principal_id=clockgrove.runtime_principal_id()
+    FROM players
+    WHERE EXISTS (SELECT FROM players WHERE principal_id=clockgrove.runtime_principal_id())
+    ORDER BY starter DESC, latest, principal_id COLLATE "C" LIMIT 1
+$$;
+
 CREATE FUNCTION clockgrove.world_roster(t text, w text, tl text)
 RETURNS TABLE(id text, name text, leader boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
