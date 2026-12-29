@@ -175,7 +175,7 @@ journey("checks the locked audience before speaking or dropping unjudged words",
   expect(await talk()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
   expect(await town.sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='outage-example'")).toBe("0");
 
-  await act("visitor.move", {exit:"east"});
+  await act("visitor.move", {exit:"north"});
   const epoch = await town.sql(`SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`);
   const speak = async () => {
     const command = advanceCommand(town.world, crypto.randomUUID(),0n,null);
@@ -184,7 +184,7 @@ journey("checks the locked audience before speaking or dropping unjudged words",
       type:"visitor.say",payload:{schemaVersion:1,text:phone}}, {...scope,routingEpoch:epoch,authorityEpoch:epoch});
   };
   expect((await speak()).status).toBe(200);
-  await act("visitor.move", {exit:"east"}, PERSON);
+  await act("visitor.move", {exit:"north"}, PERSON);
   expect(await speak()).toMatchObject({status:422,body:{outcome:"confirm"}});
   expect(await town.sql(`SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='${phone}'`)).toBe("1");
 });
