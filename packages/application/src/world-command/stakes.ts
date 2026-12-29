@@ -6,7 +6,7 @@ function refusalOf(branch: WorldCommandAppend) {
   const value = branch.stableResult;
   if (branch.outcome !== "rejected" || !isRecord(value) || !isRecord(value.refusal)) return;
   const { code, reason, actHash } = value.refusal;
-  if (typeof reason === "string") return { code, reason, actHash };
+  return typeof reason === "string" ? { code, reason, actHash } : undefined;
 }
 
 /** Each branch is an ordinary try on a detached document. Nothing from it is appended,
