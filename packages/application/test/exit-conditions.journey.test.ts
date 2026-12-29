@@ -54,11 +54,17 @@ it("explains missing help to the asker and lets the keeper take a steadied rope"
   expect(world.body("bo")?.spaceId).toBe("beacon.hall");
 });
 
-it("checks the keeper's own hands on request and in a lift before moving both bearers", async () => {
-  const { world, request, steady } = await hall();
+it("checks the keeper's own hands on request", async () => {
+  const { world, request } = await hall();
   expect((await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } })).code).toBeUndefined();
   const reason = "The keeper cannot take forge. Bring the hammer.";
   expect((await request("forge")).refusal).toMatchObject({ code: "declined", reason });
+});
+
+it("names the bearer missing the piece and moves both with help on the rope", async () => {
+  const { world, steady } = await hall();
+  expect((await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } })).code).toBeUndefined();
+  const reason = "The keeper cannot take forge. Bring the hammer.";
   expect((await world.act("ada", "visitor.commons", { action: { kind: "lift", objectId: chest, personId: keeper } })).types).toContain("lift.raised");
   const go = (exit: string) => world.act("ada", "visitor.move", { exit });
   expect((await go("forge")).refusal).toMatchObject({ code: "state-condition", reason });
