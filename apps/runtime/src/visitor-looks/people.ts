@@ -152,8 +152,13 @@ export async function recognisedLook<T extends Look>(
             },
           },
         );
-        // Only retain an exact, gap-free cut.
-        if (result.start?.sequence === head && result.frames.length === 0) {
+        // An undo between the look and recognitionVisit can put an older image
+        // under the new line's key. A post-undo head is past the taken-back stretch.
+        if (
+          (visit.undone === null || head > BigInt(visit.undone)) &&
+          result.start?.sequence === head &&
+          result.frames.length === 0
+        ) {
           remembered.delete(key);
           remembered.set(key, { start: result.start, names: introductions });
           if (remembered.size > recentPlayers) remembered.delete(remembered.keys().next().value!);
