@@ -231,8 +231,8 @@ it.each(["work", "round", "unguarded-round"] as const)(
         configure(mode),
       );
       await submit("join");
-      expect((await submit("first", take)).value).toMatchObject({ status: "committed" });
-      expect((await submit("return", drop)).value).toMatchObject({ status: "committed" });
+      expect((await submit("first", take, 0n)).value).toMatchObject({ status: "committed" });
+      expect((await submit("return", drop, 1n)).value).toMatchObject({ status: "committed" });
       if (mode === "work") {
         expect(
           (

@@ -26,11 +26,15 @@ it("attributes a forced latch to the room claimant only in sight", async () => {
         await put("policies/perception.json", senses);
         const visitors = read("policies/visitors.json");
         visitors.livingOnly = true;
+        visitors.maximumPlayers = 2;
+        for (const space of visitors.spaces) {
+          space.exits = space.id === "beacon.store" ? [] : space.exits.filter((exit: Json) => exit.to !== "beacon.store");
+        }
         visitors.commons = {
           builderRoles: ["member"],
           residentRoles: ["member"],
           claimable: ["beacon.hall"],
-          lots: [],
+          lots: ["beacon.store"],
           materials: [],
           recipes: [],
           settings: [],
@@ -62,13 +66,14 @@ it("attributes a forced latch to the room claimant only in sight", async () => {
       personaId: decodeOpaqueId("neighbor-persona", "WorldPersonaId"),
     };
     await submit("join");
-    await submit("arrive", undefined, null, neighbor);
+    expect((await submit("arrive", undefined, null, neighbor)).value).toMatchObject({status:"committed"});
+    const revision = async () => BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
     expect(
-      (await submit("claim", { action: { kind: "claim" } }, null, neighbor, "visitor.commons"))
+      (await submit("claim", { action: { kind: "claim" } }, await revision(), neighbor, "visitor.commons"))
         .value,
     ).toMatchObject({ status: "committed" });
     expect(
-      (await submit("break", { target: "north" }, null, undefined, "visitor.force")).value,
+      (await submit("break", { target: "north" }, await revision(), undefined, "visitor.force")).value,
     ).toMatchObject({ status: "committed", fastening: "forced" });
     expect(
       await sql(
