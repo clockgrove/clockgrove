@@ -107,14 +107,15 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
           return { content: reply.content.slice(1), clip: reply.structuredContent.clip };
         };
         const first = await read();
-        if (!first.clip && !first.content[0].text.includes("took too long")) return first;
+        if (!first.clip && !/took too long|still painting/.test(first.content[0].text))
+          return first;
         let result = first;
         await expect
           .poll(async () => {
             result = await read(first.clip);
             return result.content[0].text;
           })
-          .not.toMatch(/still making|pending|took too long/);
+          .not.toMatch(/still making|pending|took too long|still painting/);
         return result;
       };
       const painting = await collect("painting");

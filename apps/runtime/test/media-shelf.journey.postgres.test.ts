@@ -1,0 +1,199 @@
+// test-tier: 0
+// test-seconds: 14
+// test-claim: Painting asks share one town charge across holders, worlds and timelines, respecting privacy, erasure, grants, loss and explicit retries.
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import type { RuntimeScope } from "../src/types.js";
+import { type WorldMedia, worldTurn } from "../src/world-media.js";
+import { worldMediaStore } from "../src/world-media-store.js";
+import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { art, recordedFactory } from "./recorded-factory.js";
+import { withClient } from "./world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("shares the verified scene and settles each explicit attempt once", async () => {
+  const readings: string[] = [];
+  const { factory } = recordedFactory({ readings });
+  await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
+    const { sql, scope } = owner;
+    const { tenantId, worldId } = scope;
+    const first = await startPrivateWorld(owner);
+    await sql("UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=2");
+    const started = await owner.request(
+      "/v1/runtime/private-worlds/start",
+      { version: 1, ...scope, key: "another", entry: "one" },
+      PERSON,
+    );
+    expect(started.status).toBe(200);
+    const second = (started.body as { world: typeof scope }).world;
+    expect(second.worldId).not.toBe(first.scope.worldId);
+    const charged = () =>
+      sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
+    const count = (where: string) =>
+      sql(`SELECT count(*) FROM clockgrove.media_shelf WHERE ${where}`);
+    const retained: Promise<unknown>[] = [];
+    const cap = 2_000_000;
+    let allowance = cap;
+    let paints = 0;
+    let busy = false;
+    let misread = false;
+    let permitted = true;
+    let hold = Promise.withResolvers<void>();
+    let running = Promise.withResolvers<void>();
+    const media: WorldMedia = {
+      settings: { paid: factory.mediaFactory.paid },
+      store: (target) =>
+        worldMediaStore((run) => withClient(owner.fixture.environment, run), target, allowance),
+      retain: (work) => retained.push(work),
+      service: {
+        async fetch(url, init) {
+          if (String(url).endsWith("/draw")) return new Response(null, { status: 503 });
+          paints++;
+          if (busy) return new Response(null, { status: 503 });
+          running.resolve();
+          await hold.promise;
+          readings.push(art.readings.board, misread ? art.readings.caveMisread : art.readings.cave);
+          const frame = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
+            gatewayKey: randomUUID(),
+            signal: new AbortController().signal,
+          });
+          return new Response(new Uint8Array(frame));
+        },
+      },
+    };
+    type Turn = Parameters<typeof worldTurn>[1];
+    const ask = async (holder: string, target = scope, changes: Partial<Turn> = {}) =>
+      (
+        await worldTurn(
+          media,
+          {
+            scope: target as RuntimeScope,
+            holder,
+            answer: art.cave[0],
+            grant: async () => ({ allowed: ["picture"], granted: permitted ? ["picture"] : [] }),
+            presents: "pictures",
+            automatic: false,
+            story: async () => [],
+            ...changes,
+          },
+          "painting",
+        )
+      ).content;
+    const words = (text: string) => [{ type: "text", text }];
+    const pending = words("The world is still painting this scene. Look again to see it.");
+    const opening = ask("alice", first.scope);
+    expect(await Promise.race([running.promise, opening])).toBeUndefined();
+    expect(await charged()).toBe("100000");
+    expect(await ask("bob", second)).toEqual(pending);
+    media.settings.pictureLookDigest = "other";
+    allowance = 0;
+    expect((await ask("alice", first.scope))[0]).toMatchObject({
+      text: expect.stringContaining("media budget"),
+    });
+    media.settings.pictureLookDigest = "";
+    allowance = cap;
+    expect(paints).toBe(1);
+    permitted = false;
+    hold.resolve();
+    expect((await opening).some((part) => part.type === "image")).toBe(false);
+    await Promise.all(retained);
+    expect(await charged()).toBe("44000");
+    expect((await ask("alice")).some((part) => part.type === "image")).toBe(false);
+    permitted = true;
+    const original = (await ask("bob", second))[1];
+    expect(original?.type).toBe("image");
+    const back = { ...art.cave[1], moves: 7, lightLeft: { ...art.cave[1].lightLeft, left: 2 } };
+    expect((await ask("alice", first.scope, { answer: back }))[1]).toEqual(original);
+    expect((await ask("bob", { ...scope, timelineId: "branch" }))[1]).toEqual(original);
+    expect(paints).toBe(1);
+    expect(await count(`holder IS NULL AND world_id='${worldId}'`)).toBe("1");
+
+    allowance = 0;
+    expect((await ask("alice"))[1]).toEqual(original);
+    media.settings.pictureLookDigest = "another-look";
+    expect(await ask("alice")).toEqual(
+      words(
+        "Painting unavailable. This world has used up its media budget for now, so it comes to you in words. Try again later.",
+      ),
+    );
+    expect(await count("true")).toBe("1");
+    allowance = cap;
+    busy = true;
+    expect(await ask("alice")).toEqual(words("Painting unavailable. The world is busy."));
+    media.settings.pictureLookDigest = "";
+    expect((await ask("alice"))[1]).toEqual(original);
+    expect(await count("true")).toBe("1");
+    expect(await charged()).toBe("44000");
+    busy = false;
+
+    media.settings.pictureLookDigest = "misread";
+    misread = true;
+    const failed = words("Painting unavailable. The world couldn't verify the result.");
+    expect((await ask("alice"))[0]).toEqual(failed[0]);
+    expect(await charged()).toBe("88000");
+    expect((await ask("bob"))[0]).toEqual(failed[0]);
+    expect(await charged()).toBe("88000");
+    expect(paints).toBe(3);
+    misread = false;
+    expect((await ask("bob"))[1]?.type).toBe("image");
+    expect(await charged()).toBe("132000");
+    expect(paints).toBe(4);
+
+    media.settings.pictureLookDigest = "lost";
+    hold = Promise.withResolvers<void>();
+    running = Promise.withResolvers<void>();
+    const stalled = ask("alice");
+    expect(await Promise.race([running.promise, stalled])).toBeUndefined();
+    expect(await ask("bob")).toEqual(pending);
+    await sql(
+      "UPDATE clockgrove.media_shelf SET reserved_at=now()-interval '5 minutes' WHERE state='making'",
+    );
+    const late = hold;
+    hold = Promise.withResolvers<void>();
+    hold.resolve();
+    expect((await ask("bob"))[1]?.type).toBe("image");
+    late.resolve();
+    await stalled;
+    await Promise.all(retained);
+    expect(await charged()).toBe("276000");
+
+    media.settings.pictureLookDigest = "";
+    const personal = (persona: string, things: string[], personas: string[] = []) => ({
+      shelfPrivacy: { personal: true, persona, things, personas },
+    });
+    const alice = personal("a", ["rope"]);
+    const bob = personal("b", ["rope"]);
+    expect((await ask("alice", scope, alice))[1]?.type).toBe("image");
+    expect((await ask("bob", scope, bob))[1]?.type).toBe("image");
+    expect((await ask("alice", scope, alice))[1]?.type).toBe("image");
+    expect(await charged()).toBe("364000");
+    expect(await count("'rope'=ANY(things)")).toBe("2");
+    async function erase(kind: "thing" | "persona", id: string) {
+      await sql(`BEGIN;
+        SELECT set_config('app.tenant_id','${tenantId}',true),
+          set_config('app.principal_id','system:world:${worldId}',true),
+          set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["operator_evidence"]}',true);
+        SELECT clockgrove.delete_media_shelf_${kind}('${tenantId}','${worldId}','${id}');
+        COMMIT`);
+    }
+    await erase("thing", "rope");
+    expect(await count("'rope'=ANY(things)")).toBe("0");
+    await ask("alice", scope, personal("a", []));
+    await ask("bob", scope, personal("b", [], ["a"]));
+    expect(await count("holder IS NOT NULL")).toBe("2");
+    await erase("persona", "a");
+    expect(await count("holder IS NOT NULL")).toBe("0");
+    await ask("alice", first.scope, alice);
+    expect(await count("holder IS NOT NULL")).toBe("1");
+    await sql(`BEGIN;
+      SET LOCAL ROLE clockgrove_migrator;
+      UPDATE clockgrove_birth.kept_worlds SET expiring=true
+      WHERE tenant_id='${tenantId}' AND world_id='${first.scope.worldId}';
+      SELECT clockgrove.delete_kept_worlds('${tenantId}',ARRAY['${first.scope.worldId}']);
+      COMMIT`);
+    expect(await count("holder IS NOT NULL")).toBe("0");
+    expect(await count("holder IS NULL")).toBe("3");
+    expect((await ask("bob", second))[1]).toEqual(original);
+    expect(await charged()).toBe("496000");
+  });
+});

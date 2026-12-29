@@ -39,6 +39,7 @@ import { playerMediaStore } from "./player-media-store.js";
 import { deskSender, everBrought } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
+import { worldMediaStore } from "./world-media-store.js";
 
 export interface MediaDeskSettings extends PlayerMediaEnvironment {
   readonly BRING_MEDIA?: string;
@@ -329,6 +330,11 @@ export async function answerGameMedia(
             return brought ? withdraw(journal, thing, deletesAs) : undefined;
           });
           if (!brought) return undefined;
+          await worldMediaStore(
+            desk.intake.connect,
+            world,
+            desk.intake.allowanceMicrousd,
+          ).eraseThing(thing);
           const sender = deskSender(gameId, target.viewer);
           return { item, thing, sender, held: false, here: false, elsewhere: false, deletesAs };
         },

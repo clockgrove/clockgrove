@@ -21,6 +21,7 @@ it("returns the drawing in the answer when the painting reader disagrees", async
       expect(inputs).toHaveLength(1);
       expect(results[0]!.spentMicrousd).toBeGreaterThan(0);
       expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
+        { type: "text", text: "Painting unavailable. The world couldn't verify the result." },
         {
           type: "text",
           text: expect.stringMatching(/^Picture description: You are in Lighthouse hall/),
@@ -29,8 +30,8 @@ it("returns the drawing in the answer when the painting reader disagrees", async
       ]);
       await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
       expect(inputs).toHaveLength(2);
-      expect(inputs[1]?.making).toBeUndefined();
-      expect(JSON.parse(answers.at(-1)!).content[2].mimeType).toBe("image/png");
+      expect(inputs[1]?.making).toBeDefined();
+      expect(JSON.parse(answers.at(-1)!).content[1].text).toContain("unavailable");
     },
     { factory, art: true },
   );
