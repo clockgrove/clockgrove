@@ -299,6 +299,7 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
   expect(owners).toHaveLength(1);
   const [workflow] = owners;
   const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(workflow)[1]);
+  expect(shares).toHaveLength(qualification.includes("  node24:") ? 26 : 5);
   expect(shares).toEqual(Array.from({ length: shares.length }, (_, i) => i + 1));
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
