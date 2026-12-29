@@ -1,5 +1,4 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the desk.
-
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import {
