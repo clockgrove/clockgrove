@@ -1,8 +1,9 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
-import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
+import { type Holder, type WorldEntity, type WorldState, withContents } from "@clockgrove/domain";
 import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import { isAsh } from "./ash.js";
+import { withFastenings } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
 import { consentDenial } from "./owning.js";
@@ -317,17 +318,14 @@ export function givingDenial(
   objectId: ObjectId,
   recipient: Holder,
 ): string | undefined {
-  const ids = new Set<string>([objectId]);
-  for (const id of ids)
-    for (const entity of state.entities)
-      if (entity.containment?.containerId === id) ids.add(entity.objectId);
+  const ids = withContents(state.entities, [objectId]);
   const things = state.entities.filter((entity) => ids.has(entity.objectId));
   const action = { kind: "give", objectId, recipient };
   const { denial } = resolve(policy, giver, action as MobilityAction, things);
   if (denial !== null) return denial;
   if (things.some((entity) => entity.needs || entity.conversationMode))
     return "That object is unavailable here.";
-  const kept = consentDenial(policy, state, giver, ids, recipient);
+  const kept = consentDenial(withFastenings(policy, state), state, giver, ids, recipient);
   if (kept) return kept.reason;
   return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
     ? "That object is fixed in place."

@@ -270,14 +270,22 @@ export function settleByHand(
       );
     if (thing.spaceId !== spaceId)
       return refuse("out-of-reach", "They and what they trade are no longer here.");
-    // A bag that is theirs can hold what is another's.
-    if (handedOver(state, side, into).some((id) => keptFromTrade(map, state, id, from, to)))
+    const kept = handedOver(state, side, into).find((id) =>
+      keptFromTrade(map, state, id, from, to),
+    );
+    if (kept !== undefined) {
+      // For contents, let the gift rule say what the giver can see. Side title can still bar a trade.
+      if (kept !== side.objectId && from.kind === "persona") {
+        const denied = handingDenial(asked, thing.objectId, from, to);
+        if (denied) return refuse("not-yours", denied);
+      }
       return refuse(
         "not-yours",
         mine
           ? `The ${kind} you hold is another's, who has not said you may.`
           : `The ${kind} is not theirs to trade.`,
       );
+    }
     if (isTradeAmount(side) && into !== undefined) {
       const { quantity } = side;
       const store = tradeGoods(policy, state, to, { objectId: into, kind, quantity });
