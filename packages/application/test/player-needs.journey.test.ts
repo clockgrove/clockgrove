@@ -165,11 +165,12 @@ function session(
         policy,
       );
     start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
-    for (const { objectId } of supplies)
-      start = recordHolder(start, objectId as never, {
-        kind: "persona",
-        personaId: "pat" as never,
-      });
+    if (!tool)
+      for (const { objectId } of supplies)
+        start = recordHolder(start, objectId as never, {
+          kind: "persona",
+          personaId: "pat" as never,
+        });
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
