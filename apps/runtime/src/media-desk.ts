@@ -616,7 +616,12 @@ const PHOTO_SERVICES = [
   },
   { service: "Anthropic", does: "describes a photo in a few plain sentences" },
 ];
-const SOUND_SERVICES = [{ service: "OpenAI", does: "writes down what is said in a recording" }];
+const SOUND_SERVICES = [
+  {
+    service: "Deepgram through Vercel AI Gateway",
+    does: "writes down what is said in a recording",
+  },
+];
 const WORDS_SERVICE = {
   service: "Vercel AI Gateway, to the model the world's owner chooses",
   does: "reads the description or what was said for personal details and sexual content",

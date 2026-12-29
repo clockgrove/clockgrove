@@ -223,7 +223,6 @@ jobs:
           MEDIA_DESK_AWS_SECRET_ACCESS_KEY: ${{ secrets.MEDIA_DESK_AWS_SECRET_ACCESS_KEY }}
           MEDIA_DESK_ANTHROPIC_API_KEY: ${{ secrets.MEDIA_DESK_ANTHROPIC_API_KEY }}
           MEDIA_SEARCH_KEY: ${{ secrets.MEDIA_SEARCH_KEY }}
-          MEDIA_DESK_OPENAI_API_KEY: ${{ secrets.MEDIA_DESK_OPENAI_API_KEY }}
           INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
           INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
         run: pnpm world:deploy --world "$WORLD_DIR" --environment "$DEPLOY_ENVIRONMENT"
