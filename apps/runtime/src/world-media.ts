@@ -236,6 +236,7 @@ async function render(
   form: Form,
   controller: AbortController,
   painted?: () => void,
+  collectedFailure?: () => void,
 ) {
   const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
@@ -382,6 +383,7 @@ async function render(
       );
       if (result.drawing && (await allowed()))
         return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
+      if (!result.attempt && !turn.privateGame) collectedFailure?.();
       return notice;
     }
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
@@ -499,6 +501,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
       timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
       let painted = false;
+      let drawFallback = false;
       const running = render(
         factory,
         {
@@ -511,6 +514,9 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         controller,
         () => {
           painted = true;
+        },
+        () => {
+          drawFallback = true;
         },
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
@@ -530,7 +536,14 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         );
         return { content, clip };
       }
-      if (painted && !controller.signal.aborted) {
+      if (drawFallback && !controller.signal.aborted) {
+        // Never store a failed command's turn-specific drawing on a shared row.
+        const freeDraw = new AbortController();
+        timer = setTimeout(() => freeDraw.abort(), 10_000);
+        const fallback = await render(factory, turn, "pictures", freeDraw).catch(() => []);
+        content.push(...result);
+        if (fallback.some((block) => block.type === "image")) content.push(...fallback);
+      } else if (painted && !controller.signal.aborted) {
         const band = await turnBand(factory, turn);
         if (!band) return { content: [text("Painting unavailable.")] };
         content.push(...result, ...band);

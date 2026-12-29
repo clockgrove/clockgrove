@@ -15,10 +15,15 @@ it("returns the drawing in the answer when the painting reader disagrees", async
   });
   await lighthouseWorld(
     "",
-    async ({ tool, answers }) => {
+    async ({ tool, answers, sql }) => {
       const { token } = await tool("play_join", {});
       await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
       expect(inputs).toHaveLength(1);
+      if (JSON.parse(answers.at(-1)!).content[1].text.includes("still painting")) {
+        await expect.poll(() => sql("SELECT state FROM clockgrove.media_shelf")).toBe("failed");
+        await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
+        expect(inputs.map((job) => !!job.making)).toEqual([true, false]);
+      }
       expect(results[0]!.spentMicrousd).toBeGreaterThan(0);
       expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
         { type: "text", text: "Painting unavailable. The world couldn't verify the result." },
@@ -29,9 +34,8 @@ it("returns the drawing in the answer when the painting reader disagrees", async
         { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) },
       ]);
       await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
-      expect(inputs).toHaveLength(2);
-      expect(inputs[1]?.making).toBeDefined();
-      expect(JSON.parse(answers.at(-1)!).content[1].text).toContain("unavailable");
+      expect(inputs.filter((job) => job.making)).toHaveLength(2);
+      expect(inputs.at(-1)?.making).toBeDefined();
     },
     { factory, art: true },
   );

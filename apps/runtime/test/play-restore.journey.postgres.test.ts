@@ -43,7 +43,7 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call, world } = await start("restore", true, undefined, {
+  const { call, world, fixture } = await start("restore", true, undefined, {
     time: "play",
     facts,
     steadyWeather: true,
@@ -122,7 +122,19 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   await destroy(board);
   const returnBoard = (await play(restore(board))).outcome;
   expect(returnBoard.code).toBe("confirmation-required");
+  const shelf = () =>
+    fixture!.runtime.query(
+      "SELECT convert_from(frame,'UTF8') AS painting FROM clockgrove.media_shelf WHERE key='before-restore'",
+      [],
+    );
+  await fixture!.runtime.query(
+    `INSERT INTO clockgrove.media_shelf
+    (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,holder,personas,things,place,light,scene)
+    VALUES ($1,$2,'painting','before-restore',gen_random_uuid(),$2,$3,'kept',10,8,'picture','viewer','{}',ARRAY[$4],'hall','daylight','{}')`,
+    [world.scope.tenantId, scope.worldId, world.scope.worldId, board],
+  );
   await act({ ...restore(board), confirm: returnBoard.confirm });
+  expect((await shelf()).rows).toEqual([{ painting: "picture" }]);
   const boardHistory = await ask("play_why", { token: friend.token, thing: board });
   expect(boardHistory.entries).toContainEqual(
     expect.objectContaining({ text: expect.stringContaining("board was restored.") }),
