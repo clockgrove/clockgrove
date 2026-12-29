@@ -62,8 +62,7 @@ const remembered = new Map<string, { start: SceneFeedStart; names: ReadonlySet<s
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,
-  history?: Pick<SightedRead, "reader" | "context" | "historyArtifacts"> &
-    Partial<Pick<SightedRead, "stored">>,
+  history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
 ): Promise<T & Look> {
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
@@ -117,7 +116,7 @@ export async function recognisedLook<T extends Look>(
           },
           {
             ...(stored && { stored }),
-            artifacts: history.historyArtifacts?.(client) ?? new PostgreSqlArtifactStore(client),
+            artifacts: reader.historyArtifacts ?? new PostgreSqlArtifactStore(client),
             after: cached?.start.sequence ?? visit.after,
             ...(cached && { start: cached.start, cursor: cached.start.cursor }),
             describe: false,

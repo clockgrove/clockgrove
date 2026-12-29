@@ -1,8 +1,4 @@
-import type {
-  ArtifactStore,
-  InstalledVisitorPolicy,
-  RuntimeAuthorizationContext,
-} from "@clockgrove/application";
+import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
@@ -113,7 +109,6 @@ export interface SightedRead extends Read {
   readonly context: TrustedExecutionContext;
   readonly scope: RuntimeScope;
   readonly stored: HydratedWorldOwner;
-  readonly historyArtifacts?: (client: PostgreSqlClient) => ArtifactStore;
   readonly reader: PostgreSqlWorldOwnerReader;
   readonly installed: InstalledVisitorPolicy;
 }

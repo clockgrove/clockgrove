@@ -1248,7 +1248,6 @@ export class PostgreSqlCommandOwner {
       visitor,
       head: state.coveredHeadSequence,
       stored: state,
-      ...(this.historyArtifacts && { historyArtifacts: this.historyArtifacts }),
       state: state.document.state,
       resources,
       installed,
@@ -1453,12 +1452,7 @@ export class PostgreSqlCommandOwner {
       view,
       ...(!watching && {
         roles: context.roles,
-        history: {
-          reader: read.reader,
-          context,
-          ...(this.historyArtifacts && { historyArtifacts: this.historyArtifacts }),
-          ...("partitionId" in state && { stored: state }),
-        },
+        history: { reader: read.reader, context, ...("partitionId" in state && { stored: state }) },
       }),
       watching,
       clockPolicy: state.clockPolicy,
