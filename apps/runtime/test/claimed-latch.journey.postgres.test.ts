@@ -58,7 +58,8 @@ it("attributes a forced latch to the room claimant only in sight", async () => {
         });
       },
     );
-    await sql(`INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    await sql(`INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) SELECT DISTINCT tenant_id,'neighbor' FROM clockgrove.world_memberships;
+    INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
     SELECT tenant_id,world_id,timeline_id,space_id,'neighbor','neighbor-member','neighbor-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
     const neighbor = {
       principalId: decodeOpaqueId("neighbor", "PrincipalId"),

@@ -268,7 +268,7 @@ it.each(["work", "round", "unguarded-round"] as const)(
           },
         ),
       );
-      expect(result.status).toBe("advanced");
+      expect(result.status, JSON.stringify(result.commands.map(c=>c.value),(_,v)=>typeof v==="bigint"? String(v):v)).toBe("advanced");
       if (mode === "work") {
         expect(
           await sql(
