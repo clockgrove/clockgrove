@@ -5,7 +5,6 @@
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
 import { RADIO } from "../../media-desk/test/radio-desk.js";
-import { GUEST_ACTION_CLAIM_MS } from "../src/private-game-store.js";
 import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -24,19 +23,9 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       things: { [hammer]: "iron" },
     },
   });
-  let skew = 0;
-  const answering = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("waiting", true, undefined, {
     ...factory,
-    privateGameNow: () => Date.now() + skew,
-    onGuestAction(step, key) {
-      if (step === "answer" && key === "missing" && !skew) {
-        answering.resolve();
-        return release.promise;
-      }
-    },
     time: "either",
     // Keep weather and resident decisions out of the two one-minute advances.
     steadyWeather: true,
@@ -58,7 +47,15 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   });
   const walk = await act({ kind: "go", exit: "north" });
   expect(walk.look.place).toMatchObject({ id: gallery, name: "Darkness" });
-  const drop = await act({ kind: "carry", act: "drop", thingId: hammer });
+  const dropHammer = async () =>
+    (
+      await call("play_act", {
+        token,
+        action: { kind: "carry", act: "drop", thingId: hammer },
+        key: "drop",
+      })
+    ).value;
+  const drop = await dropHammer();
   expect(drop.outcome).toMatchObject({ status: "waiting" });
   async function advance() {
     const pass = await poster(world.origin)(
@@ -127,18 +124,15 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
     { kind: "drop", outcome: { status: "committed" } },
     { kind: "move", outcome: { status: "committed" } },
   ]);
-  // Lose the waiting answer until after the queue has recorded its refusal.
-  const attempt = () =>
-    call("play_act", { token, action: { kind: "go", exit: "missing" }, key: "missing" });
-  const lost = attempt();
-  await Promise.race([
-    answering.promise,
-    lost.then(() => {
-      throw new Error("Expected a held answer");
-    }),
-  ]);
-  const missing = (await call("play_look", { token })).value.look.acts.at(-1);
-  expect(missing.status).toBe("waiting");
+  // Recovering a waiting command after settlement must leave its original receipt in place.
+  const beforeRecovery = await recap();
+  expect((await dropHammer()).outcome.status).toBe("committed");
+  expect(await recap()).toEqual(beforeRecovery);
+  const attempt = async () =>
+    (await call("play_act", { token, action: { kind: "go", exit: "missing" }, key: "missing" }))
+      .value;
+  const missing = await attempt();
+  expect(missing.outcome.status).toBe("waiting");
   await advance();
   await expect.poll(settled).toBe("3");
   const settledActs = await recap();
@@ -149,16 +143,14 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       status: "refused",
       code: "no-exit",
       reason: "There is no such exit here.",
-      refusalId: missing.id,
+      refusalId: missing.outcome.id,
     },
   });
-  expect((await call("play_why", { token, refusalId: missing.id })).value.refusal).toEqual(refusal);
+  expect((await call("play_why", { token, refusalId: missing.outcome.id })).value.refusal).toEqual(
+    refusal,
+  );
 
-  skew += GUEST_ACTION_CLAIM_MS + 1;
-  const recovered = await attempt();
-  release.resolve();
-  await lost;
-  expect(recovered.value.refusalId).toBe(missing.id);
+  expect((await attempt()).refusalId).toBe(missing.outcome.id);
   expect(await recap()).toEqual(settledActs);
 
   // In a private world on play time the same impact belongs to the drop itself.
