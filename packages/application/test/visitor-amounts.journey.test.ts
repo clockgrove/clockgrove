@@ -20,6 +20,7 @@ import {
 } from "@clockgrove/domain";
 import {
   countedAmounts,
+  countedHandle,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   lookAsVisitor,
@@ -371,6 +372,7 @@ function theYard({
       );
     },
     state: () => state,
+    possessions,
   };
 }
 
@@ -888,8 +890,20 @@ it("limits counting in darkness to a body with touch", async () => {
       bodySenses: touch ? ["touch"] : ["sight"],
     };
     const world = theYard({ map });
-    const examined = await world.act("ada", "visitor.examine", { target: "logs" });
-    expect(JSON.stringify(examined).includes('"value":20')).toBe(touch);
+    const state = world.state();
+    const body = state.visitors![0]!;
+    const here = {
+      personaId: body.personaId,
+      spaceId: body.spaceId,
+      senses: sensesOf(visitorsOf(state), body),
+    };
+    const counts = countedAmounts(
+      { amounts },
+      { state, possessions: world.possessions() },
+      body.personaId,
+      (thing) => countedHandle(map, state, here, thing),
+    );
+    expect(counts).toEqual(touch ? [{ id: "logs", count: 20, unit: "logs" }] : []);
     const action = { kind: "amount-divide", objectId: "logs", quantity: 21 };
     await world.change("ada", action);
     expect(world.refusal()).toMatchObject({

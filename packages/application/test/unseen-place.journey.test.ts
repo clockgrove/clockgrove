@@ -11,8 +11,8 @@ it("leaves an unseen place and a falling load unnamed", async () => {
     await chairSource(
       {
         structure: [
-          { id: "beacon.chair", part: "post", bears: 30000 },
-          { id: "beacon.desk", part: "panel", restsOn: ["beacon.chair"], bears: 0 },
+          { id: "beacon.glass", part: "post", bears: 30000 },
+          { id: "beacon.desk", part: "panel", restsOn: ["beacon.glass"], bears: 0 },
         ],
       },
       [{ subject: "visitor", fact: "senses", value: ["touch"], status: "confirmed" }],
@@ -26,9 +26,17 @@ it("leaves an unseen place and a falling load unnamed", async () => {
   expect
     .soft(await world.act("ada", "visitor.examine", { target: "here" }))
     .toMatchObject({ examined: { name: "Somewhere" } });
-  const lifted = await world.act("ada", "visitor.mobility", {
-    action: { kind: "pickup", objectId: "beacon.chair" },
+  const strike = { toolId: "beacon.hammer", targetId: "beacon.glass", use: "strike" };
+  const warning = await world.act("ada", "visitor.use", strike);
+  expect(warning.refusal).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will permanently break it.",
   });
-  expect(lifted.refusal).toBeUndefined();
+  expect(warning.events).toEqual([]);
+  const struck = await world.act("ada", "visitor.use", {
+    ...strike,
+    confirmCommandId: warning.commandId,
+  });
+  expect(struck.refusal).toBeUndefined();
   expect(world.thing("beacon.desk")?.damage?.fallen).toBeDefined();
 });

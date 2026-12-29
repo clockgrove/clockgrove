@@ -2,6 +2,8 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   canonicalBytes,
   knownVisitorItem,
+  livingLook,
+  lookAsVisitor,
   sha256Hex,
   type VisitorUseTransition,
   visitorInView,
@@ -111,7 +113,12 @@ export function confirming(
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return this.falls(notices);
-      const name = target.article ? `${target.article} ${target.name}` : target.name;
+      const namedTarget = notices.some(({ change }) => change.to === "fallen")
+        ? beforeFall(act)?.shown.get(targetId)
+        : target;
+      const name = namedTarget?.article
+        ? `${namedTarget.article} ${namedTarget.name}`
+        : (namedTarget?.name ?? "it");
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${name}’s life.`
@@ -125,6 +132,19 @@ export function confirming(
       return this.falls(notices, reason);
     },
   };
+}
+
+function beforeFall(act: VisitorAct) {
+  const {
+    state,
+    spaceId,
+    current: { possessions },
+  } = act;
+  const policy = { ...act.policy, ...(act.installed.facts && { facts: act.installed.facts }) };
+  const view = lookAsVisitor(policy, spaceId, state, possessions, act);
+  return view.ok
+    ? livingLook({ state, view, sight: { policy, observer: act, possessions, anchor: spaceId } })
+    : undefined;
 }
 
 /** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
