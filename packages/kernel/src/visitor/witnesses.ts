@@ -38,16 +38,32 @@ import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
 import { containerOpen } from "./possessions.js";
 
+/** Cover belongs to the acting body. A deed may change the light it is seen by. */
+export function visitorActHidden(
+  state: WorldState,
+  spaceId: SpaceId,
+  visitor: VisitorIdentity | undefined,
+  map: CarryingMap,
+  senses: VisitorSenses,
+  lightState = state,
+) {
+  return (
+    visitorDark(map, spaceId, lightState, senses) ||
+    (visitor !== undefined &&
+      screenedByCover(state, spaceId, visitorsOf(state).body(visitor)?.coverId))
+  );
+}
+
 /** The living characters who see a visitor look closely at something or make a failed attempt. */
 export function examiningWitnesses(
   state: WorldState,
   spaceId: SpaceId,
   personaId: WorldPersonaId,
-  dark: boolean,
+  hidden: boolean,
   perceivers: WorldPerceptionPolicy | undefined,
   map?: CarryingMap,
 ): readonly string[] {
-  if (dark) return [];
+  if (hidden) return [];
   // Every living character there, those with needs alone included.
   const here = state.entities
     .filter(
@@ -126,10 +142,7 @@ export function handlingAudience(
   visitor?: VisitorIdentity,
   residentId?: ObjectId,
 ) {
-  const bodies = visitorsOf(state);
-  const visible =
-    !visitorDark(map, spaceId, state, senses) &&
-    (!visitor || !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId));
+  const visible = !visitorActHidden(state, spaceId, visitor, map, senses);
   const eyes =
     visible && visitor && perception
       ? visitorSight(state, spaceId, visitor.personaId, perception.policy)

@@ -21,14 +21,12 @@ import {
   perceiveVisitorSpeech,
   perceiveVisitorUse,
   type RecordedUse,
-  screenedByCover,
   thingsInside,
   VISITOR_BODY_KIND,
+  visitorActHidden,
   visitorAudience,
-  visitorDark,
   visitorFactRecord,
   visitorInventory,
-  visitorsOf,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
@@ -93,9 +91,7 @@ function circumstances(act: SettledAct, thingId: string | undefined) {
   return {
     ...(partOf !== undefined && { partOf }),
     ...bodyLimits(act.policy, act.state),
-    lit:
-      !screenedByCover(act.state, act.spaceId, visitorsOf(act.state).body(act)?.coverId) &&
-      !visitorDark(act.policy, act.spaceId, act.after, act.senses),
+    lit: !visitorActHidden(act.state, act.spaceId, act, act.policy, act.senses, act.after),
   };
 }
 
