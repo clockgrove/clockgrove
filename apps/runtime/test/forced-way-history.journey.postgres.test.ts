@@ -46,8 +46,8 @@ it("records the shift on the visible side of a forced way", async ({ onTestFinis
     const { outcome } = (await call("play_act", { token, action })).value;
     expect(outcome, JSON.stringify([action, outcome])).toMatchObject({ status: "committed" });
   };
-  await act(here, { kind: "carry", act: "pickup", thingId: hammer });
-  await act(here, { kind: "force", target: "north", toolId: hammer });
+  await act(there, { kind: "carry", act: "pickup", thingId: hammer });
+  await act(there, { kind: "force", target: "north", toolId: hammer });
   await act(there, { kind: "go", exit: "north" });
   await act(here, { kind: "carry", act: "pickup", thingId: thing });
   await act(here, { kind: "brace", objectId: thing, exit: "north" });
@@ -56,7 +56,7 @@ it("records the shift on the visible side of a forced way", async ({ onTestFinis
     (await call("play_why", { token, thing: thingId })).value.entries.map(
       (e: { text: string }) => e.text,
     );
-  expect(await history(here, cover)).toContain("Axe shifts aside as the way is forced open.");
+  expect(await history(there, cover)).toContain("Axe shifts aside as the way is forced open.");
   const shifted = "Chair shifts aside as the way is forced open.";
   expect(await history(here)).toContain(shifted);
   expect(await history(there)).not.toContain(shifted);
