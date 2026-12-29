@@ -567,13 +567,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             throw new AuthorizationRefusedError("removal refused");
           return player;
         };
-        const payload = request.command.payload;
-        const permanent =
-          request.command.type === "visitor.leave" &&
-          payload &&
-          typeof payload === "object" &&
-          "permanent" in payload &&
-          payload.permanent === true;
+        const permanent = permanentDeparture(request.command);
         const giveUpReturn = async (departing: boolean) => {
           const { worldId, timelineId } = request.command.target;
           const tenantId = request.authorization.tenantId;
@@ -2018,4 +2012,12 @@ export async function readFatalQuestion(
     yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
     no: "Leave the step unconfirmed.",
   };
+}
+
+/** A permanent departure needs the membership lock and revocation in the leave transaction. */
+export function permanentDeparture(command: JournalExecuteRequest["command"]) {
+  return (
+    command.type === "visitor.leave" &&
+    (command.payload as { permanent?: unknown } | null)?.permanent === true
+  );
 }
