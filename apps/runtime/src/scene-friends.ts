@@ -16,7 +16,7 @@ import {
   type VisitorUsePayload,
   visitorOf,
 } from "@clockgrove/application";
-import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   giftFact,
   type HoldFact,
@@ -26,6 +26,7 @@ import {
   returnExit,
   type WorldState,
 } from "@clockgrove/domain";
+import type { DamageEffects } from "@clockgrove/kernel";
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
 import { handlingName, visibleUse } from "./scene-damage.js";
@@ -92,6 +93,18 @@ export function claimedThing(payload: unknown) {
   return pass?.action === "own-pass" && pass.by === "claim" ? pass.objectId : undefined;
 }
 
+function brokenDrop(event: StoredEvent) {
+  const { action, damage } = event.payload as MobilityPayload;
+  return (
+    action.kind === "drop" &&
+    damage &&
+    (decodeCanonicalNode(damage) as DamageEffects).changes.some(
+      (change) =>
+        change.objectId === action.objectId && change.to === "broken" && change.how === "fall",
+    )
+  );
+}
+
 /** A committed act with a resolved thing, never a command's guessed name or a lock id. */
 export function thingAct(
   event: StoredEvent,
@@ -128,6 +141,8 @@ export function thingAct(
     }
     case VISITOR_MOBILITY: {
       const { barTarget, spaceId, action, asked } = event.payload as MobilityPayload;
+      if (!asked && action.kind === "drop" && brokenDrop(event))
+        return act(action.objectId, spaceId, "dropped and broke", "drops and breaks");
       if (!asked && barTarget && action.kind === "drop")
         return act(barTarget, spaceId, "barred", "bars", action.objectId);
       return;
@@ -156,6 +171,7 @@ export function thingAct(
         | VisitorUsePayload
         | { use: "hit"; targetId: string; spaceId: string; asked?: never; condition?: never };
       if (asked || !use) return;
+      if (use === "shove") return act(targetId, spaceId, "shoved", "shoves");
       if (use === "tear") return act(targetId, spaceId, "tore up", "tears up");
       if (
         condition?.broken ||
@@ -188,11 +204,61 @@ export function contactOf(payload: unknown) {
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
+/** Only successful changes have a door effect. A carried bar is recorded as a drop. */
+export function doorChange(event: StoredEvent) {
+  if (event.type === VISITOR_MOBILITY)
+    return (event.payload as MobilityPayload).barTarget ? "bar" : undefined;
+  if (event.type !== VISITOR_FASTENING) return;
+  switch ((event.payload as FasteningPayload).outcome) {
+    case "open":
+      return "unfasten";
+    case "fastened":
+      return "fasten";
+    case "forced":
+      return "force";
+    case "barred":
+      return "bar";
+    default:
+      return undefined;
+  }
+}
+
+function latchTarget(change: FasteningPayload, map: VisitorMap, here: SpaceId) {
+  const latch = change.latch;
+  const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
+  const id = on && "entityId" in on ? on.entityId : change.targetId;
+  const exit =
+    change.exit ??
+    (on && "spaceId" in on
+      ? on.spaceId === here
+        ? on.exit
+        : returnExit(map.spaces, on.spaceId, on.exit)
+      : undefined);
+  return { id, exit };
+}
+
+/** Only for matching an authored effect. Never name the unseen target in a description. */
+export function unseenDoorTarget(event: StoredEvent, map: VisitorMap, here: SpaceId) {
+  if (event.type === VISITOR_MOBILITY) return (event.payload as MobilityPayload).barTarget;
+  const change = event.payload as FasteningPayload;
+  if (change.bar) return change.bar.targetId;
+  const { id, exit } = latchTarget(change, map, here);
+  return exit ?? id;
+}
+
 interface Handling {
+  exit?: string | undefined;
   text: string;
   targetId?: string | undefined;
   related?: string | undefined;
   resident?: string | undefined;
+}
+
+/** The command belongs to the asker, but the handling belongs to the resident. */
+export function askedResident(event: StoredEvent) {
+  if (event.type === VISITOR_MOBILITY || event.type === VISITOR_USE || event.type === VISITOR_SENSE)
+    return (event.payload as { asked?: string }).asked;
+  return undefined;
 }
 
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */
@@ -209,15 +275,16 @@ export async function describeHandling(
   claim?: string,
 ): Promise<Handling | undefined> {
   const sense = event.type === VISITOR_SENSE ? decodeVisitorSense(event) : undefined;
-  const asked =
-    sense?.kind === "light-changed"
-      ? sense.asked
-      : event.type === VISITOR_MOBILITY || event.type === VISITOR_USE
-        ? (event.payload as MobilityPayload).asked
-        : undefined;
+  const asked = askedResident(event);
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
   const who = resident ? handlingName(resident) : person(actor).name;
+  if (event.type === VISITOR_REFEREE) {
+    const { transition } = (event.payload as VisitorRefereePayload).effect;
+    if (!transition?.condition?.broken || transition.spaceId !== here) return;
+    const item = await shown(transition.targetId);
+    return { text: `${who} breaks ${handlingName(item)}.`, targetId: item?.id };
+  }
   if (event.type === VISITOR_USE) {
     const act = await visibleUse(event.payload, here, who, shown, person);
     return act && { ...act, resident: resident?.id };
@@ -248,16 +315,7 @@ export async function describeHandling(
     const change = event.payload as FasteningPayload;
     if (change.bar) return bar(change.bar.targetId, change.bar.objectId);
     if (change.tipped) return brace(change.tipped.objectId, change.tipped.exit);
-    const latch = change.latch;
-    const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
-    const id = on && "entityId" in on ? on.entityId : change.targetId;
-    const exit =
-      change.exit ??
-      (on && "spaceId" in on
-        ? on.spaceId === here
-          ? on.exit
-          : returnExit(map.spaces, on.spaceId, on.exit)
-        : undefined);
+    const { id, exit } = latchTarget(change, map, here);
     if (!id && !exit) return;
     const target = id ? await shown(id) : undefined;
     const tool = change.toolId ? await shown(change.toolId) : undefined;
@@ -268,7 +326,7 @@ export async function describeHandling(
         ? "tries to force"
         : change.outcome === "forced"
           ? "forces open"
-          : latch?.condition === "open"
+          : change.latch?.condition === "open"
             ? "unfastens"
             : "fastens";
     let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
@@ -277,7 +335,7 @@ export async function describeHandling(
         text += ` ${handlingName(await shown(displaced), "Something")} shifts aside.`;
       }
     }
-    return { text, targetId: target?.id, related: exit ?? tool?.id };
+    return { text, exit, targetId: target?.id, related: exit ?? tool?.id };
   }
   if (claim) {
     const thing = await shown(claim);
@@ -343,7 +401,11 @@ export async function describeHandling(
       ) {
         return { text: `${who} fits ${what} into place.`, targetId, resident: resident?.id };
       }
-      return { text: `${who} drops ${what}.`, targetId, resident: resident?.id };
+      return {
+        text: `${who} drops ${what}.${brokenDrop(event) ? " It breaks." : ""}`,
+        targetId,
+        resident: resident?.id,
+      };
     case "placeInContainer": {
       const box = await shown(action.containerId);
       return {

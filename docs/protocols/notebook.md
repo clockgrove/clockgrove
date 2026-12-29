@@ -90,3 +90,16 @@ only `{kind: "missed"}`. It ends with `shows`, the last known condition, when kn
 Nothing flags further unseen changes. The private world's starter reads the
 complete damage record. A personal claim includes the thing's material ancestry.
 Neither right opens another player's notebook.
+
+## Firsthand comic
+
+`WorldClient.readWhyComic(access, thing, { draw: true })` returns ordered `steps`
+and `captions` before painting finishes. Await `strip` for an image with
+`madeBy: "ai"` and alt text, or a reason to keep reading the words.
+Omit `draw` for just the words. Even a starter or claimant sees only
+firsthand changes and generic gaps here.
+
+On the notebook route send `thing` and `why: true` for this account. Send
+the returned `key` as `why` to request its latest three to six panels.
+The server derives them again, refuses changed panels and applies the
+visitor's comic grant and world media budget. The key grants no access.

@@ -15,7 +15,7 @@ import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
 import { carries } from "./held-trades.js";
 import { shopPrice } from "./prices.js";
-import { active, heldBy, samePose } from "./things.js";
+import { active, availableForExchange, heldBy, samePose } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 
 type Pay = ContainmentPayload<"shop.pay">;
@@ -62,9 +62,8 @@ function payment(
       const pile = find(id);
       if (
         !pile ||
-        !active(pile) ||
+        !availableForExchange(pile) ||
         pile.spaceId !== payer?.spaceId ||
-        pile.useCondition?.consumed ||
         pile.needs ||
         state.ecology?.plants.some((row) => row.objectId === id)
       )

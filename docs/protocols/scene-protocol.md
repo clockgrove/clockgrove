@@ -417,17 +417,20 @@ Pass `{damage: true}` alone for all damage the visitor may read. Only handling e
 
 `WorldClient.readTurnMedia(credential, scope, request, signal)` posts the versioned scope
 and request to `/v1/runtime/visitors/turn` with the visitor's bearer token.
-Use `{turnMedia: "available"}` to discover forms. For a current turn, choose
-`pictures`, `sound`, `both`, `painting`, `strip` or `radio`. The SDK defaults `presents`
-to `both`. The world supplies the visitor's `answer` and ordered `content` with
-descriptions, transcripts, inline files or notices. Collect a pending radio play
-with `{turnMedia: "radio", clip}`. Collection returns content without a fresh answer.
+Discover forms with `{turnMedia: "available"}`. Choose `pictures`, `sound`, `both`,
+`painting`, `strip` or `radio`. The SDK defaults `presents` to `both`. Turns return
+`answer` and ordered `content` (descriptions, transcripts, inline files or notices).
+Collect pending radio with `{turnMedia: "radio", clip}` for content alone.
 
-Shared visitors may also select a notebook `board` with optional `before` and
-`gameId`, a `memory` by `sessionId`, reply `sequence` and zero-based `source`, or a
-`review` by ended `gameId`, `actor`, `from` and `until` (exclusive, in simulation
-milliseconds). These reads return content alone. Only the participant's released
-records supply words and sounds. A silent window returns empty content.
+Shared visitors can also request content alone for a notebook `board` (optional
+`before` and `gameId`), `memory` (`sessionId`, reply `sequence`, zero-based `source`)
+or `review` (ended `gameId`, `actor`, simulation milliseconds `from` to exclusive
+`until`). Only the participant's released records supply words and sounds.
+Silent windows return empty content.
+
+[`WorldClient.readWhyComic(access, thing, { draw: true })`](notebook.md#firsthand-comic)
+returns firsthand steps and captions immediately. Await `strip` for the AI image
+or a reason. Omit `draw` for words alone.
 
 [word-budget]: # (140)
 

@@ -39,7 +39,7 @@ defineSharedTool({
   name: "start_world",
   commands: ["visitor.join"],
   description:
-    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and, while leading, a new invitation in place of the last. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
+    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and, while leading, a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
   properties: {
     token: text,
     entry: kind(...WORLD_ENTRIES),
@@ -54,6 +54,16 @@ defineSharedTool({
     { token: resume, name, entry, time, key: chosen, operation, privateWorldId, confirmation },
     context,
   ) => {
+    // A key is its player's own. One who has no token yet would be someone new on every repeat, and
+    // each would start another world: they get their token first, and nothing is started.
+    if (chosen !== undefined && resume === undefined)
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: "token-needed",
+        reason: "Nothing was started. Call again with this token and the same key.",
+        token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
+      });
     const { token, town } = await townGuest(context, resume);
     return carrying(token, async () => {
       const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {

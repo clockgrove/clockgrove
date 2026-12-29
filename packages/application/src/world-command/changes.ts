@@ -19,6 +19,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import {
+  ceilingOf,
   isEngineName,
   type LiveWorld,
   litFrom,
@@ -172,9 +173,6 @@ export const departedPairs = (events: readonly WorldSemanticEvent[]): readonly T
       : [],
   );
 
-const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
-  new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
-
 /**
  * What the kernel's own containment does not say about the things its characters want: which a
  * visitor carries, and which the visitor policy fixes in place. Without it, an act of the world's
@@ -193,18 +191,16 @@ export function outOfReach(
     // What several bear is in nobody's own hands, and no more at anyone else's.
     ...lifts.filter(({ up }) => up),
   ].map(({ objectId }) => objectId);
-  const ceilings = policy?.mobility === undefined ? undefined : mobilityCeilings(policy);
-  const fixed =
-    policy === undefined || ceilings === undefined
-      ? []
-      : [...new Set(wants.map(({ thingId }) => thingId))].filter((id) => {
-          const entity = thing(id);
-          return (
-            entity !== undefined &&
-            visitorItemById(policy, id) !== undefined &&
-            ceilingOf(entity, ceilings) === "anchored"
-          );
-        });
+  const fixed = !policy?.mobility
+    ? []
+    : [...new Set(wants.map(({ thingId }) => thingId))].filter((id) => {
+        const entity = thing(id);
+        return (
+          entity !== undefined &&
+          visitorItemById(policy, id) !== undefined &&
+          placementCeiling(policy, entity) === "anchored"
+        );
+      });
   return carried.length + fixed.length === 0 ? {} : { outOfReach: { carried, fixed } };
 }
 
@@ -247,12 +243,11 @@ export function orderFacts(
   };
 }
 
-/** How far a thing may move; undefined when the visitor policy says nothing of it. */
-function ceilingOf(entity: WorldEntity, ceilings: ReadonlyMap<string, string>): string | undefined {
-  return (
-    ceilings.get(entity.archetypeId.split("@")[0]!) ??
-    (entity.containment?.kind === "object" ? "anchored" : undefined)
-  );
+/** An unlisted non-object is outside the visitor placement rules. */
+function placementCeiling(policy: InstalledVisitorPolicy["policy"], entity: WorldEntity) {
+  return entity.containment?.kind === "object"
+    ? ceilingOf(policy, entity.archetypeId)
+    : ceilingOf(policy, entity.archetypeId, null);
 }
 
 export function exceedsMobilityCeiling(
@@ -261,12 +256,11 @@ export function exceedsMobilityCeiling(
   judged: ReadonlySet<string>,
 ) {
   if (!policy.mobility) return false;
-  const ceilings = mobilityCeilings(policy);
   for (const [entity, updated] of things)
     if (
       !judged.has(entity.objectId) &&
       visitorItemById(policy, entity.objectId) !== undefined &&
-      exceedsCeiling(entity, updated, ceilings)
+      exceedsCeiling(entity, updated, policy)
     )
       return true;
   return false;
@@ -275,10 +269,10 @@ export function exceedsMobilityCeiling(
 function exceedsCeiling(
   entity: WorldEntity,
   updated: WorldEntity,
-  ceilings: ReadonlyMap<string, string>,
+  policy: InstalledVisitorPolicy["policy"],
 ): boolean {
-  const ceiling = ceilingOf(entity, ceilings) ?? ceilingOf(updated, ceilings);
-  if (ceiling === undefined) return false;
+  const ceiling = placementCeiling(policy, entity) ?? placementCeiling(policy, updated);
+  if (ceiling === null) return false;
   if (updated.containment?.kind !== entity.containment?.kind) return true;
   if (entity.spaceId !== updated.spaceId) return ceiling !== "world";
   return (

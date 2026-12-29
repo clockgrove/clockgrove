@@ -35,7 +35,7 @@ type ObjectUse = Parameters<typeof decideVisitorUse>[3];
 declare module "../family.js" {
   interface VisitorFamilies {
     using:
-      | { readonly shove: ObjectId }
+      | { readonly shove: { characterId: ObjectId } | { objectId: ObjectId } }
       | { readonly objectUse: ObjectUse; readonly confirmCommandId?: string }
       | { readonly tear: { readonly target: string }; readonly confirmCommandId?: string };
   }
@@ -135,8 +135,10 @@ export const usingFamily: VisitorFamily<"using"> = {
   decode({ type, payload }) {
     if (type === VISITOR_SHOVE)
       return holdsOnly(payload, "characterId")
-        ? joined({ shove: decodeOpaqueId(payload.characterId, "ObjectId") })
-        : undefined;
+        ? joined({ shove: { characterId: decodeOpaqueId(payload.characterId, "ObjectId") } })
+        : holdsOnly(payload, "objectId")
+          ? joined({ shove: { objectId: decodeOpaqueId(payload.objectId, "ObjectId") } })
+          : undefined;
     if (type === VISITOR_TEAR) {
       const { target, confirmCommandId: _, ...rest } = payload;
       return holdsOnly({ ...rest, target }, "target") && validSpeechText(target)
@@ -159,16 +161,18 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
-  offers: ({ act, things }) => [
-    ...things.flatMap(({ id, name, entity }) =>
-      isCharacter(entity) && entity.spaceId === act.spaceId
-        ? [
-            offer({ kind: "shove", characterId: id }, `shove ${name}`, VISITOR_SHOVE, {
-              characterId: id,
-            }),
-          ]
-        : [],
-    ),
+  offers: ({ act, things, words }) => [
+    ...things.flatMap(({ id, name, entity, loose, held }) => {
+      if (entity.spaceId !== act.spaceId) return [];
+      const available = loose && !held && !entity.heldBy;
+      const resident = isCharacter(entity);
+      // Keep the bounded referee menu from growing by every prop in the room.
+      // A typed look (no words) lists them all.
+      if (!resident && (!available || (words && !words.toLowerCase().includes(name.toLowerCase()))))
+        return [];
+      const target = resident ? { characterId: id } : { objectId: id };
+      return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
+    }),
     ...things.flatMap((tool) =>
       (tool.item.toolUses ?? []).flatMap((use) =>
         things.flatMap((target) =>
@@ -198,7 +202,11 @@ export const usingFamily: VisitorFamily<"using"> = {
     world.structure ? undefined : { named: textsIn(payload), localVisitors: true },
   run(act, decided) {
     if ("shove" in decided) {
-      const result = decideVisitorShove(act.policy, act.current, act, decided.shove);
+      const { shove } = decided;
+      const result =
+        "objectId" in shove
+          ? decideVisitorShove(act.policy, act.current, act, shove.objectId, "thing")
+          : decideVisitorShove(act.policy, act.current, act, shove.characterId);
       return result.ok ? recordUse(act, act.state, result.transition) : refused(result);
     }
     if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);

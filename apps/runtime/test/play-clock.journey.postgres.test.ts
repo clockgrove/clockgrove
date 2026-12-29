@@ -80,7 +80,7 @@ it("moves time by each act's length and by nothing else", {
   };
   expect(await north(play, {})).toBe(MINUTE);
   // A game's time limit is met by the time its player's acts take, and stops the world there.
-  const timed = (await play.call("start_world", { key: "timed", entry: "one" })).value;
+  const timed = (await play.call("start_world", { entry: "one" })).value;
   const stopped = async (minutes: number) => {
     const nap = { token: timed.token, minutes, key: `nap-${minutes}` };
     const { outcome } = (await play.call("shared_sleep", nap)).value;
@@ -95,7 +95,8 @@ it("moves time by each act's length and by nothing else", {
   // The choice is the world's from birth: its key gives the same world, or none with another clock.
   expect(await north(either, { time: "own" })).toBe(0);
 
-  const mine = (await call("start_world", { key: "mine", time: "play" })).value;
+  const guest = (await call("start_world", { key: "mine" })).value.token;
+  const mine = (await call("start_world", { token: guest, key: "mine", time: "play" })).value;
   const { token } = mine;
   expect(await call("start_world", { token, key: "mine", time: "own" })).toMatchObject({
     error: true,

@@ -16,9 +16,9 @@ import {
 import { CATCH_UP_BUDGET_MS, PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { openTown, packBirth, partitionOf, start as startWorld } from "./kept-world-fixture.js";
 import { placeOwners, placesWorld, room } from "./places-fixture.js";
+import { day, townWrites } from "./town-writes.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
-const day = 86_400_000n;
 const cases = [128, 1280, 12800].flatMap((size) =>
   (["quiet", "live", "sleep"] as const).map((load) => ({ size, load })),
 );
@@ -130,6 +130,8 @@ it.each(cases)(
             ),
           );
           const events = Object.values(byPlace).flat();
+          const residents = entities.map(({ objectId }) => objectId);
+          const writes = await townWrites(sql, residents, end);
           const max = Math.max(...chunks);
           process.stdout.write(
             "town " +
@@ -145,6 +147,7 @@ it.each(cases)(
                 max,
                 events: events.length,
                 perResident: events.length / size,
+                writes,
               }) +
               "\n",
           );
@@ -165,6 +168,14 @@ it.each(cases)(
           expect(byPlace).toEqual(
             Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, perPlace.toSorted()])),
           );
+          const physical = quiet ? 0 : 3;
+          expect(writes.byResident).toEqual(
+            Object.fromEntries(
+              residents.map((id) => [id, { physical, cognitive: 0, episodes: 0, total: physical }]),
+            ),
+          );
+          expect(writes.total).toBe(events.length);
+          expect(writes.shared).toBe(places * (mode === "live" ? 5 : 4));
           if (quiet) expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
           expect(events.length).toBeLessThanOrEqual(size * (quiet ? 1 : 3.1));
           const census = await sql(`SELECT json_object_agg(space_id, residents) FROM (

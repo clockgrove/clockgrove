@@ -1,5 +1,6 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  afterBodyPlacement,
   carriedFrom,
   clearExposure,
   createWorldState,
@@ -27,7 +28,6 @@ import {
   type VisitorSenses,
   type VisitorTransition,
 } from "./knowledge.js";
-import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 
@@ -167,15 +167,7 @@ export function withBody(state: WorldState, body: VisitorBody): WorldState {
   return createWorldState({ ...state, visitors });
 }
 
-export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
-  const thing = findEntity(state.entities, id);
-  return (
-    thing?.spaceId === body.spaceId &&
-    exposed(thing) &&
-    thing.heldBy?.kind === "persona" &&
-    thing.heldBy.personaId === body.personaId
-  );
-}
+export { heldAtBody } from "@clockgrove/domain";
 
 function dropHeldFor(state: WorldState, personaId: WorldPersonaId) {
   for (const root of state.entities)
@@ -184,16 +176,12 @@ function dropHeldFor(state: WorldState, personaId: WorldPersonaId) {
   return state;
 }
 
-// Inventory travels with a persona, but only the body still with a garment can wear it.
-export function withPlacedBody(state: WorldState, body: VisitorBody) {
-  function dressed(other: VisitorBody) {
-    if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
-    const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
-    return worn.length === other.needs.worn.length
-      ? other
-      : { ...other, needs: { ...other.needs, worn } };
-  }
-  return withBody({ ...state, visitors: state.visitors?.map(dressed) ?? [] }, dressed(body));
+export function withPlacedBody(state: WorldState, body: VisitorBody, moved = true) {
+  const visitors =
+    state.visitors?.map((other) =>
+      other.personaId === body.personaId ? afterBodyPlacement(state, other, false) : other,
+    ) ?? [];
+  return withBody({ ...state, visitors }, afterBodyPlacement(state, body, moved));
 }
 
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
@@ -304,7 +292,7 @@ export function placeBody(
         crossing !== "arrives" && { harmAgreement: body.harmAgreement }),
       ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
       ...(body?.standing && transition.kind !== "left" && stays && { standing: body.standing }),
-      ...(crossing === "returns" && body?.coverId && { coverId: body.coverId }),
+      ...(body?.coverId && { coverId: body.coverId }),
       ...(moves > 0 && { moves }),
       turn: turn > last ? turn : last + 1,
       discoveries,
@@ -312,6 +300,7 @@ export function placeBody(
       ...rememberedPlaces(body, transition.places),
       crossings: gone ? crossings : [...crossings, way],
     },
+    crossing !== "returns",
   );
 }
 
@@ -354,7 +343,7 @@ export function stepOutBody(
       },
     });
   }
-  const { standing: _, coverId: _cover, ...rest } = body;
+  const { standing: _, ...rest } = body;
   const others = visitorsOf(state)
     .using(body.personaId)
     .filter((other) => other !== body);

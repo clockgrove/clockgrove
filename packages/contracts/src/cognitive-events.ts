@@ -222,7 +222,7 @@ export interface PerceivedEvent {
     readonly name?: string;
   };
   readonly lightActor?: "resident";
-  readonly lightAction?: "light" | "put out" | "cover";
+  readonly lightAction?: "light" | "put out" | "cover" | "run low" | "go out";
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
@@ -325,14 +325,15 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(path, "expected a witnessed visitor passage");
   if (
     perceived?.lightAction &&
-    (input.modality !== "sight" || input.sourceEventType !== "visitor.sense" || !perceived.targetId)
+    (input.modality !== "sight" ||
+      input.sourceEventType !== "visitor.sense" ||
+      !perceived.targetId ||
+      (perceived.actorId !== undefined &&
+        (perceived.lightAction === "run low" || perceived.lightAction === "go out")))
   )
     throw new ContractDecodeError(path, "expected a witnessed light change");
-  if (
-    perceived?.lightActor &&
-    (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
-  )
-    throw new ContractDecodeError(path, "expected a resident switching a light");
+  if (perceived?.lightActor && (!perceived.actorId || !perceived.lightAction))
+    throw new ContractDecodeError(path, "expected a witnessed resident light action");
   if (
     perceived?.injury &&
     (input.modality !== "sight" ||
@@ -535,7 +536,7 @@ function decodePerceived(
       : {
           lightAction: literal(
             input.lightAction,
-            ["light", "put out", "cover"] as const,
+            ["light", "put out", "cover", "run low", "go out"] as const,
             `${path}.lightAction`,
           ),
         }),

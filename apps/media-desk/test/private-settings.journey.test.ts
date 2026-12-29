@@ -51,7 +51,6 @@ it("gives a private guest media only for their own turns without admitting share
       issuers: [],
       keys: {},
       environment: "local",
-      mediaDesk: { url: world.url, signer: world.signer, fetch: globalThis.fetch, cap: undefined },
     });
     const game = games.bind(async () => undefined);
     const client = new PrivateGameClient(origin, (input, init) =>

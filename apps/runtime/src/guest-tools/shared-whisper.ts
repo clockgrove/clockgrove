@@ -1,6 +1,6 @@
 import { visitorMatches } from "@clockgrove/kernel";
 import { guestCommands } from "./listed-families.js";
-import { text, ticket } from "./schema.js";
+import { text } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool({
@@ -8,8 +8,7 @@ defineSharedTool({
   commands: ["visitor.whisper"],
   keyed: true,
   description: `Whisper to one person here, by the id a look listed in people; only they perceive it.${after}`,
-  properties: { token: text, personId: text, text, ticket },
-  optional: ["ticket"],
+  properties: { token: text, personId: text, text },
   run: async ({ scopeOf, lookAt, perform }, args) => {
     const token = args.token!;
     const scope = await scopeOf(token);
@@ -26,6 +25,6 @@ defineSharedTool({
       text: args.text,
       recipient: { kind: "persona", personaId: person.id },
     };
-    return perform(token, scope, "whisper", payload, person.name, args.ticket);
+    return perform(token, scope, "whisper", payload, person.name);
   },
 });

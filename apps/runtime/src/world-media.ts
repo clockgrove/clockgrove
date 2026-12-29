@@ -57,6 +57,8 @@ type Turn = {
   grant(): Promise<Grant>;
   presents: ClientPresents;
   answer: object;
+  before?: object;
+  door?: boolean;
   radio?: object;
   board?: object;
   memory?: object;
@@ -234,7 +236,11 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
               : { chain: { world: scope.worldId, visitor: holder, moments } }
             : form === "radio" && turn.radio
               ? turn.radio
-              : { answer })),
+              : { answer, ...(!audio && { before: turn.before }) })),
+      ...(audio && turn.door && { door: true }),
+      ...(!turn.privateGame &&
+        (form === "painting" || form === "pictures") &&
+        !turn.board && { living: true }),
       ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
     }) + "\n";
   let failure: string | undefined;
@@ -314,10 +320,32 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
   }
   const content = frame && unpack(frame, audio, form === "sound").content;
   if (!content) return missing(failure);
-  if (turn.clip && !show) return content.slice(0, 1);
+  if (turn.privateGame && turn.clip && !show) return content.slice(0, 1);
   return show
     ? content
     : [...content.slice(0, 1), ...missing(MEDIA_REFUSAL_SENTENCES.client_cannot)];
+}
+
+/** Captions have already arrived. This separate request can wait for the bounded
+ * factory command without cutting it off at the interactive turn deadline. */
+export async function paintWhy(
+  factory: WorldMedia,
+  visitor: Pick<Turn, "scope" | "holder" | "grant">,
+  moments: readonly object[],
+) {
+  const work = render(
+    factory,
+    { ...visitor, answer: {}, presents: "pictures", automatic: false, story: async () => moments },
+    "strip",
+    new AbortController(),
+  );
+  factory.retain(work);
+  const content = await work;
+  const image = content.find((part) => part.type === "image");
+  const words = content.find((part) => part.type === "text")?.text;
+  return image && words
+    ? { madeBy: "ai", image, alt: words.replace(/^Picture description: /u, "") }
+    : { reason: words ?? "The strip is unavailable." };
 }
 
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */

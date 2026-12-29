@@ -18,8 +18,8 @@ function paint(limitMicrousd: number) {
     readFileSync(new URL("../media-desk/test/fixtures/painting/answers.json", factory), "utf8"),
   ).cave[0];
   const making = {
-    painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
-    reader: { maxMicrousd: 20000 },
+    painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80000 },
+    reader: { maxMicrousd: 26000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
     speech: { maxMicrousd: 5000 },
     check: { maxMicrousd: 544 },

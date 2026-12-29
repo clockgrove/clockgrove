@@ -11,8 +11,8 @@ import { resolveMediaFactory } from "./media-factory.mjs";
 
 // The routes from docs/protocols/settings.md. Only the caller can set the total.
 const making = {
-  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
-  reader: { maxMicrousd: 20000 },
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 300000 },
+  reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
   check: { maxMicrousd: 544 },

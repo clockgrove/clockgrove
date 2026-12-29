@@ -15,16 +15,16 @@ import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import deskWorker, { MediaDesk } from "../../apps/media-desk/cloudflare/desk-worker.mjs";
 import { fixturePass } from "../../apps/media-desk/test/fixture-pass.js";
-import { MediaDeskPictures } from "../../apps/media-desk/test/media-pictures.js";
-import { MediaDeskRadio } from "../../apps/media-desk/test/media-radio.js";
-import { MediaDeskSounds } from "../../apps/media-desk/test/media-sounds.js";
-import { readySet } from "../../apps/media-factory/src/radio/set.ts";
 import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
   worldIssuer,
-} from "../../apps/runtime/src/media-desk.ts";
+} from "../../apps/media-desk/test/legacy-signer.ts";
+import { MediaDeskPictures } from "../../apps/media-desk/test/media-pictures.js";
+import { MediaDeskRadio } from "../../apps/media-desk/test/media-radio.js";
+import { MediaDeskSounds } from "../../apps/media-desk/test/media-sounds.js";
+import { readySet } from "../../apps/media-factory/src/radio/set.ts";
 import { writeAuthoredLighthouse } from "../../packages/simulator/test/fixtures/authored-lighthouse.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
@@ -42,9 +42,9 @@ afterAll(scratch.removeScratchWorlds);
 const environment = "production";
 const name = scratch.names(scratch.harbour);
 const making = {
-  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 50_000 },
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80_000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 50_000 },
-  reader: { maxMicrousd: 20000 },
+  reader: { maxMicrousd: 26000 },
   speech: { maxMicrousd: 5_000 },
   check: { maxMicrousd: 1_000 },
 };

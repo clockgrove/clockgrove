@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 it("delivers the reason and the loss privately across rooms", async () => {
-  await lighthouseWorld("A boat.", async ({ tool, post, live, move, desk }) => {
+  await lighthouseWorld("A boat.", async ({ tool, post, live, move }) => {
     const join = async () => (await tool("play_join", {})).token;
     const token = await join(),
       holder = await join(),
@@ -23,15 +23,14 @@ it("delivers the reason and the loss privately across rooms", async () => {
     };
     const reasons = {
       owner: "The world's owner deleted something you brought. It is gone.",
-      desk: "The file of something you brought was deleted by the media desk. It is gone.",
       bringer: "You deleted something you brought. It is gone.",
       tear: "Something you brought was torn up. Its file and words are gone.",
     };
-    for (const by of ["owner", "desk", "bringer", "tear"] as const) {
+    for (const by of ["owner", "bringer", "tear"] as const) {
       const { upload } = await tool("play_media_send", {
         token,
         agree,
-        kind: by === "desk" || by === "tear" ? "sound" : "photo",
+        kind: by === "tear" ? "sound" : "photo",
         upload: btoa("boat"),
       });
       const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
@@ -47,9 +46,6 @@ it("delivers the reason and the loss privately across rooms", async () => {
         const warning = await tool("shared_tear", args);
         torn = await tool("shared_tear", { ...args, confirm: warning.outcome.confirm });
         expect(torn.outcome.status).toBe("committed");
-      } else if (by === "desk") {
-        const response = await post("/v1/runtime/media/gone", {}, await desk.remove(upload.item));
-        expect(await response.json()).toMatchObject({ gone: true, finished: true });
       } else {
         const erased = await post(
           "/v1/runtime/media/erase",

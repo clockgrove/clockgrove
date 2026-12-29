@@ -5,18 +5,22 @@ const amount = z.number().int().positive();
 const model = z.string().trim().min(1);
 const route = z.strictObject({ model, maxMicrousd: amount });
 // Mirror MIN_READER_MICROUSD in the factory for both world and desk deployments.
-const minReaderMicrousd = 13_389;
+const minReaderMicrousd = 25_745;
 const readerMessage = `reader.maxMicrousd must be at least ${minReaderMicrousd} for each painting read`;
 export function readerBudget(reader: { model?: string | undefined; maxMicrousd: number }) {
   const model = reader.model?.trim() ?? "google/gemini-3-flash";
   return !["google/gemini-3-flash", "google/gemini-3-flash-preview"].includes(model) ||
     reader.maxMicrousd >= minReaderMicrousd;
 }
+// Mirror MIN_PAINTER_MICROUSD in the factory.
+const painterMessage = "painter.maxMicrousd must be at least 77000. 300000 covers every reference";
+const painterBudget = (painter: { model: string; maxMicrousd: number }) =>
+  painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= 77_000;
 export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage };
 
 const making = z
   .strictObject({
-    painter: route,
+    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }),
     sound: route,
     reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
@@ -72,8 +76,9 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
       );
       if (missing) throw new Error(missing.message);
     }
-    if (error instanceof z.ZodError && error.issues.some(issue => issue.message === readerMessage))
-      throw new Error(`WORLD_MEDIA ${readerMessage}`);
+    for (const message of [painterMessage, readerMessage])
+      if (error instanceof z.ZodError && error.issues.some((issue) => issue.message === message))
+        throw new Error(`WORLD_MEDIA ${message}`);
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if (settings.paid && !key?.trim())
