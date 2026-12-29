@@ -5,45 +5,95 @@
 import { expect, it } from "vitest";
 import { guestWorlds, visitor } from "./guest-shared-world.js";
 
-it("names who acted in sight and in thing history", async ({onTestFinished})=>{
- const hammer="beacon.hammer", jug="beacon.axe-01", chair="beacon.chair", desk="beacon.desk", keeper="beacon.master", glass="beacon.glass";
- const words="Smash the glass with my hammer.";
- const {call}=await (await guestWorlds(onTestFinished))("attribution",true,undefined,{
- time:"play",steadyWeather:true,decisionAndTideIntervalMs:60000n,
- refereeScript:{[words]:{kind:"destroy",toolId:hammer,targetId:glass}},
- policy:({entities})=>({livingOnly:true,notebook:true,game:{fire:true},actLengths:{pickup:0,drop:0,pour:0,light:0,hold:0},
- entities:entities.map(item=>item.id===hammer?{...item,light:true}:item.id===keeper?{...item,manner:{heeds:["take","drop","light","extinguish"]}}:item)}),
- elementClasses:[{material:"wood",class:"wood",status:"confirmed"}],
- facts:[
- {subject:jug,fact:"amount",value:1},{subject:jug,fact:"capacity",value:1},{subject:jug,fact:"holds",value:"water"},
- {subject:jug,fact:"mass",value:300},{subject:jug,fact:"material",value:"glass"},
- {subject:desk,fact:"material",value:"wood"},{subject:desk,fact:"mass",value:5000},
- {subject:hammer,fact:"material",value:"iron"},{subject:hammer,fact:"mass",value:1000},
- ]});
- const join=async()=> (await call("shared_join")).value;
- const actor=await join(), witness=await join(), away=await join(), who=visitor(actor.personaId).name;
- const play=async(action:object,token=actor.token)=>{
- let {value}=await call("play_act",{token,action});
- if(value.outcome?.confirm)value=(await call("play_act",{token,action:{...action,confirm:value.outcome.confirm}})).value;
- expect(value.outcome,JSON.stringify([action,value.outcome??value.error])).toMatchObject({status:"committed"});
- };
- await play({kind:"go",exit:"north"},away.token);
- for(const act of ["take","drop"])await play({kind:"ask",act,characterId:keeper,thingId:chair});
- await play({kind:"shove",characterId:keeper});
- for(const thingId of [hammer,jug])await play({kind:"carry",act:"pickup",thingId});
- await play({kind:"light",target:hammer});
- await play({kind:"hold",objectId:hammer,targetId:desk});
- await play({kind:"pour",objectId:jug,into:desk});
- await play({kind:"carry",act:"drop",thingId:jug});
- await play({kind:"attempt",text:words,toolId:hammer,targetId:glass});
- const look=async(token:string)=>(await call("play_look",{token})).value.perceived;
- const seen=await look(witness.token);
- const acts=["Keeper takes Chair.","Keeper drops Chair.",who+" shoves Keeper.",who+" lights Desk.",who+" puts out Desk.",who+" drops Axe. It breaks.",who+" breaks Glass."];
- expect(seen).toEqual(expect.arrayContaining(acts));
- const absent=await look(away.token);
- for(const line of acts)expect(absent).not.toContain(line);
- for(const [thing,lines] of [[keeper,["You shoved Keeper."]],[chair,["Keeper takes Chair.","Keeper drops Chair."]],[desk,["You lit Desk.","You put out Desk."]],[jug,["You dropped and broke Axe."]],[glass,["You broke Glass."]]] as const){
- const history=(await call("play_why",{token:actor.token,thing})).value;
- expect(history.entries.map((entry:{text:string})=>entry.text),thing).toEqual(expect.arrayContaining([...lines]));
- }
+it("names who acted in sight and in thing history", async ({ onTestFinished }) => {
+  const hammer = "beacon.hammer",
+    jug = "beacon.axe-01",
+    chair = "beacon.chair",
+    desk = "beacon.desk",
+    keeper = "beacon.master",
+    glass = "beacon.glass";
+  const words = "Smash the glass with my hammer.";
+  const { call } = await (await guestWorlds(onTestFinished))("attribution", true, undefined, {
+    time: "play",
+    steadyWeather: true,
+    decisionAndTideIntervalMs: 60000n,
+    refereeScript: { [words]: { kind: "destroy", toolId: hammer, targetId: glass } },
+    policy: ({ entities }) => ({
+      livingOnly: true,
+      notebook: true,
+      game: { fire: true },
+      actLengths: { pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
+      entities: entities.map((item) =>
+        item.id === hammer
+          ? { ...item, light: true }
+          : item.id === keeper
+            ? { ...item, manner: { heeds: ["take", "drop", "light", "extinguish"] } }
+            : item,
+      ),
+    }),
+    elementClasses: [{ material: "wood", class: "wood", status: "confirmed" }],
+    facts: [
+      { subject: jug, fact: "amount", value: 1 },
+      { subject: jug, fact: "capacity", value: 1 },
+      { subject: jug, fact: "holds", value: "water" },
+      { subject: jug, fact: "mass", value: 300 },
+      { subject: jug, fact: "material", value: "glass" },
+      { subject: desk, fact: "material", value: "wood" },
+      { subject: desk, fact: "mass", value: 5000 },
+      { subject: hammer, fact: "material", value: "iron" },
+      { subject: hammer, fact: "mass", value: 1000 },
+    ],
+  });
+  const join = async () => (await call("shared_join")).value;
+  const actor = await join(),
+    witness = await join(),
+    away = await join(),
+    who = visitor(actor.personaId).name;
+  const play = async (action: object, token = actor.token) => {
+    let { value } = await call("play_act", { token, action });
+    if (value.outcome?.confirm)
+      value = (
+        await call("play_act", { token, action: { ...action, confirm: value.outcome.confirm } })
+      ).value;
+    expect(value.outcome, JSON.stringify([action, value.outcome ?? value.error])).toMatchObject({
+      status: "committed",
+    });
+  };
+  await play({ kind: "go", exit: "north" }, away.token);
+  for (const act of ["take", "drop"])
+    await play({ kind: "ask", act, characterId: keeper, thingId: chair });
+  await play({ kind: "shove", characterId: keeper });
+  for (const thingId of [hammer, jug]) await play({ kind: "carry", act: "pickup", thingId });
+  await play({ kind: "light", target: hammer });
+  await play({ kind: "hold", objectId: hammer, targetId: desk });
+  await play({ kind: "pour", objectId: jug, into: desk });
+  await play({ kind: "carry", act: "drop", thingId: jug });
+  await play({ kind: "attempt", text: words, toolId: hammer, targetId: glass });
+  const look = async (token: string) => (await call("play_look", { token })).value.perceived;
+  const seen = await look(witness.token);
+  const acts = [
+    "Keeper takes Chair.",
+    "Keeper drops Chair.",
+    who + " shoves Keeper.",
+    who + " lights Desk.",
+    who + " puts out Desk.",
+    who + " drops Axe. It breaks.",
+    who + " breaks Glass.",
+  ];
+  expect(seen).toEqual(expect.arrayContaining(acts));
+  const absent = await look(away.token);
+  for (const line of acts) expect(absent).not.toContain(line);
+  for (const [thing, lines] of [
+    [keeper, ["You shoved Keeper."]],
+    [chair, ["Keeper takes Chair.", "Keeper drops Chair."]],
+    [desk, ["You lit Desk.", "You put out Desk."]],
+    [jug, ["You dropped and broke Axe."]],
+    [glass, ["You broke Glass."]],
+  ] as const) {
+    const history = (await call("play_why", { token: actor.token, thing })).value;
+    expect(
+      history.entries.map((entry: { text: string }) => entry.text),
+      thing,
+    ).toEqual(expect.arrayContaining([...lines]));
+  }
 });

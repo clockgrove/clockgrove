@@ -736,7 +736,8 @@ function noteHandling(
   };
   if (event.type === VISITOR_SENSE) {
     const fact = decodeVisitorSense(event);
-    if (fact.kind === "light-changed" && !fact.asked) handled(fact.objectId, fact.burning ? "lit" : "put out");
+    if (fact.kind === "light-changed" && !fact.asked)
+      handled(fact.objectId, fact.burning ? "lit" : "put out");
   }
   if (event.type === VISITOR_MOBILITY) {
     const { action, asked, fitPart, acceptedGiftId } = event.payload as MobilityPayload;
@@ -2180,7 +2181,7 @@ export async function readScenePerceptions(
         const item = (visible || touching) && (await shownThing(world, visitor, id, true));
         if (ownContact && element) {
           if (item && result.flame !== undefined)
-            handled?.(event,item,result.flame ? "You lit" : "You put out");
+            handled?.(event, item, result.flame ? "You lit" : "You put out");
           continue;
         }
         const who = element && actingPersona && item ? person(actingPersona) : undefined;
@@ -2266,7 +2267,9 @@ export async function readScenePerceptions(
             (event.payload as { damage?: unknown }).damage
           ) &&
           !(
-            (event.type === VISITOR_SENSE || event.type === VISITOR_USE || event.type === VISITOR_MOBILITY) &&
+            (event.type === VISITOR_SENSE ||
+              event.type === VISITOR_USE ||
+              event.type === VISITOR_MOBILITY) &&
             (event.payload as { asked?: string }).asked
           )
         )
@@ -2292,17 +2295,25 @@ export async function readScenePerceptions(
         // Only the side with the brace sees it shift. A crash through a way
         // doesn't identify the person on the other side.
         if (visible && event.type === VISITOR_FASTENING) {
-          const {displaced} = event.payload as FasteningPayload;
+          const { displaced } = event.payload as FasteningPayload;
           for (const id of displaced ?? []) {
-            if (findEntity(entry.before.entities,id)?.spaceId !== spaceId) continue;
+            if (findEntity(entry.before.entities, id)?.spaceId !== spaceId) continue;
             const item = await show(id);
             if (!item) continue;
             const description = `${handlingName(item)} shifts aside as the way is forced open.`;
-            request.guestEvidence?.changed?.(description,[item.id]);
-            await emit(event.partitionSequence,event,"handling",{
-              protocolVersion:1,type:"perception",cursor:position(event.partitionSequence),
-              resolverVersion:"visitor-handling@1",reasonCode:"space-contents",modality:"sight",
-              simulationTime:event.simulationTime,spaceId,detailLevel:"full",description,targetId:item.id,
+            request.guestEvidence?.changed?.(description, [item.id]);
+            await emit(event.partitionSequence, event, "handling", {
+              protocolVersion: 1,
+              type: "perception",
+              cursor: position(event.partitionSequence),
+              resolverVersion: "visitor-handling@1",
+              reasonCode: "space-contents",
+              modality: "sight",
+              simulationTime: event.simulationTime,
+              spaceId,
+              detailLevel: "full",
+              description,
+              targetId: item.id,
             });
           }
         }

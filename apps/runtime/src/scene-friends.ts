@@ -1,4 +1,3 @@
-import type {DamageEffects} from "@clockgrove/kernel";
 import {
   decodeVisitorSense,
   type FasteningPayload,
@@ -17,7 +16,7 @@ import {
   type VisitorUsePayload,
   visitorOf,
 } from "@clockgrove/application";
-import {decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
+import { decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   giftFact,
   type HoldFact,
@@ -27,6 +26,7 @@ import {
   returnExit,
   type WorldState,
 } from "@clockgrove/domain";
+import type { DamageEffects } from "@clockgrove/kernel";
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
 import { handlingName, visibleUse } from "./scene-damage.js";
@@ -94,9 +94,14 @@ export function claimedThing(payload: unknown) {
 }
 
 function brokenDrop(event: StoredEvent) {
-  const {action, damage} = event.payload as MobilityPayload;
-  return action.kind === "drop" && damage && (decodeCanonicalNode(damage) as DamageEffects).changes.some(
-    change => change.objectId === action.objectId && change.to === "broken" && change.how === "fall"
+  const { action, damage } = event.payload as MobilityPayload;
+  return (
+    action.kind === "drop" &&
+    damage &&
+    (decodeCanonicalNode(damage) as DamageEffects).changes.some(
+      (change) =>
+        change.objectId === action.objectId && change.to === "broken" && change.how === "fall",
+    )
   );
 }
 
@@ -276,7 +281,7 @@ export async function describeHandling(
     const { transition } = (event.payload as VisitorRefereePayload).effect;
     if (!transition?.condition?.broken || transition.spaceId !== here) return;
     const item = await shown(transition.targetId);
-    return {text: `${who} breaks ${handlingName(item)}.`, targetId:item?.id};
+    return { text: `${who} breaks ${handlingName(item)}.`, targetId: item?.id };
   }
   if (event.type === VISITOR_USE) {
     const act = await visibleUse(event.payload, here, who, shown, person);
@@ -394,7 +399,11 @@ export async function describeHandling(
       ) {
         return { text: `${who} fits ${what} into place.`, targetId, resident: resident?.id };
       }
-      return { text: `${who} drops ${what}.${brokenDrop(event) ? " It breaks." : ""}`, targetId, resident: resident?.id };
+      return {
+        text: `${who} drops ${what}.${brokenDrop(event) ? " It breaks." : ""}`,
+        targetId,
+        resident: resident?.id,
+      };
     case "placeInContainer": {
       const box = await shown(action.containerId);
       return {

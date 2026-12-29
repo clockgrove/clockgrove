@@ -232,7 +232,8 @@ export async function readGuestPerceptions(
             if (changedThings || sequence <= through) admitted = true;
           },
           changed(text, ids) {
-            if (admitted && changedThings && ids.some((id) => id && changedThings.has(id))) change = text;
+            if (admitted && changedThings && ids.some((id) => id && changedThings.has(id)))
+              change = text;
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;
