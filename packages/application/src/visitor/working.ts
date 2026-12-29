@@ -1,10 +1,18 @@
-import { type Holder, personaHolder, personIn, type VisitorIdentity } from "@clockgrove/domain";
+import {
+  amountKind,
+  findEntity,
+  type Holder,
+  personaHolder,
+  personIn,
+  type VisitorIdentity,
+} from "@clockgrove/domain";
 import {
   actingHolder,
   practised,
   rested,
   tiredDenial,
   visitorBodySenses,
+  visitorFact,
   visitorsOf,
   workDone,
   workedOut,
@@ -31,7 +39,17 @@ export function worked(
 ): VisitorAct {
   const { policy, state } = act;
   const learned = use ? workedOut(policy, state, person, use.use, use.targetId) : [];
-  const done = [...(use?.use === "consume" ? [] : workDone(policy, state, person)), ...learned];
+  let work = use?.use === "consume" ? [] : workDone(policy, state, person);
+  if (use?.use === "consume" && policy.tiredness?.easeOnEat) {
+    const kind = findEntity(state.entities, use.targetId)?.resource?.kind;
+    if (
+      kind === "food" ||
+      amountKind(act.behavior.policy, kind)?.food ||
+      visitorFact(act.installed, use.targetId, "food")
+    )
+      work = rested(policy, state, person, "food");
+  }
+  const done = [...work, ...learned];
   if (done.length === 0) return act;
   return {
     ...act,
@@ -65,11 +83,8 @@ export function afterPractice(
   const { policy } = act;
   // A referee choosing the next command has not performed it.
   if (record.receipt?.chosen) return record;
-  if (
-    command.type === "visitor.wait" &&
-    (record.receipt?.waitingFor || record.receipt?.allowSkip !== undefined)
-  )
-    return record;
+  // Asking to wait is practice even before the group agrees. Permission alone isn't.
+  if (command.type === "visitor.wait" && record.receipt?.allowSkip !== undefined) return record;
   const person = actingHolder(act);
   const made = record.changed ?? record.movement?.next ?? act.state;
   if (!personIn(made, person)) return record;
