@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 2.3
 // test-claim: A found recording that needs light refuses in the dark and out of reach, then plays
-//   without changing the world, and both visitors in its room perceive its transcript and asset id
+//   without changing the world, and both visitors in its room perceive its transcript but only a granted player gets its asset id
 //   while a visitor in another room does not
 
 import {
@@ -18,13 +18,13 @@ import {
   PostgreSqlPersistenceTransactionPort,
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
-import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { visitorFixture } from "./visitor-fixture.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const transcript = "Day nine. The river took the lower passage.";
@@ -34,6 +34,13 @@ it("plays a found recording in reach and in light, and every visitor in the room
     const { submit, sql, identity, target, route, authorization, policy } = await visitorFixture(
       fixture,
       "media",
+      undefined,
+      false,
+      async (source) => {
+        const path = "policies/visitors.json";
+        const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+        await putResource(source, "policies", path, { ...visitors, allowedMedia: ["voice"] });
+      },
     );
     const member = (name: string) => ({
       principalId: decodeOpaqueId(name, "PrincipalId"),
@@ -80,7 +87,7 @@ it("plays a found recording in reach and in light, and every visitor in the room
 
     const { tenantId, worldId, timelineId } = target;
     const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-    const read = (visitor: typeof identity, position: { cursor: string }) =>
+    const read = (visitor: typeof identity, position: { cursor: string }, voice = true) =>
       withClient(fixture.environment, (client) =>
         readScenePerceptions(
           client,
@@ -90,6 +97,7 @@ it("plays a found recording in reach and in light, and every visitor in the room
             ...scope,
             ...visitor,
             ...testPlayerCaller,
+            facts: voice ? { media: ["voice"] } : {},
             roles: ["member"],
             grants: ["runtime:world-command", "runtime:world-observe"],
             privacyCeiling: authorization.privacyCeiling,
@@ -155,13 +163,20 @@ it("plays a found recording in reach and in light, and every visitor in the room
       detailLevel: "full",
       description: `A recording plays: ${transcript}`,
       targetId: "beacon.chest",
-      media: { kind: "recording", text: transcript, assetId: "beacon.tape-01" },
+      media: { kind: "recording", text: transcript },
     };
     expect(heard).toMatchObject([
-      [perception],
+      [{ ...perception, media: { ...perception.media, assetId: "beacon.tape-01" } }],
       [{ ...perception, description: `A visitor plays a recording: ${transcript}` }],
       [],
     ]);
+
+    expect(heard[1]![0]).not.toHaveProperty("media.assetId");
+    const ungranted = (await read(identity, { cursor: cursors[0]! }, false)).frames.find(
+      (frame) => "resolverVersion" in frame && frame.resolverVersion === "visitor-media@1",
+    );
+    expect(ungranted).toMatchObject(perception);
+    expect(ungranted).not.toHaveProperty("media.assetId");
 
     // Something that holds no media is an ordinary refusal, recorded like any visitor denial.
     expect(await play("not-media", "beacon.hammer")).toMatchObject({

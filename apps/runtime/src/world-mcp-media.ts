@@ -1,7 +1,7 @@
 // A signed-in member's photos and recordings over `/mcp` (issue 2228): an app that speaks only
 // through its host's connection sends a file as the member that connection is signed in as.
 import { fromJsonSchema, type JsonSchemaType, type McpServer } from "@modelcontextprotocol/server";
-import { appOnly, kind, message, object, text } from "./guest-tools/schema.js";
+import { appOnly, FILE_WORDS, kind, message, object, text } from "./guest-tools/schema.js";
 import { missingFile, PLAY_FILE, SEND_PLAY, sendToWorld } from "./guest-tools/send-file.js";
 import type { SharedPlay } from "./guest-tools/shared-play.js";
 import { type FileTools, UPLOAD } from "./mcp-file.js";
@@ -115,7 +115,8 @@ export function registerMediaTools(
   );
   tool(
     "media_collect",
-    "Says where a file you sent stands: `upload.state`, and once it `passed`, `upload.item` with its `words`. Then `command_submit` with `visitor.bring` and that item brings it into the world.",
+    "Says where a file you sent stands: `upload.state`, and once it `passed`, `upload.item` with its `words`. Then `command_submit` with `visitor.bring` and that item brings it into the world." +
+      FILE_WORDS,
     object({ scope, uploadId: { type: "string", pattern: "^[0-9a-f-]{36}$" } }),
     asks("collect"),
   );
@@ -134,7 +135,8 @@ export function registerMediaTools(
   );
   tool(
     SEND,
-    "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into a world, and answers where it stands, as `media_collect` does. For the player's app, which holds the file. Before the first one, show the player the `notice` from `media_status` and, only when they say yes to it, pass its `version` as `agree`.",
+    "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into a world, and answers where it stands, as `media_collect` does. For the player's app, which holds the file. Before the first one, show the player the `notice` from `media_status` and, only when they say yes to it, pass its `version` as `agree`." +
+      FILE_WORDS,
     fileSchema,
     () => sent ?? missingFile(),
     true,

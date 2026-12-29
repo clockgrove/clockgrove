@@ -136,6 +136,13 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const agree = { version: 1, ...scope, agree: version };
     expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
     expect(await opened()).toEqual(openable);
+    // The previous notice also allowed finders. Changing its words still requires a new yes.
+    await sql("UPDATE clockgrove.media_consents SET notice=repeat('0',64) WHERE finders_open");
+    expect(await opened()).toEqual(unshared);
+    expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
+    expect(await get(ada.token, mineToo)).toEqual(FILE);
+    expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
+    expect(await get(bo.token)).toEqual(FILE);
     // Ada takes her yes back over the same route: nobody else opens the file, and she still does.
     const taken = { ...agree, agree: false };
     expect((await post("/v1/runtime/media/consent", taken, ada.token)).status).toBe(200);

@@ -1,6 +1,6 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { defineGuestTool } from "./registry.js";
-import { appOnly, type Fields, game, object, text } from "./schema.js";
+import { appOnly, FILE_WORDS, type Fields, game, object, text } from "./schema.js";
 import { GAME_FILE, missingFile, SEND_GAME } from "./send-file.js";
 
 const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" } as const;
@@ -28,7 +28,8 @@ const steps: readonly {
   {
     name: SEND_GAME,
     description:
-      "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the world refused may come with an `appealToken`.",
+      "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the world refused may come with an `appealToken`." +
+      FILE_WORDS,
     properties: GAME_FILE,
     optional: ["agree"],
     annotations: { readOnlyHint: false, destructiveHint: false },

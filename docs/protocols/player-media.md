@@ -10,7 +10,7 @@ Follow [Enable player files](../runbooks/player-media.md). The pack’s [bringin
 
 ## Sending a file
 
-Only a signed-in player can send a file, using their member credential or guest token. The world streams it to `clockgrove-media check` in a private container. It never decodes, stores or logs the original. The command checks the file and returns either a refusal or the approved words and, where allowed, clean bytes.
+Only a signed-in player can agree to the notice, send a file or erase one, using their member credential or guest token. The world streams it to `clockgrove-media check` in a private container. It never decodes, stores or logs the original. The command checks the file and returns either a refusal or the approved words and, where allowed, clean bytes.
 
 **Over HTTP**, a client posts the file's bytes as the whole body to `/v1/runtime/media/send`, with `version=1`, the four scope ids and `kind` (`photo` or `sound`) in the address: `POST /v1/runtime/media/send?version=1&tenantId=…&worldId=…&timelineId=…&spaceId=…&kind=photo`. In a [private game](private-games/media.md) the address is `/v1/private-games/{gameId}/media/send?version=1&kind=photo`.
 
@@ -54,7 +54,7 @@ The feed cuts words to 4,000 UTF-16 units, the most one perception carries. Talk
 
 ### Opening it
 
-Whoever views or plays a thing may open it (issue 1931). `/v1/runtime/media/open` takes the `event` of the caller's own play and `presents`, what their app can show (`text` unless it says). It answers `{ kind, words, … }`: `words`, all of them, uncut and read from the play itself, whatever the feed has given; and `file: true`, when the caller may have the file; `assetId`, for what the pack's author put there, which a client that has the author's files plays by itself, with `file: true` too when the [pack carries its file](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md) and uploads are enabled; or `reason`, a plain sentence for why there are only words: the [Settings](settings.md) gates but the budget, a file not kept or whose bringer's yes to finders opening it doesn't stand (`clockgrove.media_file_opens`; the bringer always may), or a play over five minutes old.
+Whoever views or plays a thing may open it (issue 1931). `/v1/runtime/media/open` takes the `event` of the caller's own play and `presents`, what their app can show (`text` unless it says). It answers `{ kind, words, … }`: `words`, all of them, uncut and read from the play itself, whatever the feed has given; and `file: true`, when the caller may have the file; `assetId`, for what the pack's author put there, which a client that has the author's files plays by itself, with `file: true` too when the [pack carries its file](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md) and uploads are enabled; or `reason`, a plain sentence for why there are only words: the [Settings](settings.md) gates but the budget, a file not kept or whose bringer hasn't agreed to the current notice allowing finders to open it (`clockgrove.media_file_opens`; the bringer always may), or a play over five minutes old.
 
 
 `/v1/runtime/media/file` checks the caller’s right to open the item or event on every request. It reads a clean player file from world storage or a carried asset from the pack’s published files. It gives no public storage address.

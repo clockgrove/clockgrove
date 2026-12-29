@@ -277,6 +277,7 @@ import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
   carriesAsset,
+  findersNotice,
   OPEN_WITHIN_S,
   type PlayerMediaPort,
   PostgreSqlMediaItems,
@@ -4177,6 +4178,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     }
     return read;
   };
+  const playerMedia = playerMediaPort(env, connection, async (scope, context) => {
+    const bringing = bringingOf(await installedPolicies(scope, context));
+    // An unreadable cap lowers the level to off, as the Settings read reports it.
+    const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+    return bringing && capBringing(bringing, cap);
+  });
   const conversations = composeConversations(env);
   const { privateRun } = dependencies;
   const runs = composeRunInspector(env, privateRun && ((input) => privateRun(request, input)));
@@ -4324,8 +4331,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
       openedMedia: async (scope, context, event) => {
+        const notice =
+          playerMedia && playerMedia !== "invalid"
+            ? await findersNotice(
+                await playerMedia.bringing(scope, context),
+                playerMedia.expires,
+                playerMedia.searchable?.(scope),
+                await playerMedia.expiresWithWorld?.(scope, context),
+              )
+            : undefined;
         const opened = await withHyperdrivePostgreSqlClient(connection, (client) =>
-          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
+          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S, notice),
         );
         if (opened?.assetId === undefined) return opened;
         const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
@@ -4354,12 +4370,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           sender,
           submit,
         ),
-      playerMedia: playerMediaPort(env, connection, async (scope, context) => {
-        const bringing = bringingOf(await installedPolicies(scope, context));
-        // An unreadable cap lowers the level to off, as the Settings read reports it.
-        const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
-        return bringing && capBringing(bringing, cap);
-      }),
+      playerMedia,
       sceneConnection: async (scope, context, interest) => {
         // The scene shows each change as it comes, so a world still catching up is no reason to wait.
         await privateWorlds.arrive(scope, context).catch((error: unknown) => {

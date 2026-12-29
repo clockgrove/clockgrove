@@ -109,7 +109,12 @@ async function media(
     );
     assertContextScope(context, input.scope);
     refuseWatcher(context);
-    if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
+    if (
+      context.personaId === undefined ||
+      (context.callerKind !== "person" &&
+        (route === "consent" || route === "send" || route === "erase"))
+    )
+      throw new AuthorizationRefusedError("media refused");
     note.authorization = "authorized";
     if (route === "appeal" || route === "appeal-status") {
       const status = await server.bindings.appealMedia?.(
