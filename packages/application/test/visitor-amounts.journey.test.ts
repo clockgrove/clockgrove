@@ -894,7 +894,7 @@ it("limits counting in darkness to a body with touch", async () => {
     const body = state.visitors![0]!;
     const here = {
       personaId: body.personaId,
-      spaceId: body.spaceId,
+      spaceId: yard,
       senses: sensesOf(visitorsOf(state), body),
     };
     const counts = countedAmounts(
