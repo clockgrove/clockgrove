@@ -1,6 +1,6 @@
 import { createReadStream, existsSync } from "node:fs";
 import { access, constants, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { runCheck, runMedia } from "../../../apps/media-factory/runner.mjs";
@@ -57,7 +57,7 @@ async function style(file) {
     if (typeof key !== "string") throw new Error("Expected a relative asset path");
     const asset = await realpath(resolve(root, key));
     if (!asset.startsWith(root + sep)) throw new Error("Asset outside the look directory");
-    files[key] = await readFile(asset, "base64");
+    files[normalize(key)] = await readFile(asset, "base64");
   }
   return { look: input, files };
 }
