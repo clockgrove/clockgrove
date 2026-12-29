@@ -242,6 +242,7 @@ function usablePile(
     (user.locationId || samePose(thing, user))
   )
     return thing.resource;
+  return undefined;
 }
 
 function residentPayment(
