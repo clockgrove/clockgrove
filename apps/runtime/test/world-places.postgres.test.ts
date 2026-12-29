@@ -632,7 +632,7 @@ it("counts unjoined observers in the speaker's room across a shared partition", 
     expect(await watched()).toBe("t");
     await done(live.submit(room(0), "out", "visitor.leave", {}));
     await live.join(room(1), "away", guest);
-    await done(live.submit(room(1), "back", "visitor.join", {}));
+    await done(live.submit(room(1), "rejoin", "visitor.join", {}));
     await sql(
       "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE principal_id='other'",
     );
