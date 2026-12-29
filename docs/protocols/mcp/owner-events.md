@@ -32,4 +32,11 @@ Model events read one `model_call_search` page/check in settlement order via `ev
 (`head` or previous decimal `deliveryPosition`). Payloads include scope, `callId`, `traceId`
 (trace search), nullable `runId` (`run_receipt`), nullable `commandId` (`command_receipt`).
 
-[word-budget]: # (244)
+- Town owners with inspection rights in every space can follow `private.started`,
+  `private.won` (a human winner), `private.ended` (other outcomes) or `private.idle`
+  (also pass positive integer `idleMs`). Supply town scope. Each occurrence gives
+  the child scope and original time, including elapsed idle periods between checks.
+  Advance the SDK iterator after processing a batch before saving its cursor.
+  Resume with identical arguments. Undo preserves occurrences until world expiry.
+
+[word-budget]: # (325)

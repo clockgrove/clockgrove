@@ -6,6 +6,7 @@ import type {
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
+  RuntimeMetrics,
   StoredPackBirth,
   WorldEntry,
   WorldInvitationOptions,
@@ -19,6 +20,7 @@ import {
   encodeCanonicalNode,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
+  recordMetric,
   WORLD_GENESIS_CREATED,
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
@@ -41,12 +43,38 @@ import { sha256Hex } from "./r2-bucket.js";
  * fixed number of statements. Openings also project their actor journals in stream order.
  */
 export class PostgreSqlKeptWorldStore implements KeptWorldStore {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly metrics?: RuntimeMetrics,
+  ) {}
+
+  // A restart wraps birth in the same transaction as surrender. Report only
+  // after that transaction commits, and never on a repeated case or confirmation.
+  private async birthTransaction<T>(
+    authorization: RuntimeAuthorizationContext,
+    operation: (start: KeptWorldStore["start"]) => Promise<T>,
+  ): Promise<T> {
+    let town: string | undefined;
+    const result = await withClientTransaction(this.client, { authorization }, () =>
+      operation((input) =>
+        this.startInTransaction(input, (id) => {
+          town = id;
+        }),
+      ),
+    );
+    if (town)
+      recordMetric(this.metrics, {
+        name: "private_worlds_started",
+        tenantId: authorization.tenantId,
+        worldId: town,
+        label: "started",
+        value: 1,
+      });
+    return result;
+  }
 
   start(input: WorldStart): Promise<ProvisionedWorld> {
-    return withClientTransaction(this.client, { authorization: input.authorization }, () =>
-      this.startInTransaction(input),
-    );
+    return this.birthTransaction(input.authorization, (start) => start(input));
   }
 
   /** The old world stays playable if any part of the new birth fails. */
@@ -62,7 +90,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       store: Pick<KeptWorldStore, "start">,
     ) => Promise<ProvisionedWorld>,
   ) {
-    return withClientTransaction(this.client, { authorization }, async () => {
+    return this.birthTransaction(authorization, async (start) => {
       const { rows } = await this.client.query(
         "SELECT clockgrove.change_kept_world($1,$2,$3,$4,$5) AS answer",
         [
@@ -87,12 +115,15 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       if (answer.status !== "restart") return answer;
       const clock = decodeCanonicalNode(answer.clock) as { time?: "play" | "own" };
       return restart(answer.caseId, answer.entry, clock.time ?? "own", answer.hash, {
-        start: (input) => this.startInTransaction(input),
+        start,
       });
     });
   }
 
-  private async startInTransaction(request: WorldStart): Promise<ProvisionedWorld> {
+  private async startInTransaction(
+    request: WorldStart,
+    openedTown: (town: string) => void,
+  ): Promise<ProvisionedWorld> {
     const { authorization, caseId, keeper, world } = request;
     const { tenantId } = authorization;
     const admitted = await this.client.query(
@@ -169,6 +200,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     }
     if (input.from) {
       const { townWorldId, entry } = input.from;
+      openedTown(townWorldId);
       const opened = await this.client.query(
         "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
         [tenantId, world.worldId, townWorldId, entry],

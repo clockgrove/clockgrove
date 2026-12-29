@@ -123,6 +123,14 @@ export const BANS = new Map([
 // statement's digest.
 export const PINNED = new Map([
   [
+    "93e1e999ab7b347bcb5f3fe9a8831ee5",
+    "owner_join observes only current non-actor command memberships on accepted entry.",
+  ],
+  [
+    "84f1ddc79a99232d97c1e40177182805",
+    "record_owner_event takes the joining child scope and commit time. Its guest visit read checks membership_in_force.",
+  ],
+  [
     "563f08c310886968e4c3be15f32203e5",
     "Nullable pending_entry records the prior rights until visitor.join settles.",
   ],
