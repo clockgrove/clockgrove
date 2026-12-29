@@ -44,31 +44,33 @@ export async function collectScenes(pack, { thingIds, pictureLookDigest }, paint
     return succeed(null);
   }).run({ "--pack": pack });
   if (loaded.refusal) throw new Error(loaded.refusal.message);
-  /** @type {object[]} */
-  const views = [];
+  const recorded = new Set();
   await replayLooks(
     pack,
-    (result) => {
+    async (result) => {
+      if (!result?.look || result.look.light === "dark") return;
       const snapshot = turnSnapshot(result);
-      if (snapshot) views.push(snapshot.view);
+      if (!snapshot) return;
+      const key = await add({
+        gameId: "replay",
+        guestId: "scene-newcomer",
+        turn: 0,
+        score: 0,
+        outcome: "playing",
+        ...snapshot.view,
+      });
+      if (key && !recorded.has(key)) {
+        console.log("Recorded look", key);
+        recorded.add(key);
+      }
     },
     script,
   );
-  for (const view of views) {
-    const key = await add({
-      gameId: "replay",
-      guestId: "observer",
-      turn: 0,
-      score: 0,
-      outcome: "playing",
-      ...view,
-    });
-    if (key) console.log("Recorded look", key);
-  }
   return scenes;
 }
 
-/** @param {string} pack @param {number} limit @param {any} art @param {any} making
+/** @typedef {import("zod").infer<typeof import("../../../infra/media-factory.ts").factorySettings>} Settings */
+/** @param {string} pack @param {number} limit @param {Omit<Settings,"paid">} art @param {NonNullable<Settings["paid"]>["making"]} making
  * @param {string|undefined} repaint @param {string|undefined} script */
 export async function paintScenes(pack, limit, art, making, repaint, script) {
   const folder = resolve("picture/scenes");

@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
+import { readPackDirectory } from "../../simulator/cli/pack-source.js";
+import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 import { mediaRegistry } from "./media-registry.js";
 
@@ -125,6 +127,30 @@ it("paints only missing living scenes and repaints one by place or key", async (
   expect((await run(0)).stdout).toContain(gallery + " already painted");
   for (const target of ["Chart gallery", gallery!])
     expect((await run(360000, "--repaint", target)).stdout).toContain(gallery + " saved");
+  const source = await readPackDirectory(pack);
+  await writePack(
+    pack,
+    await editVisitorPolicy(
+      {
+        manifest: JSON.parse(Buffer.from(source.manifest).toString()),
+        resources: source.resources,
+      },
+      (policy) => ({
+        ...policy,
+        spaces: policy.spaces.map((space) =>
+          space.id === "beacon.upper" ? { ...space, dark: true } : space,
+        ),
+      }),
+    ),
+  );
+  const changed = await run(0);
+  expect(changed.stdout).toContain("beacon.upper dark for a newcomer");
+  expect(changed.stdout).toContain(gallery + " no longer in the pack's list");
+  await writeFile(
+    join(cwd, "picture/style.json"),
+    JSON.stringify({ look: { pieces: {}, style: "ink" } }),
+  );
+  expect((await run(0)).stdout).toContain(gallery + " out of date");
   await writeFile(file, "damaged");
   await expect(run(0)).rejects.toMatchObject({
     stderr: expect.stringContaining(gallery + ": image digest mismatch"),

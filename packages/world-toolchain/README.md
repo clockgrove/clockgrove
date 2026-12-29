@@ -58,17 +58,6 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
-### Paint scenes before play
-
-Run `npx clockgrove media scenes --limit-microusd 360000` from the world directory with
-`AI_GATEWAY_API_KEY`. The limit covers the entire run. Use zero to list scenes offline.
-Each newcomer starts empty-handed. Playtest goldens add views such as a dark place
-seen by lantern light. Supply `--referee-script FILE` for recorded rulings.
-Use the same `--media-file` or `WORLD_MEDIA` as the world for artwork and paid routes.
-Review the images and matching JSON in `picture/scenes/`. Run again to fill gaps or
-pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one painting.
-Remove both files of an obsolete or damaged pair together.
-
 ### Preview your media
 
 Run these from the folder containing `pack/` and `picture/look.json`. Substitute a place name or id
@@ -80,6 +69,7 @@ npx clockgrove media sound "Chart gallery"
 npx clockgrove media check gallery.png
 npx clockgrove media check voice-memo.m4a
 npx clockgrove media paint "Chart gallery" --limit-microusd 360000
+npx clockgrove media scenes --limit-microusd 360000
 npx clockgrove media line "Welcome home." --limit-microusd 10000
 ```
 
@@ -87,7 +77,9 @@ npx clockgrove media line "Welcome home." --limit-microusd 10000
 
 The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
 
-Paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.01 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
+Scenes paints empty-handed newcomer views and playtest goldens under one limit. Use zero for an offline inventory, the world's `--media-file` or `WORLD_MEDIA` for its look and routes, and `--referee-script FILE` for recorded rulings. Review pairs in `picture/scenes/`. Rerun to fill gaps or pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one. Remove both files of an obsolete or damaged pair together.
+
+Paid scenes, paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.01 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
 Keep the full limit reserved if spending is unknown. If the limit is too low, `paint` returns the same drawing shown above for `draw`.
 Check prints the open-world refusal or accepted words using your pack’s filters.
 It defaults to zero budget. To send M4A audio to providers, supply the same key and limit. Photos default to off. Also pass `--allow-unmatched-photos` and set `ANTHROPIC_API_KEY`, `AWS_REGION`,

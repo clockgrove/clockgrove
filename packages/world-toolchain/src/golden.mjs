@@ -406,7 +406,7 @@ function gameOperand(kind) {
 
 /** Play in a fresh world, joining visitors when they first entered the recording.
  * @param {Client} client @param {any[]} steps @param {Route} [route]
- * @param {(result:any)=>void} [capture]
+ * @param {(result:any)=>Promise<void>} [capture]
  */
 export async function play(client, steps, route, capture) {
   /** @type {boolean[]} */
@@ -444,7 +444,7 @@ export async function play(client, steps, route, capture) {
       invitation ??= joined.value.invitation;
       const visitor = visitorOf(joined.value);
       visitors.push(visitor);
-      capture?.(joined.value);
+      await capture?.(joined.value);
       if (joined.value.look) livingLook(joined.value.look, visitor.known);
     }
     return undefined;
@@ -504,7 +504,7 @@ export async function play(client, steps, route, capture) {
         visitor.crossing = false;
       }
       if (look.error) return fail(index, look.error);
-      capture?.(look.value);
+      await capture?.(look.value);
       const here = livingLook(look.value.look, known);
       remember(visitor, look.value, 0);
       let action;
@@ -567,7 +567,7 @@ export async function play(client, steps, route, capture) {
     }
     if (acted.error)
       return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got ${acted.error}`);
-    capture?.(acted.value);
+    await capture?.(acted.value);
     const { outcome, look: after } = acted.value ?? {};
     if (returning && !acted.value?.token)
       return fail(index, "expected a rejoined player, got no token");
@@ -736,7 +736,7 @@ export async function replayGoldens(args) {
  * Starts a local world and plays `chosen` in it, a live golden `repeats` times.
  * @param {string} pack @param {{name: string, steps: Step[], live: boolean}[]} chosen
  * @param {number} repeats @param {string[]} args @param {NodeJS.ProcessEnv} env
- * @param {AbortController} interrupt @param {(result:any)=>void} [capture]
+ * @param {AbortController} interrupt @param {(result:any)=>Promise<void>} [capture]
  * @returns {Promise<boolean>} whether every golden passed
  */
 async function replayIn(pack, chosen, repeats, args, env, interrupt, capture) {
@@ -843,7 +843,7 @@ async function readGoldens(pack) {
   return all;
 }
 
-/** @param {string} pack @param {(result:any)=>void} capture @param {string} [script] */
+/** @param {string} pack @param {(result:any)=>Promise<void>} capture @param {string} [script] */
 export async function replayLooks(pack, capture, script) {
   const all = await readGoldens(pack);
   if (!all.length) return;
