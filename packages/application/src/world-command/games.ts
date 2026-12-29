@@ -192,7 +192,7 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
 }
 
 /** Scheduled residents and character rules act without a visitor command. */
-function residentAct(event: JournalEventDraft, previous: JournalEventDraft | undefined) {
+function residentAct(event: JournalEventDraft, departures: Map<string, string>) {
   const { payload, type, eventId } = event;
   if (!isRecord(payload) || !payload.kernelEvent) return [];
   if (!event.ruleFiringId && !type.startsWith("resident.") && !type.startsWith("character."))
@@ -201,6 +201,10 @@ function residentAct(event: JournalEventDraft, previous: JournalEventDraft | und
   if (!isRecord(told) || !isRecord(told.payload)) return [];
   const { actorId, objectId, spaceId } = told.payload;
   const moving = type === "character.arrived";
+  if (type === "character.left" && typeof objectId === "string") {
+    departures.set(objectId, eventId);
+    return [];
+  }
   const actor = event.ruleFiringId
     ? event.attribution.effectiveActorId
     : type.startsWith("resident.")
@@ -215,14 +219,13 @@ function residentAct(event: JournalEventDraft, previous: JournalEventDraft | und
     type === "resident.stepped"
   )
     return [];
+  const departureId = moving && departures.get(actor);
   return [
     {
       ...gameCharacterSeat(actor),
       is: "acted" as const,
       eventId,
-      ...(moving &&
-        previous?.type === "character.left" &&
-        previous.attribution.effectiveActorId === actor && { departureId: previous.eventId }),
+      ...(departureId && { departureId }),
       act: moving ? "move" : type,
       ...(typeof objectId === "string" && { thing: objectId }),
       ...(typeof spaceId === "string" && { space: spaceId }),
@@ -358,6 +361,7 @@ export function withGames(
   const trigger = events[offset];
   const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
   const agreement = locked.clockPolicy?.agreement;
+  const departures = new Map<string, string>();
   const settled = settleGames(
     policy.games,
     found.games,
@@ -365,7 +369,7 @@ export function withGames(
       time,
       evidence: [
         ...(gameEvidence ?? []),
-        ...recent.flatMap((event, i) => residentAct(event, recent[i - 1])),
+        ...recent.flatMap((event) => residentAct(event, departures)),
         ...hearings,
       ],
       ...(agreement &&

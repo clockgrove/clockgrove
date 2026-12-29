@@ -30,7 +30,7 @@ function race(when: object) {
   };
 }
 it("names the resident on rounds", async (ctx) => {
-  const { act, run, ada, events } = await journey(ctx, {
+  const { act, run, ada, events, read } = await journey(ctx, {
     bell: true,
     decisionAndTideIntervalMs: 600000n,
     // Leave the keeper free for rounds instead of seeking food.
@@ -67,13 +67,16 @@ it("names the resident on rounds", async (ctx) => {
   });
   await act({ kind: "rest", minutes: 1 });
   const history = await events();
-  expect(
-    history.map((e) => e.type),
-    history.map((e) => e.type).join(","),
-  ).toContain("character.arrived");
-  expect(
-    history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact.credit,
-  ).toMatchObject({ source: { personaId: keeper } });
+  const source = history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact.credit
+    .source;
+  const steps = await read(
+    "SELECT event_type,event_id,partition_sequence::text FROM clockgrove.events WHERE event_type LIKE 'character.%' ORDER BY partition_sequence",
+  );
+  expect(source, JSON.stringify([source, steps])).toMatchObject({
+    personaId: keeper,
+    act: "move",
+    departure: { eventId: steps.find((e) => e.event_type === "character.left")?.event_id },
+  });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
@@ -154,7 +157,7 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
     },
   });
   const { call } = world;
-  const run = async (name: string, args: object) => (await call(name, args)).value;
+  const run = async (name: string, args: Record<string, unknown>) => (await call(name, args)).value;
   const { token, invitation } = await run("start_world", {});
   const witness = await run("enter_world", { invitation });
   expect(
@@ -176,7 +179,11 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   const point = async () =>
     (await events()).find((e) => e.payload.fact?.action === "game-points")?.payload.fact;
   await expect.poll(point).toBeDefined();
-  expect((await point()).credit).toMatchObject({
+  const source = (await point()).credit.source;
+  const steps = await journalOf(world).read(
+    "SELECT event_type,event_id,partition_sequence::text FROM clockgrove.events WHERE event_type LIKE 'character.%' ORDER BY partition_sequence",
+  );
+  expect((await point()).credit, JSON.stringify([source, steps])).toMatchObject({
     source: { personaId: pilot, departure: expect.any(Object) },
   });
   expect(
