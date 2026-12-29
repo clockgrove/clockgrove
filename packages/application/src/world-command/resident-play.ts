@@ -65,6 +65,14 @@ function melds(condition: GameCondition): readonly (readonly string[])[] {
   }
 }
 
+/** The warning a move earned, when all it lacks is a yes. */
+function confirmationAsked({ stableResult }: WorldCommandAppend) {
+  const { refusal } = stableResult as {
+    readonly refusal?: { readonly code: string; readonly reason: string; readonly actHash: string };
+  };
+  return refusal?.code === "confirmation-required" ? refusal : undefined;
+}
+
 function onPiece(turns: Turns, move: Move) {
   const { payload } = move;
   const fields = isRecord(payload.action) ? payload.action : payload;
@@ -117,14 +125,27 @@ function choicesFor(
     const marks = { written, answering: acting.locked.marks?.answering ?? new Set<string>() };
     snapshot = { ...acting, locked: { ...acting.locked, marks } };
   }
-  const attempt = (act: Move, inspect?: (act: VisitorAct) => void) =>
-    actFor(snapshot, after, step.events.length, {
-      body,
-      roles: [],
-      act,
-      cause,
-      ...(inspect && { inspect }),
-    });
+  const attempt = (act: Move, inspect?: (act: VisitorAct) => void) => {
+    const run = (warned: Acting, sent: Move) =>
+      actFor(warned, after, step.events.length, {
+        body,
+        roles: [],
+        act: sent,
+        cause,
+        ...(inspect && { inspect }),
+      });
+    const done = run(snapshot, act);
+    const refusal = confirmationAsked(done);
+    if (!refusal) return done;
+    // Nobody can ask a resident again later, so its choice of a warned move confirms that move.
+    const { commandId: confirmCommandId } = snapshot.request.command;
+    const locked = { ...snapshot.locked, warningActHash: refusal.actHash };
+    const confirmed = run(
+      { ...snapshot, locked },
+      { ...act, payload: { ...act.payload, confirmCommandId } },
+    );
+    return { ...confirmed, warning: refusal.reason };
+  };
   const round = open.turn?.round;
   const pass = sealed
     ? commons("game-orders", { gameId, round, orders: [] })
@@ -323,7 +344,11 @@ function choicesFor(
       done.after &&
       (sealed || communication.has(move.type) || done.gameMoves?.some((m) => m.gameId === gameId))
     )
-      legal.set(label, { move, kind, says });
+      legal.set(label, {
+        move,
+        kind,
+        says: "warning" in done ? `${says} ${done.warning}` : says,
+      });
   }
   if (!legal.size && passed.outcome === "committed" && passed.after)
     legal.set("game-pass", { move: pass, kind: "game-pass", says: "Pass this turn" });

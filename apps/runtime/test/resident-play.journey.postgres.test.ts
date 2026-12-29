@@ -127,13 +127,12 @@ for (const name of ["cards", "fight"])
         ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks."]
         : ["Keeper laid the red."],
     );
-    expect(items).toContainEqual(
-      expect.objectContaining({
-        category: "game",
-        private: true,
-        text: "game-1 ended. Hit. You lost.",
-      }),
-    );
+    // A player's own ending is their private notice, with their result.
+    expect(items.at(-1)).toMatchObject({
+      category: "game",
+      private: true,
+      text: "Hit. You lost.",
+    });
     const sql = truthOf(fixture as never);
     expect((await games()).ended[0]).toMatchObject({
       ending: "won",
