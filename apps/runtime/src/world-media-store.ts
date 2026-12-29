@@ -1,5 +1,10 @@
 import { Buffer } from "node:buffer";
-import { decodeOpaqueId, PAINTING_RECIPE, type PaintingScene } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type mediaProviderRefusal,
+  PAINTING_RECIPE,
+  type PaintingScene,
+} from "@clockgrove/contracts";
 import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -30,6 +35,7 @@ export interface MediaRequest {
 }
 
 interface MediaBill {
+  readonly providerRefusal?: ReturnType<typeof mediaProviderRefusal>;
   readonly reader?: unknown;
   readonly qualifiedReader?: unknown;
   readonly checkFailure?: unknown;
@@ -42,7 +48,7 @@ interface MediaBill {
 
 export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
-  | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" }
+  | { status: "refused" | "superseded" | "paused" | "spent" | "attempted" | "pending" }
   | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
@@ -113,7 +119,10 @@ export function worldMediaStore(
     ) as
       | { status: "kept"; result: Uint8Array }
       | { status: "failed"; failure_reason: string }
-      | { status: "spent" | "attempted" | "pending" | "refused" | "reserved"; qualified?: boolean };
+      | {
+          status: "paused" | "spent" | "attempted" | "pending" | "refused" | "reserved";
+          qualified?: boolean;
+        };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
@@ -152,7 +161,7 @@ export function worldMediaStore(
             ? true
             : null;
       const { settled } = (await transaction(
-        "SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8) AS settled",
+        "SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8,$9) AS settled",
         [
           dispatch,
           cost,
@@ -160,6 +169,7 @@ export function worldMediaStore(
           bill.rejection ?? (frame ? null : "failed"),
           readerKey,
           qualified,
+          bill.providerRefusal ?? null,
         ],
       )) as { settled: boolean };
       if (!settled) return { status: "refused" };
@@ -175,8 +185,8 @@ export function worldMediaStore(
       return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
     }
     const { current } = (await transaction(
-      "SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5) AS current",
-      [dispatch, cost, frame ?? null],
+      "SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5,$6) AS current",
+      [dispatch, cost, frame ?? null, bill.providerRefusal ?? null],
     )) as { current: boolean };
     if (!current) return { status: "superseded" };
     if (!frame) return { status: "failed" };

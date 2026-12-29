@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, mediaProviderMessage } from "@clockgrove/contracts";
 import {
   installAuthorization,
   joinsWorldCommandGroup,
@@ -145,8 +145,12 @@ export function playerMediaStore(
         decision,
       );
     },
-    report() {
-      return query<Report>("SELECT clockgrove.player_media_report($1,$2) AS value");
+    async report() {
+      const { providerRefusal, ...report } = await query<Report & { providerRefusal: unknown }>(
+        "SELECT clockgrove.player_media_report($1,$2) AS value",
+      );
+      const message = mediaProviderMessage(providerRefusal);
+      return message ? { ...report, providerRefusal: message } : report;
     },
   };
 }

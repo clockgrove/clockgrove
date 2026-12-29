@@ -202,6 +202,8 @@ BEGIN
   RETURN jsonb_build_object(
     'counts',coalesce((SELECT jsonb_object_agg(outcome,total) FROM clockgrove.player_media_counts
       WHERE tenant_id=t AND world_id=w),'{}'),
+    'providerRefusal',(SELECT media_refusal FROM clockgrove.rerun_budgets
+      WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),
     'chargedMicrousd',coalesce((SELECT charged_microusd FROM clockgrove.rerun_budgets
       WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),0),
     'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'sender',sender,'category',category,

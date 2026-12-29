@@ -28,6 +28,41 @@ CREATE UNIQUE INDEX world_media_attempt ON clockgrove.world_media (tenant_id,wor
 CREATE UNIQUE INDEX world_media_pending ON clockgrove.world_media (tenant_id,world_id,holder,medium)
   WHERE pending AND NOT superseded;
 
+-- Called only inside the two admission functions with the governing account locked.
+-- Use the lost-job window as a cooldown and lease one probe for the same interval.
+CREATE FUNCTION clockgrove.reserve_making(t text,town text,job uuid,reserve bigint)
+RETURNS text LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town
+             AND purpose='media' AND media_retry_at>clock_timestamp()) THEN
+    RETURN 'paused';
+  END IF;
+  UPDATE clockgrove.rerun_budgets
+    SET charged_microusd=charged_microusd+reserve,
+        media_probe=CASE WHEN media_retry_at IS NOT NULL THEN job END,
+        media_retry_at=CASE WHEN media_retry_at IS NOT NULL THEN clock_timestamp()+interval '5 minutes' END
+    WHERE tenant_id=t AND world_id=town AND purpose='media'
+      AND reserve>0 AND reserve<=limit_microusd-charged_microusd;
+  RETURN CASE WHEN FOUND THEN 'reserved' ELSE 'spent' END;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.reserve_making(text,text,uuid,bigint) FROM PUBLIC;
+
+-- An older in-flight success cannot cancel a newer pause. A lost probe expires on its own.
+CREATE FUNCTION clockgrove.settle_making(t text,town text,job uuid,refund bigint,refusal text,worked boolean)
+RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-refund
+    WHERE tenant_id=t AND world_id=town AND purpose='media';
+  IF refusal IS NOT NULL OR worked THEN
+    UPDATE clockgrove.rerun_budgets
+      SET media_refusal=refusal,media_probe=NULL,
+          media_retry_at=CASE WHEN refusal IN ('credit','key') THEN clock_timestamp()+interval '5 minutes' END
+      WHERE tenant_id=t AND world_id=town AND purpose='media'
+        AND (media_retry_at IS NULL OR media_probe=job);
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.settle_making(text,text,uuid,bigint,text,boolean) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
   job uuid,allowance bigint,reserve bigint,automatic boolean)
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -67,17 +102,12 @@ BEGIN
   IF result IS NOT NULL THEN
     status := 'kept';
   ELSE
-    UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+reserve
-      WHERE tenant_id=t AND world_id=town AND purpose='media'
-        AND reserve>0 AND reserve<=limit_microusd-charged_microusd;
-    IF FOUND THEN
+    status := clockgrove.reserve_making(t,town,job,reserve);
+    IF status='reserved' THEN
       UPDATE clockgrove.world_media SET expires_at=now()+interval '24 hours'
         WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
       INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
         VALUES(t,w,job,player,kind,m,reserve,town);
-      status := 'reserved';
-    ELSE
-      status := 'spent';
     END IF;
   END IF;
   RETURN QUERY SELECT status, result;
@@ -85,7 +115,7 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.finish_world_media(t text,w text,job uuid,cost bigint,answer bytea)
+CREATE FUNCTION clockgrove.finish_world_media(t text,w text,job uuid,cost bigint,answer bytea,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE held bigint; dropped boolean; town text;
 BEGIN
@@ -97,15 +127,14 @@ BEGIN
   SELECT budget_world INTO town FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND dispatch=job;
   PERFORM FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town AND purpose='media' FOR UPDATE;
   UPDATE clockgrove.world_media SET pending=false,spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
+    expires_at=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN now() ELSE expires_at END,
     frame=CASE WHEN NOT superseded THEN answer END
     WHERE tenant_id=t AND world_id=w AND dispatch=job AND pending AND (expires_at IS NULL OR expires_at>now())
     RETURNING ceiling,superseded INTO held,dropped;
   IF NOT FOUND THEN RETURN false; END IF;
-  IF cost BETWEEN 0 AND held THEN
-    UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-(held-cost)
-      WHERE tenant_id=t AND world_id=town AND purpose='media';
-  END IF;
+  PERFORM clockgrove.settle_making(t,town,job,
+    CASE WHEN cost BETWEEN 0 AND held THEN held-cost ELSE 0 END,refusal,answer IS NOT NULL);
   RETURN NOT dropped;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.finish_world_media(text,text,uuid,bigint,bytea) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.finish_world_media(text,text,uuid,bigint,bytea) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.finish_world_media(text,text,uuid,bigint,bytea,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.finish_world_media(text,text,uuid,bigint,bytea,text) TO clockgrove_runtime;
