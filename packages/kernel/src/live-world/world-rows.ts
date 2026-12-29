@@ -49,13 +49,13 @@ interface RowedCollection {
   /** Where the collection sits in a `WorldState`: a top-level field, or a field of one. */
   readonly path: readonly [string] | readonly [string, string];
   /** The item's row key, or `undefined` when it has none. */
-  readonly key: (item: Readonly<Record<string, unknown>>) => string | undefined;
+  readonly key: (item: unknown) => string | undefined;
   /**
    * How a thing's rows are found: keyed by the thing's id, or through a place index. Those of
    * `"dead"` belong to no thing, and each place holds all of them. Those of `"persona"` are visitors,
    * and a place holds the ones its seeds name.
    */
-  readonly of: "self" | "thing" | PlaceIndexName;
+  readonly of: "self" | "thing" | "household" | PlaceIndexName;
 }
 
 /** The table holding the one header row: everything in a state outside the rowed collections. */
@@ -64,13 +64,13 @@ export const WORLD_HEADER_KEY = "header";
 
 const field =
   (name: string) =>
-  (item: Readonly<Record<string, unknown>>): string | undefined => {
-    const value = item[name];
+  (item: unknown): string | undefined => {
+    const value = isRecord(item) ? item[name] : undefined;
     return typeof value === "string" && value.length > 0 ? value : undefined;
   };
 
 /** A carried record is unique by its holder and channel; the key is exact for any two strings. */
-const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
+const carriedKey = (item: unknown): string | undefined => {
   const objectId = field("objectId")(item);
   const channel = field("channel")(item);
   return objectId === undefined || channel === undefined
@@ -78,7 +78,7 @@ const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined
     : JSON.stringify([objectId, channel]);
 };
 
-const visitorRowKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
+const visitorRowKey = (item: unknown): string | undefined => {
   const ids = ["principalId", "worldMembershipId", "personaId"].map((name) => field(name)(item));
   return ids.includes(undefined) ? undefined : visitorKey(item as unknown as VisitorIdentity);
 };
@@ -92,6 +92,12 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "water", path: ["ecology", "waterHolders"], key: field("objectId"), of: "self" },
   { table: "lifecycle", path: ["lifecycle", "entries"], key: field("objectId"), of: "self" },
   { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "dead" },
+  {
+    table: "household",
+    path: ["lifecycle", "households"],
+    key: (item: unknown) => (typeof item === "string" && item.length ? item : undefined),
+    of: "household",
+  },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
   { table: "visitor", path: ["visitors"], key: visitorRowKey, of: "persona" },
@@ -145,7 +151,7 @@ function itemsOf(
   const seen = new Set<string>();
   let ascending = true;
   for (const item of items) {
-    const key = isRecord(item) ? collection.key(item) : undefined;
+    const key = collection.key(item);
     if (key === undefined || seen.has(key)) return undefined;
     const previous = keyed.at(-1)?.[0];
     if (previous !== undefined && compare(previous, key) >= 0) ascending = false;
@@ -160,12 +166,18 @@ interface SplitState {
   readonly collections: ReadonlyMap<string, readonly (readonly [string, unknown])[]>;
 }
 
-function split(state: WorldState): SplitState {
+// Recorded reference worlds have one or two homes. Bound the original header
+// at that size. A slice of a rowed world must keep its parent's layout even
+// when the slice contains only one home.
+const inlineHouseholdsOf = (state: WorldState) => (state.lifecycle?.households.length ?? 0) <= 2;
+
+function split(state: WorldState, inlineHouseholds = inlineHouseholdsOf(state)): SplitState {
   const rest: Record<string, unknown> = { ...state };
   const collections = new Map<string, readonly (readonly [string, unknown])[]>();
   const rowed: string[] = [];
   const ordered: string[] = [];
   for (const collection of WORLD_ROW_COLLECTIONS) {
+    if (inlineHouseholds && collection.table === "household") continue;
     const keyed = itemsOf(state as unknown as Record<string, unknown>, collection);
     if (keyed === undefined) continue;
     rowed.push(collection.table);
@@ -248,10 +260,18 @@ function rankedKeys(
 
 /** A state's rows: its header, then one per item of each rowed collection. Whole-state. */
 export function* worldRows(state: WorldState): Generator<Row> {
-  const { header, collections } = split(state);
+  yield* splitRows(split(state));
+}
+
+function* splitRows({ header, collections }: SplitState): Generator<Row> {
   yield [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header];
   for (const [table, items] of collections)
     for (const [key, item] of items) yield [table, key, item];
+}
+
+/** The exact row layout of recorded simulator artifacts and pre-2737 partition hashes. */
+export function recordedHouseholdFingerprint(state: WorldState): string {
+  return fingerprintOfRows(splitRows(split(physicalWorldState(state), true)));
 }
 
 /** A header row's value without the private members `physicalWorldState` leaves out. */
@@ -304,7 +324,7 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
     // The state drops the keys, so its hash cannot vouch for them.
     for (const [key, item] of held)
-      if (!isRecord(item) || collection.key(item) !== key)
+      if (collection.key(item) !== key)
         throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
@@ -374,6 +394,10 @@ export interface StagedRows {
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
   readonly [beforeDeadline]?: boolean;
+  /** A room interaction outside the executor, with no queue or scripted decision checks. */
+  readonly localInteraction?: true;
+  /** A visitor speaking at the canonical room origin. Weather can only reduce this radius. */
+  readonly speechRange?: bigint;
   /** Policy ties may exist even when the world has no material rules. */
   readonly fastenings?: readonly Fastening[] | undefined;
   /** Things read with their whole space. */
@@ -516,7 +540,7 @@ function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown>
   if (collection === undefined) throw new RowStoreError(`rows of an unknown table ${table}`);
   return new Map(
     itemsAt(state as unknown as Record<string, unknown>, collection).flatMap((item) => {
-      const key = isRecord(item) ? collection.key(item) : undefined;
+      const key = collection.key(item);
       return key === undefined ? [] : [[key, item] as const];
     }),
   );
@@ -700,8 +724,9 @@ function placeChanges(
   next: WorldState,
   beside: RowsBeside,
 ): { readonly header: WorldHeader; readonly changes: Changes } {
-  const before = split(view.state);
-  const after = split(next);
+  const rowedHomes = view.header.rowed.includes("household");
+  const before = split(view.state, !rowedHomes);
+  const after = split(next, !rowedHomes && inlineHouseholdsOf(next));
   if (view.header.rowed.some((table) => !after.header.rowed.includes(table)))
     throw new NotOnAPlace("an act on a place changed how the world is rowed");
   const rowed = after.header.rowed;
@@ -1592,7 +1617,22 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (named?.portal !== undefined)
         for (const mover of this.#indexes.keys("crossing", id)) want(mover);
     }
-    for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id, true);
+    for (const space of spaces) {
+      if (seeds.speechRange === undefined) {
+        for (const id of this.#indexes.keys("space", space)) want(id, true);
+        continue;
+      }
+      const index = this.#indexes.observers;
+      const first = index.rooms.get(space)?.[0];
+      if (!first) continue;
+      // The resolver uses the first occupant's frame and the room origin. Its
+      // exact distance, weather and body tests still decide who hears the words.
+      want(first, true);
+      const pose = things.get(first)!.pose as WorldState["entities"][number]["pose"];
+      const origin = { ...pose, coordinates: pose.coordinates.map(() => 0n) };
+      for (const id of index.near(origin, seeds.speechRange, space)) want(id, true);
+      for (const id of index.shelters.get(space) ?? []) want(id, true);
+    }
     for (const id of seeds.named ?? []) want(id, true);
     for (const id of seeds.referenced ?? []) want(id);
     for (const id of seeds.bindings ?? []) {
@@ -1603,7 +1643,8 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (seeds.regions === true) for (const id of this.#indexes.keys("region", "region")) want(id);
     // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
     // portal (the sides of a guarded anchor graph), wherever they are.
-    if (!seeds[beforeDeadline]) for (const id of this.#indexes.keys("actor", "actor")) want(id);
+    if (!seeds.localInteraction && !seeds[beforeDeadline])
+      for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     const elements = (header.state as Partial<WorldState>).elements;
     if (seeds.flames && !seeds.timed) {
@@ -1657,7 +1698,12 @@ export class LiveWorld implements LiveRows<WorldState> {
     // The scripted cognition record is checked whole with each act, so each thing an entry names
     // is read too: its actor (read above), its target and whoever it is attributed to.
     const scripted = (header.state as { readonly scriptedCognition?: unknown }).scriptedCognition;
-    if (!seeds[beforeDeadline] && isRecord(scripted) && Array.isArray(scripted.entries))
+    if (
+      !seeds.localInteraction &&
+      !seeds[beforeDeadline] &&
+      isRecord(scripted) &&
+      Array.isArray(scripted.entries)
+    )
       for (const entry of scripted.entries as readonly unknown[])
         if (isRecord(entry)) {
           want(entry.targetObjectId);
@@ -1698,7 +1744,13 @@ export class LiveWorld implements LiveRows<WorldState> {
       else if (collection.of === "dead")
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
-      else if (collection.of === "persona")
+      else if (collection.of === "household") {
+        // On admission every life resolves to a household. A place needs only those
+        // names. Empty households stay in the store, including after the last death.
+        const life = state.lifecycle as NonNullable<WorldState["lifecycle"]>;
+        for (const { householdId } of [...life.entries, ...(life.lineage ?? [])])
+          rows.set(householdId, householdId);
+      } else if (collection.of === "persona")
         for (const persona of [...(seeds.personas ?? []), ...pursued])
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));

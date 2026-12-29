@@ -6,6 +6,7 @@ import {
   canonicalDocument,
   createScheduleQueue,
   RowStoreError,
+  recordedHouseholdFingerprint,
   sha256Hex,
   WORLD_HEADER_KEY,
   WORLD_HEADER_TABLE,
@@ -72,7 +73,7 @@ export interface EncodedPartitionState {
   readonly document: CanonicalNode;
   /** Lowercase hex SHA-256 of the canonical bytes of the document, which leaves the rows out. */
   readonly documentHash: string;
-  /** The state hash the simulator reports (`worldStateHash`); it covers the header and every row. */
+  /** The living partition hash (`worldStateHash`); it covers the header and every row. */
   readonly stateHash: string;
   /** Every row of the physical state but its header, sorted by table then key. */
   readonly rows: readonly EncodedStateRow[];
@@ -97,7 +98,7 @@ export class PartitionStateIntegrityError extends Error {
 }
 
 /**
- * The state hash the simulator reports for a world state: the kernel's fingerprint of the rows of its
+ * The living partition hash for a world state: the kernel's fingerprint of the rows of its
  * physical part only, without private cognition, so a replay that cannot read private cognition
  * reaches the live hash. A live world keeps the same value running (`LiveWorld.stateHash`).
  */
@@ -129,6 +130,7 @@ export function legacyWorldStateHash(state: WorldState): string {
 export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
   return (
     worldStateHash(state) === recorded ||
+    (state.lifecycle !== undefined && recordedHouseholdFingerprint(state) === recorded) ||
     previousWorldStateHash(state) === recorded ||
     (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
   );

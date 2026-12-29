@@ -4,6 +4,7 @@ import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { type SoundCue, soundBearing } from "@clockgrove/contracts";
 import type { CommonsState, WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors } from "../perception/declarations.js";
 import {
   resolveVisitorSoundAudience,
   resolveVisitorSpeechAudience,
@@ -140,8 +141,8 @@ export function heardVisitorSound(
       .sort((a, b) => (a.actorId < b.actorId ? -1 : 1));
     return { witnesses, saw: dark ? [] : witnesses.filter((id) => uses(id, "sight")), faint };
   }
-  const { policy, actors } = perceivers;
-  const declared = new Set(actors);
+  const { policy } = perceivers;
+  const declared = declaredActors(perceivers);
   const heard = resolveVisitorSoundAudience(state, spaceId, personaId, reach, policy).filter(
     ({ observerId }) => declared.has(observerId) && uses(observerId, "hearing"),
   );

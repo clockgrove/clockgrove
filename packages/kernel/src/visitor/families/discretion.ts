@@ -12,6 +12,7 @@ import {
   type RelationshipPolicy,
   relationshipsOn,
 } from "../../cognition/relationships.js";
+import { declaredActors } from "../../perception/declarations.js";
 import { characterHere } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
@@ -37,7 +38,7 @@ export function canAskDiscretion(perception: Perception | undefined, id: ObjectI
     perception?.policy.deeds?.encounters?.some(
       (choice) => choice === "tell" || choice === "warn",
     ) &&
-    perception.policy.actors.includes(id) &&
+    declaredActors(perception.policy).has(id) &&
     perception.beliefs &&
     learningOn(perception.beliefs, id) &&
     relationshipsOn(perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY, id)
