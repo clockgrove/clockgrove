@@ -102,7 +102,11 @@ it("matches silent and custom latch sounds without sight", async ({ onTestFinish
     time: "play",
     policy: ({ spaces }) => ({
       livingOnly: true,
-      spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
+      spaces: spaces.map((room) =>
+        room.id === "beacon.hall"
+          ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
+          : room,
+      ),
       actLengths: { fasten: 0, unfasten: 0, force: 0 },
       allowedMedia: ["picture", "voice", "ambient_sound"],
       guestMedia: ["picture", "voice", "ambient_sound"],
