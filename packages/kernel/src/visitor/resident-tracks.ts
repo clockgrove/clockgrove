@@ -1,8 +1,19 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { residentWay } from "./characters.js";
 import { walkMarks } from "./footprints.js";
 import { bodyKind, type CarryingMap } from "./loads.js";
+
+// Order moves include descendants. Each cargo root already weighs everything inside it.
+function cargoRoots(state: WorldState, actor: WorldEntity, inventory: readonly ObjectId[]) {
+  const cargo = new Set<string>(inventory);
+  cargo.delete(actor.objectId);
+  return inventory.filter((id) => {
+    if (id === actor.objectId) return false;
+    const parent = findEntity(state.entities, id)?.containment?.containerId;
+    return parent === undefined || !cargo.has(parent);
+  });
+}
 
 /** A destination-only walk takes the first usable way there. */
 export function residentTracks(
@@ -22,7 +33,7 @@ export function residentTracks(
       state,
       actor,
       spaceId,
-      [{ body: actor, cargo: inventory.filter((id) => id !== actor.objectId) }],
+      [{ body: actor, cargo: cargoRoots(state, actor, inventory) }],
       { arriving: crossing === "arrives" },
     )?.name;
   return way
