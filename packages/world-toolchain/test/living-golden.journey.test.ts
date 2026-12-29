@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 102
+// test-seconds: 75
 // test-claim: A two-player living win replays private-word-free acts through MCP and winnability, and identifies changed state.
 // test-reason: Installed CLI starts a real Worker and PostgreSQL for each replay.
 import { execFile, execFileSync } from "node:child_process";
@@ -196,17 +196,24 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     // Replay the identical private route once.
     await rm(path);
   }
-  // Each command starts a world of its own, so the two run side by side.
+  const { state } = privateWin.steps[1];
+  const drifted = privateWin.steps.with(1, {
+    ...privateWin.steps[1],
+    state: { ...state, place: "harbor" },
+  });
+  await writeFile(
+    join(cwd, "cave/playtest-goldens/drift.json"),
+    JSON.stringify({ ...privateWin, steps: drifted }),
+  );
+  // Each command starts a world of its own, so the three run side by side.
   await Promise.all([
     verifyGuestWin("winnability", golden.steps),
     verifyGuestWin("walkthrough", privateWin.steps),
+    expect(replay()).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringMatching(
+        /step 2 \(examine\): place expected harbor, got hut[\s\S]*private: passed, 6 steps[\s\S]*win: passed, 6 steps/u,
+      ),
+    }),
   ]);
-  privateWin.steps[1].state.place = "harbor";
-  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(privateWin));
-  await expect(replay()).rejects.toMatchObject({
-    code: 1,
-    stdout: expect.stringMatching(
-      /step 2 \(examine\): place expected harbor, got hut[\s\S]*private: passed, 6 steps[\s\S]*win: passed, 6 steps/u,
-    ),
-  });
 });
