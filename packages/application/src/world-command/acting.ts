@@ -231,6 +231,16 @@ export function withActs(
     state,
     events,
     gameEvidence: [step, ...acts].flatMap((one) => one.gameEvidence ?? []),
+    responseTries: [
+      ...(step.responseTries ?? []),
+      ...acts.flatMap(({ tried, events, responseTries }) => [
+        // Resident play can already have handed its own claim to the step.
+        ...(tried && tried !== step.tried && events[0]
+          ? [{ fact: tried.fact, cause: events[0].eventId }]
+          : []),
+        ...(responseTries ?? []),
+      ]),
+    ],
     gameMoves: [step, ...acts].flatMap((one) => one.gameMoves ?? []),
     privateResponses,
     // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
