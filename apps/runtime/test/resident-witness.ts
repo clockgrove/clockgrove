@@ -80,6 +80,8 @@ ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect']))
 privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
     const cmd = commands(owner);
     await cmd.act("join", "visitor.join", { name: "Ada" });
+    const look = await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope });
+    expect(look.status, JSON.stringify(look.body)).toBe(200);
     await play(cmd);
     await expectHistoryReplayInert(owner);
   });
