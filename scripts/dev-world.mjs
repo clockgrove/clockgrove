@@ -203,6 +203,9 @@ async function launch() {
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",
+      // A playtest owns its cluster. Let successive guest operations reuse reset
+      // sessions on its socket bridge without sharing a database across runs.
+      reuseSessions: values.ephemeral && process.env.CLOCKGROVE_PLAYTEST === "1",
       pack,
       spendCapMicrousd,
       clientOrigins,

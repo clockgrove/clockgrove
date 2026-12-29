@@ -85,6 +85,7 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `perishable` | `ecology.perishables` | `objectId` |
   | `water` | `ecology.waterHolders` | `objectId` |
   | `lifecycle` | `lifecycle.entries` | `objectId` |
+  | `household` | `lifecycle.households` | the name itself |
   | `lineage` | `lifecycle.lineage` | `objectId` |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
@@ -135,9 +136,11 @@ journal steps each act on it and stores the rows `changes()` lists. It keeps the
 its write, and puts it back when it is refused, throws or runs another way. A visitor's act, first or
 later, begins on the same live world, and what follows it (the world graph, standing sounds, scene
 cues) looks up only the things it needs. The visit's own rules read a place too
-(`live.place(seeds)`): the visitor's room, the things the act names, what they hold, and what sounds
-or perceives, and for an act on an open plot or an offer the plants, cans and baskets of everyone it
-is between (`visitorGoods`). Bringing something in, withdrawing it, the referee's acts, acts on
+(`live.place(seeds)`). They read the visitor's room, named things, holdings and sound sources.
+For speech, the live observer index selects candidates within the sound range of the room origin.
+The audience resolver checks their actual poses and senses. A pickup requests guard evidence only
+for visible owners. An open plot or offer also needs each party's goods (`visitorGoods`).
+Withdrawing a desk item, the referee's acts, acts on
 amounts and making or accepting an offer of whole things or declared amounts read the whole state.
 
 ## The state hash
@@ -146,8 +149,9 @@ A state's recorded hash is the fingerprint of the rows of its physical part, wit
 cognition (`scriptedCognition`, `confrontationMemories`). `worldStateFingerprint(state)` computes
 it from scratch. `live.stateHash` keeps it running: the store's fingerprint with the header row's
 digest replaced by the digest of that row without the private members, so reading it hashes one
-row. The simulator records `live.stateHash` when its live world holds the state, and the from-scratch
-value otherwise (a replay, a seed); `@clockgrove/application`'s `worldStateHash` is the same value.
+row. The simulator and application record the same value. The header retains at most two household
+names, preserving the recorded reference worlds. Larger rosters use keyed rows, even when a place
+sees only one home. Partition and replay verification also accept the original inline fingerprint.
 A partition state stored before #1964 carries the SHA-256 of the canonical bytes of its physical
 part; `worldStateHashMatches` still accepts that form, and its next command records the new one.
 
@@ -186,12 +190,12 @@ moved is counted.
 A place is part of the live state. Its own things are every thing in some spaces (those named, and
 those of the things named), the things named without their spaces (`seeds.named`), and whatever
 is held or sheltered by one of those. Beside them are the header, their per-thing
-records, and the things a rule only asks about: every actor and its chosen target, every portal,
+records, and the things a rule only asks about, including chosen targets, every portal,
 whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these, and each
 of `seeds.named`, comes with only
-what holds or shelters it, never with what else that shelter or container holds. Every actor is there because the decision queue, wellbeing
-and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
-depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
+what holds or shelters it, never with what else that shelter or container holds. Only a step running full decision queue, wellbeing
+and lifecycle checks needs every actor. The sides of a guarded anchor graph
+depend on every portal. The whole lineage of the dead is there too: no thing leads to it, and the
 living name their parents in it. Actors and the lineage have caps of their own, and portals belong
 to the map. `live.place(seeds)` reads it through the indexes in a transaction and returns it
 as a `WorldState` of its own, so building it costs the place's size, not the world's.
@@ -344,8 +348,9 @@ Acts on the whole state keep every check over the whole state.
 Still whole-state: an author's edit when it is replayed, a trial of a live model's choice, a guest's perceptions
 feed, the visitor map and plot reads, which read the place from PostgreSQL each time, the
 schedule queue an owner replaces (created and checked whole as input), and reading
-`live.state` after an act on a place. The header row holds every collection not rowed, such as lifecycle
-households, so it is read and hashed whole.
+`live.state` after an act on a place. A place takes household names from the lives and lineage it holds. Empty households
+stay in their own rows. Local visitor interactions that run no decision checks read only
+the residents in their scope. The installed perception roster supplies membership tests.
 
 ## Measuring an act
 

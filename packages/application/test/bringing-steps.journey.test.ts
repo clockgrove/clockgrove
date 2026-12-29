@@ -148,7 +148,7 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
     expect(result.outcome).toBe("committed");
     live.settle(true);
     const after = live.steps()!;
-    expect(after.reads - before.reads).toBe(4);
+    expect(after.reads - before.reads).toBe(3);
     expect(after.materialized).toBe(before.materialized);
     counts.push(
       Object.entries(after).map(([key, n]) => [key, n - before[key as keyof typeof before]]),

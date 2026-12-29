@@ -93,6 +93,7 @@ function frame(pose: Pose, space?: string) {
   return JSON.stringify([space, pose.frameId, pose.frameVersion, pose.coordinates.length]);
 }
 
+// package-export
 export class ObserverIndex {
   readonly #roots = new Map<string, Node>();
   readonly rooms = new Map<string, string[]>();

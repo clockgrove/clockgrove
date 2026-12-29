@@ -241,8 +241,9 @@ export const speechFamily: VisitorFamily<"speech"> = {
     return offers.map((listed) => ({ ...listed, whole: "text" }));
   },
   // Whoever the words are said to stops where they stand.
-  reads: ({ type, payload }) =>
-    type === VISITOR_ANSWER ? undefined : { stops: type === "visitor.say" && "actorId" in payload },
+  reads: ({ type, payload }) => ({
+    stops: type === VISITOR_ANSWER || (type === "visitor.say" && "actorId" in payload),
+  }),
   run(act, { speech, addressedId, plainReason }) {
     if (
       addressedId &&

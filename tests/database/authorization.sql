@@ -182,6 +182,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_provider_refusals', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
   ('clockgrove', 'fork_points', 'none'),
+  ('clockgrove', 'fork_relationship_decay', 'none'),
   ('clockgrove', 'fork_row_changes', 'none'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
@@ -4102,6 +4103,16 @@ BEGIN
 
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
 
+  IF EXISTS (SELECT FROM clockgrove.due_relationships('tenant-a','world-a','branch-a',4)) THEN
+    RAISE EXCEPTION 'a member read private decay candidates';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'system:world:world-a', full_ceiling);
+  IF (SELECT count(*) FROM clockgrove.due_relationships('tenant-a','world-a','branch-a',4)) <> 1
+     OR EXISTS (SELECT FROM clockgrove.due_relationships('tenant-b','world-b','branch-promotion-fixture',4))
+     OR EXISTS (SELECT FROM clockgrove.due_relationships('tenant-a','world-a','branch-a',3)) THEN
+    RAISE EXCEPTION 'wrong tenant or deadline for inherited decay';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
   -- Three commands this transaction decides: one allowed under a public_scene ceiling, one denied,
   -- and one allowed in another world of the tenant.
   INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('tenant-a', 'world-x', 'ready');
