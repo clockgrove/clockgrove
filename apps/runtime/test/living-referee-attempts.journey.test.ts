@@ -76,14 +76,7 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
           hit,
           ...(!picked && { failure: reply.status === "failed" ? reply.code : "invalid" }),
           ...(!hit && {
-            miss:
-              lang +
-              " " +
-              text +
-              " expected " +
-              JSON.stringify(living) +
-              " picked " +
-              JSON.stringify(picked),
+            miss: `${lang} ${text} expected ${JSON.stringify(living)} picked ${JSON.stringify(picked)}`,
           }),
         };
       }
