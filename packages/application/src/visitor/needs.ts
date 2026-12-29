@@ -29,8 +29,11 @@ export function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefi
   return undefined;
 }
 
+type Discovery = { kind: "discovery"; senses: readonly string[] };
+
 // Inheritance belongs to requirements only. A skill test still covers its exact act.
-function requiresPiece(when: TestedAct, done: TestedAct) {
+function requiresPiece(when: TestedAct, done: TestedAct | Discovery) {
+  if (done.kind === "discovery") return when.kind === "sensed" && done.senses.includes(when.sense);
   if (when.kind === "pickup" && done.kind === "take") return when.objectId === done.objectId;
   if (when.kind === "use" && when.use === "strike" && done.kind === "use" && done.use === "hit")
     return when.targetId === done.targetId;
@@ -39,7 +42,7 @@ function requiresPiece(when: TestedAct, done: TestedAct) {
 
 type Claim = { kind: "skill"; gameId: string; test: string; result: TryResult };
 
-export function missingPiece(act: VisitorAct, done: TestedAct | Claim | undefined) {
+export function missingPiece(act: VisitorAct, done: TestedAct | Discovery | Claim | undefined) {
   if (!done) return;
   for (const open of act.state.games?.open ?? []) {
     if (open.since === undefined || (done.kind === "skill" && open.gameId !== done.gameId))

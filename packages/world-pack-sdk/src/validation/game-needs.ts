@@ -12,6 +12,7 @@ export function checkGameNeeds(
   actors: ReadonlyMap<string, RoleActor>,
   facts: readonly PlainFactRecord[],
   behavior: WorldBehaviorPolicy | null,
+  awaitingProposals = false,
 ) {
   if (!policy.games?.some((game) => game.needs?.length)) return;
   const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
@@ -19,21 +20,33 @@ export function checkGameNeeds(
   const material = (id: string) => {
     const actor = actors.get(id);
     const value = fact(id, "material") ?? actor?.material;
-    return typeof value === "string" && (actor?.material || fact(id, "mass"))
-      ? materialKind(value)
-      : undefined;
+    // Only absent rows can be proposed. Sealed and unanswered rows stay unavailable.
+    const pending = (name: string) => awaitingProposals && !values.has(`${id}\n${name}`);
+    if (!actor?.material && !fact(id, "mass") && !pending("mass")) return;
+    if (typeof value === "string") return materialKind(value);
+    return pending("material") ? "pending" : undefined;
   };
   const tools = policy.entities.filter(({ id }) => {
     const actor = actors.get(id);
     const profile = policy.mobility?.archetypes.find((item) => item.id === actor?.kind);
     return !actor?.character && profile && profile.mobility !== "anchored";
   });
-  function usable(use: string, target: string) {
+  function usable(use: string, target: string): boolean {
     const actor = actors.get(target);
     if (!actor) return false;
     const tool = (fits: (id: string) => boolean) =>
       tools.some(({ id }) => id !== target && fits(id));
     switch (use) {
+      case "strike":
+        return (
+          (policy.entities.some(
+            (item) => item.id === target && item.visitorUses?.includes("strike"),
+          ) &&
+            policy.entities.some(
+              (item) => item.id !== target && item.toolUses?.includes("strike"),
+            )) ||
+          usable("hit", target)
+        );
       case "tear":
         return tools.some((item) => item.id === target && item.media);
       case "hit":
@@ -51,7 +64,7 @@ export function checkGameNeeds(
           values.get(`${target}\nmass`)?.status !== "sealed" &&
           kind !== "loose" &&
           Array.isArray(knows) &&
-          knows.includes(kind)
+          (kind === "pending" ? knows.some((value) => value !== "loose") : knows.includes(kind))
         );
       }
       case "lead":

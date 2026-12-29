@@ -65,7 +65,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   the coin from that box. A `pickup` requirement on the coin also applies. A `use` requirement
   can name `hit`, `mend`, `tear`, `feed`, `bind` or `lead` with the affected `targetId`, regardless
   of tool. A `strike` requirement also applies to a hit. A referee's mark counts as a strike
-  and a find uses the thing's `discoverBy` sense. Needs can also name `smell` and `taste`.
+  and a find checks every sense in the `found` rule's actions, including `smell` and `taste`.
+  If none is listed, the find uses `discoverBy`. A physical hit alone makes a strike need
+  usable. The build checks physical needs again after fact proposals.
   Declare a matching discovery, standing sound for listening, or light for lighting and
   extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.

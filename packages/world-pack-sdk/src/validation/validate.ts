@@ -855,6 +855,7 @@ export async function validateWorldPackSource(
   readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
+  readonly checkProposedFacts?: (facts: readonly PlainFactRecord[]) => void;
   /** The source lacks a file its policy names, or the policy withholds some: `refusal` stands unless it builds `builtAs`. */
   readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
   /** The SHA-256 of the visitor policy a published copy has; absent when it withholds nothing. */
@@ -2164,15 +2165,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   }
 
   const castPolicy = visitorPolicy;
-  if (castPolicy)
-    checkGameNeeds(
-      castPolicy,
-      visitorPolicyLoc,
-      conflicts.report,
-      roleActors,
-      facts,
-      behaviorPolicy,
-    );
+  const checkNeeds = (record: readonly PlainFactRecord[], pending = false) => {
+    if (castPolicy)
+      checkGameNeeds(
+        castPolicy,
+        visitorPolicyLoc,
+        conflicts.report,
+        roleActors,
+        record,
+        behaviorPolicy,
+        pending,
+      );
+  };
+  checkNeeds(facts, !!ports.factProposal?.budget);
   if (castPolicy)
     checkGroup(conflicts.report, () =>
       checkLivingRoles(
@@ -2326,6 +2331,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     facts,
     elementClasses,
     factSubjects,
+    ...(ports.factProposal?.budget &&
+      castPolicy?.games?.some((game) => game.needs?.length) && {
+        checkProposedFacts(record: readonly PlainFactRecord[]) {
+          checkNeeds(record);
+          conflicts.refuseIfAny();
+        },
+      }),
   };
 }
 

@@ -51,12 +51,17 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
                     const actions = policy.stateConditions?.find(
                       (rule) => rule.entityId === item.id && rule.state === "found",
                     )?.actions;
-                    return actions
-                      ? actions.some(
-                          (action) =>
-                            action === sense || (action === "referee" && item.discoverBy === sense),
-                        )
-                      : item.discoverBy === sense;
+                    if (!actions) return item.discoverBy === sense;
+                    const senses = actions.filter(
+                      (action) =>
+                        action === "listen" ||
+                        action === "touch" ||
+                        action === "smell" ||
+                        action === "taste",
+                    );
+                    return senses.length
+                      ? senses.some((action) => action === sense)
+                      : actions.includes("referee") && item.discoverBy === sense;
                   });
             if (!available)
               report(
@@ -71,7 +76,11 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
             !policy.entities.some((item) => item.id === when.targetId && item.media)
           )
             report("INVALID_POLICY", `${at}.targetId`, "expected visitor media");
-          if (when.kind === "use" && uses.some((use) => use === when.use)) {
+          if (
+            when.kind === "use" &&
+            when.use !== "strike" &&
+            uses.some((use) => use === when.use)
+          ) {
             const target = policy.entities.find((item) => item.id === when.targetId);
             const tool = policy.entities.some(
               (item) => item.id !== when.targetId && item.toolUses?.some((use) => use === when.use),

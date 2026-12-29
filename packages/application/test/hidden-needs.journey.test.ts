@@ -2,9 +2,12 @@
 // test-seconds: 3
 // test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
 import { expect, it } from "vitest";
+import { createSimulatorPackPorts } from "../../simulator/src/index.js";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
+import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { buildWorldPack, type PlainFactRecord } from "../../world-pack-sdk/src/index.js";
 import { createTimelineClockPolicy } from "../src/index.js";
 import { living, PLAYERS, type Policy } from "./living-lighthouse.js";
 
@@ -275,6 +278,90 @@ it("checks referee effects on the resolved target and discovery sense", async ()
   );
 });
 
+it("checks referee effects against named found actions before discoverBy", async () => {
+  const setup = (policy: Policy, actions: string[], sense: string) => ({
+    ...declare(policy, false, [need({ kind: "sensed", sense }, "Show the key.")]),
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.chair" ? { ...item, discoverBy: "touch" } : item,
+    ),
+    stateConditions: [
+      { entityId: "beacon.chair", state: "found", actions, reason: "Find the chair." },
+    ],
+  });
+  const named = ["smell", "listen", "referee"];
+  await expect(living((policy) => setup(policy, named, "touch"))).rejects.toThrow(
+    "needs[0].when.sense",
+  );
+  for (const [actions, sense] of [
+    [named, "listen"],
+    [["referee"], "touch"],
+  ] as const) {
+    const world = await living((policy) => setup(policy, [...actions], sense));
+    await start(world);
+    await passKey(world);
+    if (sense === "listen")
+      await blocked(world, "Show the key.", "visitor.sense", { action: { kind: sense } });
+    await blocked(
+      world,
+      "Show the key.",
+      "visitor.referee",
+      { action: "Search for a seat." },
+      (request) => request.offers?.find((offer) => offer.kind === "found"),
+    );
+  }
+});
+
+it("checks additional uses on a physical-only strike target", async () => {
+  const targetId = "beacon.chair";
+  const source = await editVisitorPolicy(await chairSource({}), (policy) =>
+    declare(policy, false, [need({ kind: "use", use: "strike", targetId }, "Bring the key.")]),
+  );
+  const world = await living(source);
+  await start(world);
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).code,
+  ).toBeUndefined();
+  await passKey(world);
+  await blocked(world, "Bring the key.", "visitor.use", {
+    action: { kind: "hit", toolId: objectId, targetId },
+  });
+});
+
+it("checks unused needs after proposed physical facts are available", async () => {
+  const targetId = "beacon.chair";
+  const source = await editVisitorPolicy(await chairSource({}), (policy) =>
+    declare(policy, false, [need({ kind: "use", use: "hit", targetId }, "Bring the key.")]),
+  );
+  source.manifest.facts = source.manifest.facts.filter(
+    (row: PlainFactRecord) =>
+      row.subject !== targetId || (row.fact !== "mass" && row.fact !== "material"),
+  );
+  const build = (values: Record<string, string | number>) =>
+    buildWorldPack(source, {
+      ...createSimulatorPackPorts({ sha256: sha256Hex }),
+      factProposal: {
+        budget: 100,
+        propose: async ({ subject }) =>
+          subject === targetId
+            ? { kind: "proposed", values }
+            : { kind: "failed", code: "no-answer" },
+      },
+    });
+  expect(await build({ mass: 6000 })).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: expect.stringContaining("needs[0].when.use") },
+  });
+  const built = await build({ mass: 6000, material: "oak" });
+  expect(built.ok).toBe(true);
+  if (built.ok)
+    expect(built.value.facts).toContainEqual({
+      subject: targetId,
+      fact: "material",
+      status: "proposed",
+      value: "oak",
+    });
+});
+
 it("checks additional uses and applies strike to a physical hit", async () => {
   const who = "beacon.master",
     chair = "beacon.chair",
@@ -360,6 +447,7 @@ it("rejects unused needs at the offending field", async () => {
       (use) => [{ kind: "use", use, targetId }, "use"] as const,
     ),
     [{ kind: "use", use: "hit", targetId: containerId }, "use"],
+    [{ kind: "use", use: "strike", targetId: containerId }, "use"],
     [{ kind: "use", use: "lead", targetId: "beacon.master" }, "use"],
   ] as const)
     await expect(living((policy) => declare(policy, false, [need(when, "No.")]))).rejects.toThrow(

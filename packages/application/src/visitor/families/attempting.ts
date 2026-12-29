@@ -26,6 +26,7 @@ import {
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorConditionsOf,
   visitorHandle,
   visitorInventory,
   visitorItem,
@@ -838,6 +839,19 @@ function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded 
   return perceiveUse(event, { ...transition, ...(deed && { deed }) });
 }
 
+function discoverySenses(policy: VisitorMap, objectId: string) {
+  const actions = visitorConditionsOf(policy, objectId).find(
+    (rule) => rule.state === "found",
+  )?.actions;
+  const senses = actions?.filter(
+    (action) =>
+      action === "listen" || action === "touch" || action === "smell" || action === "taste",
+  );
+  if (senses?.length) return senses;
+  const fallback = visitorItemById(policy, objectId)?.discoverBy;
+  return fallback ? [fallback] : [];
+}
+
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
   commands: [VISITOR_REFEREE],
@@ -963,14 +977,12 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     const discovery = "discovery" in settled ? settled.discovery : undefined;
-    const sense =
-      discovery && act.policy.entities.find((item) => item.id === discovery.objectId)?.discoverBy;
     const denial = missingPiece(
       act,
       transition
         ? { kind: "use", use: "strike", targetId: transition.targetId }
-        : sense
-          ? { kind: "sensed", sense }
+        : discovery
+          ? { kind: "discovery", senses: discoverySenses(act.policy, discovery.objectId) }
           : undefined,
     );
     if (denial) return { ...denial, referee: settled.evidence };
