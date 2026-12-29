@@ -299,14 +299,9 @@ function isForkPauseBound(value: unknown): value is number {
 function decodeAgreement(value: unknown) {
   if (!value || typeof value !== "object")
     throw new ContractDecodeError("clockPolicy.agreement", "expected an agreement");
-  const { principalId, worldMembershipId, personaId, eventId, sequence, requests, ...extra } =
+  const { principalId, worldMembershipId, personaId, eventId, sequence, ...extra } =
     value as Record<string, unknown>;
-  if (
-    Object.keys(extra).length ||
-    typeof sequence !== "string" ||
-    !/^[0-9]+$/u.test(sequence) ||
-    !Array.isArray(requests)
-  )
+  if (Object.keys(extra).length || typeof sequence !== "string" || !/^[0-9]+$/u.test(sequence))
     throw new ContractDecodeError("clockPolicy.agreement", "invalid agreement");
   return {
     principalId: decodeOpaqueId(principalId, "PrincipalId"),
@@ -314,7 +309,6 @@ function decodeAgreement(value: unknown) {
     personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
     eventId: decodeOpaqueId(eventId, "EventId"),
     sequence,
-    requests: requests.map((id) => decodeOpaqueId(id, "CommandId")),
   };
 }
 

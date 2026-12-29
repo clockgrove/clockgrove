@@ -184,3 +184,28 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
     (await run("play_why", { token: witness.token, gameId: "game-1" })).score.changes,
   ).toMatchObject([{ worth: 3, actor: { id: pilot }, act: "move" }]);
 });
+
+it("credits the returning player's pickup after stepping out", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call } = await start("returnpoints", true, undefined, {
+    time: "play",
+    bell: true,
+    modelsOff: true,
+    policy: {
+      steppedOutBody: "out",
+      carrying: true,
+      games: [race({ is: "player-holds", thing: hammer })],
+    },
+  });
+  const { token } = (await call("start_world", {})).value;
+  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+    "committed",
+  );
+  const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value;
+  expect(outcome.scoreChanges).toMatchObject([
+    { worth: 3, act: "take", commandId: expect.any(String) },
+  ]);
+  expect((await call("play_why", { token, gameId: "game-1" })).value.score.changes).toMatchObject([
+    { act: "take", commandId: outcome.scoreChanges[0].commandId },
+  ]);
+});

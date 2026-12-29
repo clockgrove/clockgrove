@@ -1,11 +1,11 @@
 // test-tier: 1
 // test-seconds: 20
-// test-claim: Replaying an agreed wait gives the requester their own points through its release only.
+// test-claim: Looking or replaying after agreement or departure gives the requester their own points through its release only.
 // test-reason: Guest keys, clock changes and game facts meet in the Worker and PostgreSQL.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
-it("returns the waiting player's points after a friend agrees", async ({ onTestFinished }) => {
+async function watch({ onTestFinished }: import("vitest").TestContext) {
   const start = await guestWorlds(onTestFinished);
   const world = await start("agreement", true, undefined, {
     time: "play",
@@ -42,6 +42,10 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
   const { call } = world;
   const { token, invitation } = (await call("start_world", {})).value;
   const friend = (await call("enter_world", { invitation })).value;
+  return { world, call, token, friend };
+}
+it("returns the waiting player's points after a friend agrees", async (ctx) => {
+  const { world, call, token, friend } = await watch(ctx);
   const wait = async () =>
     (await call("shared_sleep", { token, minutes: 2, key: "first" })).value.outcome;
   expect((await wait()).waitingFor).toEqual([friend.personaId]);
@@ -65,3 +69,22 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
   await call("shared_sleep", { token, minutes: 2, key: "second" });
   expect((await wait()).scoreChanges).toEqual(answer.scoreChanges);
 });
+
+it.for(["agrees", "leaves"])(
+  "shows the keyless waiter's points when a friend %s",
+  async (release, ctx) => {
+    const { call, token, friend } = await watch(ctx);
+    const held = (await call("shared_sleep", { token, minutes: 2 })).value.outcome;
+    expect(held.waitingFor).toEqual([friend.personaId]);
+    if (release === "leaves") await call("shared_leave", { token: friend.token });
+    else await call("shared_sleep", { token: friend.token, allowSkip: true });
+    const look = (await call("shared_look", { token })).value;
+    expect(look.acts).toMatchObject([
+      {
+        act: "wait",
+        status: "committed",
+        scoreChanges: [{ gameId: "game-1", worth: 4, act: "world" }],
+      },
+    ]);
+  },
+);

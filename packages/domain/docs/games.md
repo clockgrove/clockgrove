@@ -78,7 +78,8 @@ asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared end
 
 In open and ended games the player's own `score.changes` explains `yours`, with a signed value, the
 author's words, simulation time and act. Your own tested act includes `skill` with the test id in `test` and its `result`.
-Only your acts include a command id. Repeat a held wait with its key after agreement to read the points it earned. Another's act names its
+Only your acts include a command id. After a held wait runs, your look lists its points in `acts` until you act again.
+You can also repeat the wait with its original key. Another's act names its
 actor when you perceived them doing it, otherwise it appears as `world`. A shared score lists others'
 perceived contributions in `sharedChanges`. Add both lists and `unseenWorth` (zero if absent) to get the shared or individual score. `truncated` marks discarded changes, even if they cancel.
 A multiplayer ending names the triggering `actor` by id and name only to that actor and those who perceived the act.

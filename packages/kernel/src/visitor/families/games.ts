@@ -631,7 +631,7 @@ export function settleGames(
     const performer =
       source && by && by.eventId === source.eventId && samePerson(source, by) ? source : by;
     const direct =
-      actor && samePerson(player, actor) && cause && (!performer || performer === source);
+      actor && samePerson(player, actor) && cause && (!performer || samePerson(performer, actor));
     return {
       says,
       at: world.time.toString(),

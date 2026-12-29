@@ -340,7 +340,7 @@ export class PostgreSqlWorldOwnerReader {
       !first?.policy.wait ||
       first.policy.wait.commandId !== first.release ||
       (first.release !== commandId &&
-        !first.policy.agreement?.requests.some((id) => id === commandId))
+        !first.policy.reports?.some((report) => report.requestId === commandId))
     )
       return;
     const next = clocks[1]?.policy;
