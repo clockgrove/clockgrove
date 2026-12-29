@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { decodeBrowserScope } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -50,7 +51,9 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
   const input = Buffer.from(
     JSON.stringify({ answer, format: "png", living: true, ...paid }) + "\n",
   );
-  const frames = await Promise.all([429, 402, 403].map((status) => refused(input, status)));
+  const frames: Buffer[] = await Promise.all(
+    [429, 402, 403].map((status) => refused(input, status)),
+  );
   frames.push(
     await factory.mediaCommand("paint", input, {
       gatewayKey: randomUUID(),
@@ -60,7 +63,8 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
   await runNativeWorldOwnerJourney(
     "fixture/reference",
     async (owner) => {
-      const { scope, sql } = owner;
+      const { sql } = owner;
+      const scope = decodeBrowserScope(owner.scope);
       const report = async () => {
         const reply = await owner.request(
           "/v1/runtime/media/owner",

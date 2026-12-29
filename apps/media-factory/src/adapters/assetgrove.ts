@@ -12,6 +12,7 @@ import {
   type SceneProfile,
   speakConversation,
 } from "@clockgrove/assetgrove-make";
+import type { MediaProviderRefusal } from "@clockgrove/contracts";
 import wavefile from "wavefile";
 import {
   DEFAULT_READER,
@@ -32,7 +33,7 @@ export interface AssetgroveRoute {
 }
 
 export interface GatewayBill {
-  providerRefusal?: "credit" | "key" | "rate";
+  providerRefusal?: MediaProviderRefusal;
 }
 
 export interface AssetgroveMakerConfig {

@@ -147,7 +147,10 @@ export function decodeMediaEntitlements(value: unknown, path: string): MediaEnti
 }
 
 /** Only fixed gateway categories cross the factory boundary. */
-export function mediaProviderRefusal(value: unknown) {
+export type MediaProviderRefusal = "credit" | "key" | "rate";
+
+/** Discard unexpected values without retaining gateway data. */
+export function mediaProviderRefusal(value: unknown): MediaProviderRefusal | undefined {
   return value === "credit" || value === "key" || value === "rate" ? value : undefined;
 }
 

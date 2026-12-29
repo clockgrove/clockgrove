@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import {
   decodeOpaqueId,
-  type mediaProviderRefusal,
+  type MediaProviderRefusal,
   PAINTING_RECIPE,
   type PaintingScene,
 } from "@clockgrove/contracts";
@@ -35,7 +35,7 @@ export interface MediaRequest {
 }
 
 interface MediaBill {
-  readonly providerRefusal?: ReturnType<typeof mediaProviderRefusal>;
+  readonly providerRefusal?: MediaProviderRefusal | undefined;
   readonly reader?: unknown;
   readonly qualifiedReader?: unknown;
   readonly checkFailure?: unknown;
