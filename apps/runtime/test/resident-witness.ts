@@ -1,12 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, type TestContext } from "vitest";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { putResource } from "./visitor-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -34,6 +36,12 @@ export async function witness(
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   if (!isNativeWorldOwnerChild()) {
     const source = await buildVisitorWorldSource(true);
+    const path = "archetypes/keeper.json";
+    const keeper = decodeResource(source.resources[path]!, path) as {
+      components: Record<string, unknown>;
+    };
+    delete keeper.components["clockgrove.containment"];
+    await putResource(source, "archetypes", path, keeper);
     const policy = await configure(source);
     await writePack(
       directory,
