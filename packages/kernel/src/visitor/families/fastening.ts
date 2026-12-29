@@ -7,6 +7,7 @@ import {
   withInside,
 } from "@clockgrove/domain";
 import { canBar } from "../../breakage.js";
+import { isAsh } from "../ash.js";
 import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -31,11 +32,11 @@ import { type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import {
   archetype,
+  carriesUsable,
   ceilingOf,
   type InstalledMap,
   type MobilityState,
   resolve,
-  visitorInventory,
 } from "../possessions.js";
 import { type Here, holdView, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
@@ -100,7 +101,7 @@ export function barRoles(
 ) {
   const id = thing.objectId;
   if (
-    state.elements?.things[id]?.ash ||
+    isAsh(state, id) ||
     thing.useCondition?.broken ||
     thing.useCondition?.consumed ||
     state.fastenings?.braces.some((b) => b.objectId === id) ||
@@ -220,13 +221,12 @@ export function decideFastening(
     );
     if (!way.ok && way.code !== "fastened") return way;
   }
-  const carried = new Set<string>(visitorInventory(possessions, personaId));
-  const carries = (id: string) => carried.has(id) && !state.elements?.things[id]?.ash;
+  const carries = carriesUsable(current, personaId);
   if (action.kind === "brace") {
     const found = resolveVisitorTarget(policy, current, visitor, action.objectId);
     if (!found.ok) return found;
     const id = found.objectId;
-    if (state.elements?.things[id]?.ash) return no("unavailable", "Only ash remains.");
+    if (isAsh(state, id)) return no("unavailable", "Only ash remains.");
     if (policy.carrying && visitorFact(policy, id, "propulsion")) {
       const contents = new Set(withInside(state, id));
       const denied = consentDenial(policy, state, visitor, contents);

@@ -1,4 +1,5 @@
 // package-export: *
+
 import type { EventId, ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   bracesAfter,
@@ -31,6 +32,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { withAmounts } from "./amounts.js";
+import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
@@ -70,7 +72,7 @@ export function restoreTargets(
       const piece = damage.piece;
       remains.set(piece.whole?.objectId ?? piece.origin ?? piece.from, id);
     }
-    if (damage?.fallen || state.elements?.things[id]?.ash) {
+    if (damage?.fallen || isAsh(state, id)) {
       const item = shown(id);
       if (item) targets.set(item.id, { id, name: item.name });
     }
@@ -211,7 +213,7 @@ function placement(policy: InstalledMap, current: MobilityState, original: World
       hasCharacter(at) ||
       isBorne(state, id) ||
       possessions.some((p) => p.objectId === id) ||
-      state.elements?.things[id]?.ash ||
+      isAsh(state, id) ||
       at.useCondition?.consumed ||
       at.useCondition?.broken ||
       (at.lifecycle && at.lifecycle.status !== "active")
@@ -318,7 +320,7 @@ export function decideRestore(
     bankPlacement(policy, objectId, live.containment?.containerId)
   ) {
     return unavailable;
-  } else if (state.elements?.things[objectId]?.ash) {
+  } else if (isAsh(state, objectId)) {
     // Restoring ash spills the container's entire contents.
     for (const id of entitiesInside(state.entities, objectId))
       if (bankPlacement(policy, id, objectId)) return unavailable;
@@ -382,11 +384,11 @@ export function decideRestore(
         !isBorne(after, id) &&
         !t.useCondition?.broken &&
         !t.useCondition?.consumed &&
-        !after.elements?.things[id]?.ash
+        !isAsh(after, id)
       );
     };
     const fall = nextFall(ordered, standing, (id) =>
-      loadOf(policy, findEntity(after.entities, id)!),
+      loadOf(policy, after, findEntity(after.entities, id)!),
     );
     if (fall) {
       const supports = [...fall.restsOn, ...fall.joinedTo];
