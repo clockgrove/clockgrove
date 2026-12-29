@@ -192,6 +192,9 @@ class Superseded extends Error {
   }
 }
 
+/** A receipt failure must escape the fallback for unavailable world observations. */
+class ClaimCheckFailed extends Error {}
+
 /** A lost holder's command held a sensitive-looking detail, so its bytes were not kept to resend. */
 const WITHHELD = {
   status: "pending",
@@ -279,9 +282,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
   const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
   /** One read of the world, asked again while it lives through the time since anyone was last there. */
-  async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
+  async function observe(
+    path: string,
+    token: string,
+    scope: Fields,
+    extra: Fields = {},
+    held?: Claim["held"],
+  ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
-    for (;;)
+    for (;;) {
+      // A look, report or catch-up delay can outlive the claim.
+      if (held) await held();
       try {
         return await required("runtime", path, token, { version: 1, ...scope, ...extra });
       } catch (error) {
@@ -293,6 +304,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           throw error;
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
+    }
   }
 
   async function perceptions(
@@ -302,9 +314,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     entry?: { entering: true },
     held?: Claim["held"],
   ) {
-    // A look or report can outlive a claim. Check just before advancing the player's cursor.
-    if (held) await held();
-    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry);
+    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, held);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
@@ -637,7 +647,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...unread,
       };
     } catch (error) {
-      if (error instanceof Superseded) throw error;
+      if (error instanceof Superseded || error instanceof ClaimCheckFailed) throw error;
       return {
         outcome,
         unobserved:
@@ -764,7 +774,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
     // Nothing is read for this call unless it still holds its claim just before observing.
     const held = async () => {
-      const row = await step({ step: "check", holder });
+      const row = await step({ step: "check", holder }).catch((cause: unknown) => {
+        throw new ClaimCheckFailed("Cannot verify action holder", { cause });
+      });
       if (row.state !== "run") throw new Superseded(row);
     };
     let result: Fields;
@@ -810,9 +822,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           },
           held,
         });
-    } catch (error) {
+    } catch (failure) {
       // Another call took the claim over (this one was lost) or answered: answer as it did.
-      if (error instanceof Superseded) return settled(error.state);
+      if (failure instanceof Superseded) return settled(failure.state);
+      const error = failure instanceof ClaimCheckFailed ? failure.cause : failure;
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
       // rate and outage refusals decided nothing, so the key is released.
       if (requestRefused(error)) return keep({ refusal: error.body });
