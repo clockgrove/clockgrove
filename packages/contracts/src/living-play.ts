@@ -288,6 +288,8 @@ function stake(value: unknown, path: string) {
 }
 const preview = fields({
   status: choice("preview"),
+  code: maybe(string),
+  reason: maybe(string),
   stakes: fields({
     test: string,
     does: string,

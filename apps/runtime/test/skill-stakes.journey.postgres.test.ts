@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 15
 // test-claim: A living client sees skill stakes, a warning and a missing piece without confirming the act.
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
@@ -86,6 +86,12 @@ it("previews a warned strike with one result blocked by a private hand", async (
   if (!preview.ok) throw new Error(preview.reason);
   const { outcome } = preview.value;
   if (outcome.status !== "preview") throw new Error(JSON.stringify(outcome));
+  const { good, fair } = outcome.stakes.results;
+  if (!("code" in good) || !("score" in fair))
+    throw new Error("Expected a blocked and a scored result");
+  expectTypeOf(good.code).toEqualTypeOf<"needs-piece">();
+  expectTypeOf(fair.score).toEqualTypeOf<number | undefined>();
+  expectTypeOf(outcome.stakes.warning?.reason).toEqualTypeOf<string | undefined>();
   const warning = { code: "confirmation-required", reason: "This will permanently change Desk." };
   expect(outcome.stakes).toEqual({
     test: "carve",
