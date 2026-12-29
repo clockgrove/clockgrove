@@ -166,6 +166,7 @@ import {
 } from "./scene-damage.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import {
+  askedResident,
   claimedThing,
   contactOf,
   describeHandling,
@@ -2266,12 +2267,7 @@ export async function readScenePerceptions(
             (event.type === VISITOR_USE || event.type === VISITOR_MOBILITY) &&
             (event.payload as { damage?: unknown }).damage
           ) &&
-          !(
-            (event.type === VISITOR_SENSE ||
-              event.type === VISITOR_USE ||
-              event.type === VISITOR_MOBILITY) &&
-            (event.payload as { asked?: string }).asked
-          )
+          !askedResident(event)
         )
           return;
         if (claim) {

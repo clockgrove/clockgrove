@@ -254,6 +254,13 @@ interface Handling {
   resident?: string | undefined;
 }
 
+/** The command belongs to the asker, but the handling belongs to the resident. */
+export function askedResident(event: StoredEvent) {
+  if (event.type === VISITOR_MOBILITY || event.type === VISITOR_USE || event.type === VISITOR_SENSE)
+    return (event.payload as { asked?: string }).asked;
+  return undefined;
+}
+
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */
 export async function describeHandling(
   event: StoredEvent,
@@ -268,12 +275,7 @@ export async function describeHandling(
   claim?: string,
 ): Promise<Handling | undefined> {
   const sense = event.type === VISITOR_SENSE ? decodeVisitorSense(event) : undefined;
-  const asked =
-    sense?.kind === "light-changed"
-      ? sense.asked
-      : event.type === VISITOR_MOBILITY || event.type === VISITOR_USE
-        ? (event.payload as MobilityPayload).asked
-        : undefined;
+  const asked = askedResident(event);
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
   const who = resident ? handlingName(resident) : person(actor).name;

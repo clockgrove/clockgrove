@@ -11,6 +11,7 @@ import {
   type PostgreSqlWorldOwnerReader,
   visitorSince,
 } from "@clockgrove/persistence";
+import { askedResident } from "./scene-friends.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
@@ -44,6 +45,8 @@ export function refusalHistory(
     const stored = await reader.hydrate(authorization, scope);
     if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
     let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;
+    const own = (event: StoredEvent) =>
+      event.attribution.personaId === personaId && !askedResident(event);
     let cause: StoredEvent | undefined;
     let current: StoredEvent | undefined;
     let moved: string | undefined;
@@ -76,8 +79,7 @@ export function refusalHistory(
             if (remainsPossible || wasPossible) {
               words = undefined;
               moved = undefined;
-              cause =
-                event.attribution.personaId === personaId || remainsPossible ? undefined : event;
+              cause = own(event) || remainsPossible ? undefined : event;
             }
           },
           perceived(frame, sequence, _source, category) {
@@ -98,7 +100,7 @@ export function refusalHistory(
             if (
               cause === current ||
               completesLift ||
-              (moved && moved === object && current.attribution.personaId !== personaId)
+              (moved && moved === object && !own(current))
             ) {
               words = frame.description;
               moved = object;

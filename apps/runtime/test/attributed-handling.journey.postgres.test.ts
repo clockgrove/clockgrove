@@ -66,8 +66,17 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
     });
   };
   await play({ kind: "go", exit: "north" }, away.token);
-  for (const act of ["take", "drop"])
-    await play({ kind: "ask", act, characterId: keeper, thingId: chair });
+  const request = { kind: "ask", characterId: keeper, thingId: chair };
+  await play({ ...request, act: "take" });
+  const blocked = await call("play_act", {
+    token: actor.token,
+    action: { kind: "carry", act: "pickup", thingId: chair },
+  });
+  expect(blocked.value.outcome).toMatchObject({
+    status: "refused",
+    reason: expect.stringContaining("Keeper takes Chair."),
+  });
+  await play({ ...request, act: "drop" });
   await play({ kind: "ask", characterId: keeper, act: "light", thingId: hammer });
   await play({ kind: "shove", characterId: keeper });
   await play({ kind: "shove", objectId: chair });
