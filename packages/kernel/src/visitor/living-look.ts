@@ -3,13 +3,13 @@ import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
-
+import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
-import { type lookAsVisitor, UNSEEN, visitorRoomSight, waysToTry } from "./scene.js";
+import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
 import { touchDescription } from "./thing-readings.js";
 import {
   nameReading,

@@ -5,14 +5,14 @@ import type { VisitedPlace, VisitorIdentity, WorldEntity, WorldState } from "@cl
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
-import { canCount, visitorBodySenses } from "./body-senses.js";
+import { canCount, isSightless } from "./body-senses.js";
 import { commonsVisitorMap } from "./commons-map.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
-import { litFrom, visitorDark } from "./light.js";
+import { litFrom, visitorRoomSight } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 import { type HolderLookup, visitorInView } from "./reach.js";
@@ -56,22 +56,6 @@ type Look =
 
 /** What stands for a description in the look of a visitor whose body has no sight. */
 export const UNSEEN = "You cannot see it.";
-
-/** Whether a map's visitors' bodies have no sight. */
-export const isSightless = (policy: Pick<VisitorMap, "bodySenses">): boolean =>
-  !visitorBodySenses(policy).includes("sight");
-
-/** What sight tells this visitor here, before any one act selects a sense. */
-export function visitorRoomSight(
-  policy: VisitorMap,
-  spaceId: string,
-  state: WorldState,
-  senses?: VisitorObserver["senses"],
-) {
-  const sightless = isSightless(policy);
-  const visible = !sightless && !visitorDark(policy, spaceId, state, senses);
-  return { sightless, visible, unseenName: sightless ? "Somewhere" : "Darkness" };
-}
 
 /** Only ways marked by light or learned by crossing can be found without seeing the room. */
 export function knownWays(

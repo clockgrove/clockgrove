@@ -8,13 +8,12 @@ import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fasten
 import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
 import type { Examined } from "../lift-readings.js";
-import { burningSpaces, visitorDark } from "../light.js";
+import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
 import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
-import { visitorRoomSight } from "../scene.js";
 import { declaredFacts, type ExaminedFact, placeElementFacts } from "../sensed-facts.js";
 import {
   EXAMINATION_SENSES,

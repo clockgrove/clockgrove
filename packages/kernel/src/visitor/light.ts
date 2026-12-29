@@ -1,6 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import { exposed, findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
+import { sightInLight } from "./body-senses.js";
 import { lidStates } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
 import type { VisitorMap, VisitorSpace } from "./map.js";
@@ -162,4 +163,17 @@ export function visitorDark(
 ) {
   if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;
   return lighting(policy, state, senses).dark(spaceId);
+}
+
+/** What sight tells this visitor here, before any one act selects a sense. */
+// package-export
+export function visitorRoomSight(
+  policy: VisitorMap,
+  spaceId: string,
+  state: WorldState,
+  senses?: VisitorSenses,
+) {
+  const dark = visitorDark(policy, spaceId, state, senses);
+  const { sightless, visible } = sightInLight(policy, !dark);
+  return { dark, sightless, visible, unseenName: sightless ? "Somewhere" : "Darkness" };
 }

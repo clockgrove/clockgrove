@@ -4,7 +4,7 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial, wayHelpDenial } from "../together.js";
 import { visitorsOf } from "./bodies.js";
-import { visitorBodySenses } from "./body-senses.js";
+import { sightInLight, visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import {
   carriedKey,
@@ -30,9 +30,8 @@ import {
 } from "./rooms.js";
 
 export function fasteningSense(policy: CarryingMap, lit: boolean) {
-  const senses = visitorBodySenses(policy);
-  if (lit && senses.includes("sight")) return "sight";
-  return senses.includes("touch") ? "touch" : undefined;
+  if (sightInLight(policy, lit).visible) return "sight";
+  return visitorBodySenses(policy).includes("touch") ? "touch" : undefined;
 }
 
 /** In darkness the menu can offer a try, but cannot report what holds or which side it is on. */
