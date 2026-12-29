@@ -46,12 +46,14 @@ interface Submitted {
 
 /** One guest: a turn is refused as `turn`, and moderation, asked apart, answers `moderation`. */
 function guest({
+  player = false,
   turn = "conversation_full",
   moderation,
   admission = { admitted: true },
   chosen,
   events = [{ payload: { witnesses: [KEEPER] } }],
 }: {
+  player?: boolean;
   turn?: ConversationRefusalCode;
   moderation?: ConversationRefusalCode;
   admission?: SpendAdmission;
@@ -120,6 +122,7 @@ function guest({
         },
       } as never,
       worldCommands: {
+        speechAudience: async () => ({ player, resident: true, revision: 1n }),
         plainLine: async () => PLAIN,
         prepare: async () => ({ tenantMember: true, ready: true }),
         prepareBuilt: async (
@@ -255,7 +258,7 @@ it("speaks for no resident moderation silenced, and tells the guest its warning"
   expect(full.lines).toEqual([asked]);
 });
 
-it("answers words a spent budget left unjudged with the author's line, and keeps them nowhere", async () => {
+it("answers words the judge left unjudged with the author's line, and keeps them nowhere", async () => {
   const answered = await talk({ admission: spent });
   expect([answered.status, answered.body]).toEqual([
     200,
@@ -283,8 +286,12 @@ it("answers words a spent budget left unjudged with the author's line, and keeps
   const muted = await talk({ admission: spent, moderation: "conversation_muted" });
   expect(muted.body).toMatchObject({ said: null, reply: null, code: "conversation_muted" });
   expect(muted.lines).toEqual([]);
-  // A judge that could not be reached still holds the words, to be sent again.
-  const held = await talk({ admission: { admitted: false, cause: "usage_admission_unavailable" } });
+  const admission = { admitted: false, cause: "usage_admission_unavailable" } as const;
+  const outage = await talk({ admission });
+  expect(outage.body).toEqual(answered.body);
+  expect(outage.lines).toEqual([["visitor.answer", PLAIN]]);
+  expect(outage.kept).not.toContain(WORDS);
+  const held = await talk({ admission, player: true });
   expect([held.status, held.body.error]).toEqual([503, "personal-details-unavailable"]);
   expect(held.lines).toEqual([]);
 });

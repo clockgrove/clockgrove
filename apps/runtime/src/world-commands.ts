@@ -251,6 +251,8 @@ export interface WorldCommandInput {
    * it: the owner refuses the act, under its lock, once they stand in another.
    */
   readonly visitorSpaceId?: SpaceId;
+  /** Only this revision had no listener for the words. Never accepted from the wire. */
+  readonly unheardRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /**
@@ -1055,6 +1057,13 @@ export class PostgreSqlCommandOwner {
       },
       watching,
     };
+  }
+
+  /** Actual standing and perception for screening speech, including people hidden from a look. */
+  async speechScene(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { state, installed, visitor, resources } = await this.visitorRead(scope, context);
+    return { state: state.document.state, policy: installed.policy, resources,
+      speaker: { ...visitor, principalId: context.principalId } };
   }
 
   /** The installed pack's decoded policies, read once for a Settings read. */
@@ -2567,6 +2576,7 @@ export class PostgreSqlCommandOwner {
         ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
         ...(input.room && { authorizedSpaceId: input.room }),
+        ...(input.unheardRevision !== undefined && { unheardRevision: input.unheardRevision }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),

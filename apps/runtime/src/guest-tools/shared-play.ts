@@ -706,7 +706,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * nor observes: it waits for that call's answer, else answers pending), or this call's to run,
    * with the command bytes a lost holder kept, which are resubmitted unchanged and answered from
    * their one receipt. Just before observing, the holder checks it still holds the claim; a call
-   * that lost it answers as the key now stands and reads nothing. Every answer but a pending one,
+   * that lost it answers as the key now stands and reads nothing. Every definitive answer,
    * and every refusal of the request itself, is kept under the key; a pending answer or a failure
    * releases the claim. The store keeps a digest of `request`, never its text, and an answer
    * without a brought thing's words, which a repeat reads again.
@@ -810,9 +810,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw error;
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
-    const status = message(result.outcome)?.status;
-    if (status === "pending" || status === "waiting") {
-      await step({ step: "release", holder }).catch(() => undefined);
+    const outcome = message(result.outcome);
+    const held = outcome?.status === "refused" && personalDetailsHold({ error: outcome.code });
+    if (held || outcome?.status === "pending" || outcome?.status === "waiting") {
+      // A definite hold, unlike a lost reply, proves the withheld bytes never committed.
+      await step({ step: held ? "held" : "release", holder }).catch(() => undefined);
       return result;
     }
     return keep({ result });
@@ -863,7 +865,7 @@ export const after =
 
 /** The token identifies the player separately. */
 function request(tool: string, args: Fields) {
-  const { token: _token, ...rest } = args;
+  const { token: _token, ticket: _ticket, ...rest } = args;
   return orderedJson({ tool, ...rest });
 }
 

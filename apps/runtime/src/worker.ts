@@ -402,6 +402,9 @@ export interface RuntimeOwnerBindings extends RouteBindings {
    */
   readonly journal?: Journal;
   readonly worldCommands?: VisitorReads & {
+    speechAudience?(
+      input: WorldCommandInput, context: TrustedContext, placed?: boolean,
+    ): Promise<ReturnType<typeof import("./scene-perceptions.js").speechAudience>>;
     previewVisitor?(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -1231,19 +1234,38 @@ export class RuntimeWorker {
         if (unsafe !== undefined) return unsafe;
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
-      if (decoded.heard !== undefined) {
+      let heard = decoded.heard;
+      let unheardRevision: bigint | undefined;
+      let residentOnly = false;
+      if (heard && personalDetailsJudged(personalDetails, input.scope, heard) &&
+          ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type)) {
+        const audience = await bindings.speechAudience?.(input, context, prepared.placed);
+        residentOnly = audience?.player === false;
+        if (audience && !audience.player && !audience.resident) {
+          unheardRevision = audience.revision;
+          const seen = { texts: heard, scope: input.scope, context, ...(judgement && { prepared: judgement }) };
+          // Take the prepared grant before the unused-grant cleanup runs.
+          afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+          heard = undefined;
+        }
+      }
+      if (heard !== undefined) {
         const resume = personalDetails?.defer?.();
         if (resume !== undefined) afterwards.unshift(resume);
         const held = await this.personalDetails(
-          decoded.heard,
+          heard,
           input.scope,
           context,
           note,
           request,
           judgement,
         );
-        if (held !== undefined) return held;
+        if (held !== undefined) {
+          if (held.status === 503 && residentOnly) note.dropped = true;
+          return held;
+        }
       }
+      if (unheardRevision !== undefined) input = { ...input, unheardRevision };
       if (decoded.seen !== undefined) {
         const seen = { texts: decoded.seen, scope: input.scope, context };
         afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
@@ -1418,7 +1440,7 @@ export class RuntimeWorker {
    * the resident answers through its ordinary Talk turn, and the answer is journaled as the resident's
    * speech, so whoever hears either line perceives it. A turn that gives no answer is answered with
    * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
-   * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
+   * guest is told. Words the judge left unjudged are not kept: they get the plain line alone.
    */
   guestTalk(request: Request, note: RequestNote): Promise<Response>;
   /**
@@ -1523,7 +1545,7 @@ export class RuntimeWorker {
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
       const say = await line("said", first.type, first.fields, heardWords, sayNote);
-      if (say instanceof Response && sayNote.spent !== true) return say;
+      if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
       const answered = (body: object) =>
@@ -1850,7 +1872,6 @@ export class RuntimeWorker {
     });
     if (answer === undefined) return undefined;
     note.outcome = answer.status === 503 ? "unavailable" : "refused";
-    if (answer.status === 503 && answer.spent) note.spent = true;
     return jsonResponse(answer.body, answer.status);
   }
 

@@ -46,8 +46,8 @@ export interface RequestNote {
   operator?: boolean;
   /** A visitor's command: its caller-made IDs are logged only in the generated form. */
   callerIds?: boolean;
-  /** A usage budget left the text unjudged, so it was held; never in an answer. */
-  spent?: boolean;
+  /** Unjudged words addressed to a resident alone may be dropped for an authored answer. */
+  dropped?: boolean;
 }
 
 /** A bounded body exceeded its bound; answered by the route's `tooLarge`, unparsed. */
