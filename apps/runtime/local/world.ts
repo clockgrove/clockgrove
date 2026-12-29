@@ -201,7 +201,7 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
-  /** Enable the private factory binding. Paid commands also require capped gateway access. */
+  /** Verified folder snapshot for the local Worker’s assets binding. */
   readonly paintings?: {
     settings: Pick<
       import("../src/world-media.js").WorldMediaSettings,
@@ -209,6 +209,7 @@ export interface LocalWorldOptions {
     >;
     objects: readonly { key: string; bytes: Uint8Array }[];
   };
+  /** Enable the private factory binding. Paid commands also require capped gateway access. */
   readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
   readonly mediaCommand?: Parameters<typeof localMedia>[1];
   readonly mediaSearch?: { readonly url: string; readonly key: string };

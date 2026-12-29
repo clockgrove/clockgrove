@@ -15,6 +15,7 @@ import * as files from "../../../packages/world-toolchain/src/shipped-scenes.mjs
 // @ts-expect-error -- deploy runs directly in Node.
 import * as deploy from "../../../scripts/ci/media-factory-deploy.mjs";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { recordedFactory } from "./recorded-factory.js";
 
 const root = resolve(import.meta.dirname, "../../..");
 const painter = "openai/gpt-image-2.6-sunburst";
@@ -72,6 +73,7 @@ async function save(
 }
 
 it("checks local pairs and serves only matching scenes from the selected release", async () => {
+  const { factory, inputs } = recordedFactory();
   const objects = new Map<string, Buffer>();
   const plans: Body[] = [];
   for (const version of ["local", "new", "rollback"]) {
@@ -79,10 +81,10 @@ it("checks local pairs and serves only matching scenes from the selected release
       "",
       async ({ post, tool, sql, live }) => {
         const { token } = await tool("play_join", {});
-        const ask = async () => {
+        const ask = async (turnMedia = "painting") => {
           const response = await post(
             "/v1/runtime/visitors/turn",
-            { scope: { version: 1, ...live.scope }, turnMedia: "painting", presents: "pictures" },
+            { scope: { version: 1, ...live.scope }, turnMedia, presents: "pictures" },
             token,
           );
           expect(response.status).toBe(200);
@@ -100,6 +102,7 @@ it("checks local pairs and serves only matching scenes from the selected release
         const before = await counts();
         const first = await ask();
         expect(first.content).toContainEqual(image(version === "new" ? replacement : original));
+        expect((await ask("pictures")).content).toEqual(first.content);
         expect(await counts()).toBe(before);
         const touched = await tool("play_act", { token, action: { kind: "touch" } });
         expect(touched.look.things.map((thing: Body) => thing.name)).toContain("Cistern");
@@ -112,6 +115,10 @@ it("checks local pairs and serves only matching scenes from the selected release
           expect((await ask()).content).toContainEqual(image(replacement));
           expect(await counts()).toBe(prior);
         }
+        if (version === "local") {
+          expect(inputs).toHaveLength(0);
+          return;
+        }
         await tool("play_join", { name: "Another" });
         expect((await ask()).content).not.toContainEqual(
           expect.objectContaining({ type: "image" }),
@@ -119,6 +126,9 @@ it("checks local pairs and serves only matching scenes from the selected release
       },
       {
         uploads: false,
+        ...(version === "local" && {
+          factory: { ...factory, mediaFactory: { paid: factory.mediaFactory.paid } },
+        }),
         paintings: async (pack) => {
           if (version === "local") {
             const key = await save(pack, hall);

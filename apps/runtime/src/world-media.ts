@@ -287,8 +287,8 @@ export async function shippedPainting(factory: WorldMedia, answer: object, grant
     false,
     true,
   );
-  if (!blocks || !gate("painting", await grant()).allowed) return;
-  return [...blocks, text("Band description: " + bandText(view, undefined, undefined))];
+  if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  return [...blocks, text("Band description: " + bandText(view))];
 }
 
 async function render(

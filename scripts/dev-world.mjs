@@ -192,7 +192,13 @@ async function launch() {
           `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
         );
     if (process.env.CLOCKGROVE_PLAYTEST !== "1") {
-      const directory = pack === path.resolve("pack") ? process.cwd() : pack;
+      // The CLI writes to the project root even with a separate --pack directory.
+      const directory =
+        values.pack &&
+        !existsSync(path.join(pack, "picture/scenes")) &&
+        existsSync("picture/scenes")
+          ? process.cwd()
+          : pack;
       const inputs = await sceneInputs(directory, mediaFactory);
       if (inputs) paintings = await sceneAssets(inputs);
     }
