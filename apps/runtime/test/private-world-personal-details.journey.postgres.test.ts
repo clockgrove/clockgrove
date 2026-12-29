@@ -167,12 +167,19 @@ journey(
 );
 
 journey("checks the locked audience before speaking or dropping unjudged words", async (town) => {
-  const {scope, act, post} = await startPrivateWorld(town,true);
-  await act("visitor.join", {});
-  const talk = () => post("guests/talk", {actorId:"beacon.master",messageId:crypto.randomUUID(),text:"outage-example"});
-  expect(await talk()).toMatchObject({status:200,body:{said:null,reply:{text:"I can't talk just now."}}});
+  const {scope, act, post, enter} = await startPrivateWorld(town);
   await act("visitor.join", {}, PERSON);
-  expect(await talk()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
+  const invite = async (kind:string) => {
+    const {body} = await post("private-worlds/invite",{kind},PERSON);
+    expect(await enter({invitation:(body as {invitation:string}).invitation})).toMatchObject({status:200,body:{as:kind}});
+  };
+  const atEntry = () => post("guests/talk", {actorId:"beacon.master",messageId:crypto.randomUUID(),text:"outage-example"},PERSON);
+  expect(await atEntry()).toMatchObject({status:200,body:{said:null,reply:{text:"I can't talk just now."}}});
+  await invite("watch");
+  expect(await atEntry()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
+  await invite("play");
+  await act("visitor.join", {});
+  expect(await atEntry()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
   expect(await town.sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='outage-example'")).toBe("0");
 
   await act("visitor.move", {exit:"north"});

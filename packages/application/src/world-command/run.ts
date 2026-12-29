@@ -629,7 +629,7 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
-                  ...(request.unheardOnly && { inspect: checkSpeechAudience }),
+                  ...(request.unheardOnly && { inspect: (act: Parameters<typeof checkSpeechAudience>[0]) => checkSpeechAudience(act, request.unheardOnly === "watched") }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,

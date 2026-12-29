@@ -5038,7 +5038,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         submitUnheard: (input, context, placed) =>
-          submitOwnedWorldCommand(env, { ...input, unheardOnly: true }, context, placed ? { placed } : {}),
+          submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         plainLine: (scope, context, actorId) =>

@@ -75,6 +75,7 @@ export type WorldActAnswer<TResult> =
       readonly place?: WorldOwnerRoute & { readonly revision: bigint };
       /** Only the starter and invitees may play. Asked for judged text. */
       readonly invitedPlayers?: boolean;
+      readonly watchedEntry?: true;
       /** The timeline's stored kind. */
       readonly timelineKind?: string;
       /** On a branch, the caller as `physical_branch_member` has it; absent, no member. */
@@ -100,7 +101,9 @@ export async function askForWorldAct<TResult>(
   const { scope, principalId, commandId } = question;
   const asked = withClientStatement(
     client,
-    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
+    `SELECT act.*, CASE WHEN act.ready AND act.status IS NULL AND $11::text IS NOT NULL
+        THEN clockgrove.watched_entry($1,$2,$3,$4) END AS watched_entry
+      FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[]) act`,
     [
       scope.tenantId,
       scope.worldId,
@@ -145,6 +148,7 @@ export async function askForWorldAct<TResult>(
     ...(row.partition_id === null
       ? {}
       : { place: { ...routeOf(row), revision: BigInt(text(row, "revision")) } }),
+    ...(row.watched_entry === true && { watchedEntry: true }),
     ...(typeof row.invited_players === "boolean" ? { invitedPlayers: row.invited_players } : {}),
     ...(typeof row.timeline_kind === "string" ? { timelineKind: row.timeline_kind } : {}),
     ...(row.branch_member === null ? {} : { branchMember: row.branch_member as BranchMember }),

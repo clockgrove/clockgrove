@@ -1243,7 +1243,7 @@ export class RuntimeWorker {
           ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
           personalDetailsJudged(personalDetails, input.scope, heard)) {
         try {
-          const result = await bindings.submitUnheard(input, context, prepared.placed);
+          const result = await bindings.submitUnheard({ ...input, unheardOnly: judgement?.watchedEntry ? "watched" : "players" }, context, prepared.placed);
           const seen = { texts: heard, scope: input.scope, context, ...(judgement && { prepared: judgement }) };
           // Take the prepared grant before unused-grant cleanup.
           afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));

@@ -253,7 +253,7 @@ export interface WorldCommandInput {
    */
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
-  readonly unheardOnly?: true;
+  readonly unheardOnly?: "watched" | "players";
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /**
@@ -634,6 +634,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            ...(asked.watchedEntry && { watchedEntry: true }),
             ...(asked.players && { players: asked.players }),
             world: () =>
               judgedSpace(
@@ -2570,7 +2571,7 @@ export class PostgreSqlCommandOwner {
         ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
         ...(input.room && { authorizedSpaceId: input.room }),
-        ...(input.unheardOnly && { unheardOnly: true }),
+        ...(input.unheardOnly && { unheardOnly: input.unheardOnly }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),

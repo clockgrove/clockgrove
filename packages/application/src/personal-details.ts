@@ -16,7 +16,7 @@ export class SpeechNeedsCheck extends Error {
 }
 
 /** Inspect the same locked scene the speech family will use. A whisper's gesture carries no words. */
-export function checkSpeechAudience(act: VisitorAct) {
+export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
   const {state, spaceId, policy, request:{command}, perception, eventId} = act;
   const whisper = command.type === "visitor.whisper";
   const emote = command.type === "visitor.emote";
@@ -32,7 +32,7 @@ export function checkSpeechAudience(act: VisitorAct) {
     return hasFullDetail(senseSubject(state, perception.policy, {spaceId,observerId,ceiling:"full"},
       undefined,eventId,emote?"sight":"sound"),observerId);
   });
-  if (player) throw new SpeechNeedsCheck(true);
+  if (player || (watchedEntry && !whisper && spaceId === policy.entrySpaceId)) throw new SpeechNeedsCheck(true);
   const {seen,heard} = visitorAudience(state,spaceId,act,perception?.policy);
   if (whisper ? heard.some(id=>id===recipient?.characterId) : (emote ? seen : heard).length)
     throw new SpeechNeedsCheck(false);

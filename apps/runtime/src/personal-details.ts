@@ -121,6 +121,7 @@ export type PersonalDetailsAnswer =
 
 /** What the act's one question already read and admitted for the judge (issue 2051). */
 export interface PreparedJudgement {
+  readonly watchedEntry?: true;
   readonly players?: readonly ModelPlayer[];
   readonly call: string;
   /** Throws when the world could not be read, as `PersonalDetailsPort.world` does. */
