@@ -567,6 +567,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             throw new AuthorizationRefusedError("removal refused");
           return player;
         };
+        const payload = request.command.payload;
+        const permanent = request.command.type === "visitor.leave" && payload && typeof payload === "object" && "permanent" in payload && payload.permanent === true;
+        const giveUpReturn = async (departing: boolean) => {
+          const { worldId, timelineId } = request.command.target;
+          const tenantId = request.authorization.tenantId;
+          if (!departing) await holdLine(this.client, { tenantId, timelineId });
+          const { rows } = await this.client.query(
+            "SELECT clockgrove.give_up_return($1,$2,$3,$4) AS allowed",
+            [tenantId, worldId, timelineId, departing],
+          );
+          if (!(rows[0] as {allowed:boolean}).allowed) throw new AuthorizationRefusedError("permanent departure refused");
+        };
+        if (permanent) await giveUpReturn(false);
         const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
@@ -1322,6 +1335,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
+        if (permanent && append.outcome === "committed") await giveUpReturn(true);
         if (removing) {
           if (append.outcome !== "committed") throw new AuthorizationRefusedError("leave refused");
           await removal(removing);

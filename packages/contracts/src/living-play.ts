@@ -52,9 +52,9 @@ export interface LivingInputs {
     allowSkip?: boolean;
   };
   play_worlds: { token?: string };
-  play_invite: Player & { kind?: "play" | "watch" };
+  play_invite: Player & { kind?: "play" | "watch"; withdraw?:boolean };
   play_remove: Player & { personId: string };
-  play_leave: Player & { stepOut?: boolean; peer?: string; follow?: string };
+  play_leave: Player & { permanent?:boolean; stepOut?: boolean; peer?: string; follow?: string };
   play_look: Player & {
     placeId?: string;
     plot?: { plotId?: string; since?: string };
@@ -223,6 +223,7 @@ export const livingStart = fields({
   worldName: string,
   entry: choice("one", "invited", "anyone"),
   invitation: maybe(string),
+  validUntil: maybe(string),
 });
 const joinAnswer = fields({
   ...joined,
@@ -315,6 +316,9 @@ function explainedEvent(value: unknown, path: string) {
   return perceivedEvent(value, path);
 }
 
+export const livingInvitation = fields({ ...state, kind: choice("play", "watch"), invitation: string, validUntil:string });
+export const livingWithdrawal = fields({...state,kind:choice("play","watch"),withdrawn:flag});
+
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
   play_start(value: unknown, path: string) {
@@ -335,7 +339,9 @@ export const livingAnswers = {
       }),
     ),
   }),
-  play_invite: fields({ ...state, kind: choice("play", "watch"), invitation: string }),
+  play_invite(value:unknown,path:string) {
+    return record(value,path).withdrawn === true ? livingWithdrawal(value,path) : livingInvitation(value,path);
+  },
   play_remove: fields({ ...state, removed: flag }),
   play_leave: turn,
   play_look: fields({ ...view, look }),

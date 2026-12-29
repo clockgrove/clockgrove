@@ -3,6 +3,8 @@ import {
   type LivingInputs,
   type LivingReport,
   livingAnswers,
+  livingInvitation,
+  livingWithdrawal,
   livingRefusal,
   livingStart,
   record,
@@ -82,7 +84,11 @@ export class LivingWorldClient {
   }
 
   invite(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {
-    return this.call("play_invite", { token, kind }, livingAnswers.play_invite);
+    return this.call("play_invite", { token, kind }, livingInvitation);
+  }
+
+  withdrawInvitation(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {
+    return this.call("play_invite", { token, kind, withdraw:true }, livingWithdrawal);
   }
 
   leave(token: string, options: Options<"play_leave"> = {}) {
