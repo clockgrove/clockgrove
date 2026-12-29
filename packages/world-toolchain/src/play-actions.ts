@@ -139,12 +139,41 @@ function amountField(offer: VisitorOffer) {
   return undefined;
 }
 
+// Bind only quantities the menu asks for. Whole goods have no such fields.
+function tradeTerms(offer: VisitorOffer, act: VisitorOffer["act"]) {
+  const base = { ...act };
+  const amounts: Record<string, number> = {};
+  for (const [field, ask] of Object.entries(offer.asks ?? {})) {
+    const n = act[field];
+    if (
+      ask.kind !== "amount" ||
+      typeof n !== "number" ||
+      !Number.isSafeInteger(n) ||
+      n < 1 ||
+      n > ask.most
+    )
+      return;
+    amounts[field] = n;
+    delete base[field];
+  }
+  return isDeepStrictEqual(base, offer.act) ? amounts : undefined;
+}
+
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   switch (action.kind) {
     case "offer": {
       for (const offer of offers) {
         if (offer.unseen || offer.whole || offer.resident) continue;
         const { schemaVersion: _, ...payload } = offer.payload;
+        if (offer.act.kind === "trade-offer") {
+          const terms = tradeTerms(offer, action.act);
+          if (terms)
+            return {
+              type: offer.type,
+              payload: { action: { ...(payload.action as object), ...terms } },
+            };
+          continue;
+        }
         if (!offer.asks && isDeepStrictEqual(offer.act, action.act))
           return { type: offer.type, payload };
         const amount = amountField(offer);
@@ -396,6 +425,8 @@ export function actionScope(
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
+    if (["shop-buy", "shop-work", "shop-sell"].includes(kind) || kind.startsWith("trade-"))
+      return true;
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
     if (assistance && ["steady", "leg-up", "hold-open"].includes(String(help ?? kind))) return true;
     return kind === "lift" || kind === "let-go" || help === "lift";
@@ -420,6 +451,7 @@ export async function* choices(
   scope: ReturnType<typeof actionScope>,
   limit: number,
   menu: (player: number) => Promise<readonly VisitorOffer[] | undefined>,
+  incomplete: (reason: string) => void,
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
@@ -451,9 +483,30 @@ export async function* choices(
     }
     function* menuActions(transfers: boolean): Generator<Ordinary | string> {
       for (const offer of offers ?? []) {
-        if ((offer.act.kind === "give" || offer.act.kind === "accept-gift") !== transfers) continue;
+        if (
+          ["trade-offer", "trade-accept", "give", "accept-gift"].includes(offer.act.kind) !==
+          transfers
+        )
+          continue;
         if (!scope.relevant(offer)) continue;
-        if (!offer.asks) yield { kind: "offer", act: offer.act };
+        if (offer.act.kind === "trade-offer") {
+          const give = offer.asks?.giveQuantity;
+          const want = offer.asks?.wantQuantity;
+          const most = give?.kind === "amount" ? give.most : 1;
+          // The request has no public upper bound. Try the ordinary one-unit
+          // request without looking at the other player's private supplies.
+          for (let n = 1; n <= Math.min(limit, most); n++) {
+            yield {
+              kind: "offer",
+              act: {
+                ...offer.act,
+                ...(give && { giveQuantity: n }),
+                ...(want && { wantQuantity: 1 }),
+              },
+            };
+          }
+          if (want || most > limit) incomplete("amount limit: trade-offer");
+        } else if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
           const amount = amountField(offer);
           if (!amount) {

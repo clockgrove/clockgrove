@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   advanceDueWork,
   allowDecision,
@@ -149,6 +150,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   const installed = {
     policy,
     contentHash: behavior.contentHash,
+    ...(behavior.policy.shops && { shopQuoteSalt: randomUUID() }),
     spaceDefinitions: pack.spaces,
     ...(pack.facts && { facts: pack.facts }),
   };
@@ -468,10 +470,16 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     return confirmed;
   }
 
-  // Only one request is open per asker/helper pair. Save that anonymous
-  // choice across merged routes, but submit the current menu's exact payload.
+  // Save the visible choice across routes, but submit the current menu's exact payload.
   function routeOffer(offer: VisitorOffer): VisitorOffer {
     const { kind, help, objectId } = offer.act;
+    // The route matches the same visible terms in a fresh world. Only the
+    // current menu's command payload carries that world's stock tag.
+    if (kind === "shop-buy") {
+      const { stockTag, ...act } = offer.act;
+      return { ...offer, act };
+    }
+    // Only one lift request is open per asker/helper pair.
     if (
       (kind === "accept" || kind === "decline") &&
       help === "lift" &&
