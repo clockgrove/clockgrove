@@ -419,9 +419,7 @@ export async function runWorldCommand(
             visitorDenial: "policy-denied",
           });
         const model =
-          visit &&
-          command.type !== "visitor.referee" &&
-          !locked.refereeDecision &&
+          (visit || (command.type === "world.game-deadline" && isTrustedId(command.commandId))) &&
           ports.journal.recordRefereeAnswer
             ? ports.characterModel
             : undefined;
@@ -820,28 +818,38 @@ export async function runWorldCommand(
       request.previewStep,
       games,
     );
-  const result = await execute().catch(async (error: unknown) => {
-    if (error instanceof GamesUnreadError) return error;
-    if (error instanceof CharactersPrepared && ports.journal.recordRefereeAnswer) {
-      await ports.journal.recordRefereeAnswer(journalRequest, await error.resolve());
+  const result = await execute()
+    .catch(async (error: unknown) => {
+      if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
+        const decisions = await error.resolve();
+        await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
+        return execute();
+      }
+      if (
+        !(error instanceof RefereePrepared) ||
+        !ports.referee ||
+        !ports.journal.recordRefereeAnswer
+      )
+        throw error;
+      // The committed pending receipt owns the call. Persist the answer before reacquiring
+      // partition locks so a settlement conflict can resume without repeating inference.
+      const answer = await ports.referee.dispatch(
+        { ...error.prepared, partitionId: request.route.partitionId },
+        error.anchor,
+      );
+      await ports.journal.recordRefereeAnswer(journalRequest, answer);
       return execute();
-    }
-    if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
-      const decisions = await error.resolve();
-      await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
-      return execute();
-    }
-    if (!(error instanceof RefereePrepared) || !ports.referee || !ports.journal.recordRefereeAnswer)
+    })
+    .catch(async (error: unknown) => {
+      // A ruling can hand the turn to a resident. Keep both dispatches on
+      // the same receipt, each claimed and answered at most once.
+      if (error instanceof CharactersPrepared && ports.journal.recordRefereeAnswer) {
+        await ports.journal.recordRefereeAnswer(journalRequest, await error.resolve());
+        return execute();
+      }
+      if (error instanceof GamesUnreadError) return error;
       throw error;
-    // The committed pending receipt owns the call. Persist the answer before reacquiring
-    // partition locks so a settlement conflict can resume without repeating inference.
-    const answer = await ports.referee.dispatch(
-      { ...error.prepared, partitionId: request.route.partitionId },
-      error.anchor,
-    );
-    await ports.journal.recordRefereeAnswer(journalRequest, answer);
-    return execute();
-  });
+    });
   if (result instanceof GamesUnreadError)
     return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
       policy: await ports.behavior.visitorPolicyFor?.(),

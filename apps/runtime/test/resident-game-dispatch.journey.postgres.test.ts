@@ -1,0 +1,195 @@
+// test-tier: 1
+// test-seconds: 5
+// test-claim: A character chooses after a free-text ruling and a timed-out turn, once each.
+// test-reason: Real receipt claims, authority and replay span separate PostgreSQL transactions.
+import { executeGameDeadline, type WorldCommandPorts } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+
+it("chooses once after a player's words and once after a deadline", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const calls: string[] = [];
+    const characterModel: NonNullable<WorldCommandPorts["characterModel"]> = (actor, command) => ({
+      async pick({ options }) {
+        calls.push(actor + "/" + command);
+        const choice = calls.length === 1 ? /axe/i : /agree/i;
+        return {
+          status: "completed",
+          label: Object.keys(options).find((k) => choice.test(String(options[k]))) ?? "absent",
+          model: "choose",
+          confidence: null,
+          costMicrousd: 0,
+          latencyMs: 0,
+        };
+      },
+    });
+    let rulings = 0;
+    const { submit, sql, authorization, target, route } = await visitorFixture(
+      fixture,
+      undefined,
+      {
+        alias: "judge",
+        words: { alias: "judge", around: { people: [], residents: [], passed: [] } },
+        async dispatch({ request }) {
+          rulings++;
+          const { tenantId, worldId, principalId, personaId, spaceId, callId, alias } = request;
+          return {
+            ok: true,
+            reply: {
+              status: "completed",
+              record: {
+                callId,
+                alias,
+                costMicrousd: 0,
+                attribution: {
+                  tenantId,
+                  worldId,
+                  principalId,
+                  personaId,
+                  actorId: null,
+                  audience: { kind: "space", id: spaceId },
+                },
+              },
+              value: {
+                proposal: {
+                  kind: "mark",
+                  grade: 2,
+                  toolId: "beacon.hammer",
+                  targetId: "beacon.desk",
+                },
+              },
+            },
+          };
+        },
+      },
+      true,
+      async (source) => {
+        for (const [key, fields] of Object.entries({
+          clock: { time: "play" },
+          visitors: {
+            livingOnly: true,
+            games: [
+              {
+                id: "table",
+                name: "Table",
+                about: "Play.",
+                players: { min: 2, max: 2 },
+                start: { on: "players" },
+                turns: {
+                  acts: ["take", "referee", "game-agree"],
+                  pieces: ["beacon.desk", "beacon.hammer", "beacon.axe-01"],
+                  leaveOnExit: false,
+                  characters: [
+                    {
+                      actorId: "beacon.master",
+                      fallback: "take",
+                      model: { alias: "choose", maxCostMicrousd: 1 },
+                    },
+                  ],
+                  phases: [
+                    {
+                      id: "turn",
+                      rule: "ordered",
+                      end: { count: 1 },
+                      deadlineMs: 4000,
+                      onTimeout: "pass",
+                    },
+                  ],
+                },
+                endings: [
+                  {
+                    id: "late",
+                    name: "Late",
+                    how: "Wait.",
+                    says: "Over.",
+                    when: { is: "elapsed", ms: 900000 },
+                    result: "neither",
+                  },
+                ],
+              },
+            ],
+          },
+        })) {
+          const path = "policies/" + key + ".json";
+          await putResource(source, "policies", path, {
+            ...(decodeResource(source.resources[path]!, path) as object),
+            ...fields,
+          });
+        }
+      },
+      characterModel,
+      () => 1000n,
+    );
+    await submit("join");
+    const start = await submit(
+      "start",
+      { action: { kind: "game-start", game: "table" } },
+      null,
+      undefined,
+      "visitor.commons",
+    );
+    if (start.value.status !== "committed") throw new Error(JSON.stringify(start.value));
+    const revision = BigInt(start.value.revision);
+    const scratch = () =>
+      submit(
+        "scratch",
+        { action: "Scratch a tally into the desk with the hammer." },
+        revision,
+        undefined,
+        "visitor.referee",
+      );
+    const { value } = await scratch();
+    if (value.status !== "committed") throw new Error(JSON.stringify(value));
+    expect((await scratch()).value).toEqual(value);
+    expect(rulings).toBe(1);
+    expect(calls).toEqual(["beacon.master/scratch"]);
+    expect(
+      await sql(
+        `SELECT payload#>>'{outcome,mark}' FROM clockgrove.events WHERE command_id='scratch' AND event_type='visitor.referee'`,
+      ),
+    ).toBe("2");
+    expect(
+      await sql(
+        `SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='scratch' AND referee_answer->>'ok'='true' AND character_answer ? 'gameCharacters'`,
+      ),
+    ).toBe("1");
+    const system = {
+      ...authorization,
+      principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+    };
+    const deadline = 5000n;
+    const expire = () =>
+      withClient(fixture.environment, (client) =>
+        executeGameDeadline(
+          { authorization: system, target, route },
+          BigInt(value.revision),
+          deadline,
+          {
+            ...new PostgreSqlCommandOwner(client).behaviorPorts(system, {
+              ...target,
+              spaceId: route.spaceId,
+            }),
+            journal: new PostgreSqlWorldCommandJournal(client),
+            characterModel,
+            wallTime: () => deadline,
+          },
+        ),
+      );
+    const timed = await expire();
+    expect(timed.outcome).toBe("committed");
+    expect((await expire()).value).toEqual(timed.value);
+    expect(calls).toEqual(["beacon.master/scratch", "beacon.master/" + timed.commandId]);
+    expect(
+      await sql(
+        `SELECT count(*) FROM clockgrove.events WHERE command_id='${timed.commandId}' AND payload#>>'{fact,personaId}'='beacon.master' AND payload#>>'{fact,action}'='game-agree'`,
+      ),
+    ).toBe("1");
+  });
+});
