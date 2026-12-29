@@ -721,7 +721,7 @@ Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` at 1
 Run one step, then up to 31 more while elapsed time plus the slowest step fits
 1,000 ms. Calls may overrun by one step. Lagging places await ordered redelivery independently.
 The first decision day targets 3.1 physical events per resident, quiet days one across 2, 8 and
-64 places. Times are in ms. `perResident` averages physical events. `writes.byResident` counts
+64 places. `perResident` averages physical events. `writes.byResident` counts
 physical and cognitive writes, including episodes. Count physical writes by resident
 actor, otherwise by resident subject.
 `writes.total` includes shared events.
