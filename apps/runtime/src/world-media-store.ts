@@ -140,10 +140,15 @@ export function worldMediaStore(
     const frame = bill.frame;
     if (shelf) {
       const failure = bill.checkFailure;
+      // The factory echoes a reused qualification even if another job has since revoked it.
+      const passedBoard =
+        !admission.qualified &&
+        bill.reader === shelf.readerModel &&
+        bill.qualifiedReader === bill.reader;
       const qualified =
         failure === "mismatch" || failure === "cant-tell" || failure === "unqualified"
           ? false
-          : bill.reader === shelf.readerModel && bill.qualifiedReader === bill.reader
+          : passedBoard
             ? true
             : null;
       const { settled } = (await transaction(
