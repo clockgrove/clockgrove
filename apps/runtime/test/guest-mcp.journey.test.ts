@@ -757,6 +757,7 @@ function sharedWorld(
   games: GuestMcp["games"] = async () => Response.json({ scope: SCOPE }),
 ) {
   const submitted: string[] = [];
+  const acts: object[] = [];
   const reads: string[] = [];
   let unread: string[] = [];
   const guest: GuestMcp = {
@@ -783,6 +784,8 @@ function sharedWorld(
         if (status >= 500) return Response.json({ error: "owner_mailbox_timeout" }, { status });
         return Response.json(
           encodeCanonicalNode({
+            commandId: (decodeCanonicalNode(JSON.parse(bytes).command) as { commandId: string })
+              .commandId,
             value: { status: "committed", visitorSpaceId: arrival ?? "beacon.hall", ...told },
           }),
         );
@@ -794,6 +797,7 @@ function sharedWorld(
         return Response.json({
           spaceId: "beacon.hall",
           name: "Lighthouse hall",
+          ...(acts.length && { acts }),
           exits: arrival
             ? [{ name: "south", destination: "Chart gallery", to: "beacon.gallery" }]
             : [],
@@ -829,7 +833,7 @@ function sharedWorld(
     const value = JSON.parse(result.content[0]!.text) as Record<string, any>;
     return result.isError ? { refused: value } : value;
   };
-  return { submitted, call, reads };
+  return { submitted, call, reads, acts };
 }
 
 // Inject failures at the games binding while exercising the real MCP sequence and keyed handlers.
@@ -892,6 +896,29 @@ it("keeps an unanswered command's identity so asking again never applies it twic
   expect((await call("shared_wait", { token: "guest-token" })).outcome).toEqual({
     status: "waited",
   });
+});
+
+it("sounds a retried move once while keeping another completed move", async () => {
+  const { call, submitted, acts } = sharedWorld([503, 503, 503, 200], []);
+  const token = "guest-token";
+  const gone = await call("shared_go", { token, exit: "south" });
+  const { commandId } = decodeCanonicalNode(JSON.parse(submitted[0]!).command) as {
+    commandId: string;
+  };
+  const performed = { kind: "move", target: "south" };
+  for (const id of ["other", commandId])
+    acts.push({
+      commandId: id,
+      act: "move",
+      status: "committed",
+      value: { visitorSpaceId: "beacon.hall" },
+      performed,
+    });
+  const again = await call("shared_retry", { token, retry: gone.outcome.retry });
+  expect(again.outcome.performed).toEqual(performed);
+  expect(again.look.acts).toHaveLength(2);
+  expect(again.look.acts[0].performed).toEqual(performed);
+  expect(again.look.acts[1]).not.toHaveProperty("performed");
 });
 
 it("names where a retried move arrived as the reply's exits name it, and never by id", async () => {
