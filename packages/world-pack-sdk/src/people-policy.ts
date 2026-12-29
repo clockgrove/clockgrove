@@ -26,7 +26,8 @@ export interface KnowHow {
   /** The act that works it out for whoever does it. */
   readonly workedOutBy?:
     | ({ readonly kind: "use" } & KnownUse)
-    | { readonly kind: "act"; readonly act: string };
+    | { readonly kind: "act"; readonly act: string }
+    | { readonly kind: "sound-stopped" | "sound-returned"; readonly soundId: string };
   readonly teaching?: "shown" | "told";
   /** The characters who know it when the world begins. */
   readonly knownBy?: readonly string[];
@@ -58,11 +59,12 @@ function wholeNumber(value: unknown, path: string, most: number): number {
   return value as number;
 }
 
-/** Parses the policy's `knowHow`; everything it names is one of the policy's entities. */
+/** Parses the policy's `knowHow`; references must belong to this policy. */
 export function parseKnowHow(
   value: unknown,
   path: string,
   entities: ReadonlySet<string>,
+  sounds: ReadonlySet<string>,
 ): readonly KnowHow[] {
   const thing = (id: unknown, at: string) => {
     const name = text(id, at, CODE);
@@ -114,8 +116,19 @@ export function parseKnowHow(
     let workedOutBy: KnowHow["workedOutBy"];
     if (Object.hasOwn(rule, "workedOutBy")) {
       const where = `${at}.workedOutBy`;
-      const { kind } = exact(rule.workedOutBy, ["kind"], ["use", "targetId", "act"], where, CODE);
-      if (kind === "act") {
+      const { kind } = exact(
+        rule.workedOutBy,
+        ["kind"],
+        ["use", "targetId", "act", "soundId"],
+        where,
+        CODE,
+      );
+      if (kind === "sound-stopped" || kind === "sound-returned") {
+        const done = exact(rule.workedOutBy, ["kind", "soundId"], [], where, CODE);
+        const soundId = text(done.soundId, where + ".soundId", CODE);
+        if (!sounds.has(soundId)) fail(CODE, where + ".soundId", "expected a standing sound");
+        workedOutBy = { kind, soundId };
+      } else if (kind === "act") {
         const done = exact(rule.workedOutBy, ["kind", "act"], [], where, CODE);
         workedOutBy = { kind, act: text(done.act, where + ".act", CODE) };
       } else {

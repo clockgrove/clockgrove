@@ -341,6 +341,7 @@ function settle(input: Settlement | PhysicalSettlement) {
     senses,
     found,
     lightOutcome,
+    ownHearings: hearings.filter((hearing) => hearing.own),
     changes: visitorSoundChanges({ hearings }, input),
   } as const;
 }
