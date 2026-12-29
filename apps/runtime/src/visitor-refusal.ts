@@ -33,17 +33,17 @@ export function refusalHistory(
     if (!trial || !personaId || !worldMembershipId || context.callerKind !== "person") return;
     const [partitionId, through, possible] = trial;
     const authorization = worldAuthorization(context);
+    const stored = await reader.hydrate(authorization, scope);
+    if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
     const since = await visitorSince(client, authorization, {
       ...scope,
-      partitionId,
+      partitionId: stored.partitionId,
       personaId,
       worldMembershipId,
     });
     if (since === undefined || since >= through) return;
     // A look advances delivery, but doesn't undo what made this act impossible.
     const after = since - 1n;
-    const stored = await reader.hydrate(authorization, scope);
-    if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
     let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;
     const own = (event: StoredEvent) =>
       event.attribution.personaId === personaId && !askedResident(event);
