@@ -49,7 +49,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
         mobility: {
           ...policy.mobility,
           archetypes: policy.mobility!.archetypes.map((a) =>
-            mode === "resident" && a.id === "beacon.hammer-kind"
+            mode === "resident" && ["beacon.hammer-kind", "beacon.chair-kind"].includes(a.id)
               ? a
               : { ...a, mobility: "anchored" },
           ),
@@ -88,7 +88,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
             ...(mode === "resident" && {
               turns: {
                 acts: ["take"],
-                pieces: [hammer],
+                pieces: [hammer, "beacon.chair"],
                 leaveOnExit: false,
                 characters: [
                   { actorId: "beacon.master", model: { alias: "choose", maxCostMicrousd: 1 } },
