@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: Living rounds and decision menus bind to real exits and placed characters, with a usable decision fallback.
+//   Residents named through trust or ownership must also be visible and safe from visitor use.
 import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -94,8 +95,21 @@ async function pack(
     );
   const type = "clockgrove.conversation-mode";
   const hall = fixture("spaces/hall") as object;
-  const behavior = fixture("policies/behavior") as { policy: { utility?: unknown } };
-  delete behavior.policy.utility;
+  function withOwner(objectId: string) {
+    const behavior = fixture("policies/behavior") as { policy: { utility?: unknown } };
+    // The fixture's utility rules refer to actors outside this pack.
+    const { utility: _utility, ...base } = behavior.policy;
+    return resource("unit.behavior", {
+      ...behavior,
+      policy: {
+        ...base,
+        ownership: {
+          schemaVersion: 1,
+          belongings: [{ objectId: "port.pin", owner: { kind: "character", objectId } }],
+        },
+      },
+    });
+  }
   const manifest = {
     schemaVersion: 2,
     id: "unit.route",
@@ -128,22 +142,7 @@ async function pack(
         residentRounds: [{ ...round, actorId }],
         ...extra,
       }),
-      ...(owner
-        ? [
-            await resource("unit.behavior", {
-              ...behavior,
-              policy: {
-                ...behavior.policy,
-                ownership: {
-                  schemaVersion: 1,
-                  belongings: [
-                    { objectId: "port.pin", owner: { kind: "character", objectId: owner } },
-                  ],
-                },
-              },
-            }),
-          ]
-        : []),
+      ...(owner ? [await withOwner(owner)] : []),
     ],
     spaces: await Promise.all(policy.spaces.map(({ id }) => resource(id, { ...hall, id }))),
     archetypes: [
@@ -358,7 +357,14 @@ it("protects required residents even when only another character names them", as
       "port.hall",
       "play",
       {
-        residentRounds: [{ ...round, steps: round!.steps.slice(0, 5) }],
+        residentRounds: [
+          {
+            ...round,
+            steps: round!.steps.filter(
+              (step) => step.kind !== "give" && step.objectId !== "port.letter",
+            ),
+          },
+        ],
         mobility,
         entities: describeEntity(keeper, fields).map((entity) =>
           entity.id === "port.courier" && !owner
