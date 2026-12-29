@@ -74,6 +74,7 @@ import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  decodePerceptionRecorded,
   decodeRelationshipRevised,
   isAuthoringCommandType,
   type SpaceId,
@@ -1234,6 +1235,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               )
             )
               throw error;
+            if (error instanceof CharactersPrepared && !physicalBranch && error.remember?.length) {
+              // Resolve outside the transaction with the same private snapshot as the menu.
+              const memory = await readCharacterMemory(this.client, place, error.remember);
+              return new CharactersPrepared(error.recorded, () => error.resolve(memory));
+            }
             return error;
           }
           // The journal went back in this transaction, so an undo that is not recorded must not stand.
@@ -1663,6 +1669,70 @@ export async function readTimelineLearnedCognition(
 /** Leaves out what was learned from a photo or recording since deleted, once a world has any. */
 export const stillRemembered = (event: string) =>
   `AND ((SELECT clockgrove.media_epoch($1, $2)) = 0 OR NOT clockgrove.about_erased_media($1, $2, ${event}))`;
+
+/** Only an accessible episode can bring its owner's perception back to the table.
+ * As in actor_memory_recall, watching a whisper does not convey its words. */
+async function readCharacterMemory(
+  client: PostgreSqlClient,
+  key: WorldPartitionScope,
+  actors: readonly string[],
+) {
+  const result = await client.query(
+    `SELECT actor.actor_id, p.payload,
+            CASE WHEN e.event_type='visitor.commons' AND e.payload#>>'{fact,action}' IN ('play','game-ended')
+                 THEN e.payload#>>'{fact,says}'
+              WHEN e.event_type='visitor.media' AND NOT e.payload ? 'mediaId' THEN e.payload->>'text'
+              WHEN e.event_type='VisitorSpeech' AND (e.payload->>'speakerActorId' = actor.actor_id
+              OR e.payload->>'kind' IN ('say','emote') AND e.payload->'witnesses' ? actor.actor_id
+              OR e.payload->>'kind' = 'whisper' AND e.payload->>'recipientActorId' = actor.actor_id
+                 AND NOT e.payload ? 'recipientUnheard')
+              THEN e.payload->>'text' END AS words
+       FROM unnest($4::text[]) AS actor(actor_id)
+       CROSS JOIN LATERAL (
+         SELECT episode.payload, episode.actor_sequence FROM clockgrove.cognitive_events episode
+          WHERE episode.tenant_id=$1 AND episode.world_id=$2 AND episode.timeline_id=$3
+            AND episode.actor_id=actor.actor_id AND episode.event_type='EpisodeRecorded'
+            AND episode.schema_version=2 AND episode.payload#>>'{provenance,ownerActorId}'=actor.actor_id
+            AND NOT EXISTS (
+              SELECT FROM clockgrove.cognitive_events a
+               WHERE a.tenant_id=$1 AND a.world_id=$2 AND a.timeline_id=$3 AND a.actor_id=actor.actor_id
+                 AND a.event_type='EpisodeAccessibilityChanged'
+                 AND a.payload->>'episodeId'=episode.payload->>'episodeId'
+                 AND a.payload->>'accessibility'='inaccessible')
+            ${stillRemembered("episode.event_id")}
+          ORDER BY episode.actor_sequence DESC LIMIT $5
+       ) recent
+       JOIN clockgrove.cognitive_events p
+         ON p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor.actor_id
+        AND p.event_type='PerceptionRecorded' AND p.schema_version=2
+        AND p.event_id=recent.payload#>>'{perceptionIds,0}'
+        AND p.payload->>'sourceEventId'=recent.payload->>'sourceEventId'
+       LEFT JOIN clockgrove.events e
+         ON e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+        AND e.event_id=p.payload->>'sourceEventId' AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
+        AND p.payload->>'detailLevel'='full' AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
+      ORDER BY actor.actor_id, recent.actor_sequence DESC`,
+    [key.tenantId, key.worldId, key.timelineId, actors, LEARNED_READ_LIMIT],
+  );
+  const memories = new Map<
+    string,
+    { perception: ReturnType<typeof decodePerceptionRecorded>; words?: string }[]
+  >();
+  for (const value of result.rows) {
+    const row = record(value, "game memory");
+    const actor = String(row.actor_id);
+    try {
+      const perception = decodePerceptionRecorded(row.payload);
+      if (perception.provenance.ownerActorId !== actor) continue;
+      const items = memories.get(actor) ?? [];
+      items.push({ perception, ...(typeof row.words === "string" && { words: row.words }) });
+      memories.set(actor, items);
+    } catch (error) {
+      if (!(error instanceof ContractDecodeError || error instanceof TypeError)) throw error;
+    }
+  }
+  return memories;
+}
 
 const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
      inherited_beliefs AS (
