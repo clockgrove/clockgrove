@@ -104,7 +104,12 @@ it("distinguishes a local cap from a lost permission request before sending word
     const call = words.plan({
       action: "Wait",
       callId: "attempt",
-      attribution: { tenantId: "t", worldId: "w", actorId: null },
+      attribution: {
+        tenantId: "t",
+        worldId: "w",
+        actorId: null,
+        audience: { kind: "world", id: "w" },
+      },
       state: "Wait",
       questions: { q: { type: "choice", options: { wait: null, leave: null } } },
     });
