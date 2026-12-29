@@ -8,17 +8,13 @@
 
 ## Turn pictures and sound in MCP
 
-The [world’s media settings](../settings.md#turn-media) apply to private games. Ask the app to turn pictures or sound on or off. It calls `turn_media` with the game's
-`gameId` and `token` and either or both booleans `pictures` and `sound`. Each player starts
-with both off. The game remembers them until the player leaves or the game expires.
+The [world’s media settings](../settings.md#turn-media) apply. Call `turn_media` with `gameId`, `token` and either or both booleans `pictures` and `sound`. Both default off per player and persist until departure or game expiry.
 
-On `look` and `act`, pass `presents` each time (default text). Override the switches
-once with `turnMedia` set to `pictures`, `sound`, `both`, `painting`, `strip` or `radio`.
-Ask for `available` to list choices. Collect pending radio with `clip` on `look`.
-POST the same choices to `/v1/private-games/{gameId}/media/turn` with the player's
-bearer token for the current look. The world supplies the answer and returns words
-with inline files or a notice for missing media.
-A checked painting arrives as its description starting `Made by AI.`, its image, then a description and PNG of what you carry, remaining light and known changes. The words remain if drawing the band fails.
+Pass `presents` on `look` and `act` (default text). Override once with `turnMedia` set to `pictures`, `sound`, `both`, `painting`, `strip` or `radio`. Use `available` for choices. Collect pending radio with `clip` on `look`.
+
+POST the same choices to `/v1/private-games/{gameId}/media/turn` with the player's bearer token for the current look, inline files or missing media notices.
+
+A checked painting follows its description starting `Made by AI.` Then come words and a PNG showing inventory, remaining light and known changes. The words survive a failed draw.
 
 [word-budget]: # (125)
 

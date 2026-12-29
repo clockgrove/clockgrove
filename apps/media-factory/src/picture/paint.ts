@@ -34,6 +34,7 @@ export interface Form {
   readonly light: Light;
   readonly pieces: readonly PaintPiece[];
   readonly cantTell: boolean;
+  readonly unexpected?: true;
 }
 
 /** Decision: a sign or name is lettered on a piece; longer than this is no name to paint. */
@@ -204,6 +205,10 @@ export function decodeForm(value: unknown): Form {
       if (typeof entry !== "object" || entry === null) throw new Error("A piece is an object");
       const { kind, words, number, lit, holder, ...rest } = entry as Record<string, unknown>;
       if (Object.keys(rest).length > 0) throw new Error("A piece has only its own fields");
+      // Positive evidence of an extra piece is a failed check, never a malformed
+      // response that the making service could retry and replace with a pass.
+      if (kind === "carried" || kind === "gauge")
+        return { light: "dark", pieces: [], cantTell: false, unexpected: true };
       const k = field(kind, KINDS, "kind");
       if (k === CANT_TELL || [words, number, lit, holder].includes(CANT_TELL)) {
         cantTell = true;
@@ -238,7 +243,7 @@ export type Verdict = "match" | "mismatch" | "cant-tell";
 
 /** Code, not a model, decides: the form must hold exactly the facts, no piece more or less. */
 export function compare(facts: Facts, form: Form | null): Verdict {
-  if (form === null) return "mismatch";
+  if (form === null || form.unexpected) return "mismatch";
   if (form.cantTell) return "cant-tell";
   const want = JSON.stringify({ light: facts.light, pieces: order(facts.pieces).map(canonical) });
   const got = JSON.stringify({ light: form.light, pieces: order(form.pieces).map(canonical) });

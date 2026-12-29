@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { PAINTING_RECIPE, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { expect, test } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.ts";
+import { digestOf } from "../src/picture/check.ts";
 import { parseLook } from "../src/picture/look.ts";
 import {
   BOARD_FACTS,
@@ -44,12 +45,17 @@ test("only the scene reaches the painter, reader and board", async () => {
   expect(compare(facts, decodeForm(facts))).toBe("match");
   for (const kind of ["carried", "gauge"]) {
     const extra = { ...facts, pieces: [...facts.pieces, { kind, words: "Lantern" }] };
-    expect(() => decodeForm(extra)).toThrow(/kind/);
-    expect(compare(facts, extra)).toBe("mismatch");
+    expect(compare(facts, decodeForm(extra))).toBe("mismatch");
   }
 });
 
 test("identity ignores the player and turn but follows every painted field", async () => {
+  expect(digestOf(look)).toBe(pictureLookDigest);
+  expect(digestOf(undefined)).toBe(pictureSettings().pictureLookDigest);
+  expect(
+    pictureSettings({ ...ink, pieces: { ...ink.pieces, "thing:lamp": ink.pieces.thing } }, files)
+      .thingIds,
+  ).toEqual(["lamp"]);
   const lamp = {
     id: "lamp",
     name: " Cafe\u0301 ",
@@ -144,7 +150,7 @@ test("free band draws the inventory, remaining light and change together", async
   const drawn = await run("draw", body, new Uint8Array());
   expect(drawn.type).toBe("image/png");
   expect(drawn.alt).toBe("You carry: Hammer (not lit). Since your last look: you took Hammer.");
-  expect(drawn.alt).toContain("you took Hammer");
+
   const lamp = await run("draw", { ...body, answer, before: undefined }, new Uint8Array());
   expect(lamp.alt).toContain("Lantern: 7 of 10 left.");
   const low = await run(
