@@ -49,6 +49,7 @@ import {
   object,
   orderedJson,
   presents,
+  ticket,
   turnMedia,
 } from "./schema.js";
 import { visitorTurn } from "./turn-content.js";
@@ -949,7 +950,6 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
 }): GuestTool {
   const {
     name,
-    run,
     readOnly = false,
     commands = [],
     keyed = false,
@@ -957,7 +957,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     turns = false,
   } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
+  const played = spec.act ?? (keyed && name.startsWith("shared_"));
   const extra = {
+    ...(played && { ticket }),
     ...((opens || turns) && { presents }),
     ...(turns && { turnMedia }),
     ...(keyed && { key }),
@@ -965,20 +967,44 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
-  keepRun(name, run as Run);
-  if (spec.act ?? (keyed && name.startsWith("shared_")))
+  // Any string in a visitor payload can be held. Bind the ticket outside the act's
+  // fields so a new act inherits it even when its words are nested or renamed.
+  const run: Run = (shared, { ticket: share, ...args }, context) => {
+    if (typeof share !== "string") return spec.run(shared, args as Args, context);
+    type RouteArgs = Parameters<SharedPlay["send"]>;
+    const bindRoute =
+      <T>(route: (...args: RouteArgs) => T): typeof route =>
+      (serve, path, token, body, original, turn) =>
+        route(serve, path, token, body, serve === "runtime" ? share : original, turn);
+    const play: SharedPlay = {
+      ...shared,
+      act: (token, kind, payload, _ticket, claim) => shared.act(token, kind, payload, share, claim),
+      perform: (token, scope, kind, payload, listener, _ticket, claim) =>
+        shared.perform(token, scope, kind, payload, listener, share, claim),
+      command: (token, scope, kind, payload, listener, _ticket, ...rest) =>
+        shared.command(token, scope, kind, payload, listener, share, ...rest),
+      submit: (token, bytes, listener, _ticket, mayHaveCommitted) =>
+        shared.submit(token, bytes, listener, share, mayHaveCommitted),
+      ask: (path, token, body) => shared.ask(path, token, body, share),
+      send: bindRoute(shared.send),
+      required: bindRoute(shared.required),
+    };
+    return spec.run(play, args as Args, { ...context, shared: play });
+  };
+  keepRun(name, run);
+  if (played)
     definePlayedAct(name.slice("shared_".length), {
       description: spec.description.replace(after, ""),
       properties: spec.properties,
       optional: spec.optional ?? [],
-      run: run as Run,
+      run,
     });
   /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
-      return { answered: await run(context.shared, given as Args, context), fresh: true };
+      return { answered: await run(context.shared, given, context), fresh: true };
     let made: Fields | undefined;
     const answered = await context.shared.keyed(
       String(rest.token),
@@ -997,7 +1023,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             perform: (token, scope, kind, payload, listener, ticket) =>
               context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
           },
-          rest as Args,
+          rest,
           { ...context, key: chosen, claim },
         );
         return made;

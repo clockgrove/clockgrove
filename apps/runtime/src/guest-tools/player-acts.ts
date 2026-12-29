@@ -2,7 +2,7 @@ import { accountAction } from "@clockgrove/domain";
 import { VISITOR_SOUNDS } from "@clockgrove/kernel";
 import { accepted, parsed } from "./accepted.js";
 import { definePlayedAct } from "./played-acts.js";
-import { kind, object, text, ticket } from "./schema.js";
+import { kind, object, text } from "./schema.js";
 
 export function registerPlayerActs() {
   definePlayedAct("game-account", {
@@ -10,7 +10,6 @@ export function registerPlayerActs() {
       "Give the final account in question order, citing a notebook event for each answer.",
     properties: {
       gameId: text,
-      ticket,
       answers: {
         type: "array",
         minItems: 1,
@@ -18,29 +17,24 @@ export function registerPlayerActs() {
         items: object({ answer: text, citation: text }),
       },
     },
-    optional: ["ticket"],
-    run: (shared, { token, gameId, answers, ticket }) =>
-      shared.act(
-        String(token),
-        "commons",
-        { action: { kind: "game-account", gameId, answers } },
-        typeof ticket === "string" ? ticket : undefined,
-      ),
+    optional: [],
+    run: (shared, { token, gameId, answers }) =>
+      shared.act(String(token), "commons", { action: { kind: "game-account", gameId, answers } }),
   });
   definePlayedAct("game-writing", {
     description: "Leave a line after an ending for later worlds from this pack.",
-    properties: { gameId: text, text, ticket },
-    optional: ["ticket"],
-    async run(shared, { token, gameId, text, ticket }, { claim }) {
+    properties: { gameId: text, text },
+    optional: [],
+    async run(shared, { token, gameId, text }, { claim }) {
       const who = String(token);
       const scope = await shared.scopeOf(who);
-      const response = await shared.send(
-        "runtime",
-        "/v1/runtime/private-worlds/carryover",
-        who,
-        { version: 1, ...scope, gameId, text, operation: claim?.operation },
-        typeof ticket === "string" ? ticket : undefined,
-      );
+      const response = await shared.send("runtime", "/v1/runtime/private-worlds/carryover", who, {
+        version: 1,
+        ...scope,
+        gameId,
+        text,
+        operation: claim?.operation,
+      });
       if (response.status >= 500) {
         if (claim)
           return {

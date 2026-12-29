@@ -50,15 +50,9 @@ const say: GuestTalk["say"] = async (
   resident,
   text,
   talkId = crypto.randomUUID(),
-  ticket,
 ) => {
   const said = { version: 1, ...scope, actorId: resident.id, messageId: talkId, text };
-  const { status, body, unanswered, refusal } = await play.ask(
-    GUEST_TALK_ROUTE,
-    token,
-    said,
-    ticket,
-  );
+  const { status, body, unanswered, refusal } = await play.ask(GUEST_TALK_ROUTE, token, said);
   const answer = message(body);
   if (status === 200 && answer?.said !== undefined)
     return play.observed(
