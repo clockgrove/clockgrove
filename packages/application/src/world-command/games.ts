@@ -192,7 +192,11 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
 }
 
 /** Scheduled residents and character rules act without a visitor command. */
-function residentAct(event: JournalEventDraft, departures: Map<string, string>) {
+function residentAct(
+  event: JournalEventDraft,
+  sequence: string,
+  departures: Map<string, { eventId: string; sequence: string }>,
+) {
   const { payload, type, eventId } = event;
   if (!isRecord(payload) || !payload.kernelEvent) return [];
   if (!type.startsWith("resident.") && !type.startsWith("character.")) return [];
@@ -201,7 +205,7 @@ function residentAct(event: JournalEventDraft, departures: Map<string, string>) 
   const { actorId, objectId, spaceId } = told.payload;
   const moving = type === "character.arrived";
   if (type === "character.left" && typeof objectId === "string") {
-    departures.set(objectId, eventId);
+    departures.set(objectId, { eventId, sequence });
     return [];
   }
   const actor = event.ruleFiringId
@@ -218,13 +222,14 @@ function residentAct(event: JournalEventDraft, departures: Map<string, string>) 
     type === "resident.stepped"
   )
     return [];
-  const departureId = moving && departures.get(actor);
+  const departure = moving && departures.get(actor);
   return [
     {
       ...gameCharacterSeat(actor),
       is: "acted" as const,
       eventId,
-      ...(departureId && { departureId }),
+      sequence,
+      ...(departure && { departure }),
       act: moving ? "move" : type,
       ...(typeof objectId === "string" && { thing: objectId }),
       ...(typeof spaceId === "string" && { space: spaceId }),
@@ -295,6 +300,18 @@ export function withGames(
   const from = earlier?.from ?? began;
   const recent = response ? events.slice(response.offset) : events;
   const starts = startsOf(policy.games, recent, earlier);
+  const departures = new Map<string, { eventId: string; sequence: string }>();
+  const residentActs = [
+    ...(earlier?.residentActs ?? []),
+    ...recent.flatMap((event, i) =>
+      residentAct(
+        event,
+        (locked.coveredHeadSequence + BigInt((response?.offset ?? 0) + i + 1)).toString(),
+        departures,
+      ),
+    ),
+  ];
+
   const hearings = [...(earlier?.hearings ?? []), ...recent.flatMap(listenerEvidence)];
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
@@ -316,7 +333,19 @@ export function withGames(
       ...act,
       continuation: encodeWorldContinuation({
         ...decodeWorldContinuation(act.continuation),
-        games: { from, starts, hearings: [...distinct.values()] },
+        games: {
+          from,
+          starts,
+          hearings: [...distinct.values()],
+          // A physical condition reads the final state. Retain only the last change per thing.
+          ...(residentActs.length && {
+            residentActs: [
+              ...new Map(
+                residentActs.map((fact) => ["thing" in fact ? fact.thing : fact.personaId, fact]),
+              ).values(),
+            ],
+          }),
+        },
       }),
     };
   }
@@ -360,14 +389,14 @@ export function withGames(
   const trigger = events[offset];
   const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
   const agreement = locked.clockPolicy?.agreement;
-  const departures = new Map<string, string>();
+
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
       evidence: [...(gameEvidence ?? []), ...hearings],
-      residentActs: recent.flatMap((event) => residentAct(event, departures)),
+      residentActs,
       ...(agreement &&
         time > from &&
         time <= locked.clockPolicy!.simulationAnchor && {

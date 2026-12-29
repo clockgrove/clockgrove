@@ -95,7 +95,8 @@ export interface GameWorld {
           is: "acted";
           act: string;
           eventId?: string;
-          departureId?: string;
+          sequence?: string;
+          departure?: { eventId: string; sequence: string };
           thing?: string;
           container?: string;
           space?: string;
@@ -563,16 +564,14 @@ function actSource(
   fact: NonNullable<GameWorld["evidence"]>[number] | undefined,
 ): EndedGame["source"] {
   if (fact?.is !== "acted" || !fact.eventId) return undefined;
-  const sequence = world.eventSequence?.(fact.eventId);
-  const left = fact.departureId && world.eventSequence?.(fact.departureId);
+  const sequence = fact.sequence ?? world.eventSequence?.(fact.eventId);
   return sequence
     ? {
         ...personOf(fact),
         act: fact.act,
         eventId: fact.eventId,
         sequence,
-        ...(left &&
-          fact.departureId && { departure: { eventId: fact.departureId, sequence: left } }),
+        ...(fact.departure && { departure: fact.departure }),
       }
     : undefined;
 }
@@ -628,11 +627,11 @@ export function settleGames(
     shared?: boolean,
     by = source,
   ) => {
+    // The turn names the public move (e.g. take) that the physical act implements.
+    const performer =
+      source && by && by.eventId === source.eventId && samePerson(source, by) ? source : by;
     const direct =
-      actor &&
-      samePerson(player, actor) &&
-      cause &&
-      (!by || (samePerson(actor, by) && by.eventId === source?.eventId));
+      actor && samePerson(player, actor) && cause && (!performer || performer === source);
     return {
       says,
       at: world.time.toString(),
@@ -641,7 +640,7 @@ export function settleGames(
         samePerson(world.tried, player) && {
           skill: { test: world.tried.test, result: world.tried.result },
         }),
-      ...(by && (shared || !direct) && { source: by }),
+      ...(performer && (shared || !direct) && { source: performer }),
     };
   };
   const end = (
