@@ -52,6 +52,9 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
         "wind.",
       ]);
       await play({ action: { kind: "carry", act: "drop", thingId: lamp } }, "drop", lamp, []);
+      await play({ action: { kind: "unfasten", target: "north" } }, "unfasten", "north", [
+        "A door.",
+      ]);
       await play({ action: { kind: "go", exit: "north" } }, "move", "north", []);
       await play({ action: { kind: "go", exit: "south" } }, "move", "south", ["Footsteps."]);
     },
