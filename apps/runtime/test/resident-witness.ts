@@ -86,13 +86,10 @@ privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"
   });
 }
 function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
+  const revision = async () =>
+    BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
   const command = async (key: string, time = 0n) =>
-    advanceCommand(
-      world,
-      key,
-      time,
-      BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
-    );
+    advanceCommand(world, key, time, await revision());
   const act = async (key: string, type: string, fields: object = {}, status = 200) => {
     const answer = await submit({
       ...(await command(key)),
