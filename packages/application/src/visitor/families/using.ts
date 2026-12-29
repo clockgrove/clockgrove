@@ -19,7 +19,7 @@ import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { type Work, work } from "../handling.js";
-import { afterSupportChange, settlingGone } from "../mobility.js";
+import { afterSupportChange, guardedPickup, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { heldSkillTarget } from "../skill.js";
@@ -128,6 +128,7 @@ function tear(act: VisitorAct, target: string, confirmCommandId?: string): World
 
 export const usingFamily: VisitorFamily<"using"> = {
   id: "using",
+  checksGuards: true,
   commands: [VISITOR_SHOVE, VISITOR_USE, VISITOR_TEAR],
   events: [VISITOR_USE],
   perceived: true,
@@ -225,6 +226,10 @@ export const usingFamily: VisitorFamily<"using"> = {
     );
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
+    if (facts.use === "consume") {
+      const denial = guardedPickup(act, facts.targetId);
+      if (denial) return denial;
+    }
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
 

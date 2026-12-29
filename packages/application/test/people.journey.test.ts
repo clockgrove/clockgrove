@@ -4,8 +4,10 @@
 //   acts to a living world, give what the private game gave: two lift, carry and set down a chest as one
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
-//   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
+//   perceive a lift once, naming bearers only in sight. Silent gestures need sight too.
+//   Pack rules govern bodies while players step out.
 
+import { decodePerceptionRecorded, describePerception } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
 import { decideVisitorAction, knownTo } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -836,4 +838,118 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
   expect(released.clock?.simulationAnchor).toBe(world.now() + 60000n);
   expect(released.types).toContain("person.worked");
   expect(world.body("ada")?.tiredUntil).toBe(world.now());
+});
+
+it("limits resident accounts of shared loads and silent gestures to their senses", async () => {
+  for (const mode of ["blind", "dark", "deafblind", "lit", "heard", "deaf"]) {
+    const sees = mode === "lit" || mode === "deaf";
+    const facts = ["beacon.keeper-kind", "beacon.pilot-kind"].map((subject) => ({
+      subject,
+      fact: "senses",
+      status: "confirmed",
+      value:
+        mode === "blind" || mode === "heard"
+          ? ["hearing"]
+          : mode === "deafblind"
+            ? ["touch"]
+            : mode === "deaf"
+              ? ["sight"]
+              : ["hearing", "sight"],
+    }));
+    const world = await living(
+      (policy) => {
+        const map = lifting(policy);
+        return {
+          ...map,
+          games: [climbGame()],
+          spaces: map.spaces.map((room) =>
+            mode === "dark"
+              ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
+              : room,
+          ),
+        };
+      },
+      [...CARRIED, ...facts],
+      {},
+      mode === "heard"
+        ? { ...PERCEPTION, modality: "sound" }
+        : mode === "deaf"
+          ? {
+              ...PERCEPTION,
+              modalities: {
+                "lift.raised": "sound",
+                "lift.carried": "sound",
+                "lift.set-down": "sound",
+              },
+            }
+          : PERCEPTION,
+    );
+    await world.join("ada");
+    await world.join("bo");
+    const look = await world.act("ada", "visitor.examine", { target: "here" });
+    expect(look.types).toContain("visitor.examined");
+    const witnesses = sees ? ["beacon.master"] : [];
+    expect(look.perceived).toEqual(witnesses.map((id) => [id, "visitor.examined", undefined]));
+    await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "climb" } });
+    const miss = await world.act("ada", "visitor.try", {
+      gameId: "game-1",
+      result: "poor",
+      type: "visitor.move",
+      action: { exit: "north" },
+    });
+    expect(miss).toMatchObject({ skill: { happens: false } });
+    // A game can defer the perception fold. Recovery reads the witnesses from the miss.
+    expect(miss.events).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({ miss: expect.objectContaining({ witnesses }) }),
+      }),
+    );
+    const { ask, accept, north, letGo } = LIFT_PLAYTEST;
+    expect((await world.play(ask)).types).toContain("lift.asked");
+    const observe = async (
+      act: typeof accept | typeof north | typeof letGo,
+      type: string,
+      rooms: string[],
+    ) => {
+      const result = await world.play(act);
+      expect(result.types).toContain(type);
+      const records = result.append.perceptions?.perceptions ?? [];
+      const expected =
+        mode === "deafblind"
+          ? []
+          : rooms.map((room) => (room === "hall" ? "beacon.master" : "beacon.pilot"));
+      expect(result.perceived).toEqual(
+        expected.map((id) => [id, type, sees ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
+      );
+      if (sees) {
+        expect(
+          records.map(({ draft }) => decodePerceptionRecorded(draft.payload).modality),
+        ).toEqual(rooms.map(() => "sight"));
+      } else {
+        expect(records).toHaveLength(expected.length);
+        for (const [i, { draft }] of records.entries()) {
+          const heard = decodePerceptionRecorded(draft.payload);
+          expect(heard.modality).toBe("sound");
+          expect(heard.perceived).toEqual({
+            spaceId: `beacon.${rooms[i]}`,
+            regionIds: [],
+            simulationTime: expect.any(Number),
+          });
+          if (!heard.perceived || heard.detailLevel !== "reduced")
+            throw new Error("expected a noise");
+          expect(
+            describePerception(undefined, {
+              ...heard.perceived,
+              type: heard.sourceEventType,
+              modality: heard.modality,
+              detailLevel: heard.detailLevel,
+            }),
+          ).toBe("You hear an indistinct noise.");
+        }
+      }
+    };
+    await observe(accept, "lift.raised", ["hall"]);
+    await observe(north, "lift.carried", ["hall", "gallery"]);
+    await observe(letGo, "lift.set-down", ["gallery"]);
+  }
 });
