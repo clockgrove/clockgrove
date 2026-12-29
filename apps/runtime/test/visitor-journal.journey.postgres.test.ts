@@ -505,12 +505,16 @@ it("settles private hearings with the act and replays each listener at the reque
     await submit("join");
     await submit("alice-join", undefined, null, alice);
     const replayRanges: unknown[] = [];
+    const projectionReads: string[] = [];
     const guestLook = () =>
       withClient(fixture.environment, (client) => {
         const { tenantId, worldId, timelineId } = target;
         const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
         return new PostgreSqlCommandOwner({
           query(text, values) {
+            if (text.includes("JOIN clockgrove_birth.pack_artifact_resources"))
+              projectionReads.push("pack");
+            if (text.includes("event_type='visitor.hearing'")) projectionReads.push("hearings");
             if (text.includes("SELECT partition_sequence, NULL, NULL, event_bytes"))
               replayRanges.push(values?.slice(3));
             return client.query(text, values);
@@ -534,9 +538,13 @@ it("settles private hearings with the act and replays each listener at the reque
       });
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect(replayRanges.length).toBeGreaterThan(0);
+    const coldReads = projectionReads.splice(0);
     replayRanges.length = 0;
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect(replayRanges).toEqual([]);
+    expect(projectionReads).toContain("pack");
+    expect(projectionReads).toContain("hearings");
+    expect(coldReads).toEqual(projectionReads);
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
     });

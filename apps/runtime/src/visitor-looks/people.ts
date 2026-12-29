@@ -122,6 +122,7 @@ export async function recognisedLook<T extends Look>(
             describe: false,
             cues: [],
             guestEvidence: {
+              lookResources: look.resources,
               ...(!stored && {
                 glance: {
                   partitionId,

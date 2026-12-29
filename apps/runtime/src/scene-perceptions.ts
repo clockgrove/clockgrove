@@ -871,6 +871,8 @@ export async function readScenePerceptions(
       placed(event: StoredEvent, act: "drop" | "recalled", id: string, name?: string): void;
     };
     readonly guestEvidence?: {
+      /** The player look has already loaded the policies for this cut. */
+      readonly lookResources?: InstalledWorldResources;
       /** A kept look supplies a committed cut, but only a subset of its world. */
       readonly glance?: {
         readonly partitionId: PartitionId;
@@ -921,11 +923,13 @@ export async function readScenePerceptions(
     principalId,
     privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
   };
-  const installed = await reader.installedResources(
-    authorization,
-    audience,
-    request.describe ? ["policies", "archetypes"] : "policies",
-  );
+  const installed =
+    (recognising ? request.guestEvidence?.lookResources : undefined) ??
+    (await reader.installedResources(
+      authorization,
+      audience,
+      request.describe ? ["policies", "archetypes"] : "policies",
+    ));
   const resources = installed.resources
     .filter((r) => r.kind === "policies")
     .map(({ id, version, content, path }) => ({
@@ -1232,11 +1236,14 @@ export async function readScenePerceptions(
     description: string;
     spaceId: SpaceId;
   }[] = [];
-  const heard = request.absent
-    ? sensing && (await mayVisit())
-      ? []
-      : undefined
-    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
+  // Private hearing captions carry no speaker or participants. Recognition still needs
+  // the same visitor admission for the named events in the scene history.
+  const heard =
+    request.absent || recognising
+      ? sensing && (await mayVisit())
+        ? []
+        : undefined
+      : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
   for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
