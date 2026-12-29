@@ -25,6 +25,7 @@ const ORDERED: ReadonlySet<string> = new Set([
   "visitor.move",
   "visitor.say",
   "visitor.sense",
+  "visitor.shove",
   "visitor.unfasten",
   "visitor.use",
   "visitor.wait",

@@ -108,9 +108,11 @@ it("settles a sealed discard before the other player draws it", async () => {
     ).toBeUndefined();
   };
   const hands = () => world.state().privateHoldings![0]!.hands.map((hand) => hand.pieces);
-  await give("bo", { kind: "draw-card" },
-    {type:"visitor.move",payload:{exit:"north"}},
-    {type:"visitor.shove",payload:{characterId:"beacon.pilot"}},
+  await give(
+    "bo",
+    { kind: "draw-card" },
+    { type: "visitor.move", payload: { exit: "north" } },
+    { type: "visitor.shove", payload: { characterId: "beacon.pilot" } },
   );
   expect(hands()).toEqual([
     ["7C", "7D", "7H", "4C"],
@@ -135,7 +137,11 @@ it("settles a sealed discard before the other player draws it", async () => {
       { kind: "take", result: "done" },
       { kind: "strike", result: "refused", why: "This will permanently break Glass." },
     ],
-    [{ kind: "draw-card", result: "done" },{kind:"move",result:"done"},{kind:"shove",result:"done"}],
+    [
+      { kind: "draw-card", result: "done" },
+      { kind: "move", result: "done" },
+      { kind: "shove", result: "done" },
+    ],
   ]);
   expect(hands()).toEqual([
     ["7D", "7H", "4C"],

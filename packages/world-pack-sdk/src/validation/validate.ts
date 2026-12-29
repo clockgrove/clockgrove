@@ -23,6 +23,7 @@ import {
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
+  FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
   isBuiltInKind,
   ownershipDisagreement,
@@ -1610,7 +1611,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
     game.turns?.phases.forEach((phase, j) => {
-      const catalog = ports.visitorActKinds ?? ports.visitorActs;
+      const catalog =
+        ports.visitorActKinds ??
+        (ports.visitorActs && [
+          ...ports.visitorActs,
+          ...Object.values(FIXED_ACT_LENGTHS).flatMap(Object.keys),
+        ]);
       if (phase.rule === "sealed" && catalog) {
         const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
         // Waiting spends a step and has no entry in the length catalog.
