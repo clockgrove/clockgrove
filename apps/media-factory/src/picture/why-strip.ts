@@ -218,10 +218,20 @@ function stripSource(value: unknown) {
   )
     throw new Error("Invalid living strip");
   const panels = moments.map((entry): WhyPanel => {
-    const { caption, speaker } = object(entry, ["caption", "speaker"]);
+    if (typeof entry === "object" && entry && "missed" in entry) {
+      if (object(entry, ["missed"]).missed !== true) throw new Error("Invalid mystery");
+      return { caption: WHY_MISSED, missed: true, things: [], people: [] };
+    }
+    const { caption, speaker, thing } = object(entry, ["caption", "speaker", "thing"]);
+    if (thing !== undefined && typeof thing !== "string") throw new Error("Invalid thing");
     if (typeof caption !== "string" || (speaker !== undefined && typeof speaker !== "string"))
       throw new Error("Invalid perception");
-    return { caption, people: speaker ? [speaker] : [], things: [], missed: false };
+    return {
+      caption,
+      people: speaker ? [speaker] : [],
+      things: thing ? [thing] : [],
+      missed: false,
+    };
   });
   return { identity: ["living", world, visitor, "moments"], panels };
 }
