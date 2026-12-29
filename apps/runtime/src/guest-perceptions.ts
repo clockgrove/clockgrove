@@ -279,6 +279,7 @@ export async function readGuestPerceptions(
         ...(artifacts && { artifacts }),
         worldMedia,
         guestEvidence: {
+          describeHearings: !!subscription && !subscription.outcomes && !subscription.live,
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow || changedThings) && {
             page: {
@@ -361,7 +362,7 @@ export async function readGuestPerceptions(
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
                     ...heardDoor(frame),
-                    ...(subscription && source.hearing && { change: source.hearing }),
+                    ...(source.hearing && { change: source.hearing }),
                     ...subject,
                   };
             const { eventId } = source;

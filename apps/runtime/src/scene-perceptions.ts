@@ -891,6 +891,7 @@ export async function readScenePerceptions(
         event: StoredEvent,
         onRound?: boolean,
       ): void;
+      readonly describeHearings?: boolean;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
@@ -1254,7 +1255,9 @@ export async function readScenePerceptions(
         : undefined
       : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
   const describe =
-    sensing && heard?.length && request.guestEvidence ? describeHearing(sensing, state) : undefined;
+    sensing && heard?.length && request.guestEvidence?.describeHearings
+      ? describeHearing(sensing, state)
+      : undefined;
   for (const row of heard ?? []) {
     const { change, sequence, simulationTime, spaceId } = row;
     // Public replay may have a gap, but these hearings already belong to this listener.
@@ -1286,7 +1289,7 @@ export async function readScenePerceptions(
     while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
       const { eventId, sequence, simulationTime, description, spaceId, hearing } =
         hearings[nextHearing++]!;
-      await emit(sequence, { eventId, hearing }, "hearing", {
+      await emit(sequence, { eventId, ...(hearing && { hearing }) }, "hearing", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(sequence),
