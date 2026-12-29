@@ -94,7 +94,6 @@ const unitSeconds = new Map([
   ["@clockgrove/contracts", 4.87],
   ["@clockgrove/domain", 3.54],
   ["@clockgrove/kernel", 91.32],
-  ["@clockgrove/media-desk", 15.38],
   ["@clockgrove/media-factory", 2.64],
   ["@clockgrove/model-gateway", 2.86],
   ["@clockgrove/persistence", 9.13],
