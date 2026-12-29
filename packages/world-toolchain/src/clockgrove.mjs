@@ -6,7 +6,15 @@ import { EXIT_CODES, encodeEnvelope, failed, succeed } from "../../simulator/cli
 
 const args = process.argv.slice(2);
 const started = performance.now();
-if (args[0] === "world" && args[1] === "playtest") {
+if (args[0] === "media") {
+  const { media } = await import("./media.mjs");
+  try {
+    await media(args.slice(1));
+  } catch (error) {
+    console.error("clockgrove media:", error.message);
+    process.exitCode = 1;
+  }
+} else if (args[0] === "world" && args[1] === "playtest") {
   const { playtest } = await import("./playtest.mjs");
   process.exitCode = await playtest(args.slice(2));
 } else if (args[0] === "dev" || (args[0] === "world" && args[1] === "dev")) {
