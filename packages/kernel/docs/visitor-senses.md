@@ -81,7 +81,9 @@ Living settlement sets `trackSource` to compare a moving source’s old and new 
 A visitor crossing with it or a resident moving with it hears no restart while it
 remains audible. A stop uses
 the last audible bearing, a return the new one. A broken, consumed, dead or absent
-source is silent. Living sources also fall silent at zero quantity or when reduced to ash. Exposed material fires count alongside lamps, including during
+source is silent. Living sources also fall silent at zero quantity or when reduced to ash.
+The runtime sets `livingSounds` so listening, looks, examination and sound conditions
+use that same rule. Exposed material fires count alongside lamps, including during
 contact, pouring and timed spread.
 
 ## What is in view

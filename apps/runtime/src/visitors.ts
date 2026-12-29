@@ -36,7 +36,9 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
       "type" in value &&
       value.type === VISITOR_POLICY_TYPE,
   );
-  return policy === undefined ? undefined : parseVisitorPolicy(policy);
+  if (policy === undefined) return undefined;
+  const declared = parseVisitorPolicy(policy);
+  return declared.standingSounds?.length ? { ...declared, livingSounds: true } : declared;
 }
 
 /** The world's behavior policy among its installed `policies`. */

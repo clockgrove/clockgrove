@@ -3,6 +3,7 @@
 // test-claim: Residents remember only the sounds that start or stop in their room when a lamp
 //   travels, its last oil is poured away and a burning desk turns to ash.
 // test-reason: Player actions and timed fire must reach private episodes through the live journal.
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { desk, lamp, witness } from "./resident-witness.js";
 import { comeInAmounts } from "./visitor-fixture.js";
@@ -50,7 +51,11 @@ it("remembers sounds crossing a threshold and sources spent by pouring and fire"
       await act("join-oil", "visitor.commons", {
         action: { kind: "amount-join", objectId: lamp, withObjectId: oil },
       });
+      const listen = async (key: string) =>
+        decodeCanonicalNode(await act(key, "visitor.sense", { action: { kind: "listen" } }));
+      expect(await listen("empty")).toHaveProperty("value.sounds", ["creak"]);
       await advance(160000n);
+      expect(await listen("ash")).toHaveProperty("value.sounds", []);
       const keeper = "beacon.master",
         pilot = "beacon.pilot";
       const hearing = (who: string, command: string, words: string) => [

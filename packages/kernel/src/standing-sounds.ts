@@ -22,6 +22,8 @@ export interface StandingSound {
 }
 
 type SoundMap = Pick<VisitorMap, "spaces"> & {
+  /** Set by the living runtime, never by a pack or a private turn game. */
+  readonly livingSounds?: boolean;
   readonly standingSounds?: readonly StandingSound[];
 };
 
@@ -34,7 +36,11 @@ export interface SoundHearing {
   readonly text: string;
 }
 
-function source(sound: StandingSound, things?: WorldState | ThingLookup, living = false) {
+function source(
+  sound: StandingSound,
+  things: WorldState | ThingLookup | undefined,
+  living: boolean | undefined,
+) {
   const { entityId } = sound;
   if (entityId === undefined) return sound.spaceId;
   const entity =
@@ -81,7 +87,7 @@ export function standingSoundActive(
 ) {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   if (!sound) return false;
-  const origin = source(sound, state);
+  const origin = source(sound, state, policy.livingSounds);
   return origin !== undefined && !silent(openings(policy, state), sound, origin, burning);
 }
 
@@ -108,7 +114,7 @@ export function heardStandingSounds(
   policy = openings(policy, state);
   const rooms = openRooms(policy);
   return sounds.flatMap((sound) => {
-    const origin = source(sound, state);
+    const origin = source(sound, state, policy.livingSounds);
     if (!origin || silent(policy, sound, origin, burning)) return [];
     const route = routes(rooms, origin, sound.radius).get(spaceId);
     if (!route) return [];
@@ -155,7 +161,7 @@ export function standingSoundHeard(
   state?: WorldState | ThingLookup,
 ): HeardSound | undefined {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
-  const origin = sound && source(sound, state);
+  const origin = sound && source(sound, state, policy.livingSounds);
   if (!sound || !origin) return undefined;
   const rooms = openRooms(openings(policy, state));
   const route = routes(rooms, origin, sound.radius).get(spaceId);
