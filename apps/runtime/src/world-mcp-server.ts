@@ -226,7 +226,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   world_enter: envelope({ ...scoped, invitation: id, privateWorldId: id }, Object.keys(scoped)),
   play_remove: envelope({ ...scoped, personId: id }),
   world_invite: envelope(
-    { ...scoped, kind: { type: "string", enum: ["play", "watch"] }, withdraw: {type:"boolean"} },
+    { ...scoped, kind: { type: "string", enum: ["play", "watch"] }, withdraw: { type: "boolean" } },
     Object.keys(scoped),
   ),
 };

@@ -568,7 +568,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           return player;
         };
         const payload = request.command.payload;
-        const permanent = request.command.type === "visitor.leave" && payload && typeof payload === "object" && "permanent" in payload && payload.permanent === true;
+        const permanent =
+          request.command.type === "visitor.leave" &&
+          payload &&
+          typeof payload === "object" &&
+          "permanent" in payload &&
+          payload.permanent === true;
         const giveUpReturn = async (departing: boolean) => {
           const { worldId, timelineId } = request.command.target;
           const tenantId = request.authorization.tenantId;
@@ -577,7 +582,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             "SELECT clockgrove.give_up_return($1,$2,$3,$4) AS allowed",
             [tenantId, worldId, timelineId, departing],
           );
-          if (!(rows[0] as {allowed:boolean}).allowed) throw new AuthorizationRefusedError("permanent departure refused");
+          if (!(rows[0] as { allowed: boolean }).allowed)
+            throw new AuthorizationRefusedError("permanent departure refused");
         };
         if (permanent) await giveUpReturn(false);
         const removing = this.removePlayer ? await removal(null) : undefined;

@@ -169,34 +169,44 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   });
 }, 120_000);
 
-it("withdraws one invitation and requires a new one after leaving an open world for good", async ({onTestFinished}) => {
-  const {call} = await (await guestWorlds(onTestFinished))("town", true);
-  const ok = async (tool: string, args: Record<string,unknown>) => {
-    const {error, value, text} = await call(tool,args);
-    expect(error,text).toBe(false);
+it("withdraws one invitation and requires a new one after leaving an open world for good", async ({
+  onTestFinished,
+}) => {
+  const { call } = await (await guestWorlds(onTestFinished))("town", true);
+  const ok = async (tool: string, args: Record<string, unknown>) => {
+    const { error, value, text } = await call(tool, args);
+    expect(error, text).toBe(false);
     return value;
   };
-  const validUntil = "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
-  const host = await ok("play_start",{entry:"anyone"});
+  const validUntil =
+    "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
+  const host = await ok("play_start", { entry: "anyone" });
   expect(host.validUntil).toBe(validUntil);
-  const leader = {token:host.token};
-  const watch = await ok("play_invite",{...leader,kind:"watch"});
+  const leader = { token: host.token };
+  const watch = await ok("play_invite", { ...leader, kind: "watch" });
   expect(watch.validUntil).toBe(validUntil);
-  const friend = await ok("play_join",{invitation:host.invitation});
+  const friend = await ok("play_join", { invitation: host.invitation });
   const token = friend.token;
-  expect((await call("play_invite",{token,withdraw:true})).value.error).toBe("not-yours");
-  const withdrawn = await ok("play_invite",{...leader,withdraw:true});
-  expect(withdrawn).toMatchObject({kind:"play",withdrawn:true});
+  expect((await call("play_invite", { token, withdraw: true })).value.error).toBe("not-yours");
+  const withdrawn = await ok("play_invite", { ...leader, withdraw: true });
+  expect(withdrawn).toMatchObject({ kind: "play", withdrawn: true });
   expect(withdrawn).not.toHaveProperty("invitation");
-  expect((await call("play_join",{invitation:host.invitation})).value.error).toBe("not-invited");
-  expect((await ok("play_join",{invitation:watch.invitation})).as).toBe("watch");
-  const before = await ok("play_invite",leader);
-  expect((await ok("play_leave",{token,permanent:true})).outcome.status).toBe("committed");
-  for(const way of [{},{worldId:host.world.worldId},{invitation:before.invitation},{invitation:watch.invitation}])
-    expect((await call("play_join",{token,...way})).error).toBe(true);
-  expect((await ok("play_join",{invitation:before.invitation})).as).toBe("play");
-  const after = await ok("play_invite",leader);
-  const returned = await ok("play_join",{token,invitation:after.invitation});
+  expect((await call("play_join", { invitation: host.invitation })).value.error).toBe(
+    "not-invited",
+  );
+  expect((await ok("play_join", { invitation: watch.invitation })).as).toBe("watch");
+  const before = await ok("play_invite", leader);
+  expect((await ok("play_leave", { token, permanent: true })).outcome.status).toBe("committed");
+  for (const way of [
+    {},
+    { worldId: host.world.worldId },
+    { invitation: before.invitation },
+    { invitation: watch.invitation },
+  ])
+    expect((await call("play_join", { token, ...way })).error).toBe(true);
+  expect((await ok("play_join", { invitation: before.invitation })).as).toBe("play");
+  const after = await ok("play_invite", leader);
+  const returned = await ok("play_join", { token, invitation: after.invitation });
   expect(returned.personaId).toBe(friend.personaId);
   expect(returned.token).not.toBe(token);
 });

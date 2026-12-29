@@ -310,7 +310,8 @@ function newInvitation(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 }
 
-const validUntil = "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
+const validUntil =
+  "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   list: [],
@@ -498,7 +499,9 @@ export async function privateWorldAnswer(
     if (invited === "refused") return leaderRefusal("not-yours", "You cannot invite others here.");
     if (invited === "one")
       return refuse(409, "one-person", "This world was started for one person alone.");
-    return invited === "withdrawn" ? answer(200, {kind, withdrawn:true}) : answer(200, { kind, invitation, validUntil });
+    return invited === "withdrawn"
+      ? answer(200, { kind, withdrawn: true })
+      : answer(200, { kind, invitation, validUntil });
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),

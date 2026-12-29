@@ -230,7 +230,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
           : decision;
       };
     }
-    if (type === VISITOR_LEAVE && (holdsOnly(payload) || (holdsOnly(payload, "permanent") && payload.permanent === true)))
+    if (
+      type === VISITOR_LEAVE &&
+      (holdsOnly(payload) || (holdsOnly(payload, "permanent") && payload.permanent === true))
+    )
       return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")

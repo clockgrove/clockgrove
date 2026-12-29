@@ -4,9 +4,9 @@ import {
   type LivingReport,
   livingAnswers,
   livingInvitation,
-  livingWithdrawal,
   livingRefusal,
   livingStart,
+  livingWithdrawal,
   record,
   string,
 } from "@clockgrove/contracts/client";
@@ -88,7 +88,7 @@ export class LivingWorldClient {
   }
 
   withdrawInvitation(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {
-    return this.call("play_invite", { token, kind, withdraw:true }, livingWithdrawal);
+    return this.call("play_invite", { token, kind, withdraw: true }, livingWithdrawal);
   }
 
   leave(token: string, options: Options<"play_leave"> = {}) {
