@@ -108,7 +108,7 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
   const client = new WorldClient(world.origin);
   const scope = decodeBrowserScope(await guestScope(world.origin, friend));
   const why = (id: string, token = friend) =>
-    client.readWhy({ scope, credential: async () => token }, id, { draw: true });
+    client.readWhyComic({ scope, credential: async () => token }, id, { draw: true });
   const hit = { kind: "hit", targetId: chair, toolId: hammer };
   await play(actor, { kind: "carry", act: "pickup", thingId: hammer });
   await play(actor, hit);

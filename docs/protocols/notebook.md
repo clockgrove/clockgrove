@@ -93,7 +93,7 @@ Neither right opens another player's notebook.
 
 ## Firsthand comic
 
-`WorldClient.readWhy(access, thing, { draw: true })` returns ordered `steps`
+`WorldClient.readWhyComic(access, thing, { draw: true })` returns ordered `steps`
 and `captions` before painting finishes. Await `strip` for an image with
 `madeBy: "ai"` and alt text, or a reason to keep reading the words.
 Omit `draw` for just the words. Even a starter or claimant sees only

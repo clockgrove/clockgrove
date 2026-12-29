@@ -678,7 +678,7 @@ export class WorldClient {
   }
 
   /** Firsthand causes in words. Only draw: true starts a paid strip, returned separately. */
-  readWhy(
+  readWhyComic(
     { credential, scope }: WorldAccess,
     thing: string,
     {
