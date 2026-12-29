@@ -188,6 +188,7 @@ export async function lighthouseWorld(
     const running = runLocalWorld(
       {
         database: { fixture, mode: "provision" },
+        reuseSessions: true,
         pack,
         port: 0,
         seed: effects ? "portable-lamp" : undefined,
