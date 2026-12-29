@@ -193,7 +193,12 @@ it("shares the verified scene and settles each explicit attempt once", async () 
         SELECT clockgrove.delete_media_shelf_${kind}('${tenantId}','${worldId}','${id}');
         COMMIT`);
     }
+    const hostForgettings = () =>
+      sql(`SELECT count(*) FROM clockgrove.media_forgettings
+           WHERE tenant_id='${tenantId}' AND world_id='${worldId}'`);
+    const beforeErase = await hostForgettings();
     await erase("thing", "rope");
+    expect(await hostForgettings()).toBe(beforeErase);
     expect(await count("'rope'=ANY(things)")).toBe("0");
     // The private game read this look before withdrawal, but reserves after it.
     expect((await ask("alice", scope, alice)).some((block) => block.type === "image")).toBe(false);
