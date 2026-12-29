@@ -101,6 +101,7 @@ import {
   parseSeedCommands,
   parseSpace,
 } from "./collections.js";
+import { checkGameNeeds } from "./game-needs.js";
 import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
@@ -1298,7 +1299,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       };
       forEachEntry(visitor.games, ({ needs }, i) => {
         needs?.forEach(({ when }, j) => {
-          if (when.kind !== "pickup" && when.kind !== "drop" && when.kind !== "put") return;
+          if (
+            when.kind !== "pickup" &&
+            when.kind !== "drop" &&
+            when.kind !== "take" &&
+            when.kind !== "put"
+          )
+            return;
           const at = `${policy.loc}.games[${i}].needs[${j}].when`;
           const profile = mobilityOf(when.objectId);
           if (!profile || profile.mobility === "anchored")
@@ -1308,7 +1315,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
               "expected a movable visitor object",
             );
           if (
-            when.kind === "put" &&
+            (when.kind === "put" || when.kind === "take") &&
             (when.containerId === when.objectId || !mobilityOf(when.containerId)?.container)
           )
             conflicts.report(
@@ -2097,9 +2104,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       !resourceSchema.safeParse(components["clockgrove.resource"]?.state).success
     )
       conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
+    const physics = components["clockgrove.physics"]?.state;
     if (visitorPolicy)
       roleActors.set(actorId, {
         kind: item.archetypeRef.id,
+        ...(isRecord(physics) &&
+          typeof physics.material === "string" && { material: physics.material }),
         character,
         ...(item.placement && { space: item.placement.space.id }),
         resource: !!components["clockgrove.resource"],
@@ -2154,6 +2164,15 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   }
 
   const castPolicy = visitorPolicy;
+  if (castPolicy)
+    checkGameNeeds(
+      castPolicy,
+      visitorPolicyLoc,
+      conflicts.report,
+      roleActors,
+      facts,
+      behaviorPolicy,
+    );
   if (castPolicy)
     checkGroup(conflicts.report, () =>
       checkLivingRoles(

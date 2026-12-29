@@ -1,0 +1,86 @@
+import { materialKind, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
+import type { VisitorPolicy } from "../visitor-policy.js";
+import type { RoleActor } from "./living-roles.js";
+
+/** Physical uses depend on resolved actors and facts, independently of authored toolUses. */
+export function checkGameNeeds(
+  policy: VisitorPolicy,
+  path: string,
+  report: PolicyConflicts["report"],
+  actors: ReadonlyMap<string, RoleActor>,
+  facts: readonly PlainFactRecord[],
+  behavior: WorldBehaviorPolicy | null,
+) {
+  if (!policy.games?.some((game) => game.needs?.length)) return;
+  const values = new Map(facts.map((row) => [JSON.stringify([row.subject, row.fact]), row.value]));
+  const fact = (id: string, name: string) => values.get(JSON.stringify([id, name]));
+  const material = (id: string) => {
+    const actor = actors.get(id);
+    const value = fact(id, "material") ?? actor?.material;
+    return typeof value === "string" && (actor?.material || fact(id, "mass"))
+      ? materialKind(value)
+      : undefined;
+  };
+  const tools = policy.entities.filter(({ id }) => {
+    const actor = actors.get(id);
+    const profile = policy.mobility?.archetypes.find((item) => item.id === actor?.kind);
+    return !actor?.character && profile && profile.mobility !== "anchored";
+  });
+  function usable(use: string, target: string) {
+    const actor = actors.get(target);
+    if (!actor) return false;
+    const tool = (fits: (id: string) => boolean) =>
+      tools.some(({ id }) => id !== target && fits(id));
+    switch (use) {
+      case "tear":
+        return tools.some((item) => item.id === target && item.media);
+      case "hit":
+      case "mend": {
+        if (actor.character)
+          return (
+            use === "hit" && !!policy.playerNeeds?.harmSteps?.blow && tool((id) => !!material(id))
+          );
+        const kind = material(target);
+        if (!kind || !tool((id) => !!material(id))) return false;
+        if (use === "hit") return !policy.entities.find((item) => item.id === target)?.protected;
+        const knows = fact(VISITOR_BODY, "mends");
+        return kind !== "loose" && Array.isArray(knows) && knows.includes(kind);
+      }
+      case "lead":
+        return (
+          actor.character &&
+          fact(actor.kind, "led") === "comes" &&
+          tool((id) => fact(id, "serves") === "lead")
+        );
+      case "feed": {
+        const eats = fact(actor.kind, "eats");
+        return (
+          actor.character &&
+          Array.isArray(eats) &&
+          (tool((id) => eats.includes(fact(id, "food"))) ||
+            behavior?.amounts?.kinds.some((kind) => kind.food && eats.includes(kind.food)))
+        );
+      }
+      case "bind":
+        return (
+          actor.character &&
+          (tool((id) => fact(id, "serves") === "bandage") ||
+            behavior?.amounts?.kinds.some((kind) => kind.serves === "bandage"))
+        );
+      default:
+        return true; // Authored tool uses were checked with the declaration.
+    }
+  }
+  forEachEntry(policy.games, ({ needs }, i) => {
+    needs?.forEach(({ when }, j) => {
+      if (when.kind === "use" && !usable(when.use, when.targetId))
+        report(
+          "INVALID_POLICY",
+          `${path}.games[${i}].needs[${j}].when.use`,
+          "expected a possible visitor use on this target",
+        );
+    });
+  });
+}

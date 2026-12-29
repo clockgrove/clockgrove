@@ -2,7 +2,9 @@
 // test-seconds: 3
 // test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
 import { expect, it } from "vitest";
+import { chairSource } from "../../simulator/test/damage-inputs.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { createTimelineClockPolicy } from "../src/index.js";
 import { living, PLAYERS, type Policy } from "./living-lighthouse.js";
 
@@ -22,6 +24,9 @@ const acts = [
 function declare(policy: Policy, turns: boolean, needs: object[]) {
   return {
     ...policy,
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.glass" ? { ...item, discoverBy: "listen" } : item,
+    ),
     holdings: [
       {
         id: "keys",
@@ -157,4 +162,198 @@ it("refuses a crossing before the player departs for another place", async () =>
   expect(answer.events).toEqual([]);
   expect(answer.append.perceptions).toBeUndefined();
   expect(world.state()).toEqual(before);
+});
+
+type World = Awaited<ReturnType<typeof living>>;
+const need = (when: object, refusal: string) => ({ when, piece: "key", refusal });
+async function start(world: World) {
+  for (const who of ["ada", "bo"] as const) expect((await world.join(who)).code).toBeUndefined();
+  const result = await world.act("ada", "visitor.commons", {
+    action: { kind: "game-start", game: "climb" },
+  });
+  expect(result.code).toBeUndefined();
+}
+async function passKey(world: World) {
+  expect(
+    (
+      await world.act("ada", "visitor.commons", {
+        action: { kind: "pass", pieceId: "key", personId: PLAYERS.bo },
+      })
+    ).code,
+  ).toBeUndefined();
+}
+async function blocked(
+  world: World,
+  reason: string,
+  type: string,
+  payload: object,
+  choose?: Parameters<World["act"]>[5],
+) {
+  const before = world.state();
+  let answer = await world.act("ada", type, payload, undefined, undefined, choose);
+  if (answer.code === "confirmation-required")
+    answer = await world.act("ada", type, { ...payload, confirmCommandId: answer.commandId });
+  expect(answer.refusal).toMatchObject({ code: "needs-piece", reason });
+  expect(answer.events).toEqual([]);
+  expect(answer.perceived).toEqual([]);
+  expect(world.state()).toEqual(before);
+}
+
+it("checks container removal against both take and pickup", async () => {
+  const axe = "beacon.axe-01";
+  const world = await living((policy) =>
+    declare(policy, false, [
+      need({ kind: "take", objectId, containerId }, "Unlock."),
+      need({ kind: "pickup", objectId: axe }, "Carry."),
+    ]),
+  );
+  await start(world);
+  for (const id of [objectId, axe]) {
+    for (const action of [
+      { kind: "pickup", objectId: id },
+      { kind: "placeInContainer", objectId: id, containerId },
+    ])
+      expect((await world.act("ada", "visitor.mobility", { action })).code).toBeUndefined();
+  }
+  await passKey(world);
+  for (const [id, reason] of [
+    [objectId, "Unlock."],
+    [axe, "Carry."],
+  ] as const)
+    await blocked(world, reason, "visitor.mobility", {
+      action: { kind: "removeFromContainer", objectId: id, containerId },
+    });
+});
+
+it("checks referee effects on the resolved target and discovery sense", async () => {
+  const world = await living((policy) => ({
+    ...declare(policy, false, [
+      need({ kind: "use", use: "strike", targetId }, "Strike."),
+      need({ kind: "sensed", sense: "touch" }, "Feel."),
+    ]),
+    entities: policy.entities.map((item) =>
+      item.id === "beacon.chair" ? { ...item, discoverBy: "touch" } : item,
+    ),
+    stateConditions: [
+      {
+        entityId: "beacon.chair",
+        state: "found",
+        actions: ["touch", "referee"],
+        reason: "Feel around.",
+      },
+    ],
+  }));
+  await start(world);
+  await passKey(world);
+  await blocked(
+    world,
+    "Strike.",
+    "visitor.referee",
+    { action: "Scratch the desk with the hammer." },
+    (request) =>
+      request.offers?.find(
+        (offer) =>
+          offer.kind === "mark" &&
+          offer.grade === 1 &&
+          "targetId" in offer &&
+          offer.targetId === targetId,
+      ),
+  );
+  await blocked(
+    world,
+    "Feel.",
+    "visitor.referee",
+    { action: "Feel around for a seat." },
+    (request) => request.offers?.find((offer) => offer.kind === "found"),
+  );
+});
+
+it("checks additional uses and applies strike to a physical hit", async () => {
+  const who = "beacon.master",
+    chair = "beacon.chair",
+    axe = "beacon.axe-01";
+  const source = await chairSource({}, [
+    { subject: objectId, fact: "serves", value: "lead", status: "confirmed" },
+    { subject: axe, fact: "serves", value: "bandage", status: "confirmed" },
+    { subject: chair, fact: "food", value: "fruit", status: "confirmed" },
+    { subject: "beacon.keeper-kind", fact: "eats", value: ["fruit"], status: "confirmed" },
+    { subject: "beacon.keeper-kind", fact: "led", value: "comes", status: "confirmed" },
+  ]);
+  const world = await living(
+    await editVisitorPolicy(source, (policy) => ({
+      ...declare(
+        policy,
+        false,
+        [
+          ["hit", chair],
+          ["strike", targetId],
+          ["mend", targetId],
+          ["tear", axe],
+          ["feed", who],
+          ["bind", who],
+          ["lead", who],
+        ].map(([use, targetId]) => need({ kind: "use", use, targetId }, `Need ${use}.`)),
+      ),
+      entities: policy.entities.map((item) =>
+        item.id === axe ? { ...item, media: { kind: "recording", transcript: "A song." } } : item,
+      ),
+    })),
+  );
+  await start(world);
+  for (const id of [objectId, axe])
+    expect(
+      (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: id } }))
+        .code,
+    ).toBeUndefined();
+  await passKey(world);
+  for (const [id, reason] of [
+    [chair, "Need hit."],
+    [targetId, "Need strike."],
+  ] as const)
+    await blocked(world, reason, "visitor.use", {
+      action: { kind: "hit", toolId: objectId, targetId: id },
+    });
+  await blocked(world, "Need mend.", "visitor.use", {
+    action: { kind: "mend", toolId: objectId, targetId, materialId: chair },
+  });
+  await blocked(world, "Need tear.", "visitor.tear", { target: axe });
+  world.set((state) => ({
+    ...state,
+    entities: state.entities.map((item) =>
+      item.objectId === who
+        ? {
+            ...item,
+            useCondition: { mark: 1 },
+            ...(item.needs && { needs: { ...item.needs, hunger: 5000 } }),
+          }
+        : item,
+    ),
+  }));
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: chair } }))
+      .code,
+  ).toBeUndefined();
+  for (const [use, toolId] of [
+    ["lead", objectId],
+    ["feed", chair],
+    ["bind", axe],
+  ])
+    await blocked(world, `Need ${use}.`, "visitor.use", { use, toolId, targetId: who });
+});
+
+it("rejects unused needs at the offending field", async () => {
+  for (const [when, field] of [
+    ...["light", "extinguish", "touch", "taste", "smell"].map((sense) => [
+      { kind: "sensed", sense },
+      "sense",
+    ]),
+    [{ kind: "take", objectId, containerId: targetId }, "containerId"],
+    [{ kind: "take", objectId: targetId, containerId }, "objectId"],
+    [{ kind: "use", use: "tear", targetId }, "targetId"],
+    ...["lead", "bind", "feed", "mend"].map((use) => [{ kind: "use", use, targetId }, "use"]),
+    [{ kind: "use", use: "hit", targetId: containerId }, "use"],
+  ] as const)
+    await expect(
+      living((policy) => declare(policy, false, [need(when as object, "No.")])),
+    ).rejects.toThrow(`needs[0].when.${field}`);
 });

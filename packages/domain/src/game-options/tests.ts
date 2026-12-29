@@ -20,7 +20,7 @@ export type TryResult = (typeof TRY_RESULTS)[number];
 export type TestedAct =
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
-  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | { readonly kind: "put" | "take"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "use"; readonly use: string; readonly targetId: string }
   | { readonly kind: "sensed"; readonly sense: string };
 
@@ -68,7 +68,7 @@ const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   keys: ["needs", "tests"],
   reader({ isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
-    function testedAct(input: unknown, at: string): TestedAct {
+    function testedAct(input: unknown, at: string, need = false): TestedAct {
       const kind = isRecord(input) ? input.kind : undefined;
       const fields = (...needed: string[]) => record(input, at, ["kind", ...needed]);
       switch (kind) {
@@ -77,7 +77,9 @@ export const option: GameOption = {
         case "pickup":
         case "drop":
           return { kind, objectId: thing(fields("objectId").objectId, `${at}.objectId`) };
+        case "take":
         case "put": {
+          if (kind === "take" && !need) return fail(CODE, `${at}.kind`, "expected a testable act");
           const raw = fields("objectId", "containerId");
           return {
             kind,
@@ -89,12 +91,24 @@ export const option: GameOption = {
           const raw = fields("use", "targetId");
           return {
             kind,
-            use: oneOf(raw.use, `${at}.use`, ["strike", "open", "pry", "consume"]),
+            use: oneOf(raw.use, `${at}.use`, [
+              "strike",
+              "open",
+              "pry",
+              "consume",
+              ...(need ? ["hit", "mend", "tear", "feed", "bind", "lead"] : []),
+            ]),
             targetId: thing(raw.targetId, `${at}.targetId`),
           };
         }
         case "sensed": {
-          const senses = ["listen", "touch", "light", "extinguish"] as const;
+          const senses = [
+            "listen",
+            "touch",
+            "light",
+            "extinguish",
+            ...(need ? ["smell", "taste"] : []),
+          ] as const;
           return { kind, sense: oneOf(fields("sense").sense, `${at}.sense`, senses) };
         }
         default:
@@ -154,7 +168,7 @@ export const option: GameOption = {
         const refusal = told(need.refusal, `${path}.refusal`);
         const where = `${path}.when`;
         if (!isRecord(need.when) || need.when.kind !== "skill")
-          return { piece, refusal, when: testedAct(need.when, where) };
+          return { piece, refusal, when: testedAct(need.when, where, true) };
         const skill = record(need.when, where, ["kind", "test", "result"]);
         const test = text(skill.test, `${where}.test`, CODE);
         if (!tests?.some((one) => one.id === test))

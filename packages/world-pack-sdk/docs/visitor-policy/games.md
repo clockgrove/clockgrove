@@ -61,6 +61,13 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
   even one where the act does not happen. A plain act claims no result. The first missing piece
   refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
+  In living games, `{"kind":"take","objectId":"coin","containerId":"box"}` covers removing
+  the coin from that box. A `pickup` requirement on the coin also applies. A `use` requirement
+  can name `hit`, `mend`, `tear`, `feed`, `bind` or `lead` with the affected `targetId`, regardless
+  of tool. A `strike` requirement also applies to a hit. A referee's mark counts as a strike
+  and a find uses the thing's `discoverBy` sense. Needs can also name `smell` and `taste`.
+  Declare a matching discovery, standing sound for listening, or light for lighting and
+  extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 

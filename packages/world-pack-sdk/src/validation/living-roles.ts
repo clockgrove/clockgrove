@@ -10,6 +10,7 @@ export interface RoleActor {
   space?: string;
   resource: boolean;
   character: boolean;
+  material?: string;
 }
 
 /** Check author-visible roles as soon as the policy is read. Pack validation adds

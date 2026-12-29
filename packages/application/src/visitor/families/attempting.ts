@@ -43,6 +43,7 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
+import { missingPiece } from "../needs.js";
 import {
   type Named,
   type VisitorOffer,
@@ -961,6 +962,19 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
+    const sense =
+      "discovery" in settled
+        ? act.policy.entities.find((item) => item.id === settled.discovery.objectId)?.discoverBy
+        : undefined;
+    const denial = missingPiece(
+      act,
+      transition
+        ? { kind: "use", use: "strike", targetId: transition.targetId }
+        : sense
+          ? { kind: "sensed", sense }
+          : undefined,
+    );
+    if (denial) return { ...denial, referee: settled.evidence };
     const support = transition?.condition?.broken
       ? afterSupportChange(
           act,
