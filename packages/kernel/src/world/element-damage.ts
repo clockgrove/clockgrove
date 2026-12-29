@@ -14,6 +14,7 @@ import { visitorsOf } from "../visitor/bodies.js";
 import { settleExposure } from "../visitor/damage.js";
 import { visitorDark } from "../visitor/light.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
+import { driftingSupports } from "./waters.js";
 
 type RecordOfLoss = Extract<WorldEvent, { type: "structure.damaged" }>["payload"];
 
@@ -72,26 +73,6 @@ export function structuralExposure(
   let current: MobilityState = { state, possessions: visitorsOf(state).held() };
   const soaked = new Set<string>();
   const absent = new Set<string>();
-  // Moving water can lift a post even below the deep mark. Keep its old landing
-  // place when the current has already moved it out of the structure.
-  if (state.elements.waters) {
-    const wet = new Set(
-      state.elements.waters.filter((body) => body.level > 0).map((body) => body.spaceId),
-    );
-    for (const { id, standingAt } of state.structure) {
-      const thing = findEntity(state.entities, id);
-      if (!thing || thing.damage?.fallen) continue;
-      if (
-        scene.where.get(id)?.floatingAt !== undefined ||
-        (standingAt &&
-          wet.has(standingAt.spaceId) &&
-          (standingAt.spaceId !== thing.spaceId ||
-            standingAt.pose.coordinates.some((value, i) => value !== thing.pose.coordinates[i])))
-      )
-        absent.add(id);
-    }
-  }
-  const drifting = absent.values().next().value;
   function accept(id: string, kind: "fire" | "water", setter?: string, carrier?: string) {
     const missing = kind === "fire" ? new Set(absent).add(id) : absent;
     const plan = loss(map, current, id, kind, missing, policy.wellbeing?.criticalHealth);
@@ -148,6 +129,12 @@ export function structuralExposure(
     });
     return true;
   }
+  // Settle flotation before burn-through so a simultaneous fire cannot take
+  // credit for the loss. Shallow water can already lift a loose support.
+  for (const id of driftingSupports(state, (id) => scene.where.get(id)?.floatingAt !== undefined)) {
+    absent.add(id);
+    if (!accept(id, "water")) absent.delete(id);
+  }
   return {
     scene: {
       ...scene,
@@ -174,7 +161,6 @@ export function structuralExposure(
       );
     },
     finish(elements: Elements) {
-      if (drifting) accept(drifting, "water");
       if (soaked.size)
         for (const part of state.structure ?? []) {
           const at = scene.where.get(part.id);

@@ -338,13 +338,7 @@ it.each(["afloat", "displaced"])(
         part("deck", "post"),
       ],
       entities: start.state.entities.map((t) =>
-        t === post
-          ? {
-              ...t,
-              physics: { ...t.physics!, movable: true },
-              ...(mode === "displaced" && { spaceId: "outside" as SpaceId }),
-            }
-          : t,
+        t === post && mode === "displaced" ? { ...t, spaceId: "outside" as SpaceId } : t,
       ),
     });
     const run = runChain({ ...start, state }, "moving-water", 2000n);

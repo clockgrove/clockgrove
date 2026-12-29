@@ -47,6 +47,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
+import { driftingSupports, floatingLevels } from "../world/waters.js";
 import { canCarry } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
@@ -741,6 +742,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const loose = new Set(state.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id));
+  if (ordered.length && visitor && state.elements?.waters) {
+    const levels = floatingLevels(state, policy);
+    for (const id of driftingSupports(state, (id) => !!levels?.has(id))) loose.add(id);
+  }
   const standing = (id: string) => {
     if (loose.has(id) || isAsh(state, id) || (act.kind === "exposure" && act.absent.has(id)))
       return false;

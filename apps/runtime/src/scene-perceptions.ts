@@ -3220,9 +3220,24 @@ export async function readScenePerceptions(
           if (modality === "sight" ? !(sight && lit && room === spaceId) : !hearing) return [];
           if (!policy) {
             const local = room === spaceId;
-            // An environmental fall has no acting visitor to carry its sound beyond the room.
-            if (!(local && notice) && (!visitors || event.type !== VISITOR_USE || !actingPersona))
-              return [];
+            // A local damage notice needs no acting visitor. Only visitor sounds carry farther.
+            if (!notice || !local) {
+              if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
+              if (
+                !local &&
+                !hearsBeyond(
+                  state,
+                  visitors,
+                  policy,
+                  anchor,
+                  room,
+                  actingPersona,
+                  VISITOR_SOUNDS.noise.carries,
+                )
+              )
+                return [];
+            }
+            return [];
             if (
               !local &&
               (!visitors ||

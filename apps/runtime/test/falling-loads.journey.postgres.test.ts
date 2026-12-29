@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 15
-// test-claim: A guest sees the threatened loads before striking or lighting their supports. Local witnesses see the fire's fall without a perception policy.
+// test-seconds: 40
+// test-claim: A guest sees the threatened loads before striking or lighting their supports. Local witnesses see the fall and impact without a perception policy.
 // test-reason: The guest confirmation and witness feed replay a shared PostgreSQL journal.
 import { expect, it } from "vitest";
 import { decodeVisitorCommandResult, visitorRequest } from "../../../packages/client/src/index.js";
@@ -10,6 +10,7 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
   onTestFinished,
 }) => {
   const glass = "beacon.glass",
+    axe = "beacon.axe-01",
     hammer = "beacon.hammer",
     chair = "beacon.chair",
     desk = "beacon.desk",
@@ -30,13 +31,15 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
         structure: [
           { id: glass, part: "post", bears: 30000 },
           { id: chair, part: "panel", restsOn: [glass], bears: 0 },
-          { id: desk, part: "post", bears: 30000 },
+          { id: axe, part: "post", bears: 30000 },
+          { id: desk, part: "post", restsOn: [axe], bears: 30000 },
           { id: chest, part: "panel", restsOn: [desk], bears: 0 },
         ],
       },
     }),
     elementClasses: [{ material: "oak", class: "wood", status: "confirmed" }],
     facts: [
+      [axe, 200, "glass"],
       [chair, 5000, "iron"],
       [chest, 2000, "iron"],
       [desk, 5000, "oak"],
@@ -79,6 +82,7 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
   await call("shared_sleep", { token: witness, allowSkip: true });
   expect(await play({ kind: "sleep", minutes: 3 })).toMatchObject({ status: "committed" });
   const seen = (await call("shared_look", { token: witness })).value.perceived;
-  expect(seen).toContain("Chest falls.");
+  expect(seen).toContain("Chest falls onto Axe.");
+  expect(seen).toContain("Axe breaks into 2 shards and grit.");
   expect(seen).not.toContain("Chair falls.");
 });
