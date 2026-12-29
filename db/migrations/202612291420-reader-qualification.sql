@@ -136,7 +136,7 @@ BEGIN
       state,spent,personas,things)
     VALUES(t,town,'reader',reader_key,town,town,'qualified',0,'{}','{}')
     ON CONFLICT (tenant_id,world_id,kind,key) DO NOTHING;
-  ELSIF qualified IS FALSE THEN
+  ELSIF NOT qualified THEN
     DELETE FROM clockgrove.media_shelf
       WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=reader_key;
   END IF;
