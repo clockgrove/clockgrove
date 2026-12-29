@@ -12,7 +12,7 @@ export const DESCRIBE_INSTRUCTIONS =
 
 /**
  * The runtime exports no policy constant: it parses the moderation judge's policy from operator
- * config. The desk names its own; `judgePersonalDetails` sends only the alias and version, and the
+ * config. The factory names its own; `judgePersonalDetails` sends only the alias and version, and the
  * decider's alias route, set by the operator, chooses the model.
  */
 export const MEDIA_WORDS_POLICY: PersonalDetailsPolicy = {
@@ -23,7 +23,7 @@ export const MEDIA_WORDS_POLICY: PersonalDetailsPolicy = {
   maxCostMicrousd: 1000,
 };
 
-/** The desk's own questions, asked in the same judge call as the engine's personal-details ones. */
+/** The factory's own questions, asked in the same judge call as the engine's personal-details ones. */
 export const WORDS_QUESTIONS = {
   sexual_content:
     "Does the text describe or contain nudity or sexual content, of anyone at any age, or a sexual act?",
@@ -68,7 +68,7 @@ export async function screenText(
   const ask = options.ask ?? [];
   let answers: Readonly<Record<string, boolean>> | undefined;
   let cost: number | null = null;
-  // The engine's check runs as it is; the desk's questions ride in the same call.
+  // The engine's check runs as it is; the factory's questions ride in the same call.
   const asking: ShadowDecider = {
     async pick(request) {
       const outcome = await decider.pick({
@@ -99,7 +99,7 @@ export async function screenText(
   if (judgement.kinds.length > 0) return { status: "personal", costMicrousd };
   // The engine's moderation questions are asked too; sexual content involving a minor refuses.
   if (answers?.sexual_minors === true) return { status: "sexual", costMicrousd };
-  // The desk's own questions must be answered no; a missing answer is no answer.
+  // The factory's own questions must be answered no; a missing answer is no answer.
   if (ask.includes("sexual_content") && answers?.sexual_content !== false)
     return { status: answers?.sexual_content === true ? "sexual" : "unjudged", costMicrousd };
   if (ask.includes("names_person") && answers?.names_person !== false)

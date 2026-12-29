@@ -75,7 +75,7 @@ it("names what an undo does with every store of a world", async () => {
     const images = () =>
       sql("SELECT count(*) FROM clockgrove.undo_images WHERE timeline_id = 'timeline-a'");
     expect(await images()).not.toBe("0");
-    await sql(`INSERT INTO clockgrove.media_desk_gone (tenant_id, world_id, item_id, principal_id)
+    await sql(`INSERT INTO clockgrove.media_gone (tenant_id, world_id, item_id, principal_id)
       VALUES (${A}, 'photo', 'principal-a')`);
     expect(await images()).toBe("0");
 

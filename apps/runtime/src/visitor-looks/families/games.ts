@@ -49,6 +49,11 @@ async function scoreWitnesses(read: SightedRead) {
   if (!state.games) return seen;
   const request = (source: EndedGame["source"]) => {
     if (!source || samePerson(source, player)) return;
+    if (source.departure) {
+      wanted.add(source.departure.eventId);
+      const left = BigInt(source.departure.sequence);
+      if (left <= after) after = left - 1n;
+    }
     wanted.add(source.eventId);
     const sequence = BigInt(source.sequence);
     if (sequence <= after) after = sequence - 1n;
@@ -88,6 +93,7 @@ async function scoreWitnesses(read: SightedRead) {
           const actor = source.attribution?.personaId;
           const id =
             subject?.personId ??
+            ("actorId" in frame ? frame.actorId : undefined) ??
             said?.id ??
             ("speech" in frame ? frame.speech.speakerPersonaId : undefined) ??
             (people?.some((p) => p.kind === "persona" && p.personaId === actor)
@@ -95,7 +101,8 @@ async function scoreWitnesses(read: SightedRead) {
               : undefined);
           if (!id) return;
           const name =
-            source.attribution?.principalId === "game-character"
+            source.attribution?.principalId === "game-character" ||
+            ("actorId" in frame && frame.actorId === id)
               ? (installed.policy.entities.find((e) => e.id === id)?.name ?? id)
               : read.person(id).name;
           seen.set(source.eventId, { id, name, text: frame.description });

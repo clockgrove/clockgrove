@@ -182,13 +182,13 @@ it("turns a guest's own words into one act of every family, or none", {
   const { call } = world;
   const { token } = (await call("shared_join")).value;
   const { events, head, read, replays } = journalOf(world);
-  // The guest passed a photo at the media desk, whose row only they may write.
+  // The guest passed a photo at the world, whose row only they may write.
   await call("shared_say", { token, text: "Hello." });
   const [guest] = await read(
     "SELECT tenant_id,world_id,principal_id FROM clockgrove.events WHERE event_type='VisitorSpeech'",
   );
   await read(
-    `INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
+    `INSERT INTO clockgrove.media_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
        VALUES ($1,$2,$3,$4,'photo','words','A pier in the rain.')`,
     [...Object.values(guest!), PHOTO],
     guest!.principal_id,

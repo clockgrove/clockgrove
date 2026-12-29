@@ -5,7 +5,7 @@ import { sha256Hex } from "@clockgrove/domain";
 import type { VisitorMap } from "./visitor/map.js";
 
 /**
- * The archetypes of a thing a player brought into the world, a photo or a recording the media desk
+ * The archetypes of a thing a player brought into the world, a photo or a recording the world
  * passed. The engine, not the pack, owns them: a brought thing exists in any world whose bringing
  * rules allow it, and can be carried anywhere the world's mobility rules allow.
  */
@@ -20,7 +20,7 @@ export function isBroughtArchetype(archetypeId: string): boolean {
 
 export type BroughtKind = "photo" | "sound";
 
-/** One desk item makes at most one thing; its id doesn't spell out the media id. */
+/** One media item makes at most one thing; its id doesn't spell out the media id. */
 export function broughtObjectId(item: string): ObjectId {
   const digest = sha256Hex(new TextEncoder().encode(item)).slice(0, 32);
   return decodeOpaqueId(`brought.${digest}`, "ObjectId");

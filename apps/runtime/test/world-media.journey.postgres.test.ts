@@ -159,7 +159,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
 });
 
 it("plays in words with generation off even when file uploads are enabled", async () => {
-  await lighthouseWorld("", async ({ tool, answers, desk, live, post }) => {
+  await lighthouseWorld("", async ({ tool, answers, uploads, live, post }) => {
     const { token } = await tool("play_join", {});
     const plain = await tool("play_look", { token });
     const { available } = await tool("play_look", { token, turnMedia: "available" });
@@ -183,6 +183,6 @@ it("plays in words with generation off even when file uploads are enabled", asyn
       token,
     );
     expect(await http.json()).toEqual({ version: 1, available: [], content: [] });
-    expect(desk.intakes).toEqual([]);
+    expect(uploads.intakes).toEqual([]);
   });
 });

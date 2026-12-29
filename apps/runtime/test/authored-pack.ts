@@ -8,7 +8,7 @@ import {
   FILM,
   writeAuthoredLighthouse,
 } from "../../../packages/simulator/test/fixtures/authored-lighthouse.js";
-import { fixture, smallPhoto } from "../../media-desk/test/recorded.js";
+import { fixture, smallPhoto } from "../../media-factory/test/recorded.js";
 
 export const PAINTED = "A ship under two moons.";
 export const TAPED = "The tide comes at seven.";

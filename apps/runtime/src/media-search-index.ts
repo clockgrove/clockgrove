@@ -69,7 +69,7 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
 
   async function reconcile(sql: MediaGonePorts["sql"]) {
     const batch = mediaSearchBatch(tenant, world);
-    // Same per-pass work bound as the desk's withdrawal queue.
+    // Same per-pass work bound as the world's withdrawal queue.
     const due = await sql((client) => batch.due(client, 20));
     if (!due.length) return;
     const ids = due.map((row) => row.thing);
@@ -167,7 +167,12 @@ function documentFor(row: MediaSearchItem, markdown: string) {
       segments,
       assets: [],
       warnings: [],
-      producer: { name: "clockgrove", version: "1", converter: "media-desk", leavesMachine: false },
+      producer: {
+        name: "clockgrove",
+        version: "1",
+        converter: "player-media",
+        leavesMachine: false,
+      },
     },
   };
 }

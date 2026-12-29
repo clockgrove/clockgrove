@@ -12,7 +12,7 @@ import { branch, main, merge, useRepository, verify } from "./fixtures/upgrade-b
 useRepository();
 
 it("refuses an upgrade that drops an earlier one's change, in either order they can run", async () => {
-  const file = "25_media_desk_tickets.sql";
+  const file = "25_media_uploads.sql";
   const start = "AS $$\n  WITH held AS (\n";
   const end = "  WHERE clockgrove.has_runtime_context(t)\n$$;\n";
   const early = (text) => text.replace(start, () => `${start}    -- from A\n`);
@@ -21,7 +21,7 @@ it("refuses an upgrade that drops an earlier one's change, in either order they 
   const replacing = (change) => {
     const text = change(original);
     expect(text).not.toBe(original);
-    const body = text.slice(text.indexOf("CREATE FUNCTION clockgrove.media_desk_room"));
+    const body = text.slice(text.indexOf("CREATE FUNCTION clockgrove.media_room"));
     return body
       .slice(0, body.indexOf("\n$$;\n") + 5)
       .replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION");

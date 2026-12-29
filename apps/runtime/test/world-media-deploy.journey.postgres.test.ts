@@ -25,9 +25,8 @@ it("plans private slots and settles a painting after the caller disconnects", as
   const key = randomUUID();
   const files = { "ink.png": "YWJj" };
   const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid, files }) };
-  expect(() => factoryDeployment({ mediaDesk: { parts: ["making"] } }, {}, {}, "/repo")).toThrow(
-    /mediaFactory/,
-  );
+  // Making is configured only through mediaFactory. Uploads cannot provision making slots.
+  expect(factoryDeployment({ playerMedia: {} }, { secrets: [] }, {}, "/repo")).toBeUndefined();
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
   const noLook = {
     pictureLookDigest: "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",

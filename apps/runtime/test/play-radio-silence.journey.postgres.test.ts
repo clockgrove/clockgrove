@@ -3,7 +3,7 @@
 // test-claim: A silent way, latch and drop keep the spoken turn and leave the return walk audible.
 // test-reason: Play the authored style through living receipts and the completed factory mixes.
 import { expect, it } from "vitest";
-import { RADIO } from "../../media-desk/test/radio-desk.js";
+import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 

@@ -6,6 +6,7 @@ import type { TimelineClockPolicy } from "./timeline-clock.js";
 export interface SkipChoice extends VisitorIdentity {
   readonly allowed: boolean;
   readonly until?: bigint;
+  readonly requestId?: string;
 }
 
 export function decodeSkip(value: unknown, now: bigint): SkipChoice[] {
@@ -14,13 +15,12 @@ export function decodeSkip(value: unknown, now: bigint): SkipChoice[] {
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw bad();
-    const { principalId, worldMembershipId, personaId, allowed, until, ...extra } = entry as Record<
-      string,
-      unknown
-    >;
+    const { principalId, worldMembershipId, personaId, allowed, until, requestId, ...extra } =
+      entry as Record<string, unknown>;
     if (
       Object.keys(extra).length ||
       typeof allowed !== "boolean" ||
+      (requestId !== undefined && (typeof requestId !== "string" || until === undefined)) ||
       (until === undefined ? !allowed : typeof until !== "bigint" || until <= now)
     )
       throw bad();
@@ -35,6 +35,7 @@ export function decodeSkip(value: unknown, now: bigint): SkipChoice[] {
     return {
       ...player,
       allowed,
+      ...(typeof requestId === "string" && { requestId }),
       ...(typeof until === "bigint" && { until }),
     };
   });
@@ -60,7 +61,7 @@ export function cancelWaits(
     clock,
     clock.skip.flatMap<SkipChoice>((vote) => {
       if (!spent(vote)) return [vote];
-      const { until: _end, ...standing } = vote;
+      const { until: _end, requestId: _id, ...standing } = vote;
       return standing.allowed ? [standing] : [];
     }),
   );
@@ -72,6 +73,7 @@ export function proposeSkip(
   listeners: readonly VisitorIdentity[] | undefined,
   { principalId, worldMembershipId, personaId }: VisitorIdentity,
   choice: boolean | bigint,
+  requestId?: string,
 ) {
   const player = { principalId, worldMembershipId, personaId };
   const key = visitorKey(player);
@@ -79,7 +81,11 @@ export function proposeSkip(
   const allowed = typeof choice === "boolean" ? choice : (choices.get(key)?.allowed ?? false);
   if (choice === false) choices.delete(key);
   else
-    choices.set(key, { ...player, allowed, ...(typeof choice === "bigint" && { until: choice }) });
+    choices.set(key, {
+      ...player,
+      allowed,
+      ...(typeof choice === "bigint" && { until: choice, ...(requestId && { requestId }) }),
+    });
   const next = updated(clock, Array.from(choices.values()));
   const pending = { ...next, version: clock.version + 1n };
   if (!listeners) throw new TypeError("placed visitors unavailable");
@@ -105,6 +111,8 @@ export function resolveSkip(clock: TimelineClockPolicy, roster: readonly Visitor
   }
   if (end === undefined || waitingFor.length) return { waitingFor };
   // All requests are spent together, even if a rousing event interrupts the skip.
-  const standing = clock.skip.flatMap(({ until: _end, ...vote }) => (vote.allowed ? [vote] : []));
+  const standing = clock.skip.flatMap(({ until: _end, requestId: _id, ...vote }) =>
+    vote.allowed ? [vote] : [],
+  );
   return { ready: updated(clock, standing), end, resting };
 }

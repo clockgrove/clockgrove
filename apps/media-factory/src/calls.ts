@@ -1,6 +1,6 @@
 import type { CallSize, CostCeiling } from "./ports.js";
 import type { RefusalCategory } from "./refusals.js";
-/** A check said no; the desk answers with this category and, unless it can't be appealed, a token. */
+/** A check stopped with a category the world can explain to the sender. */
 export class Refused extends Error {
   constructor(readonly category: RefusalCategory) {
     super(category);

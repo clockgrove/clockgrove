@@ -18,11 +18,11 @@ import { expect, it } from "vitest";
 import { command, file } from "../../media-factory/test/fixture.mjs";
 import {
   answerMedia,
-  type MediaDeskPort,
   mediaNotice,
+  type PlayerMediaPort,
   PostgreSqlMediaItems,
   PostgreSqlMediaUploads,
-} from "../src/media-desk.js";
+} from "../src/player-media.js";
 
 import { playerMediaStore } from "../src/player-media-store.js";
 import type { RuntimeScope } from "../src/types.js";
@@ -90,7 +90,7 @@ it("keeps only the checked recording and charges the governing world's media all
           undefined,
         );
       let current: ReturnType<typeof view> | undefined = view(keep === "file" ? "full" : "words");
-      const port: MediaDeskPort = {
+      const port: PlayerMediaPort = {
         mode: async () => "invited",
         bringing: async () => current,
         uploads: (run) => connect((client) => run(new PostgreSqlMediaUploads(client))),

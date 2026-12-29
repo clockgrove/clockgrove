@@ -26,7 +26,7 @@ import {
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { fixtureIssuer } from "./living-hall-fixture.js";
-import { passFile, standInDesk } from "./media-desk-stand-in.js";
+import { passFile, standInMedia } from "./player-media-stand-in.js";
 import { advanceCommand } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -52,7 +52,7 @@ const holding = async (sql: Sql, needle: string) => {
 };
 
 it("deletes a brought thing for its bringer and for the world's owner, and characters forget it", async () => {
-  const desk = standInDesk((kind) => (kind === "photo" ? SIGN : TAPE));
+  const uploads = standInMedia((kind) => (kind === "photo" ? SIGN : TAPE));
   await runNativeWorldOwnerJourney(
     "fixture+recordings",
     async (owner) => {
@@ -110,7 +110,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const words = async (item: string) =>
         (
           await sql(
-            `SELECT state||'|'||coalesce(words,'-') FROM clockgrove.media_desk_items WHERE item_id='${item}'`,
+            `SELECT state||'|'||coalesce(words,'-') FROM clockgrove.media_items WHERE item_id='${item}'`,
           )
         ).trim();
       const shownIn = async (path: string, fields: object = {}) => {
@@ -146,7 +146,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const trial = await forkAsFixtureMember(owner, "trial");
       const passed = (kind: "photo" | "sound") =>
         passFile(
-          desk,
+          uploads,
           owner.withSqlClient,
           owner.scope as Parameters<typeof passFile>[2],
           {
@@ -350,7 +350,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
               ON (version.tenant_id,version.document_id,version.version)=(document.tenant_id,document.document_id,document.current_version)
             WHERE document.actor_id='beacon.master' AND document.path IN ('${context}','${notes}')`)
         ).trim();
-      expect(await holding(sql, SIGN)).toBe("actor_document_versions media_desk_items");
+      expect(await holding(sql, SIGN)).toBe("actor_document_versions media_items");
       // A turn whose first attempt recalled the photo and stored its answer and a command, then lost
       // its owner; the next attempt is committing them.
       const taken = await ask("beacon.pilot");
@@ -624,7 +624,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const lost = await passed("photo");
       await submit("bring-lost", "visitor.bring", { item: lost });
       await sql(
-        `UPDATE clockgrove.media_desk_items SET state='erased', words=NULL WHERE item_id='${lost}'`,
+        `UPDATE clockgrove.media_items SET state='erased', words=NULL WHERE item_id='${lost}'`,
       );
       expect(await erase({ item: lost })).toEqual({
         status: 200,
@@ -680,11 +680,11 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const archived = async () =>
         JSON.stringify((await journal(trial.branchTimelineId, await sql(last))).entities);
       expect(await archived()).toContain(broughtObjectId(filed));
-      await sql(`INSERT INTO clockgrove.media_desk_gone (tenant_id,world_id,item_id,principal_id)
+      await sql(`INSERT INTO clockgrove.media_gone (tenant_id,world_id,item_id,principal_id)
         VALUES ('${tenantId}','${worldId}','${filed}','principal-runtime')`);
       await owner.reconcileDispatches();
       expect(await words(filed)).toBe("erased|-");
-      expect((await sql("SELECT count(*) FROM clockgrove.media_desk_gone")).trim()).toBe("0");
+      expect((await sql("SELECT count(*) FROM clockgrove.media_gone")).trim()).toBe("0");
       expect(await archived()).not.toContain(broughtObjectId(filed));
 
       const { notice } = (await post("/v1/runtime/media/status")).body as {
@@ -699,7 +699,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
     },
     {
       referenceModel: true,
-      playerMedia: { settings: desk.playerMedia.settings, cap: { level: "off" } },
+      playerMedia: { settings: uploads.playerMedia.settings, cap: { level: "off" } },
     },
   );
 });

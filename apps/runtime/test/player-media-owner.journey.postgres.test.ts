@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { installAuthorization, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-import { PostgreSqlMediaItems } from "../src/media-desk.js";
+import { PostgreSqlMediaItems } from "../src/player-media.js";
 import { playerMediaStore } from "../src/player-media-store.js";
 import type { RuntimeScope } from "../src/types.js";
 import { withClient } from "./world-fixture.js";
@@ -142,7 +142,7 @@ it("keeps appeals with their sender and reserves review and deletion for the med
       expect(await manage({ op: "erase", item })).toEqual({ status: 202, body: { queued: true } });
       expect(
         await owner.sql(
-          `SELECT state FROM clockgrove.media_desk_items WHERE item_id='${item}' AND words IS NULL`,
+          `SELECT state FROM clockgrove.media_items WHERE item_id='${item}' AND words IS NULL`,
         ),
       ).toBe("erased");
       expect(await manage({ op: "report" })).toMatchObject({

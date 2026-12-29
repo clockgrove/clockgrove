@@ -71,6 +71,6 @@ export function createPictures(look: Look | undefined, captionChanges = false): 
 export async function loadPictures(directory: string | undefined): Promise<Pictures> {
   if (directory === undefined) return createPictures(undefined);
   const look = await readLook(directory);
-  if (look === undefined) throw new Error("MEDIA_DESK_LOOK_DIR holds no look.json");
+  if (look === undefined) throw new Error("The look directory holds no look.json");
   return createPictures(look);
 }

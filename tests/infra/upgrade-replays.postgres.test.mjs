@@ -30,7 +30,7 @@ async function releases(base, change) {
   });
 }
 
-const file = "25_media_desk_tickets.sql";
+const file = "25_media_uploads.sql";
 const same = (text) => text;
 const rename = (from, to) =>
   `UPDATE clockgrove.tenants SET display_name = '${to}' WHERE display_name = '${from}';\n`;

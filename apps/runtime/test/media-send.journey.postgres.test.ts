@@ -12,8 +12,8 @@ import { base64url, SignJWT } from "jose";
 import { expect, it, vi } from "vitest";
 import { guestScope } from "./guest-shared-world.js";
 import { hands } from "./lighthouse-world.js";
-import { PERSONAL_TEXT, standInDesk } from "./media-desk-stand-in.js";
 import { type Body, exchange, mediaWorld } from "./media-world.js";
+import { PERSONAL_TEXT, standInMedia } from "./player-media-stand-in.js";
 
 // What the player sends; the world must never keep or log it.
 const MARKER = "file-bytes-2228-never-kept-in-the-world";
@@ -69,11 +69,11 @@ const mint = (subject: string, expiresIn: number) =>
     .sign(base64url.decode(key));
 
 it("takes a file only from a signed-in player who may bring it now, passes it to the checker unkept and unread past its limit, and tells that player alone how its check went", async () => {
-  const desk = await standInDesk(() => "A lamp.");
+  const uploads = await standInMedia(() => "A lamp.");
 
   const testOwner = { issuer, subject: "second-owner", key };
   await mediaWorld(
-    desk,
+    uploads,
     bringing,
     async ({ live, logs, sql, app, media, send, cleanup }) => {
       const guestApp = await app();
@@ -135,7 +135,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const leaver = await join();
       await media(leaver, "consent", { agree: version });
       const leaverId = await sql(
-        "SELECT principal_id FROM clockgrove.media_desk_consents ORDER BY agreed_at DESC LIMIT 1",
+        "SELECT principal_id FROM clockgrove.media_consents ORDER BY agreed_at DESC LIMIT 1",
       );
       const guests = `clockgrove_management.identity_links SET revoked_at=now() WHERE principal_id='${leaverId}'`;
       await sql(`UPDATE ${guests}`);
@@ -168,7 +168,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect((await guestApp.tool("shared_media_send", { ...anonymous, token: "x" })).error).toBe(
         true,
       );
-      expect(desk.intakes.length).toBe(0);
+      expect(uploads.intakes.length).toBe(0);
 
       // The app alone is offered the tools that take a file; the model never sees them.
       const appOnly = { ui: { visibility: ["app"] } };
@@ -194,11 +194,11 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         words: "A lamp.",
         kept: "file",
       });
-      expect(desk.intakes.length).toBe(1);
-      const { policy, bytes } = desk.intakes[0]!;
+      expect(uploads.intakes.length).toBe(1);
+      const { policy, bytes } = uploads.intakes[0]!;
       expect(bytes.equals(large)).toBe(true);
       const senderOf = (item: string) =>
-        sql(`SELECT principal_id FROM clockgrove.media_desk_items WHERE item_id='${item}'`);
+        sql(`SELECT principal_id FROM clockgrove.media_items WHERE item_id='${item}'`);
       expect(policy.kind).toBe("photo");
       expect(await senderOf(passed.item!)).toMatch(/^guest:/u);
 
@@ -218,7 +218,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         body: unfinished(0),
         duplex: "half",
       } as RequestInit);
-      expect([declared.status, desk.intakes.length]).toEqual([413, 1]);
+      expect([declared.status, uploads.intakes.length]).toEqual([413, 1]);
       const tooLarge = {
         error: "media_too_large",
         reason: "This file is too large to send, so nothing was kept.",
@@ -232,10 +232,10 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         unfinished(Math.ceil(LIMIT / 3) * 4 + 8, call("shared_media_send", { ...shared, token })),
       );
       expect(over).toMatchObject({ status: 413, body: { error: { data: tooLarge } } });
-      expect(desk.files.size).toBe(1);
+      expect(uploads.files.size).toBe(1);
 
       // Cut off halfway, the file never looks whole to the checker.
-      const before = desk.intakes.length;
+      const before = uploads.intakes.length;
       const refusals: unknown[] = [];
       const half = httpRequest(
         sendUrl,
@@ -245,12 +245,15 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       half.on("error", () => {});
       half.write(PHOTO);
       half.write(large);
-      await vi.waitFor(() => expect(desk.intakes.length).toBe(before + 1), 10_000);
+      await vi.waitFor(() => expect(uploads.intakes.length).toBe(before + 1), 10_000);
       expect(refusals).toEqual([]);
       half.destroy();
-      await vi.waitFor(() => expect(desk.intakes.at(-1)!.bytes.length).toBeGreaterThan(0), 10_000);
-      expect(desk.files.size).toBe(1);
-      await sql("UPDATE clockgrove.media_desk_tickets SET expires_at = issued_at");
+      await vi.waitFor(
+        () => expect(uploads.intakes.at(-1)!.bytes.length).toBeGreaterThan(0),
+        10_000,
+      );
+      expect(uploads.files.size).toBe(1);
+      await sql("UPDATE clockgrove.media_uploads SET expires_at = issued_at");
 
       // Refused by the checker, in its own words, over /mcp and in the player's list.
       const bad = await guestApp.tool("shared_media_send", {
@@ -287,7 +290,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect((await guestApp.tool("shared_media_bring", { token, uploadId })).value).toEqual(
         brought,
       );
-      expect(desk.files.get(item)?.bytes.toString()).toBe(PHOTO);
+      expect(uploads.files.get(item)?.bytes.toString()).toBe(PHOTO);
 
       // A signed-in member sends through /mcp as themselves, and fills the world.
       const byMember = await memberApp.tool("media_send", {
@@ -306,10 +309,10 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       await media(member, "consent", { agree: version });
 
       // The checker away: it couldn't be checked, and play goes on.
-      desk.state.down = true;
+      uploads.state.down = true;
       const unchecked = { state: "unchecked", outcome: "unreachable", reason: NOT_CHECKED };
       expect(uploadOf(await send(member, PHOTO))).toMatchObject(unchecked);
-      desk.state.down = false;
+      uploads.state.down = false;
       expect((await guestApp.tool("shared_look", { token })).value.place).toBeDefined();
 
       // A muted player may bring nothing, and a yes taken back is no yes.
@@ -339,7 +342,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         body: { erased: true },
       });
       await cleanup();
-      expect(desk.files.has(crossed.item!)).toBe(false);
+      expect(uploads.files.has(crossed.item!)).toBe(false);
 
       // A private world is the same, for its own players alone; the world's owner may delete there.
       const start = async () => {
@@ -350,12 +353,12 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const ownScope = await guestScope(live.origin, game.token);
       expect(ownScope.worldId).not.toBe(live.scope.worldId);
       const terms = (await guestApp.tool("play_media", game)).value.notice as { version: string };
-      const intakes = desk.intakes.length;
+      const intakes = uploads.intakes.length;
       const statuses = [];
       for (const bearer of [undefined, `${game.token}x`, other.token, member])
         statuses.push((await send(bearer, unfinished(0), ownScope)).status);
       expect(statuses).toEqual([401, 401, 403, 403]);
-      expect(desk.intakes.length).toBe(intakes);
+      expect(uploads.intakes.length).toBe(intakes);
       const mine = await guestApp.tool("play_media_send", {
         ...game,
         kind: "photo",
@@ -363,7 +366,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         upload: base64(large),
       });
       const own = (mine.value.upload as { item: string }).item;
-      expect(desk.files.get(own)?.bytes.equals(large)).toBe(true);
+      expect(uploads.files.get(own)?.bytes.equals(large)).toBe(true);
       const over2 = await send(game.token, unfinished(LIMIT), ownScope);
       expect(over2).toMatchObject({ status: 413, body: tooLarge });
       const held = await guestApp.tool("shared_bring", { ...game, item: own });

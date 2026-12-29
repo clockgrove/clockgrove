@@ -164,7 +164,7 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
       }));
       const open = withGames(
         request,
-        {} as LockedPartitionState,
+        { coveredHeadSequence: 0n } as LockedPartitionState,
         { ...append, events: [...append.events, ...hearings] },
         policy as never,
         true,

@@ -6,17 +6,6 @@ variable "preserve_public_activation" {
   type    = bool
   default = false
 }
-# Whether the state holds the media desk's keys and its route: both are kept, unchanged, by the
-# provision and bindings plans, and a desk turned off loses them only in the routing plan, after
-# the deploy has removed its Worker and container.
-variable "media_desk_keys" {
-  type    = bool
-  default = false
-}
-variable "preserve_media_desk_route" {
-  type    = bool
-  default = false
-}
 variable "activation_stage" {
   type    = string
   default = "provision"
@@ -60,13 +49,8 @@ locals {
   restricted_roles = local.cloud ? {
     for key, name in local.config.resources.database.roles : key => name if key != "migrations"
   } : {}
-  # Where R2 buckets are made: the nearest Cloudflare allows to the database's region, the same hint
-  # as scripts/ci/media-desk-deploy.mjs, mediaDeskRegion.
+  # R2 buckets use the location nearest the database.
   storage_hint = local.cloud ? { "aws-us-west-2" = "wnam" }[local.config.resources.database.region] : null
-  # The optional media desk (docs/runbooks/media-desk-deploy.md) and its Worker's name.
-  media_desk        = local.cloud && try(local.config.mediaDesk, null) != null
-  media_desk_kept   = local.cloud && !local.media_desk && var.activation_stage != "routing"
-  media_desk_worker = "${local.prefix}-media-desk"
   role_passwords = merge(
     { for key, role in neon_role.database : key => role.password },
     { for key, generated in random_password.database : key => generated.result },
@@ -90,32 +74,18 @@ resource "cloudflare_r2_bucket" "artifacts" {
     ignore_changes = [location]
   }
 }
-# The world's and the desk's Ed25519 private keys, as 32-byte seeds; the deploy derives each JWK and
-# hands it to its holder, and the other's public half beside it. Turning the desk off removes them.
-resource "random_bytes" "media_desk" {
-  for_each = local.media_desk || (local.media_desk_kept && var.media_desk_keys) ? toset(["world", "desk"]) : toset([])
-  length   = 32
-}
 resource "cloudflare_r2_bucket_lifecycle" "retention" {
   for_each    = cloudflare_r2_bucket.artifacts
   account_id  = local.config.safeIds.cloudflareAccountId
   bucket_name = each.value.name
-  rules = concat([{
+  rules = [{
     id         = "expire-artifacts"
     enabled    = true
     conditions = { prefix = "ephemeral/" }
     delete_objects_transition = {
       condition = { type = "Age", max_age = local.config.retention.artifactDays * 86400 }
     }
-    }], each.key == "mediaDesk" ? [{
-    # Held files go after a day even if the desk never runs again.
-    id         = "expire-media-desk-hold"
-    enabled    = true
-    conditions = { prefix = "hold/" }
-    delete_objects_transition = {
-      condition = { type = "Age", max_age = 86400 }
-    }
-  }] : [])
+  }]
 }
 resource "neon_project" "world" {
   count             = local.count
@@ -223,15 +193,7 @@ resource "cloudflare_workers_route" "runtime" {
   pattern = "${local.config.domains.runtime}/*"
   script  = local.config.resources.worker
 }
-# The desk answers under the world's own host; its Worker is published before the routing stage.
-resource "cloudflare_workers_route" "media_desk" {
-  count   = (local.media_desk && var.activation_stage == "routing") || ((local.media_desk || local.media_desk_kept) && var.preserve_media_desk_route) ? 1 : 0
-  zone_id = local.config.safeIds.cloudflareZoneId
-  pattern = "${local.config.domains.runtime}/media-desk/*"
-  script  = local.media_desk_worker
-}
-# A world owns no zone-wide resources; its limits live in its Worker, and no ruleset is declared
-# here. A state from before then still holds `cloudflare_ruleset.rate_limit[0]` and
+# A state from before limits moved into the Worker still holds `cloudflare_ruleset.rate_limit[0]` and
 # `cloudflare_ruleset.waf[0]`: the deploy excludes them from its provision and bindings plans, so
 # they stay in force, and its routing plan, after the Worker carrying the limits is published,
 # deletes them as resources no longer declared (`scripts/ci/deploy.mjs`, `applyStage`).
@@ -259,9 +221,4 @@ output "database_credentials" {
       password = local.role_passwords[key]
     } }
   } : null
-}
-
-output "media_desk_seeds" {
-  sensitive = true
-  value     = { for key, seed in random_bytes.media_desk : key => seed.base64 }
 }

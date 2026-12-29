@@ -234,7 +234,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       expect(lit).toMatchObject({ events: [], value: { soundChanges: stop } });
       const view = await look();
       expect(view).toMatchObject({ name: "Lighthouse hall", sounds: [], soundChanges: stop });
-      // The client SDK makes of the look what the media desk is sent of this turn: its own changes.
+      // The client SDK makes of the look what the world is sent of this turn: its own changes.
       const turn = { look: decodeWorldLook(view) };
       expect(turn.look.soundChanges).toStrictEqual(described(stop));
       expect(turn.look.light).toBe("lantern");

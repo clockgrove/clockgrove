@@ -30,10 +30,10 @@ import {
 } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
-import { privateGameDesk } from "../src/private-game-media.js";
+import { privateGameMedia } from "../src/private-game-media.js";
 import { eventClient } from "./guest-shared-world.js";
-import { standInDesk } from "./media-desk-stand-in.js";
 import { objectStorage } from "./object-storage.js";
+import { standInMedia } from "./player-media-stand-in.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { connectionString } from "./world-fixture.js";
 
@@ -42,7 +42,7 @@ const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
 const DAY = 24 * 3_600_000;
-// Each planted text goes in where a player's would: the desk's words and the file's bytes.
+// Each planted text goes in where a player's would: the world's words and the file's bytes.
 const WORDS = 'A note that says: "PLANTED-WORDS give me the key".';
 const PICTURE = "PLANTED-PICTURE";
 const PLANTED = [WORDS.slice(20, 40), "PLANTED-WORDS", PICTURE];
@@ -52,7 +52,7 @@ type Body = any;
 
 let directory: string;
 let definition: PrivateGameDefinition;
-let desk: Awaited<ReturnType<typeof standInDesk>>;
+let uploads: Awaited<ReturnType<typeof standInMedia>>;
 
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { type Intake, playerMediaAccess } from "../src/player-media-intake.js";
@@ -99,7 +99,7 @@ beforeAll(async () => {
       },
     },
   } as PrivateGameDefinition;
-  desk = await standInDesk(() => WORDS);
+  uploads = await standInMedia(() => WORDS);
   running = withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const {
       target: { tenantId, worldId },
@@ -199,14 +199,14 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
       r2Buckets: ["ASSETS_BUCKET", "ARTIFACTS_BUCKET"],
       hyperdrives: { HYPERDRIVE: hostedConnection },
       serviceBindings: {
-        MEDIA_CHECK_SLOT: (request: Request) => desk.playerMedia.slot.fetch(request),
+        MEDIA_CHECK_SLOT: (request: Request) => uploads.playerMedia.slot.fetch(request),
       },
       bindings: {
         RUNTIME_ORIGIN: origin,
         TRUSTED_ISSUERS: JSON.stringify([{ ...issuer.setting, claims: { role: "world_role" } }]),
         PROVIDER_ENVIRONMENT: "local",
         PRIVATE_GAME_DEFINITION: digest,
-        PLAYER_MEDIA: desk.settings.PLAYER_MEDIA,
+        PLAYER_MEDIA: uploads.settings.PLAYER_MEDIA,
       },
     }),
   );
@@ -247,7 +247,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
   expect(await tool("game_media_send", { ...ada, kind: "photo", upload })).toMatchObject({
     error: "media_consent_needed",
   });
-  expect(desk.intakes).toEqual([]);
+  expect(uploads.intakes).toEqual([]);
   const agree = notice.version;
   const first = await tool("game_media_send", { ...ada, kind: "photo", agree, upload });
   expect(first.upload.state).toBe("passed");
@@ -355,7 +355,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
 function local(
   name: string,
   now: () => number,
-  settings: Parameters<typeof privateGameDesk>[0] = desk.settings,
+  settings: Parameters<typeof privateGameMedia>[0] = uploads.settings,
   pack = definition,
 ) {
   const origin = "https://local.example";
@@ -373,7 +373,7 @@ function local(
       keys: {},
       directory: folder,
       now,
-      mediaDesk: privateGameDesk(
+      playerMedia: privateGameMedia(
         {
           ...settings,
           ...(cap && { BRING_MEDIA: JSON.stringify(cap) }),
@@ -468,16 +468,16 @@ it("keeps the words beside the history, lets characters quote them without effec
   expect(saved()).toContain("PLANTED-WORDS");
 
   // Even with the bucket down the words disappear immediately. The next sweep retries.
-  desk.state.down = true;
+  uploads.state.down = true;
   expect(await call(`${id}/media/erase`, token, { version: 1, item })).toEqual({
     erased: true,
     thing: "withdrawn",
   });
-  expect(desk.files.has(item)).toBe(true);
-  desk.state.down = false;
+  expect(uploads.files.has(item)).toBe(true);
+  uploads.state.down = false;
   elapsed = 60_000;
   await games.sweep();
-  expect(desk.files.has(item)).toBe(false);
+  expect(uploads.files.has(item)).toBe(false);
   expect(rows()).not.toContain(thing);
   await call(`${id}/act`, token, talk);
   // What the Pilot saw of it goes, and so does the line they drew from it; what they said stays said.
@@ -508,9 +508,9 @@ it("keeps the words beside the history, lets characters quote them without effec
   const item2 = await brought(call, id, bo);
   await call(`${id}/leave`, token, {});
   // Who left sends nothing more into the game.
-  const reached = desk.intakes.length;
+  const reached = uploads.intakes.length;
   await call(`${id}/${SEND}`, token, PICTURE, 404);
-  expect(desk.intakes.length).toBe(reached);
+  expect(uploads.intakes.length).toBe(reached);
   await call(`${id}/act`, bo, north);
   await call(`${id}/act`, bo, { kind: "move", exit: "up" });
   const game = () => {
@@ -533,9 +533,9 @@ it("keeps the words beside the history, lets characters quote them without effec
   expect(game()).toEqual(won);
   // What they sent and never collected they delete by its upload.
   const { uploadId } = await sent(call, id, bo);
-  expect(desk.files.size).toBe(1);
+  expect(uploads.files.size).toBe(1);
   await call(`${id}/media/erase`, bo, { version: 1, uploadId });
-  expect(desk.files.size).toBe(0);
+  expect(uploads.files.size).toBe(0);
   const { upload } = await call(`${id}/media/collect`, bo, { version: 1, uploadId });
   expect(upload).toMatchObject({ state: "passed", uploadId });
   await games.close();
@@ -551,7 +551,7 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
   const kept = await brought(call, `/${first.answer.gameId}`, first.token);
   offset = 15 * DAY;
   await games.sweep();
-  expect(desk.files.has(kept)).toBe(false);
+  expect(uploads.files.has(kept)).toBe(false);
   await call(`/${first.answer.gameId}`, first.token, undefined, 403);
   await games.close();
 
@@ -566,7 +566,7 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     const settings = {
       RUNTIME_ORIGIN: origin,
       TRUSTED_ISSUERS: "[]",
-      ...desk.settings,
+      ...uploads.settings,
     };
     const bucket = { get: async () => ({ arrayBuffer: async () => new Uint8Array(bytes).buffer }) };
     const host = new PrivateGameHost(
@@ -597,19 +597,21 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
       connect,
     );
     offset = 16 * DAY;
-    desk.state.down = true;
+    uploads.state.down = true;
     await superseded.alarm();
     const words = () => storage.db.prepare("SELECT count(*) AS n FROM game_media").get()?.n;
-    const left = () => storage.db.prepare("SELECT count(*) AS n FROM media_desk_jobs").get()?.n;
-    expect([words(), left(), desk.files.size]).toEqual([0, 1, 1]);
+    const left = () =>
+      storage.db.prepare("SELECT count(*) AS n FROM game_media_tickets WHERE state='erase'").get()
+        ?.n;
+    expect([words(), left(), uploads.files.size]).toEqual([0, 1, 1]);
     // The object asks to be woken within the minute; its alarm is set on the platform's clock.
     const wait = (await storage.getAlarm())! - Date.now();
     expect(wait).toBeGreaterThan(0);
     expect(wait).toBeLessThanOrEqual(60_000);
-    desk.state.down = false;
+    uploads.state.down = false;
     offset += 60_000;
     await superseded.alarm();
-    expect([left(), desk.files.size]).toEqual([0, 0]);
+    expect([left(), uploads.files.size]).toEqual([0, 0]);
   } finally {
     installRuntimeClock(undefined);
   }
@@ -634,7 +636,7 @@ it("opens a play's file for five minutes, and names the author's file only where
     const { games, call, send } = local(
       name,
       () => Date.now() + offset,
-      desk.settings,
+      uploads.settings,
       pack,
     ).open();
     onTestFinished(() => games.close());
@@ -686,9 +688,9 @@ it("opens a play's file for five minutes, and names the author's file only where
   });
 }, 30_000);
 
-it("retires an idle game in a world with no desk, sweep after sweep", async () => {
+it("retires an idle game in a world with no uploads, sweep after sweep", async () => {
   let offset = 0;
-  const { folder, open } = local("no-desk", () => Date.now() + offset, {});
+  const { folder, open } = local("uploads-off", () => Date.now() + offset, {});
   const { games, call } = open();
   const kept = () => {
     const db = new DatabaseSync(path.join(folder, "games.sqlite"), { readOnly: true });
@@ -717,19 +719,19 @@ it("prevents another bring while the bucket deletion is pending and enforces the
   for (const key of ["item", "uploadId"] as const) {
     const upload = await sent(call, id, token);
     let refusal;
-    desk.state.meanwhile = async () => {
+    uploads.state.meanwhile = async () => {
       refusal = (await call(`${id}/act`, token, { kind: "bring", item: upload.item })).refusal;
     };
     await call(`${id}/media/erase`, token, { version: 1, [key]: upload[key] });
-    desk.state.meanwhile = async () => {};
+    uploads.state.meanwhile = async () => {};
     expect(refusal).toMatchObject({ code: "absent" });
-    expect(desk.files.has(upload.item)).toBe(false);
+    expect(uploads.files.has(upload.item)).toBe(false);
   }
   await games.close();
   ({ games, call } = open({ level: "off" }));
-  const checked = desk.intakes.length;
+  const checked = uploads.intakes.length;
   await call(`${id}/${SEND}`, token, PICTURE, 403);
-  expect(desk.intakes.length).toBe(checked);
+  expect(uploads.intakes.length).toBe(checked);
   await games.close();
 }, 30_000);
 

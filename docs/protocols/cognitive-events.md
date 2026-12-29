@@ -256,7 +256,7 @@ Each version-2 belief revision or episode adds a private cognition row to
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
 `system:world:<world>`; the pass and any rebuild insert from it. Writers must match the indexed event's transaction and fields. No row is
-updated; [deleting media](media-desk.md#deleting-it) removes its rows.
+updated; [deleting media](player-media.md#deleting-it) removes its rows.
 
 Readers need `private_cognition` or participation in a session addressing the actor.
 `clockgrove.actor_memory_candidates(tenant, session, query)` searches the session actor's timeline
@@ -272,7 +272,7 @@ the latest 512 passages by direction, local way and name seen. Keyed reads under
 
 `clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
 speech (with speaker), player names and ways JSON-quoted after a no-authority marker, and act descriptions.
-A whisper only seen or reduced detail gives none. [Brought words](media-desk.md#its-words)
+A whisper only seen or reduced detail gives none. [Brought words](player-media.md#its-words)
 stay erasable.
 
 [word-budget]: # (285)

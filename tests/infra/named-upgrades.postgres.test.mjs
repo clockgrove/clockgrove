@@ -33,7 +33,7 @@ useRepository();
 
 const appended = (sql) => (text) => `${text}${sql}`;
 const cursors = "CREATE INDEX cursors_probe ON clockgrove.member_feed_cursors (tenant_id);\n";
-const tickets = "CREATE INDEX tickets_probe ON clockgrove.media_desk_tickets (tenant_id);\n";
+const uploads = "CREATE INDEX uploads_probe ON clockgrove.media_uploads (tenant_id);\n";
 // Each appends to its own tenant's name, so running one twice, or not at all, shows in the data.
 const mark = (letter) =>
   `UPDATE clockgrove.tenants SET display_name = display_name || '${letter}' WHERE tenant_id = 'kept-${letter}';\n`;
@@ -44,10 +44,10 @@ it("merges two unrelated upgrades in either order and upgrades kept databases on
     branch(
       main,
       1,
-      "index-tickets",
-      "25_media_desk_tickets.sql",
-      appended(tickets),
-      tickets + mark("b"),
+      "index-uploads",
+      "25_media_uploads.sql",
+      appended(uploads),
+      uploads + mark("b"),
     ),
   ]);
   const orders = await Promise.all(

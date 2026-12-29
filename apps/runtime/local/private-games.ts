@@ -23,13 +23,13 @@ export function openPrivateGames(
     guest: { issuer: "urn:clockgrove:private-games", audience: "clockgrove-local" },
     environment: "local",
   });
-  const { mediaDesk } = options;
+  const { playerMedia } = options;
   let sweeping: Promise<void> | undefined;
   /** Retires expired games and does the media cleanup due, one sweep at a time. */
   const sweep = () => {
     sweeping ??= (async () => {
       store.expiry();
-      const cleanup = options.cleanup?.() ?? mediaDesk?.intake;
+      const cleanup = options.cleanup?.() ?? playerMedia?.intake;
       if (cleanup) await sweepGameMedia(store, cleanup);
     })()
       // The next sweep tries again; the store keeps what is left to do.

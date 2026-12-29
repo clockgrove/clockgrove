@@ -9,7 +9,7 @@ import { branch, main, merge, useRepository, verify } from "./fixtures/upgrade-b
 useRepository();
 
 const cursors = "CREATE INDEX cursors_probe ON clockgrove.member_feed_cursors (tenant_id);\n";
-const tickets = "CREATE INDEX tickets_probe ON clockgrove.media_desk_tickets (tenant_id);\n";
+const uploads = "CREATE INDEX uploads_probe ON clockgrove.media_uploads (tenant_id);\n";
 const rename = (from, to) =>
   `UPDATE clockgrove.tenants SET display_name = '${to}' WHERE display_name = '${from}';\n`;
 
@@ -22,9 +22,9 @@ async function clash(slug, minutes, sqlA, sqlB, constraint = "") {
       main,
       minutes,
       `${slug}-b`,
-      "25_media_desk_tickets.sql",
-      adding(tickets + constraint),
-      tickets + sqlB + constraint,
+      "25_media_uploads.sql",
+      adding(uploads + constraint),
+      uploads + sqlB + constraint,
     ),
   ]);
   const withA = await merge(main, a);

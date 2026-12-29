@@ -12,7 +12,7 @@ const DOOR = "A red door with the number nine.";
 const WORDS = `${DOOR} ${"It is red. ".repeat(400)}Correction: the number is six.`;
 
 it("lets whoever finds a photo or recording open it, in words always and as the file only to their own credential", async () => {
-  await lighthouseWorld(WORDS, async ({ live, desk, sql, logged, answers, last, ...world }) => {
+  await lighthouseWorld(WORDS, async ({ live, uploads, sql, logged, answers, last, ...world }) => {
     const { tool, post, move } = world;
     const PHOTO = { type: "image", mimeType: "image/jpeg", data: btoa("a photo") };
     const NOTHING = {
@@ -54,7 +54,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(shown.media).toEqual({ kind: "picture", words: WORDS, file: "attached" });
     expect(last.carried).toEqual(PHOTO);
     expect(last.caching).toBe("private, no-store");
-    expect(desk.asked).toEqual([item]);
+    expect(uploads.asked).toEqual([item]);
     const inWords = await tool("shared_play", play);
     expect(inWords.perceived).toEqual(shown.perceived);
     expect(inWords.media).toEqual({
@@ -63,7 +63,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
     expect(last.carried).toBeUndefined();
-    expect(desk.asked).toHaveLength(1);
+    expect(uploads.asked).toHaveLength(1);
 
     // Ada perceives that it was shown; she can't open Bo's play as her own.
     expect((await tool("shared_wait", { token: ada.token })).perceived).toContain(
@@ -102,8 +102,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     // An app that says it shows no pictures is given none.
     expect((await get(bo.token, { ...theirs, presents: "text" })).status).toBe(403);
     // A file too large for a tool's answer comes in words, with why.
-    const small = desk.files.get(item)!;
-    desk.files.set(item, { ...small, bytes: Buffer.alloc(3_750_001) });
+    const small = uploads.files.get(item)!;
+    uploads.files.set(item, { ...small, bytes: Buffer.alloc(3_750_001) });
     const large = await tool("shared_play", { ...play, presents: "pictures" });
     expect(large.media).toEqual({
       kind: "picture",
@@ -113,7 +113,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(last.carried).toBeUndefined();
     // Deleted in the bucket before the world hears of it: no line of the answer has its words, in a
     // repeat or in a new play whose answer also tells of Ada's.
-    desk.files.delete(item);
+    uploads.files.delete(item);
     const unheard = await tool("shared_play", { ...play, presents: "pictures" });
     expect(unheard.media).toEqual({ reason: NOTHING.reason });
     expect(unheard.perceived).toHaveLength(1);
@@ -122,7 +122,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const both = await tool("shared_play", { ...play, key: "open-2", presents: "pictures" });
     expect(both.items.filter(({ category }: Body) => category === "brought")).toHaveLength(2);
     expect(JSON.stringify(both)).not.toContain(DOOR);
-    desk.files.set(item, small);
+    uploads.files.set(item, small);
     // Bo's own play gives its words though the feed has long given it to them.
     const opened = async () =>
       (await (await post("/v1/runtime/media/open", theirs, bo.token)).json()) as Body;
@@ -130,7 +130,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(await opened()).toEqual(openable);
 
     // Under a yes to a notice that never said finders open the file, Bo has the words alone.
-    await sql("UPDATE clockgrove.media_desk_consents SET finders_open=false");
+    await sql("UPDATE clockgrove.media_consents SET finders_open=false");
     const unshared = { kind: "picture", words: WORDS, reason: expect.stringContaining("no file") };
     expect(await opened()).toEqual(unshared);
     expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
@@ -170,13 +170,13 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(JSON.stringify(tape)).not.toContain(TAPED);
 
     // With the bucket away the words still come; from another room, nothing does.
-    desk.state.down = true;
+    uploads.state.down = true;
     const away = await tool("shared_play", {
       token: bo.token,
       target: thingId,
       presents: "pictures",
     });
-    desk.state.down = false;
+    uploads.state.down = false;
     expect(away.perceived).toEqual(shown.perceived);
     expect(away.media.reason).toContain("can't be opened just now");
     await tool("shared_go", { token: bo.token, exit: "north" });
@@ -243,12 +243,12 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     await go(di, "south");
     // Deleted in the bucket before the world hears of it, a repeat holds none of its words.
     await view(di, { key: "unheard" });
-    const kept = desk.files.get(mine)!;
-    desk.files.delete(mine);
+    const kept = uploads.files.get(mine)!;
+    uploads.files.delete(mine);
     const missing = await view(di, { key: "unheard", presents: "both" });
     expect(missing.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(missing)).not.toContain(DOOR);
-    desk.files.set(mine, kept);
+    uploads.files.set(mine, kept);
     // Cy's own by its item; Di has no such item, and nobody opens it without a credential.
     const privateFile = async (who: Body | undefined, body: Body) => {
       const response = await fetch(`${live.origin}/v1/runtime/media/file`, {
@@ -316,8 +316,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(last.carried).toBeUndefined();
 
     // Nothing the journey answered or logged is an address that gives a file to whoever has it.
-    desk.files.set(item, small);
-    desk.files.set(mine, small);
+    uploads.files.set(item, small);
+    uploads.files.set(mine, small);
     expect(logged.length).toBeGreaterThan(0);
     const said = [...answers, ...logged].join("\n");
     const urls = new Set(said.match(/https?:\/\/[^\s"'\\<>]+/gu));

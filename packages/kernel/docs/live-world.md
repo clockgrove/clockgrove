@@ -140,7 +140,7 @@ cues) looks up only the things it needs. The visit's own rules read a place too
 For speech, the live observer index selects candidates within the sound range of the room origin.
 The audience resolver checks their actual poses and senses. A pickup requests guard evidence only
 for visible owners. An open plot or offer also needs each party's goods (`visitorGoods`).
-Withdrawing a desk item, the referee's acts, acts on
+Withdrawing a media item, the referee's acts, acts on
 amounts and making or accepting an offer of whole things or declared amounts read the whole state.
 
 ## The state hash
