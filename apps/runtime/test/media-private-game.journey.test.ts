@@ -53,7 +53,11 @@ let directory: string;
 let definition: PrivateGameDefinition;
 let desk: Awaited<ReturnType<typeof standInDesk>>;
 
+import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import { type Intake, playerMediaAccess } from "../src/player-media-intake.js";
+
 let hyperdrive: string;
+const connect: Intake["connect"] = (run) => withHyperdrivePostgreSqlClient(hyperdrive, run);
 let hostedConnection: string;
 const ready = Promise.withResolvers<void>();
 const stop = Promise.withResolvers<void>();
@@ -344,11 +348,13 @@ function local(
       keys: {},
       directory: folder,
       now,
-      mediaDesk: privateGameDesk({
-        ...settings,
-        HYPERDRIVE: { connectionString: hyperdrive },
-        ...(cap && { BRING_MEDIA: JSON.stringify(cap) }),
-      }),
+      mediaDesk: privateGameDesk(
+        {
+          ...settings,
+          ...(cap && { BRING_MEDIA: JSON.stringify(cap) }),
+        },
+        playerMediaAccess(settings, connect),
+      ),
     });
     const { fetch } = games.bind(
       async () => undefined,
@@ -535,11 +541,18 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     const settings = {
       RUNTIME_ORIGIN: origin,
       TRUSTED_ISSUERS: "[]",
-      HYPERDRIVE: { connectionString: hyperdrive },
       ...desk.settings,
     };
     const bucket = { get: async () => ({ arrayBuffer: async () => new Uint8Array(bytes).buffer }) };
-    const host = new PrivateGameHost({ storage }, { ...settings, ASSETS_BUCKET: bucket });
+    const host = new PrivateGameHost(
+      { storage },
+      { ...settings, ASSETS_BUCKET: bucket },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      connect,
+    );
     const hosted = caller(origin, (request) => {
       const headers = new Headers(request.headers);
       headers.set("clockgrove-private-game-digest", digest);
@@ -549,7 +562,15 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     const id = `/${answer.gameId}`;
     await brought(hosted, id, token);
     const { PLAYER_MEDIA: _disabled, ...withoutUploads } = settings;
-    const superseded = new PrivateGameHost({ storage }, withoutUploads);
+    const superseded = new PrivateGameHost(
+      { storage },
+      withoutUploads,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      connect,
+    );
     offset = 16 * DAY;
     desk.state.down = true;
     await superseded.alarm();

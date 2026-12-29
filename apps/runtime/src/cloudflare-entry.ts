@@ -661,7 +661,7 @@ function mediaDeskPort(
   connection: string,
   bringing: MediaDeskPort["bringing"],
 ): MediaDeskPort | "invalid" | undefined {
-  const access = playerMediaAccess(env);
+  const access = playerMediaAccess(env, runtimeConnection(env));
   if (!access) return;
   return {
     ...access,
@@ -3289,6 +3289,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       privateGameTalkPort(environment),
       privateGameRefereePort(environment),
       worldFactory(environment),
+      environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
     );
   }
 

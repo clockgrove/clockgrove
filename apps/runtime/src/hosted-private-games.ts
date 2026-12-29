@@ -7,8 +7,8 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
+import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
   type MediaDeskSettings,
   type PrivateGameDesk,
@@ -141,8 +141,12 @@ export class PrivateGameHost {
      */
     private readonly referee?: (definition: PrivateGameDefinition) => RefereePort | undefined,
     private readonly factory?: import("./world-media.js").WorldMedia | undefined,
+    private readonly mediaConnect?: Intake["connect"],
   ) {
-    this.desk = privateGameDesk(environment);
+    this.desk = privateGameDesk(
+      environment,
+      mediaConnect && playerMediaAccess(environment, mediaConnect),
+    );
   }
 
   private get store() {
@@ -156,8 +160,7 @@ export class PrivateGameHost {
    */
   private due(): number | undefined {
     const expiry = this.store.expiry();
-    const desk =
-      this.environment.ARTIFACTS_BUCKET && this.environment.HYPERDRIVE && this.store.media.next();
+    const desk = this.environment.ARTIFACTS_BUCKET && this.mediaConnect && this.store.media.next();
     return expiry === undefined || desk === undefined ? (expiry ?? desk) : Math.min(expiry, desk);
   }
 
@@ -185,11 +188,11 @@ export class PrivateGameHost {
    */
   async alarm(): Promise<void> {
     this.store.expiry();
-    const { ARTIFACTS_BUCKET: bucket, HYPERDRIVE: database } = this.environment;
-    if (bucket && database)
+    const bucket = this.environment.ARTIFACTS_BUCKET;
+    if (bucket && this.mediaConnect)
       await sweepGameMedia(this.store, {
         bucket,
-        connect: (run) => withHyperdrivePostgreSqlClient(database.connectionString, run),
+        connect: this.mediaConnect,
       });
     const next = this.due();
     if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));

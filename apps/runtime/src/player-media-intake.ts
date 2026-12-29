@@ -7,7 +7,6 @@ import {
   type R2BucketLike,
   sha256Hex,
 } from "@clockgrove/persistence";
-import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import { checkUpload } from "./media-container.js";
 import type { DeskAccess } from "./media-desk.js";
 import {
@@ -195,7 +194,6 @@ type Bucket = R2BucketLike & R2ObjectEraser;
 export interface PlayerMediaEnvironment {
   PLAYER_MEDIA?: string;
   WORLD_MEDIA?: string;
-  HYPERDRIVE?: { connectionString: string };
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
   MEDIA_CHECK_CONTAINERS?: {
@@ -234,7 +232,10 @@ export function playerBucket(env: PlayerMediaEnvironment): Bucket | undefined {
   };
 }
 
-export function playerMediaAccess(env: PlayerMediaEnvironment): DeskAccess | undefined {
+export function playerMediaAccess(
+  env: PlayerMediaEnvironment,
+  connect: Intake["connect"],
+): DeskAccess | undefined {
   const bucket = playerBucket(env);
   if (!env.PLAYER_MEDIA || !bucket) return;
   try {
@@ -251,8 +252,7 @@ export function playerMediaAccess(env: PlayerMediaEnvironment): DeskAccess | und
       return;
     return {
       intake: {
-        connect: (run) =>
-          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", run),
+        connect,
         bucket,
         allowanceMicrousd,
         limitMicrousd: settings.limitMicrousd,

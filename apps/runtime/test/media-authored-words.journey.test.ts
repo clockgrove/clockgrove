@@ -7,6 +7,7 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { expect, it, onTestFinished } from "vitest";
 import { openPrivateGames } from "../local/private-games.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import { playerMediaAccess } from "../src/player-media-intake.js";
 import { privateGameDesk } from "../src/private-game-media.js";
 import { authoredLighthouse, authorsFiles, PAINTED, temporary } from "./authored-pack.js";
 import { standInDesk } from "./media-desk-stand-in.js";
@@ -34,7 +35,14 @@ it("gives all the words with no file, no desk, media off or a text-only app", as
       keys: {},
       directory: await temporary("authored-words"),
       now: Date.now,
-      mediaDesk: withDesk ? privateGameDesk(desk.settings) : undefined,
+      mediaDesk: withDesk
+        ? privateGameDesk(
+            desk.settings,
+            playerMediaAccess(desk.settings, async () => {
+              throw new Error("Authored files require no database");
+            }),
+          )
+        : undefined,
     });
     onTestFinished(() => games.close());
     const { fetch: send } = games.bind(async () => undefined);

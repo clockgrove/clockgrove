@@ -33,11 +33,7 @@ import {
   refusedUpload,
   type SentFile,
 } from "./media-desk.js";
-import {
-  checkPlayerMedia,
-  type PlayerMediaEnvironment,
-  playerMediaAccess,
-} from "./player-media-intake.js";
+import { checkPlayerMedia, type PlayerMediaEnvironment } from "./player-media-intake.js";
 import { playerMediaStore } from "./player-media-store.js";
 import { deskSender, everBrought } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
@@ -54,7 +50,7 @@ export interface PrivateGameDesk extends DeskAccess {
 
 export function privateGameDesk(
   env: MediaDeskSettings,
-  access = playerMediaAccess(env),
+  access: DeskAccess | undefined,
 ): PrivateGameDesk | undefined {
   if (!access) return undefined;
   let cap: BringingCap | undefined;
