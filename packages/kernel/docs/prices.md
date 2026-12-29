@@ -74,4 +74,14 @@ rent. For `shop-sell` (purchase) and `shop-work` (wages), add the held `goodsId`
 to deliver one unit. The pack chooses the resident's accounts. Each accepted act
 records both sides in one commons fact. Replay uses that fact without repricing.
 Visible residents tell their latest purchase or sale in `saleStories`, without
-identifying the other party. Only the participant receives a sale perception.
+identifying the other party. For player trades only the resident participant receives a sale perception.
+For resident sales both parties remember the exchange. Other residents remember it
+only with full sight of the transaction. Their story reports the quantity and unit
+price. Each resident takes their latest story on departure, arrival or return.
+Rent and wages produce no sale story or sale episode.
+
+For a service wage, hold a purse and perform the ordinary `mend` or `plot-water`
+act. The resident and till must be present. The first eligible held purse in
+object id order receives the wage. If none can receive it, the work is refused
+without spending materials. The work event records its payment for replay.
+There is no separate `shop-work` claim for services.

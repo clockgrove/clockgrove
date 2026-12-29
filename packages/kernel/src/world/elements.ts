@@ -58,9 +58,13 @@ export function advanceElements(
   });
 }
 
+type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities"> & {
+  readonly entities: readonly { readonly id: string; readonly protected?: boolean }[];
+};
+
 /** Compile pack data once. The sky contributes shelter only, never a weather cycle. */
 export function initialWorldElements(
-  source: Parameters<typeof elementRules>[0],
+  source: WorldElementSource,
   integratedAt: bigint,
   intervalMs: bigint,
   waters?: WorldElements["waters"],
@@ -80,12 +84,15 @@ export function initialWorldElements(
 }
 
 function compileElements(
-  source: Parameters<typeof elementRules>[0],
+  source: WorldElementSource,
   integratedAt: bigint,
   intervalMs: bigint,
   dynamic: boolean,
 ): WorldElements | undefined {
-  const rules = elementRules(source);
+  const protectedThings = new Set(
+    source.entities.filter((item) => item.protected).map((item) => item.id),
+  );
+  const rules = elementRules(source, undefined, protectedThings);
   if (!rules) {
     // A flooded room can be heard even when the pack tracks no individual things.
     const water = new Map(
@@ -118,7 +125,9 @@ function compileElements(
       id,
       ...(rules.materials.has(id) && { material: rules.materials.get(id)! }),
       ...(rules.capacity.has(id) && { capacity: rules.capacity.get(id)! }),
-      sealed: (["wetness", "heat", "contents"] as const).filter((key) => rules.sealed[key].has(id)),
+      sealed: (["wetness", "heat", "contents"] as const).filter(
+        (key) => rules.sealed[key].has(id) || (key !== "contents" && protectedThings.has(id)),
+      ),
       declared: rules.declared.has(id),
       unburnable: rules.unburnable.has(id),
     })),

@@ -36,9 +36,11 @@ declare module "../family.js" {
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
+    readonly you: PublicVisitor;
     readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
+    readonly lightLeft: NonNullable<LivingScene["lighting"]["lightLeft"]>;
     readonly burning: readonly string[];
     /** Other visitors recognised by sight or sound. */
     readonly people: readonly PublicVisitor[];
@@ -189,7 +191,10 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       playerOnly: true,
       show(look) {
         const acts = playerActs(look);
-        return acts.length ? { playerActs: acts } : {};
+        return {
+          you: look.person(look.visitor.personaId),
+          ...(acts.length && { playerActs: acts }),
+        };
       },
     },
     {
@@ -213,12 +218,10 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 80,
       async show({ client, authorization, visitor, head, view, state, sight }) {
         const { policy, observer } = sight;
-        const hearing = visitorBodySenses(policy).includes("hearing")
-          ? {}
-          : { withoutHearing: true as const };
-        if (!usesVisitorSenses(policy)) return hearing;
+        if (!visitorBodySenses(policy).includes("hearing")) return { withoutHearing: true };
+        if (!usesVisitorSenses(policy)) return {};
         const changes = await visitorHeard(client, authorization, visitor, head);
-        return { ...hearing, ...heardIn(policy, view.spaceId, state, observer.senses, changes) };
+        return heardIn(policy, view.spaceId, state, observer.senses, changes);
       },
     },
   ],

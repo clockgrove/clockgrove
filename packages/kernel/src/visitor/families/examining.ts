@@ -1,16 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import {
-  amountInWords,
-  amountKind,
-  countInWords,
-  guestLabel,
-  hasCharacter,
-  personaHolder,
-  type WorldEntity,
-  type WorldState,
-} from "@clockgrove/domain";
+import { guestLabel, type WorldState } from "@clockgrove/domain";
 import { audibleStandingSounds } from "../../standing-sounds.js";
-import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
+import { sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -24,26 +15,22 @@ import {
   visitorFact,
   visitorFactRecord,
 } from "../loads.js";
-import {
-  FACT_SENSES,
-  type FactSense,
-  type FactValue,
-  factInWords,
-  THING_FACTS_SENSED,
-} from "../plain-facts.js";
-import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
+import { type FactSense, type FactValue, factInWords, THING_FACTS_SENSED } from "../plain-facts.js";
+import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
+import { declaredFacts, type ExaminedFact, placeElementFacts } from "../sensed-facts.js";
 import {
-  declaredFacts,
-  type ExaminedFact,
-  placeElementFacts,
-  sensedElements,
-} from "../sensed-facts.js";
-import { ASH_DESCRIPTION, identifiableItem, visitorItem, visitorItemById } from "../things.js";
+  ALTERED,
+  EXAMINATION_SENSES,
+  type ExaminationSense,
+  type Reading,
+  readThing,
+} from "../thing-readings.js";
+import { identifiableItem, visitorItem, visitorItemById } from "../things.js";
 
-export const EXAMINATION_SENSES = ["look", "listen", "touch", "smell", "taste"] as const;
-export type ExaminationSense = (typeof EXAMINATION_SENSES)[number];
+export { EXAMINATION_SENSES, type ExaminationSense };
+
 const channel = {
   look: "sight",
   listen: "hearing",
@@ -51,8 +38,6 @@ const channel = {
   smell: "smell",
   taste: "taste",
 } as const;
-type Reading = Omit<ExaminedFact, "senses"> & { readonly senses: readonly (FactSense | "taste")[] };
-
 function informative(
   facts: readonly Reading[],
   {
@@ -79,97 +64,6 @@ export interface Examined {
   readonly name: string;
   readonly text: string;
   readonly facts: readonly Reading[];
-}
-
-/** The facts told of any thing, in the order they are told. */
-const TOLD = ["mass", "size", "material", "condition", "bears", "moves"] as const;
-/** Where the pack put a thing at first: told only of what nobody can have moved since. */
-const PLACED = ["heldBy", "restsOn"] as const;
-/** The changes after which the condition a thing began in no longer holds. */
-const ALTERED: ReadonlySet<string> = new Set(["marked", "opened", "broken", "consumed"]);
-
-type Learned = Omit<ExaminedFact, "senses"> & { readonly by: readonly FactSense[] };
-
-/**
- * A thing's plain facts as the world holds them now, before any sense is asked. How many there are
- * of an amount is counted only for whoever holds it, as `countedAmounts` does.
- */
-function factsOf(
-  policy: CarryingMap,
-  state: WorldState,
-  thing: WorldEntity,
-  inHand: boolean,
-): Learned[] {
-  const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
-  const tell = (fact: string, by: readonly FactSense[], value: unknown): Learned[] =>
-    value === undefined ? [] : [{ fact, by, ...factInWords(fact, value as FactValue, strength) }];
-  const authored = (fact: string, subject: string = thing.objectId) => {
-    const record = visitorFactRecord(policy, subject, fact);
-    return record?.secret ? undefined : record?.value;
-  };
-  const sensed = (fact: string) =>
-    FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
-  if (state.elements?.things[thing.objectId]?.ash)
-    return [
-      ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
-      {
-        fact: "condition",
-        by: ["sight", "touch", "smell"],
-        value: "ash",
-        words: ASH_DESCRIPTION,
-      },
-    ];
-  // What was divided off an amount is made of what that is made of.
-  const source = thing.partOf ?? thing.objectId;
-  const material = visitorFactRecord(policy, source, "material")?.secret
-    ? undefined
-    : (thing.physics?.material ?? authored("material", source));
-  const { condition, injury } = visibleInjury(policy, thing);
-  const changes = useConditions(condition);
-  const altered = changes.some(({ value }) => ALTERED.has(value));
-  const kind =
-    thing.individual === undefined ? amountKind(policy, thing.resource?.kind) : undefined;
-  const fixed = ceilingOf(policy, thing.archetypeId) === "anchored";
-  return [
-    ...[...TOLD, ...(fixed ? PLACED : [])].flatMap((fact) =>
-      tell(
-        fact,
-        sensed(fact),
-        fact === "mass"
-          ? feltMass(policy, state, thing.objectId)
-          : fact === "material"
-            ? material
-            : fact === "condition"
-              ? (injury ?? (altered ? undefined : authored(fact)))
-              : authored(fact),
-      ),
-    ),
-    ...changes.map((change) => ({
-      fact: "condition",
-      by: ["sight", "touch"] as const,
-      ...change,
-    })),
-    ...(thing.burning
-      ? [
-          {
-            fact: "condition",
-            by: ["sight", "touch"] as const,
-            value: "burning",
-            words: "It is burning.",
-          },
-        ]
-      : []),
-    ...(kind
-      ? [
-          {
-            fact: "amount",
-            by: COUNTED_BY,
-            value: inHand ? thing.resource!.quantity : countInWords(thing.resource!.quantity),
-            words: amountInWords(kind, thing.resource!.quantity),
-          },
-        ]
-      : []),
-  ];
 }
 
 const PLACE = {
@@ -406,7 +300,7 @@ export function feltOnLift(
 export function examineThing(
   policy: CarryingMap,
   current: MobilityState,
-  visitor: Here,
+  visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
   target: string,
   sense?: ExaminationSense,
 ):
@@ -435,65 +329,16 @@ export function examineThing(
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
   const senses = selected(sensesReaching(policy, thing, lit), sense);
-  const own = visitorFact(policy, VISITOR_BODY_KIND, "senses") ?? policy.bodySenses;
-  const canTaste =
-    (sense === undefined || sense === "taste") &&
-    !hasCharacter(thing) &&
-    (!Array.isArray(own) || own.includes("taste"));
-  let tasted = false;
-  const facts: Reading[] = factsOf(policy, current.state, thing, inHand).flatMap(
-    ({ by, fact, value, words }) => {
-      const told: (FactSense | "taste")[] = senses.filter((sense) => by.includes(sense));
-      if (canTaste && by.includes("smell") && (fact === "material" || fact === "condition")) {
-        tasted = true;
-        if (sense === "taste") told.push("taste");
-      }
-      return told.length ? [{ fact, senses: told, value, words }] : [];
-    },
-  );
-  const elements = current.state.elements;
-  const reading = elements?.things[objectId];
-  if (reading && !policy.secretElements?.has(objectId)) {
-    const fuel = elements?.fuels.find((f) => f.id === objectId);
-    facts.push(...sensedElements(reading, fuel, senses));
-  }
-  const seen = senses.includes("sight") && !reading?.ash;
-  const writing = seen
-    ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
-    : undefined;
-  if (writing?.words)
-    facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
-  // What an act made or divided off already says how many it is in its description.
-  const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
-  const marks =
-    (seen || senses.includes("touch")) &&
-    forceMarks(
-      thingFasteningHold(
-        policy.fastenings ?? [],
-        current.state.fastenings ?? {},
-        objectId,
-        current.state,
-      ),
-    );
-  if (marks)
-    facts.push({
-      fact: "force",
-      value: "broken",
-      words: marks.trim(),
-      senses: senses.filter((by) => by === "sight" || by === "touch"),
-    });
   const sounds = soundsAt(policy, current.state, visitor, senses, objectId);
-  const text = [
-    ...(seen ? [view.description] : []),
-    ...(sense === "listen" ? sounds : []),
-    ...(marks ? [marks.trim()] : []),
-    ...(more.length
-      ? more.map(({ words }) => words)
-      : marks || writing?.notice || (sense === "listen" && sounds.length)
-        ? []
-        : ["You notice nothing more about it."]),
-    ...(writing?.notice ? [writing.notice] : []),
-  ].join(" ");
+  const { facts, text, seen, tasted, writing } = readThing(
+    policy,
+    current.state,
+    visitor,
+    thing,
+    inHand,
+    senses,
+    { description: view.description, sense, sounds },
+  );
   return {
     ok: true,
     objectId,

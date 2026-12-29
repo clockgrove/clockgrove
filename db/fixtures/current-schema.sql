@@ -8,6 +8,11 @@ VALUES ('tenant-fixture', 'principal-fixture');
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-fixture', 'world-fixture', 'ready');
 
+INSERT INTO clockgrove.player_media_checks(tenant_id,world_id,sender,kind,mode,budget_world,ceiling,state,expires_at,job)
+  VALUES ('tenant-fixture', 'world-fixture', 'viewer', 'photo', 'open', 'world-fixture', 1, 'file', NULL,'00000000-0000-4000-8000-000000000001');
+INSERT INTO clockgrove.player_media_counts VALUES ('tenant-fixture', 'world-fixture', 'held', 1);
+INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
+  VALUES ('tenant-fixture',clockgrove.media_world_digest('tenant-fixture','world-fixture'),'00000000-0000-4000-8000-000000000002');
 -- Live history has no branch retention deadline.
 INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, archived_at)
 VALUES ('tenant-fixture', 'world-fixture', 'timeline-fixture', NULL);

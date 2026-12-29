@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 15
-// test-claim: Each player gets the author's opening before the first look in each world and again only on recap.
+// test-claim: Each player gets the author's opening before the first look in each world and again only on recap. Their identity and game goals return with them.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,28 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const pack = await packWith(join(import.meta.dirname, "../../../worlds/tallowmere"), work, {
+      visitors: (policy) => {
+        const race = {
+          name: "Town race",
+          about: "Find the finish before the others.",
+          players: { min: 1, max: 2 },
+          endings: [
+            {
+              id: "found",
+              name: "Tea",
+              how: "Reach the tea house.",
+              says: "Race over.",
+              when: { is: "player-in", space: "tallowmere.tea-house" },
+              result: "win",
+              others: "loss",
+            },
+          ],
+        };
+        policy.games = [
+          { ...race, id: "race", start: { on: "world" } },
+          { ...race, id: "extra", name: "Extra race", start: { on: "players" } },
+        ];
+      },
       clock: (clock) => {
         clock.time = "play";
       },
@@ -40,24 +62,59 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
           Object.keys(answer).indexOf("look"),
         );
       }
+      const goal = {
+        id: "game-1",
+        game: { id: "race", name: "Town race", about: "Find the finish before the others." },
+        endsWhen: [
+          {
+            by: "goal",
+            who: "any",
+            how: "The game ends when a player reaches a place.",
+            result: "win",
+            others: "loss",
+          },
+        ],
+      };
       const town = await play("play_join");
       first(town);
-      const home = await play("play_start", { token: town.token, time: "play" });
+      const home = await play("play_start", { token: town.token, time: "play", name: "Robin" });
       first(home);
+      expect(home.goals).toEqual([goal]);
+      expect(home.look.you).toEqual({ id: home.personaId, name: "Robin", kind: "visitor" });
       expect(home.time.moves).toBe("play");
       const host = { token: home.token };
       expect(await play("play_look", host)).not.toHaveProperty("opening");
-      const friend = await play("play_join", { invitation: home.invitation });
+      const friend = await play("play_join", { invitation: home.invitation, name: "Ash" });
       first(friend);
       expect(friend.personaId).not.toBe(home.personaId);
+      for (const [player, name] of [
+        [home, "Robin"],
+        [friend, "Ash"],
+      ] as const) {
+        const { look } = await play("play_look", { token: player.token });
+        expect(look.you).toEqual({ id: player.personaId, name, kind: "visitor" });
+      }
       for (const { token } of [town, home, friend]) {
-        expect(await play("play_join", { token })).not.toHaveProperty("opening");
+        const back = await play("play_join", { token });
+        expect(back).not.toHaveProperty("opening");
+        expect(back.goals).toEqual([goal]);
         expect((await play("play_recap", { token })).opening).toBe(opening);
       }
+      const extra = await play("play_act", {
+        ...host,
+        action: { kind: "game-start", game: "extra" },
+      });
+      expect(extra.goals).toEqual([
+        goal,
+        { ...goal, id: "game-2", game: { ...goal.game, id: "extra", name: "Extra race" } },
+      ]);
+      expect((await play("play_join", { token: friend.token })).goals).toEqual([goal]);
       await play("play_leave", { token: town.token });
       expect(await play("play_join", { token: town.token })).not.toHaveProperty("opening");
       const { invitation } = await play("play_invite", { ...host, kind: "watch" });
       const watcher = await play("play_join", { invitation });
+      expect(watcher.look).not.toHaveProperty("you");
+      expect(watcher).not.toHaveProperty("goals");
       expect(watcher.as).toBe("watch");
       expect(watcher).not.toHaveProperty("opening");
       expect(await play("play_recap", { token: watcher.token })).not.toHaveProperty("opening");

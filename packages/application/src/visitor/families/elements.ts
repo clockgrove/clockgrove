@@ -11,6 +11,7 @@ import {
   visitorInventory,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
+import { confirmationOf, confirming, withoutConfirmation } from "../confirming.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -21,7 +22,7 @@ import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    elements: { readonly element: VisitorElementAction };
+    elements: { readonly element: VisitorElementAction; readonly confirmCommandId?: string };
   }
 }
 
@@ -32,7 +33,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
   perceived: true,
   decode({ payload }) {
     const { action } = payload;
-    if (!holdsOnly(payload, "action") || !isRecord(action)) return;
+    if (!holdsOnly(withoutConfirmation(payload), "action") || !isRecord(action)) return;
     const element = decodeAction<VisitorElementAction>(
       {
         pour: "into" in action ? ["objectId", "into"] : ["objectId"],
@@ -41,7 +42,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       action,
       (_, value) => typeof value === "string" && value.length > 0,
     );
-    return element && joined({ element });
+    return element && joined({ element, ...confirmationOf(payload) });
   },
   reads: (_, { world }) => (world.structure ? undefined : { localVisitors: true }),
   offers({ state, things, act }) {
@@ -79,7 +80,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     }
     return offers;
   },
-  run(act, { element }) {
+  run(act, { element, confirmCommandId }) {
     const decision = decideVisitorElement(
       act.behavior.policy,
       act.policy,
@@ -88,6 +89,11 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       element,
     );
     if (!decision.ok) return recordFact(act, decision);
+    const warning = confirming(act, element, confirmCommandId !== undefined).falls(
+      [],
+      decision.caught ? "This will set the target on fire. It can burn to ash." : undefined,
+    );
+    if (warning) return warning;
     const contact = decision.fact.act;
     const acts =
       contact.kind === "hold"

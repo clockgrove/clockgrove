@@ -155,6 +155,7 @@ export function visitorUseLimit(
     readonly asked?: { readonly by: WorldPersonaId };
     /** Whoever does it, when that is a character acting as a persona of its own. */
     readonly person?: Holder;
+    readonly resident?: boolean;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
@@ -245,6 +246,8 @@ export function visitorUseLimit(
     targetId,
   );
   if (lacking) return lacking;
+  if ((use === "strike" || use === "pry") && targetPolicy.protected)
+    return refuse("state-condition", "That condition is final.");
   const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
   const lost = useTakes(policy, use, target);
   const { condition, grade } = settled;

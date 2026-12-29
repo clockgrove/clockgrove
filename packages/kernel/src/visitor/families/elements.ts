@@ -146,6 +146,7 @@ export function decideVisitorElement(
   return {
     ok: true,
     fact,
+    caught: step.changes.some((change) => change.kind === "caught"),
     state: { ...state, elements: { ...elements, ...step.elements } },
   } as const;
 }

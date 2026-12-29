@@ -6,6 +6,7 @@ import { materialQuantitySchema, resourceKindSchema } from "../components/catalo
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { ContainmentEventData } from "../events/containment-events.js";
 import { declare } from "../events/declaration.js";
+import { livesKept } from "../lifecycle/lifecycle.js";
 import { isOwnershipPass, type OwnershipPass } from "../ownership.js";
 import type { WorldSection } from "../section.js";
 
@@ -111,7 +112,8 @@ const exchange = {
 const sale = z
   .strictObject({
     actorId: id,
-    side: z.enum(["bought", "sold"]),
+    side: z.enum(["bought", "sold", "saw"]),
+    quantity: positive.optional(),
     kind: resourceKindSchema,
     money: resourceKindSchema,
     unitPrice: positive,
@@ -120,11 +122,12 @@ const sale = z
 const sales = z
   .array(sale)
   .min(1)
-  .max(2 * MAX_STALLS)
+  // One per resident, including witnesses who need no listing.
   .refine((rows) => new Set(rows.map((row) => row.actorId)).size === rows.length);
 const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("shop-buy"), ...exchange }),
   z.strictObject({ action: z.enum(["shop-sell", "shop-work"]), ...exchange, offerId: id }),
+  z.strictObject({ action: z.literal("shop-service"), ...payment, receipt, offerId: id }),
   z.strictObject({ action: z.literal("shop-rent"), ...payment, offerId: id }),
   z.strictObject({ action: z.literal("stall-post"), stall }),
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
@@ -160,7 +163,13 @@ const paymentTerms = {
   amount: positive,
 };
 const playerOffer = z
-  .discriminatedUnion("purpose", [
+  .union([
+    z.strictObject({
+      ...paymentTerms,
+      purpose: z.literal("wages"),
+      service: z.enum(["mend", "plot-water"]),
+      targetId: id,
+    }),
     z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
     z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
   ])
@@ -183,7 +192,10 @@ type Payment = Readonly<{
       actorId: ObjectId;
       payeeId: ObjectId;
       money: Transfer;
-    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number } | { purpose: "wages" | "rent" })
+    } & (
+      | { purpose: "sale"; goods: Transfer; unitPrice: number; witnesses?: readonly ObjectId[] }
+      | { purpose: "wages" | "rent" }
+    )
   >;
 }>;
 
@@ -220,8 +232,12 @@ export const shopsSection: WorldSection<"shops"> = {
     },
     saleStories: {
       order: 91,
-      check({ saleStories }) {
-        if (saleStories !== undefined && !sales.safeParse(saleStories).success)
+      check(state) {
+        const { saleStories } = state;
+        if (
+          saleStories !== undefined &&
+          (saleStories.length > livesKept(state) || !sales.safeParse(saleStories).success)
+        )
           throw new DomainValidationError("state.saleStories", "invalid resident sale");
       },
     },
@@ -253,9 +269,28 @@ export const shopsSection: WorldSection<"shops"> = {
     )
       throw new DomainValidationError("event.payload", "invalid payment");
     const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
-    return p.purpose === "sale"
-      ? changeAmounts(paid, { type: "resource.transferred", payload: p.goods })
-      : paid;
+    if (p.purpose !== "sale") return paid;
+    const participants = [p.actorId, p.payeeId, ...(p.witnesses ?? [])];
+    const audience = new Set<string>(participants);
+    if (audience.size !== participants.length)
+      throw new DomainValidationError("event.payload.witnesses", "duplicate sale observer");
+    const stories = participants.map(
+      (actorId): z.infer<typeof sale> => ({
+        actorId,
+        kind: p.goods.kind,
+        money: p.money.kind,
+        unitPrice: p.unitPrice,
+        quantity: p.goods.quantity,
+        side: actorId === p.actorId ? "bought" : actorId === p.payeeId ? "sold" : "saw",
+      }),
+    );
+    return {
+      ...changeAmounts(paid, { type: "resource.transferred", payload: p.goods }),
+      saleStories: [
+        ...(paid.saleStories ?? []).filter((row) => !audience.has(row.actorId)),
+        ...stories,
+      ],
+    };
   },
   policy: {
     shops: {
@@ -274,6 +309,7 @@ export const shopsSection: WorldSection<"shops"> = {
             "policy.shops.money",
             "expected a declared amount that splits",
           );
+        const services = new Set<string>();
         const offerIds = new Set<string>();
         for (const [index, offer] of result.data.playerOffers?.entries() ?? []) {
           if (offerIds.has(offer.id))
@@ -282,6 +318,15 @@ export const shopsSection: WorldSection<"shops"> = {
               "expected a unique player offer",
             );
           offerIds.add(offer.id);
+          if ("service" in offer) {
+            const job = `${offer.service}:${offer.targetId}`;
+            if (services.has(job))
+              throw new EnvironmentValidationError(
+                `policy.shops.playerOffers.${index}.targetId`,
+                "expected one wage per service and target",
+              );
+            services.add(job);
+          }
         }
         const stock = new Set<string>();
         const sellers = new Set(result.data.listings.map((entry) => entry.actorId));

@@ -1,4 +1,5 @@
 import type { GuestCommand, GuestFamily } from "../family.js";
+import { gameGoals } from "../game-goals.js";
 import { type Fields, list } from "../schema.js";
 
 declare module "../family.js" {
@@ -10,6 +11,8 @@ declare module "../family.js" {
     readonly exits: readonly {
       readonly id: unknown;
       readonly name?: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly to?: unknown;
     }[];
   }
@@ -22,10 +25,11 @@ const enterable = (seen: Fields) => [
 
 /** Named as the reply names it: the place it shows, else an exit's destination. */
 const arrive: GuestCommand["seen"] = (_sent, { placeId }, { place, exits }) => {
+  const destination =
+    placeId === place.id ? place : exits.find(({ to }) => to !== undefined && to === placeId);
   const name =
-    placeId === place.id
-      ? place.name
-      : exits.find(({ to }) => to !== undefined && to === placeId)?.name;
+    destination?.name &&
+    (destination.article ? `${destination.article} ${destination.name}` : destination.name);
   return name ? `You arrive in ${name}.` : "You arrive.";
 };
 
@@ -43,7 +47,15 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
           const exits = list(seen.exits);
           const visible = new Set(exits.map(({ name }) => name));
           return [
-            ...exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+            ...exits.map(
+              ({
+                name,
+                destination,
+                to,
+                destinationArticle: article,
+                destinationProper: proper,
+              }) => ({ id: name, name: destination, to, proper, article }),
+            ),
             ...enterable(seen)
               .filter((id) => !visible.has(id))
               .map((id) => ({ id })),
@@ -64,7 +76,7 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
           text: "You are on your way to another place of this world. Play with this token from now on, and look to see when you are there. Once you have left the world, the token you came with joins it again.",
         },
   commands: {
-    "visitor.join": { entering: true, seen: arrive },
+    "visitor.join": { entering: true, report: gameGoals, seen: arrive },
     "visitor.move": {
       partitionRevision: true,
       seen: arrive,

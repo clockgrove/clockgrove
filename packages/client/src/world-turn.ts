@@ -6,6 +6,8 @@ import {
   record,
   type ScenePerception,
   string,
+  turnAct,
+  turnNarrator,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
 import {
@@ -47,25 +49,33 @@ function flag(value: unknown, path: string) {
   if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
   return value;
 }
+const reading = { proper: yes, article: string };
 const look = lenient(
   {
     spaceId: string,
     name: string,
     description: string,
     /** Move by local name. Only known or signposted ways include to and destination. */
-    exits: list(lenient({ name: string }, { to: string, destination: string })),
+    exits: list(
+      lenient(
+        { name: string },
+        { to: string, destination: string, destinationProper: yes, destinationArticle: string },
+      ),
+    ),
     entities: list(
       lenient(
         { id: string, name: string, description: string },
-        { lit: flag, container: lenient({ id: string, name: string }) },
+        { ...reading, lit: flag, container: lenient({ id: string, name: string }, reading) },
       ),
     ),
   },
   {
+    ...reading,
     opening: string,
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
+    lightLeft: fields({ id: string, name: string, left: integer, capacity: integer }, reading),
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
@@ -91,7 +101,9 @@ const look = lenient(
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** One row per possession, even when several share a handle. */
-    carried: list(lenient({ id: string, name: string, description: string }, { lit: flag })),
+    carried: list(
+      lenient({ id: string, name: string, description: string }, { ...reading, lit: flag }),
+    ),
     loadGrams: integer,
     holding: lenient(
       {
@@ -102,7 +114,7 @@ const look = lenient(
     /** The visitors this player recognises. */
     people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** The characters this player can talk with. */
-    residents: list(lenient({ id: string, name: string })),
+    residents: list(lenient({ id: string, name: string }, reading)),
     enterable: list(string),
     sounds: list(string),
     withoutHearing: yes,
@@ -268,6 +280,7 @@ export const decodeWorldTurnRecord = fields(
         "fasten",
         "unfasten",
         "force",
+        "bar",
       ),
       target: string,
     }),
@@ -292,18 +305,17 @@ function performedAct(
       return { kind: act.kind === "placeInContainer" ? "put" : act.kind, target: act.objectId };
     }
     case "sense":
-      return result.lightChanged && "target" in action.action
-        ? { kind: action.action.kind, target: action.action.target }
+      return "target" in action.action
+        ? turnAct(action.action.kind, action.action, result)
         : undefined;
+    case "referee":
+      return result.chosenEffect;
     case "fasten":
     case "unfasten":
     case "force":
-      if (
-        result.fastening === "fastened" ||
-        result.fastening === "open" ||
-        result.fastening === "forced"
-      )
-        return { kind: action.kind, target: action.target };
+    case "brace":
+    case "bar":
+      return turnAct(action.kind, action, result);
   }
   return undefined;
 }
@@ -318,12 +330,25 @@ export function worldTurnRecord(
   before?: WorldTurn,
 ): WorldTurnRecord {
   type Line = WorldTurnRecord["lines"][number];
+  const { spoken, display } = turnNarrator(
+    [
+      { id: look.spaceId, name: look.name },
+      ...look.entities,
+      ...look.entities.map(({ container }) => container),
+      ...(look.made ?? []),
+      ...(look.carried ?? []),
+      ...(look.people ?? []),
+      ...(look.residents ?? []),
+      ...perceived.map(({ speech }) => speech?.speaker),
+    ],
+    look.inventory,
+  );
   const heard = look.withoutHearing ? [] : (look.soundChanges ?? []);
   const changes = new Map(
     heard.map(({ eventId, kind, text, sound, exit, distanceM }): [string, Line] => [
       eventId,
       {
-        text,
+        text: spoken(text) || "The sound changes.",
         change: {
           kind,
           ...(sound === undefined ? {} : { sound }),
@@ -335,7 +360,9 @@ export function worldTurnRecord(
   );
   const earlier = new Set(before?.look.soundChanges?.map(({ eventId }) => eventId));
   const cited = new Set<string>();
-  const lines: Line[] = told === undefined ? [] : [{ text: told }];
+  const lines: Line[] = [];
+  const outcome = told && spoken(told);
+  if (outcome) lines.push({ text: outcome });
   for (const { category, text, speech, eventIds = [] } of perceived) {
     const id =
       eventIds.find((eventId) => changes.has(eventId)) ??
@@ -348,12 +375,19 @@ export function worldTurnRecord(
     if (id !== undefined) {
       cited.add(id);
       lines.push(changes.get(id) as Line);
-    } else if (speech?.kind === "emote")
-      lines.push({ text: `${speech.speaker.name} ${speech.text}` });
-    else if (speech !== undefined) {
-      const { name, kind } = speech.speaker;
-      lines.push({ text: speech.text, speaker: { name, kind } });
-    } else if (text !== undefined && category !== HEARING) lines.push({ text });
+    } else if (speech !== undefined) {
+      const name = display(speech.speaker.name, "Someone");
+      const words = spoken(speech.text);
+      if (words)
+        lines.push(
+          speech.kind === "emote"
+            ? { text: `${name} ${words}` }
+            : { text: words, speaker: { name, kind: speech.speaker.kind } },
+        );
+    } else if (text !== undefined && category !== HEARING) {
+      const words = spoken(text);
+      if (words) lines.push({ text: words });
+    }
   }
   if (before !== undefined)
     for (const [eventId, line] of changes)
@@ -361,15 +395,24 @@ export function worldTurnRecord(
   const performed = look.withoutHearing ? undefined : performedAct(command, look.spaceId);
   return {
     ...(performed && { performed }),
-    place: { id: look.spaceId, name: look.name, description: look.description },
-    ...(look.people?.length && { people: look.people.map((person) => person.name) }),
+    place: {
+      id: look.spaceId,
+      name: display(look.name, "Somewhere"),
+      description: spoken(look.description) || "You are here.",
+    },
+    ...(look.people?.length && {
+      people: look.people.map((person) => display(person.name, "Someone")),
+    }),
     things: [
       ...look.entities.map(({ id, name, container }) => ({
         id,
-        name,
-        ...(container && { contained: true as const, holder: container.name }),
+        name: display(name, "Something"),
+        ...(container && {
+          contained: true as const,
+          holder: display(container.name, "something"),
+        }),
       })),
-      ...(look.made ?? []).map(({ id, name }) => ({ id, name })),
+      ...(look.made ?? []).map(({ id, name }) => ({ id, name: display(name, "Something") })),
     ],
     carried: look.inventory ?? [],
     ...(look.withoutHearing && { withoutHearing: true }),

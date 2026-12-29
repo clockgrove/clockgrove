@@ -6,6 +6,7 @@ import {
   heardStandingSounds,
   livingDoor,
   lookAsVisitor,
+  nameReading,
   thingFasteningHold,
   visitorBodySenses,
   visitorHandle,
@@ -62,8 +63,15 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   }
   const visitors = people.map(read.person);
   const radio = radioRecord({
-    place: { id: view.spaceId, name: view.name, description: view.description },
+    place: {
+      id: view.spaceId,
+      name: view.name,
+      ...nameReading(view),
+      description: view.description,
+    },
     people: visitors,
+    carried,
+    residents,
     things: view.entities,
     made,
     inventory: carried.map(({ id }) => id),
@@ -96,11 +104,14 @@ export async function readVisitorTurn(read: SightedRead): Promise<
         entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
       },
       light: lighting.light,
+      ...(lighting.lightLeft && { lightLeft: lighting.lightLeft }),
       inventory: carried,
       people: [
         ...visitors,
-        ...view.entities.flatMap(({ id, name }) =>
-          residents.has(id) ? [{ id, name, kind: "inhabitant" as const }] : [],
+        ...view.entities.flatMap(({ id, name, ...item }) =>
+          residents.has(id)
+            ? [{ id, name, ...nameReading(item), kind: "inhabitant" as const }]
+            : [],
         ),
       ],
     },

@@ -92,6 +92,12 @@ export function episodeSaliencePolicy(
         VisitorTransition: SALIENCE_POLICY.threshold,
       },
     };
+  if (sourceEventType === "shop.paid")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-sale-salience@1",
+      eventWeights: { ...SALIENCE_POLICY.eventWeights, "shop.paid": SALIENCE_POLICY.threshold },
+    };
   if (sourceEventType === "visitor.use")
     return {
       ...SALIENCE_POLICY,

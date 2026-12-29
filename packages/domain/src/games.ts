@@ -51,6 +51,15 @@ if (factsByAction.size !== optionFacts.length) throw new Error("duplicate game o
 if (Object.keys(gameActFields).length !== gameActs.length)
   throw new Error("duplicate game option act");
 
+/** A seat learns its own result, never the source, table or identities of other players. */
+export function gameEndingFor(fact: GameFact, reader: GamePerson) {
+  if (fact.action !== "game-ended") return;
+  const seat = fact.players.find((one) => samePerson(one, reader));
+  if (!seat) return;
+  const { gameId, game, ending, says } = fact;
+  return { gameId, game, ending, says, result: seat.result, score: seat.score };
+}
+
 export function gameReceipt(fact: GameFact) {
   return {
     action: fact.action,
@@ -693,9 +702,13 @@ export interface EngineKept {
   readonly sent: number;
 }
 
+const discardedOrder = z.strictObject({ ...person, round: count.min(1) });
+type DiscardedOrder = z.infer<typeof discardedOrder>;
+
 /** What the journal keeps of an undo: how many acts, whose, and what stays. */
 export interface UndoneFact {
   readonly action: "undone";
+  readonly discarded?: readonly DiscardedOrder[] | undefined;
   readonly acts: number;
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];
@@ -705,6 +718,7 @@ export interface UndoneFact {
 
 const undoneSchema = z.strictObject({
   action: z.literal("undone"),
+  discarded: z.array(discardedOrder).optional(),
   acts: count,
   players: z.array(id),
   kept: z.array(
@@ -725,6 +739,49 @@ const undoneSchema = z.strictObject({
 export function undoneFactOf(value: unknown): UndoneFact | undefined {
   const parsed = undoneSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
+}
+
+/** An undo must never bring back the old contents of an edited or withdrawn order.
+ * Carry just the affected seats through repeated rewinds, including returns to a save. */
+export function discardedOrders(restored: GamesState | undefined, facts: readonly unknown[]) {
+  const key = (gameId: string, round: number, who: GamePerson) =>
+    JSON.stringify([gameId, round, personKey(who)]);
+  const pending = new Map<string, DiscardedOrder>();
+  for (const { gameId, turn, sealed } of restored?.open ?? []) {
+    if (!turn?.round) continue;
+    for (const who of sealed ?? [])
+      pending.set(key(gameId, turn.round, who), {
+        gameId,
+        round: turn.round,
+        ...personOf(who),
+      });
+  }
+  if (!pending.size) return {};
+  const discarded: DiscardedOrder[] = [];
+  for (const value of facts) {
+    const fact = gameFactOf(value);
+    for (const edit of fact?.action === "game-orders"
+      ? [fact]
+      : (undoneFactOf(value)?.discarded ?? [])) {
+      const id = key(edit.gameId, edit.round, edit);
+      const seat = pending.get(id);
+      if (!seat) continue;
+      discarded.push(seat);
+      pending.delete(id);
+    }
+  }
+  return discarded.length ? { discarded } : {};
+}
+
+/** Use the ordinary withdrawal reducer on both replay and live restoration. */
+export function forgetDiscardedOrders(state: WorldState, discarded: UndoneFact["discarded"]) {
+  if (!state.games || !discarded?.length) return state;
+  const games = discarded.reduce(
+    (held, seat) =>
+      applyGameFact(held, { action: "game-orders", ...seat, given: false }, state.simulationTime),
+    state.games,
+  );
+  return { ...state, games };
 }
 
 /** The points of `facts`, taken back, that the pack keeps through an undo and `restored` does not hold. */

@@ -45,6 +45,7 @@ export function committedOutcome(value: Fields, events: readonly Fields[]): Fiel
     placeId: value.visitorSpaceId,
     ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
     ...said,
+    ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };
   receipts.set(outcome, value);

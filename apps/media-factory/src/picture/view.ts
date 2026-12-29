@@ -58,7 +58,7 @@ export interface View {
     readonly taken: readonly { readonly id: string; readonly name: string }[];
     /** Things carried then and in view now. */
     readonly dropped: readonly { readonly id: string; readonly name: string }[];
-    /** Things carried now that the last look showed nowhere. */
+    /** Things newly carried without a preceding sighting or fresh find. */
     readonly gained: readonly { readonly id: string; readonly name: string }[];
     /** Things in view now that were neither in view nor carried then; none after a move. */
     readonly appeared: readonly { readonly id: string; readonly name: string }[];
@@ -262,7 +262,10 @@ export function buildView(
   const more = without(current.carried, last.carried);
   const fewer = without(last.carried, current.carried);
   const came = more.filter(not(same(fewer)));
-  const reachable = among([...last.things, ...(before?.found ?? [])]);
+  // A remembered touch find in darkness is neither a sighting nor a fresh discovery.
+  const visible =
+    last.light === "dark" ? last.things.filter((thing) => thing.lit !== undefined) : last.things;
+  const reachable = among([...visible, ...(before?.found ?? [])]);
   const wentDown = among(fewer);
   const shownBefore = same([...last.things, ...last.carried]);
   const shownNow = same([...current.things, ...current.carried]);

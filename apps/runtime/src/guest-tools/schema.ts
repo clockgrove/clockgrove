@@ -33,6 +33,20 @@ export const message = (body: unknown) =>
     ? (body as Record<string, unknown>)
     : undefined;
 
+/** Compare JSON objects independently of field order, including inside arrays. */
+export function orderedJson(value: unknown) {
+  return JSON.stringify(value, (_, item: unknown) => {
+    const fields = message(item);
+    return fields
+      ? Object.fromEntries(
+          Object.keys(fields)
+            .sort()
+            .map((key) => [key, fields[key]]),
+        )
+      : item;
+  });
+}
+
 export type Fields = Record<string, unknown>;
 export const list = (value: unknown) =>
   (Array.isArray(value) ? value : []).flatMap((v): Fields[] => {

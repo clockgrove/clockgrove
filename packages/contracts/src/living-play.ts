@@ -154,6 +154,7 @@ const speech = fields({
   speaker: fields({ id: string, name: string, kind: string }),
 });
 const look = fields({
+  you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
   place: named,
   speech: maybe(list(speech)),
   things: list(named),
@@ -180,7 +181,25 @@ const state = {
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
   unobserved: maybe(record),
 };
+const gameResult = choice("win", "loss", "neither");
 const view = {
+  goals: maybe(
+    list(
+      fields({
+        id: string,
+        game: fields({ id: string, name: string, about: string }),
+        endsWhen: list(
+          fields({
+            by: choice("goal"),
+            how: string,
+            who: choice("any", "all"),
+            result: gameResult,
+            others: gameResult,
+          }),
+        ),
+      }),
+    ),
+  ),
   opening: maybe(string),
   ...state,
   perceived: maybe(list(string)),
@@ -230,6 +249,18 @@ const refused = fields({
   undoId: maybe(string),
 });
 const accepted = fields({
+  endings: maybe(
+    list(
+      fields({
+        gameId: string,
+        game: string,
+        ending: string,
+        says: string,
+        result: gameResult,
+        score: integer,
+      }),
+    ),
+  ),
   status: choice("committed", "waiting", "pending", "waited"),
   text: maybe(string),
   code: maybe(string),

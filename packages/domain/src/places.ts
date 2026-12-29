@@ -270,7 +270,7 @@ export function splitIntoPlaces(
     placeNamedBy(`policy.shops.playerOffers[${index}]`, [
       offer.actorId,
       offer.tillId,
-      offer.purpose === "rent" ? undefined : offer.receiveId,
+      "service" in offer ? offer.targetId : "receiveId" in offer ? offer.receiveId : undefined,
     ]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
@@ -280,6 +280,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.stalls ||
+    state.saleStories ||
     state.quoteRevisions ||
     state.visitors ||
     state.privateHoldings ||
@@ -425,6 +426,7 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly saleStories?: WorldState["saleStories"];
   readonly residentRounds?: WorldState["residentRounds"];
   /** A refused round crossing resumes at the exit it tried. */
   readonly roundReturn?: NonNullable<WorldState["residentRounds"]>[number];
@@ -474,6 +476,10 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  /** Only a trusted recall answer returns the root to its first placement. */
+  readonly recall?: true;
+  /** Visitor key retained at departure for compensation if arrival fails. */
+  readonly wornBy?: string;
   /** The party was already exposed when it left the source partition. */
   readonly fromDeepWater?: true;
   readonly tracks?: readonly import("./footprints.js").Track[];
@@ -525,6 +531,7 @@ export type PlaceEventData =
       payload: AnswersDeparture & {
         readonly departedAt: SimTimeMs;
         readonly refusalEventId: EventId;
+        readonly wornBy?: string;
         readonly check: string;
         /** The room a player was on the way to, which they come back from. */
         readonly fromSpaceId?: SpaceId;
@@ -631,6 +638,7 @@ export function cargoOf(
     masses: elements?.masses?.filter(([id]) => moving.has(id)) ?? [],
     ties: theirs(elements?.ties),
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
+    saleStories: state.saleStories?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     residentRounds: state.residentRounds?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     decisions: theirs(decisions),
   };
@@ -745,6 +753,10 @@ function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
     entities: cargo.entities.map((entity) => ({
       ...entity,
       ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+      ...(entity.carriage?.last &&
+        names.has(entity.carriage.last) && {
+          carriage: { ...entity.carriage, last: names.get(entity.carriage.last)! },
+        }),
       ...(entity.ownership?.owner && {
         ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
       }),
@@ -777,6 +789,9 @@ function withVisitor(
     spaceId: threshold,
     turn: Math.max(visitor.turn, known?.turn ?? 0),
     discoveries: [...new Set([...(known?.discoveries ?? []), ...visitor.discoveries])],
+    ...(known?.touchFinds && {
+      touchFinds: [...new Set([...known.touchFinds, ...(visitor.touchFinds ?? [])])],
+    }),
     crossings,
   };
   return {
@@ -831,6 +846,7 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.saleStories && { saleStories: [...(state.saleStories ?? []), ...cargo.saleStories] }),
     ...(cargo.residentRounds && {
       residentRounds: joined(
         state.residentRounds ?? [],
@@ -954,8 +970,11 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
     }
   }
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
+  const { saleStories, ...remaining } = withPromisesOf(state, (id) => !gone.has(id));
+  const stories = saleStories?.filter((row) => !gone.has(row.actorId));
   let next: WorldState = {
-    ...withPromisesOf(state, (id) => !gone.has(id)),
+    ...remaining,
+    ...(stories?.length && { saleStories: stories }),
     entities: withEntities(state.entities, changed),
     ...(ecology && {
       ecology: {
@@ -1043,7 +1062,19 @@ export function reducePlaceCrossing(
     const moving = withContents(state.entities, [...(objectId ? [objectId] : []), ...along]);
     if (moving.size !== ids.size || [...moving].some((id) => !ids.has(id)))
       fail("event.payload.cargo", "must be the traveller and all they carry");
-    return withoutCargo(state, cargo);
+    const left = withoutCargo(state, cargo);
+    if (!event.payload.recall || !objectId || !left.visitors) return left;
+    return {
+      ...left,
+      visitors: left.visitors.map((body) =>
+        body.needs?.worn.includes(objectId)
+          ? {
+              ...body,
+              needs: { ...body.needs, worn: body.needs.worn.filter((id) => id !== objectId) },
+            }
+          : body,
+      ),
+    };
   }
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");
@@ -1065,7 +1096,19 @@ export function reducePlaceCrossing(
     for (const { body } of party.companions ?? []) placed = withVisitor(placed, body, threshold);
     return placed;
   };
-  if (event.type === "place.returned") return placeParty(withCargo(state, settled), settled);
+  if (event.type === "place.returned") {
+    const returned = placeParty(withCargo(state, settled), settled);
+    const { wornBy } = event.payload;
+    if (!wornBy || !objectId || !returned.visitors) return returned;
+    return {
+      ...returned,
+      visitors: returned.visitors.map((body) =>
+        body.needs && visitorKey(body) === wornBy
+          ? { ...body, needs: { ...body.needs, worn: [...body.needs.worn, objectId].sort() } }
+          : body,
+      ),
+    };
+  }
   const { spaceId, pose, player } = event.payload;
   if ((player === undefined) !== (visitor === undefined))
     fail("event.payload.player", "a body comes with who it is here");

@@ -178,7 +178,7 @@ it("settles the resident leader's sealed order through the player handler", asyn
     1n,
   );
   await world.alarm(clock, 2n);
-  expect(world.thing("beacon.hammer")?.heldBy).toMatchObject({ personaId: actorId });
+  expect(world.thing("beacon.hammer")?.heldBy).toEqual({ kind: "character", objectId: actorId });
 });
 
 it("keeps resident points off the passing player's receipt", async () => {

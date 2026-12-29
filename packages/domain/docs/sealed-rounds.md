@@ -19,7 +19,7 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 }
 ```
 
-- `from`: `everyone`, or `leader`, whoever has played longest on each side.
+- `from`: `everyone` (default), or `leader`, whoever has played longest on each side.
 - `orders`: at most `most` (up to 8) a player, of these `kinds` of the game's `acts`, in the order they
   settle. Only declared acts are allowed. A player's orders must
   fit in `lengthMs`. Set `orders.clashOn` to `"named"` to also clash on a shared thing named in a step
@@ -31,7 +31,7 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
   `{by: "bid", most}`.
 - `conflicts`: who has their way when two cannot: `none`, the `first` to have joined (of tied votes, the
   one whose first voter joined first), a `lot`, or, for picks, `all`.
-- `missing`: whoever gave nothing keeps their seat (`hold`) or gives the game up (`leave`).
+- `missing`: whoever gave nothing keeps their seat (`hold`, the default) or gives the game up (`leave`).
 - `deadlineMs`, wall time from opening. `remindMs` after opening, whoever still owes orders is reminded once.
 
 [word-budget]: # (147)

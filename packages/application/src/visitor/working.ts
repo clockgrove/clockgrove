@@ -1,5 +1,6 @@
 import { type Holder, personaHolder, personIn, type VisitorIdentity } from "@clockgrove/domain";
 import {
+  actingHolder,
   practised,
   rested,
   tiredDenial,
@@ -60,7 +61,7 @@ export function afterPractice(
   kind: string,
   record: ControlRecord = {},
 ): ControlRecord {
-  const { policy, personaId } = act;
+  const { policy } = act;
   // A referee choosing the next command has not performed it.
   if (record.receipt?.chosen) return record;
   if (
@@ -68,7 +69,7 @@ export function afterPractice(
     (record.receipt?.waitingFor || record.receipt?.allowSkip !== undefined)
   )
     return record;
-  const person = personaHolder(personaId);
+  const person = actingHolder(act);
   const made = record.changed ?? record.movement?.next ?? act.state;
   if (!personIn(made, person)) return record;
   const { action, use } = isRecord(command.payload) ? command.payload : {};

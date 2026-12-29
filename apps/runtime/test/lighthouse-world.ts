@@ -47,6 +47,7 @@ async function lighthouse(
   hearing: boolean,
   art: boolean,
   darkTower: boolean,
+  games?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
@@ -75,20 +76,27 @@ async function lighthouse(
         : space,
     ),
     livingOnly: true,
+    ...(games && { games }),
     ...(effects && {
       fastenings: [
-        {
-          id: "lid",
-          kind: "latch",
-          on: { entityId: "beacon.larder" },
-          withstands: 10,
-          fastened: false,
-        },
         {
           id: "catch",
           kind: "latch",
           on: { spaceId: "beacon.hall", exit: "east" },
           withstands: 10,
+        },
+        {
+          id: "gallery-latch",
+          kind: "latch",
+          on: { spaceId: "beacon.hall", exit: "north" },
+          withstands: 10,
+        },
+        {
+          id: "larder-latch",
+          kind: "latch",
+          on: { entityId: "beacon.larder" },
+          withstands: 80,
+          fastened: false,
         },
       ],
     }),
@@ -155,6 +163,7 @@ export async function lighthouseWorld(
     hearing = true,
     art = false,
     darkTower = false,
+    games: tables,
     testOwner,
     factory,
     uploads = !factory,
@@ -165,6 +174,7 @@ export async function lighthouseWorld(
     hearing?: boolean;
     art?: boolean;
     darkTower?: boolean;
+    games?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
       "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
@@ -175,7 +185,7 @@ export async function lighthouseWorld(
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum, effects, hearing, art, darkTower);
+  const pack = await lighthouse(hum, effects, hearing, art, darkTower, tables);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));

@@ -108,6 +108,26 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         expect.objectContaining({ words: "A door." }),
       );
       expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
+      for (const [kind, fastening] of [
+        ["unfasten", "open"],
+        ["fasten", "fastened"],
+        ["force", "forced"],
+      ] as const) {
+        const action = { kind, target: "north" };
+        const turn = await play({ action });
+        expect(turn.result.outcome, JSON.stringify(turn.result.outcome)).toMatchObject({
+          status: "committed",
+          fastening,
+          performed: action,
+        });
+        expect(turn.world.performed).toEqual(action);
+        expect(turn.effects).toMatchObject([{ name: "A door." }]);
+      }
+      const held = await play({ action: { kind: "force", target: "beacon.larder" } });
+      expect(held.result.outcome).toMatchObject({ status: "committed", fastening: "held" });
+      expect(held.result.outcome.performed).toBeUndefined();
+      expect(held.world.performed).toBeUndefined();
+      expect(held.effects).toEqual([]);
       const carry = (act: string) => play({ action: { kind: "carry", act, thingId: target } });
       const picked = await carry("pickup");
       expect(picked.world.performed).toEqual({ kind: "pickup", target });
