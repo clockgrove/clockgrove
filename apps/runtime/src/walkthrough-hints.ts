@@ -16,6 +16,7 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import type { HintProgress } from "@clockgrove/persistence";
+import { accountEvidence } from "./game-account.js";
 import { importedStep } from "./hint-route.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -143,7 +144,9 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
       case "game-pass":
         return !!game.turns;
       default:
-        return kind.startsWith("amount-") && all;
+        return (
+          kind.startsWith("amount-") && (conditions.has("amount") || !!game.walkthroughHints?.route)
+        );
     }
   }
   return {
@@ -211,15 +214,12 @@ function* candidates(
       }
     }
   }
+  for (const offer of available) if (offer.act.kind !== "move" && !offer.asks) yield offer;
   for (const offer of available) {
-    if (offer.act.kind === "move") continue;
-    if (!offer.asks) {
-      yield offer;
-      continue;
-    }
+    if (!offer.asks || offer.act.kind === "wait") continue;
     for (const [field, ask] of Object.entries(offer.asks)) {
       if (ask.kind !== "amount") continue;
-      for (let n = 1; n <= ask.most; n++) {
+      for (let n = 1; n <= (ask.most === Number.MAX_SAFE_INTEGER ? 1 : ask.most); n++) {
         const action = { ...offer.act, [field]: n };
         yield {
           ...offer,
@@ -347,6 +347,26 @@ export async function walkthroughHint(
     if (game.endings.every((e) => e.when.is === "player-in" && !reachable.has(e.when.space)))
       return config.unwinnable ?? "You can no longer win from here.";
   }
+  const account =
+    game.question && !open.accountHeld
+      ? await accountEvidence(read.client, read.reader, read.scope, read.context, open.gameId)
+      : undefined;
+  const answers = account?.record.flatMap(({ answer, causes }) => {
+    const citation = causes.find((id) => account.learned.includes(id));
+    return answer && citation ? [{ answer, citation }] : [];
+  });
+  const answer: VisitorOffer | undefined =
+    account && answers?.length === account.claims.length
+      ? {
+          type: "visitor.commons",
+          act: { kind: "game-account" },
+          says: "answer the question with evidence from your notebook",
+          payload: {
+            schemaVersion: 1,
+            action: { kind: "game-account", gameId: open.gameId, answers },
+          },
+        }
+      : undefined;
   return withVisitorSnapshot(
     read,
     "here",
@@ -354,7 +374,8 @@ export async function walkthroughHint(
       const queue: Position[] = [{ document: { ...read.stored.document, state } }];
       const visited = new Set<string>();
       let remaining = config.maxAttempts;
-      let uncertain = false;
+      let uncertain =
+        (!!game.question && !open.accountHeld && !answer) || scope.conditions.has("amount");
       for (const at of queue) {
         const current = at.document.state;
         const playing = current.games?.open.find((g) => g.gameId === open.gameId);
@@ -369,6 +390,8 @@ export async function walkthroughHint(
             playing.players.map((p) => [p.status, p.awarded, p.score]),
             playing.turn,
             playing.chosen,
+            playing.sealed,
+            playing.pending,
             playing.accountHeld,
             Math.min(scope.elapsed, Number(current.simulationTime - start)),
             bodies.map((v) => [v.personaId, v.spaceId, v.discoveries, scope.dark && v.crossings]),
@@ -407,12 +430,22 @@ export async function walkthroughHint(
               )),
         );
         for (const body of [caller, ...helpers]) {
-          const simulation = previewGame(snapshot, at.document, body, read.person);
+          const simulation = previewGame(
+            snapshot,
+            at.document,
+            body,
+            read.person,
+            body === caller ? account : undefined,
+          );
           if (!simulation.offers) {
             uncertain = true;
             continue;
           }
-          const steps = candidates(simulation.offers, current, read, scope, playing, body);
+          const offered = candidates(simulation.offers, current, read, scope, playing, body);
+          const steps = (function* () {
+            if (answer && body === caller && !playing.accountHeld) yield answer;
+            yield* offered;
+          })();
           if (config.route) {
             const step = importedStep(read, open, config, steps);
             return step && describe(read, step, level, progress);

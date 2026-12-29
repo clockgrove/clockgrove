@@ -29,9 +29,26 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
   const { call } = await start("events", true, undefined, {
     modelsOff: true,
     time: "play",
+    stacks: { hammer: ["nail", 2] },
     policy: (p) => ({
+      notebook: true,
+      standingSounds: [
+        {
+          id: "hum",
+          spaceId: hall,
+          radius: 1,
+          silentWhenBurningIn: [hall],
+          description: "A low hum.",
+          stopped: "Quiet.",
+          returned: "Humming.",
+        },
+      ],
       entities: p.entities.map((e) =>
-        e.id === "beacon.axe-01" ? { ...e, discoverBy: "touch" } : e,
+        e.id === "beacon.axe-01"
+          ? { ...e, discoverBy: "touch" }
+          : e.id === hammer
+            ? { ...e, light: true }
+            : e,
       ),
       games: [
         {
@@ -53,12 +70,23 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
             ],
           },
         },
+        game("quiet", { is: "sound-stopped", sound: "hum" }),
+        game("sound", { is: "sensed", sound: "hum" }),
+        game("count", { is: "amount", thing: hammer, atMost: 1 }),
+        {
+          ...game("record", { is: "account-held" }),
+          question: [{ ask: "Who arrived first?", event: "joined", answer: "person" }],
+        },
         game("discover", { is: "sensed", thing: "beacon.axe-01" }),
       ],
     }),
   });
   for (const [id, text] of [
+    ["record", "Answer the question with evidence from your notebook."],
     ["trace", "Pick up Hammer."],
+    ["sound", "Listen here."],
+    ["quiet", "Light Hammer."],
+    ["count", "Pick up Hammer."],
     ["discover", "Feel around here."],
   ]) {
     const { token } = (await call("play_join")).value;

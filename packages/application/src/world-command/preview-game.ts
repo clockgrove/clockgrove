@@ -4,12 +4,13 @@ import {
   decodeOpaqueId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
-import { type VisitorBody, visitorKey } from "@clockgrove/domain";
+import { type AccountEvidence, type VisitorBody, visitorKey } from "@clockgrove/domain";
 import { isPlaced, sensesOf, visitorActLength, visitorsOf } from "@clockgrove/kernel";
 import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { admitVisitorAct } from "../visitor-command.js";
 import { withGames } from "./games.js";
 import { VisitorBusyError, visitorActKind } from "./play-time.js";
+import { withRounds } from "./rounds.js";
 import type { LockedPartitionState } from "./types.js";
 import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
 
@@ -19,6 +20,7 @@ export function previewGame(
   document: LockedPartitionState["document"],
   body: VisitorBody,
   name: (id: string) => Named,
+  accountEvidence?: AccountEvidence,
 ) {
   const { state } = document;
   const { personaId, principalId, worldMembershipId } = body;
@@ -88,7 +90,13 @@ export function previewGame(
     try {
       const admitted = admitVisitorAct(asked, installed);
       const result = runVisit(
-        { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
+        {
+          admitted,
+          installed,
+          referee: undefined,
+          ...(accountEvidence && { accountEvidence }),
+          ...(inspect && { inspect }),
+        },
         asked,
         warningActHash ? { ...snapshot, warningActHash } : snapshot,
         decodeAttributionEnvelope({
@@ -142,10 +150,27 @@ export function previewGame(
             : visitorActLength(installed.policy, visitorActKind(type, payload));
       const simulationTime = (state.simulationTime + BigInt(duration)) as SimTimeMs;
       const after = { ...result.after, state: { ...result.after.state, simulationTime } };
+      const step = {
+        ...result,
+        after,
+        ...(result.state && { state: { ...result.state, simulationTime } }),
+      };
+      // Settle only a round closed by submissions, never guess a deadline.
+      const closed = withRounds(
+        {
+          request: asked,
+          locked: snapshot,
+          behavior,
+          installed,
+          perception: undefined,
+          wallTime: () => 0n,
+        },
+        step,
+      );
       const settled = withGames(
         asked,
         snapshot,
-        { ...result, after, ...(result.state && { state: { ...result.state, simulationTime } }) },
+        closed,
         installed.policy,
         false,
         undefined,
