@@ -55,6 +55,14 @@ const policy = {
     { id: "lid", kind: "latch", on: { entityId: chest }, fastened: false, withstands: 90 },
   ],
 } as const;
+const reverse = {
+  ...policy,
+  fastenings: [
+    { ...policy.fastenings[0], on: { entityId: bell }, to: "post" },
+    policy.fastenings[1],
+  ],
+} as const;
+
 async function room() {
   const { partition } = await spatialFixture([
     mover("post", [0n, 0n], { containment: { kind: "object", capacity: 1 } }),
@@ -74,14 +82,8 @@ it("holds the bell and its chest when tied from either end", async () => {
   const current = await room();
   const carried = decideVisitorMobility(policy, current, visitor, lift);
   if (!carried.ok) throw Error(carried.reason);
-  for (const [target, to] of [
-    ["post", bell],
-    [bell, "post"],
-  ] as const) {
-    const map = {
-      ...policy,
-      fastenings: [{ ...policy.fastenings[0], on: { entityId: target }, to }],
-    };
+  for (const map of [policy, reverse]) {
+    const target = map.fastenings[0].on.entityId;
     expect(decideFastening(map, carried, visitor, { ...tie, target })).toMatchObject({
       ok: false,
       code: "apart",
@@ -112,7 +114,7 @@ it("explains the closed chest for fastening just as for withdrawal", async () =>
     reason,
   });
   const known = { ...visitor, issued: new Map([["my-bell", bell]]) };
-  expect(decideFastening(policy, shut, known, { ...tie, target: "my-bell" })).toEqual({
+  expect(decideFastening(reverse, shut, known, { ...tie, target: "my-bell" })).toEqual({
     ok: false,
     code: "unknown-target",
     reason,
