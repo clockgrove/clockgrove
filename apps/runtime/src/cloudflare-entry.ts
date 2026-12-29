@@ -419,6 +419,7 @@ import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./w
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldMediaStore } from "./world-media-store.js";
 import { worldNews } from "./world-news.js";
+import { playerStay } from "./world-passes.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -3303,6 +3304,12 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       worldFactory(environment),
       environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
       playerCheckSlot(environment),
+      (guest, scope) =>
+        playerStay(
+          environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
+          guest,
+          scope,
+        ),
     );
   }
 

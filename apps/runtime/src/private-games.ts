@@ -839,6 +839,11 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
+  /** The living world alone knows whether the verified guest still belongs. */
+  playerStay?: (
+    guest: Pick<IssuedToken, "issuer" | "subject">,
+    scope: { tenantId: string; worldId: string; timelineId: string; spaceId: string | undefined },
+  ) => Promise<{ stay: string; record(): Promise<unknown> } | undefined>;
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
   definition: PrivateGameDefinition & {
@@ -1158,13 +1163,22 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
+  const currentStay = (token: IssuedToken) => options.playerStay?.(token, tokenScope(token));
   function passGuest(holder: { subject: string; id: string | null }) {
-    if (holder.id !== null) return { subject: holder.subject, world: undefined };
+    if (holder.id !== null) return { subject: holder.subject, world: undefined, stay: undefined };
     try {
-      const scoped = JSON.parse(holder.subject) as { subject: unknown; world: unknown };
+      const scoped = JSON.parse(holder.subject) as {
+        subject: unknown;
+        world: unknown;
+        stay: unknown;
+      };
       const world = guestWorld(scoped.world);
-      if (typeof scoped.subject === "string" && (scoped.world === undefined || world))
-        return { subject: scoped.subject, world };
+      if (
+        typeof scoped.subject === "string" &&
+        typeof scoped.stay === "string" &&
+        (scoped.world === undefined || world)
+      )
+        return { subject: scoped.subject, world, stay: scoped.stay };
     } catch {
       return undefined;
     }
@@ -1220,7 +1234,9 @@ export function openPrivateGames(options: {
     const { subject, expiresAt } = verified;
     // For living play the pass subject is the guest in the world of the verified
     // token. Keep that identity together for the lifetime of the one-use pass.
-    const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
+    const member = gameId === null ? await currentStay(verified) : undefined;
+    if (gameId === null && !member) return refusedPass();
+    const passSubject = member ? JSON.stringify({ subject, world, stay: member.stay }) : subject;
     const issued = await store.issuePass(
       { viewer: await viewerId(verified), subject: passSubject, id: gameId },
       { credential, expiresAt },
@@ -1270,6 +1286,8 @@ export function openPrivateGames(options: {
     const carried = await verifier.verifyToken(token);
     if ((await viewerId(carried)) !== holder.viewer) return refusedPass();
     const { issuer, subject } = carried;
+    const member = holder.id === null ? await currentStay(carried) : undefined;
+    if (holder.id === null && (!member || member.stay !== visitor.stay)) return refusedPass();
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)
@@ -1293,7 +1311,12 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
-    return answered ?? refusedPass();
+    if (!answered) return refusedPass();
+    if (member) {
+      await member.record();
+      answered.endAfterReceipt?.();
+    }
+    return answered.response;
   }
 
   /**
