@@ -860,7 +860,7 @@ it.each([photo, shard])("cargo mobility lets the keeper leave with %s", async (i
   expect([gone.of("keeper")?.spaceId, gone.of(id)?.spaceId]).toEqual(["yard", "yard"]);
 });
 
-it("cargo mobility keeps a fixed piece in place and offers the loose photo for pickup", async () => {
+it("cargo mobility keeps a fixed piece in the hall even with a portable photo", async () => {
   const map = cargoMap("clockgrove.piece");
   const together = (map: VisitorMap) =>
     live("character.go", { toSpaceId: "yard", reason: "The bell." }, cargo, [], {
@@ -872,7 +872,10 @@ it("cargo mobility keeps a fixed piece in place and offers the loose photo for p
   const stayed = await together(map);
   expect(stayed.refusal?.[0]).toBe("precondition-failed");
   expect(stayed.state.entities.find(({ objectId }) => objectId === shard)?.spaceId).toBe("hall");
+});
 
+it("cargo mobility offers the loose photo for pickup and leaves the fixed piece out", () => {
+  const map = cargoMap("clockgrove.piece");
   const request = fixtureRequest(
     { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
     "choices",
