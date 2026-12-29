@@ -210,6 +210,8 @@ export async function mediaBill(
   return { spentMicrousd, ...(content && !why && { frame }) };
 }
 const foregroundMs = 2000;
+// Match the factory wire value. In-process answers can include absent fields set to undefined.
+const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
 async function render(
   factory: WorldMedia,
@@ -298,7 +300,7 @@ async function render(
     if (!paid) return missing("This world has paid media off.");
     const scene =
       form === "painting"
-        ? paintingScene(decodeAnswer(answer), factory.settings.thingIds)
+        ? paintingScene(pictureAnswer(answer), factory.settings.thingIds)
         : undefined;
     const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
     const identity = scene
@@ -384,8 +386,8 @@ export async function paintWhy(
 async function turnBand(factory: WorldMedia, turn: Turn) {
   const { answer, before, seen } = turn;
   const words = bandText(
-    decodeAnswer(answer),
-    before === undefined ? undefined : decodeAnswer(before),
+    pictureAnswer(answer),
+    before === undefined ? undefined : pictureAnswer(before),
     seen,
   );
   const description = text("Band description: " + words);
