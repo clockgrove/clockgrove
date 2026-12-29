@@ -1,0 +1,123 @@
+// test-tier: 1
+// test-seconds: 10
+// test-claim: Guest acts carry signed confirmations and corrections through the same dispatch, including new acts.
+// test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
+import { expect, it, vi } from "vitest";
+import type { GuestToolContext } from "../src/guest-tools/index.js";
+import "../src/guest-tools/index.js";
+import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
+import { text } from "../src/guest-tools/schema.js";
+import { sharedPlay } from "../src/guest-tools/shared-play.js";
+import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("clears held words once for speech, errands, shared tools and a new act", async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv("MODERATION_SHADOW_CONFIG", JSON.stringify({ modelAlias: "judge", model: "j/j" }));
+  onTestFinished(() => vi.unstubAllEnvs());
+  await runNativeWorldOwnerJourney(
+    "fixture+orders",
+    async (town) => {
+      const { scope, act } = await startPrivateWorld(town, true);
+      await act("visitor.join", {}, PERSON);
+      await act("visitor.join", {});
+      const submitted: number[] = [];
+      const shared = sharedPlay(
+        {
+          member: {
+            credential: await town.token(PERSON),
+            subject: "principal-outsider",
+            destination: async () => ({ ...scope }),
+          },
+          runtime: async (request) => {
+            const response = await town.fetch(request);
+            if (new URL(request.url).pathname === "/v1/runtime/commands")
+              submitted.push(response.status);
+            return response;
+          },
+        },
+        await town.origin(),
+        0,
+      );
+      // A new act with its own field name and no knowledge of personal details.
+      definePlayedAct("announce", {
+        properties: { notice: text },
+        optional: [],
+        run: (play, { token, notice }) => play.act(String(token), "say", { text: notice }),
+      });
+      onTestFinished(() => {
+        if (playedActs instanceof Map) playedActs.delete("announce");
+      });
+      const phone = "Call me on 202-555-0100.";
+      const play = async (tool: string, fields: object, ticket?: unknown) => {
+        const { outcome } = await sharedRun(tool)(shared, { token: "town", ...fields, ticket }, {
+          shared,
+        } as GuestToolContext);
+        return outcome as Record<string, unknown>;
+      };
+      const clear = async (tool: string, fields: object, choice: "confirmation" | "correction") => {
+        submitted.length = 0;
+        const held = await play(tool, fields);
+        expect(held).toMatchObject({
+          status: "refused",
+          code: "personal-details",
+          outcome: "confirm",
+          kinds: ["phone_number"],
+          confirmation: expect.any(String),
+          correction: expect.any(String),
+        });
+        expect(await play(tool, fields, held[choice])).toMatchObject({ status: "committed" });
+        expect(submitted).toEqual([422, 200]);
+      };
+      const errand = {
+        act: "send",
+        place: "beacon.gallery",
+        task: "tell",
+        thing: "persona-person",
+        words: phone,
+      };
+      await clear(
+        "play_act",
+        { action: { kind: "order", characterId: "beacon.master", ...errand } },
+        "correction",
+      );
+      await clear("shared_order", { characterId: "beacon.pilot", ...errand }, "confirmation");
+      for (const kind of ["say", "emote"]) {
+        await clear("play_act", { action: { kind, text: phone } }, "confirmation");
+        await clear("shared_" + kind, { text: phone }, "correction");
+      }
+      await clear("play_act", { action: { kind: "announce", notice: phone } }, "correction");
+      const say = (text: string) => play("play_act", { action: { kind: "say", text } });
+      expect(await say(phone)).toMatchObject({ code: "personal-details" });
+      expect(await say("Call me tomorrow.")).toMatchObject({ status: "committed" });
+      expect(
+        await town.sql(
+          `SELECT count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'text'='${phone}'`,
+        ),
+      ).toBe("3");
+    },
+    {
+      referenceModel: true,
+      modelTransport: async (request) => {
+        const body = await request.text();
+        const { questions } = JSON.parse(body) as {
+          questions: Record<string, { type: string; criteria?: object }>;
+        };
+        return Response.json({
+          answers: Object.fromEntries(
+            Object.entries(questions).map(([name, { type, criteria }]) => [
+              name,
+              type === "boolean"
+                ? {
+                    type,
+                    probability: Number(name === "phone_number" && body.includes("555-0100")),
+                  }
+                : { type, choice: Object.keys(criteria ?? {})[0] },
+            ]),
+          ),
+        });
+      },
+    },
+  );
+});
