@@ -240,12 +240,15 @@ it("replays a personal ending once in a world with separate places", async ({ on
   const crossing = (await call("play_act", { token, action: { kind: "go", exit: "up" } })).value;
   expect(crossing.outcome).toMatchObject({
     status: "committed",
-    crossing: { spaceId: "beacon.tower" },
+    crossing: { spaceId: "beacon.store" },
   });
   const journal = journalOf(running);
   await expect
     .poll(async () => (await journal.events()).map(({ type }) => type))
     .toContain("place.arrived");
+  expect((await call("play_look", { token: crossing.token })).value.look.place.id).toBe(
+    "beacon.tower",
+  );
   const upstairs = (
     await call("play_view_perceptions", { token: crossing.token, after: start.next })
   ).value;
