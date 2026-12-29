@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   bracesAfter,
+  canBeAmount,
   claimOn,
   claimsAfterDamage as claimsAfter,
   entitiesInside,
@@ -333,7 +334,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   };
   // Replay has no pack facts with which to distinguish a purse from a pile of coins.
   const holderDamage = (thing: WorldEntity) =>
-    thing.resource && !isAmount(policy, thing) ? { holder: true as const } : {};
+    canBeAmount(thing) && !isAmount(policy, thing) ? { holder: true as const } : {};
 
   function strain(
     thing: WorldEntity,

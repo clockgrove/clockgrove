@@ -25,7 +25,7 @@ including the critical line for replay. Only personal fatal care can confirm dea
 
 An [amount](../../domain/docs/amounts.md) an act made, or one of a declared kind without a `mass`
 fact, is its units: `isAmount`. Anything else with a `resource` stores it.
-Damage to a holder records `damage.holder` so replay can distinguish it from wear on the
+Damage to a holder of a custom kind records `damage.holder` so replay can distinguish it from wear on the
 units without pack facts. A divided part inherits unit wear but no tool use count.
 
 - A blow or wear meets one unit. It breaks into pieces, or lies apart cracked (`made` on the change),
@@ -36,7 +36,7 @@ units without pack facts. A divided part inherits unit wear but no tool use coun
   none is missing they are that thing again, at its weight. A lone piece that weighs all of it is mended
   with itself. What is `anchored` comes together only on the ground.
 
-[word-budget]: # (172)
+[word-budget]: # (177)
 
 ## Who chose it
 

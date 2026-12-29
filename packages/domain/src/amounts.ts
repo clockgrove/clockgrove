@@ -478,9 +478,15 @@ export function withResourceQuantity(
   return { ...resource, quantity, ...(warned && { lowReported: true as const }) };
 }
 
+/** Only a custom resource outside a holder or fragment can be the thing itself. */
+export function canBeAmount({ resource, damage }: WorldEntity): boolean {
+  return !!resource && !isBuiltInKind(resource.kind) && !damage?.piece && !damage?.holder;
+}
+
 /** The damage each unit of a group shows: how often it was used as a tool stays the group's. */
-export function wornBy({ damage }: WorldEntity): WorldEntity["damage"] {
-  if (!damage || damage.holder || damage.piece) return undefined;
+export function wornBy(thing: WorldEntity): WorldEntity["damage"] {
+  const { damage } = thing;
+  if (!damage || !canBeAmount(thing)) return undefined;
   const { uses: _, ...worn } = damage;
   return worn;
 }

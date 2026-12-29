@@ -3,8 +3,8 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   amountKind,
+  canBeAmount,
   findEntity,
-  isBuiltInKind,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -197,11 +197,11 @@ function contents(state: WorldState, id: string): string[] {
  * coins is: an act made it, or its kind is declared and the pack gives it no mass of its own.
  */
 export function isAmount(policy: CarryingMap, thing: WorldEntity): boolean {
-  const { damage, made, objectId, resource } = thing;
-  if (!resource || isBuiltInKind(resource.kind) || damage?.piece) return false;
+  const { made, objectId, resource } = thing;
+  if (!canBeAmount(thing)) return false;
   return (
     made === true ||
-    (amountKind(policy, resource.kind) !== undefined &&
+    (amountKind(policy, resource?.kind) !== undefined &&
       visitorFact(policy, objectId, "mass") === undefined)
   );
 }
