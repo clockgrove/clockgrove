@@ -8,6 +8,7 @@ import {
   decodeConversationTranscript,
   decodeRunWalk,
   decodeTalkReceipt,
+  decodeTurnStatus,
 } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
@@ -65,6 +66,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(answer.status).toBe(200);
       const receipt = decodeTalkReceipt(answer.body);
       expect([receipt.message.messageId, receipt.reply.messageId]).toEqual([input, reply]);
+      const status = await post("turns/status", { sessionId, messageId: input });
+      expect(decodeTurnStatus(status.body)).toMatchObject({ sessionId, messageId: input });
       const transcript = decodeConversationTranscript(
         (await post("conversations/read", { sessionId })).body,
       );
