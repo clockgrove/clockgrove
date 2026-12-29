@@ -16,16 +16,11 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
     axe = "beacon.axe-01",
     hammer = pair.toolId;
   const gap = "Something happened that you didn't see.";
-  const crack =
-    "beacon.chair was whole. It was hit. beacon.chair became cracked.";
-  const broken =
-    "beacon.chair was cracked. It was hit. beacon.chair became broken.";
-  const fall =
-    "beacon.desk was standing. It fell after beacon.chair gave way. beacon.desk became fallen.";
-  const dropped =
-    "beacon.chest was standing. It fell after beacon.desk gave way. beacon.chest became fallen.";
-  const smashed =
-    "beacon.chest was whole. It was hit. beacon.chest became broken.";
+  const crack = "Chair was whole. It was hit. Chair became cracked.";
+  const broken = "Chair was cracked. It was hit. Chair became broken.";
+  const fall = "Desk was standing. It fell after Chair gave way. Desk became fallen.";
+  const dropped = "Chest was standing. It fell after Desk gave way. Chest became fallen.";
+  const smashed = "Chest was whole. It was hit. Chest became broken.";
   const thing = (words: string) => ({ kind: "thing", words });
   const panel = (caption: string, ...pieces: object[]) => ({ caption, mystery: false, pieces });
   const mystery = { caption: gap, mystery: true, pieces: "nothing" };
@@ -41,7 +36,7 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
       panel("The Lid is here. It is marked.", thing("Lid")),
     ],
   });
-  const first = [panel(crack, thing(chair)), mystery, panel(crack, thing(chair))];
+  const first = [panel(crack, thing("Chair")), mystery, panel(crack, thing("Chair"))];
   const { factory, inputs, results } = recordedFactory({
     allowance: 188000,
     readings: [
@@ -51,10 +46,10 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
       JSON.stringify({
         panels: [
           ...first.slice(1),
-          panel(broken, thing(chair)),
-          panel(fall, thing(desk)),
-          panel(dropped, thing(chest)),
-          panel(smashed, thing(chest)),
+          panel(broken, thing("Chair")),
+          panel(fall, thing("Desk")),
+          panel(dropped, thing("Chest")),
+          panel(smashed, thing("Chest")),
         ],
       }),
     ],
@@ -65,37 +60,42 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
     await release.promise;
     return command(...args);
   };
-  const { world, call } = await (await guestWorlds(onTestFinished))("why", true, undefined, {
-    ...factory,
-    time: "play",
-    steadyWeather: true,
-    facts: [
-      ...[
-        [axe, 1500, "wood"],
-        [chair, 6000, "oak"],
-        [chest, 2000, "glass"],
-        [desk, 5000, "wood"],
-        [hammer, 3000, "iron"],
-      ].flatMap(([subject, mass, material]) => [
-        { subject, fact: "mass", value: mass },
-        { subject, fact: "material", value: material },
-      ]),
-      { subject: "visitor", fact: "mends", value: ["wood"] },
-    ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
-    policy: {
-      livingOnly: true,
-      allowedMedia: ["picture", "comic_strip"],
-      guestMedia: ["picture", "comic_strip"],
-      game: {
-        visitors: { maximum: 4 },
-        structure: [
-          { id: chair, part: "post", bears: 30000 },
-          { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
-          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-        ],
+  const { world, call, fixture } = await (await guestWorlds(onTestFinished))(
+    "why",
+    true,
+    undefined,
+    {
+      ...factory,
+      time: "play",
+      steadyWeather: true,
+      facts: [
+        ...[
+          [axe, 1500, "wood"],
+          [chair, 6000, "oak"],
+          [chest, 2000, "glass"],
+          [desk, 5000, "wood"],
+          [hammer, 3000, "iron"],
+        ].flatMap(([subject, mass, material]) => [
+          { subject, fact: "mass", value: mass },
+          { subject, fact: "material", value: material },
+        ]),
+        { subject: "visitor", fact: "mends", value: ["wood"] },
+      ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
+      policy: {
+        livingOnly: true,
+        allowedMedia: ["picture", "comic_strip"],
+        guestMedia: ["picture", "comic_strip"],
+        game: {
+          visitors: { maximum: 4 },
+          structure: [
+            { id: chair, part: "post", bears: 30000 },
+            { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
+            { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+          ],
+        },
       },
     },
-  });
+  );
   const join = async (name: string) => (await call("play_join", { name })).value.token;
   const actor = await join("Ada"),
     friend = await join("Bo");
@@ -135,12 +135,26 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
     image: { type: "image", data: expect.any(String) },
   });
   expect(inputs[0]?.chain.moments).toEqual([
-    { caption: crack, thing: chair },
+    { caption: crack, thing: "Chair" },
     { missed: true },
-    { caption: crack, thing: chair },
+    { caption: crack, thing: "Chair" },
   ]);
   expect(JSON.stringify(inputs[0])).not.toContain(axe);
+  if (!strip || !("image" in strip)) throw new Error("Missing strip");
+  expect(Buffer.from(strip.image.data, "base64").includes("trainedAlgorithmicMedia")).toBe(true);
+  const charge = async () =>
+    Number(
+      (
+        await fixture!.runtime.query(
+          "SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'",
+          [],
+        )
+      ).rows[0]?.charged_microusd,
+    );
+  const paid = await charge();
+  expect(paid).toBeGreaterThan(0);
   expect(await (await why(chair)).strip).toEqual(strip);
+  expect(await charge()).toBe(paid);
   expect(inputs).toHaveLength(1);
   await play(actor, hit);
   await play(actor, { ...hit, targetId: chest });
@@ -159,5 +173,6 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
   expect(await spent.strip).toEqual({
     reason: expect.stringContaining("used up its media budget"),
   });
+  expect(await (await why(chest)).strip).toEqual(six);
   expect(inputs).toHaveLength(3);
 });

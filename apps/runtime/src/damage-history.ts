@@ -226,7 +226,7 @@ export class DamageHistory {
     head: WorldState,
     private readonly sight: boolean,
     private readonly perception: WorldPerceptionPolicy | undefined,
-    firsthand = false,
+    private readonly firsthand = false,
   ) {
     // Title grants access to records, never the right to paint an unwitnessed act.
     if (firsthand) return;
@@ -466,6 +466,27 @@ export class DamageHistory {
     const changes = reversed
       .reverse()
       .filter((row, index, all) => row.kind !== "missed" || all[index - 1]?.kind !== "missed");
+    if (this.firsthand) {
+      // Resolve labels only after tracing the links by handle. These names came
+      // from the reader's own view, including for things no longer in sight.
+      const labels = new Map(
+        Array.from(this.handles, ([id, handle]) => [handle, this.names.get(id)]),
+      );
+      const name = (handle: string) => labels.get(handle) ?? handle;
+      return {
+        changes: changes.map((step) =>
+          step.kind === "missed"
+            ? step
+            : {
+                ...step,
+                thing: name(step.thing),
+                ...(step.after && { after: name(step.after) }),
+                ...(step.tool && { tool: name(step.tool) }),
+                ...(step.used && { used: name(step.used) }),
+              },
+        ),
+      };
+    }
     return { changes, ...(shows && { shows }) };
   }
 }
