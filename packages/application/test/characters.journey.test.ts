@@ -1057,6 +1057,7 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
       action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" },
     },
     fed.state,
+    ["ham", "glass"],
   );
   expect(refilled.refusal).toBeUndefined();
   expect(refilled.of("ham")?.resource).toEqual({
