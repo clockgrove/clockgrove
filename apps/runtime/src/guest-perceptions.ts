@@ -19,6 +19,7 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
@@ -104,7 +105,12 @@ export type GuestPerceptionQuery =
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number; readonly before?: number; readonly at?: string };
+  | {
+      readonly latest: number;
+      readonly attempts?: true;
+      readonly before?: number;
+      readonly at?: string;
+    };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -396,6 +402,10 @@ export async function readGuestPerceptions(
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  const attempts =
+    page?.attempts && !isWorldWatcher(context)
+      ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
+      : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
@@ -412,6 +422,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),

@@ -80,12 +80,18 @@ function splitPerceptions(body: unknown): {
     eventIds: ids,
     after,
     latest,
+    attempts,
     at,
     before,
     changedThings,
     entering,
     ...scope
   } = body as Record<string, unknown>;
+  if (
+    attempts !== undefined &&
+    (attempts !== true || latest === undefined || before !== undefined || at !== undefined)
+  )
+    throw new ContractDecodeError("attempts", "expected true with the latest page");
   if (at !== undefined && (before !== undefined || latest === undefined || typeof at !== "string"))
     throw new ContractDecodeError("at", "expected a recap event or last with latest");
   if (
@@ -144,6 +150,7 @@ function splitPerceptions(body: unknown): {
     scope,
     query: {
       latest,
+      ...(attempts === true && { attempts }),
       ...(at !== undefined && { at: at === "last" ? at : decodeOpaqueId(at, "EventId", "at") }),
       ...(before !== undefined && { before: Number(before) }),
     },
