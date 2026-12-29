@@ -56,7 +56,7 @@ type Read = {
 // Sensing and elements share one reach pass for this read.
 const scenes = new WeakMap<Read, LivingScene>();
 
-/** Public placements and lights for both the visitor and the media desk. */
+/** Public placements and lights for both the visitor and the world. */
 export function livingLook(read: Read): LivingScene {
   const previous = scenes.get(read);
   if (previous) return previous;

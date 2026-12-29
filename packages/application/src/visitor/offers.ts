@@ -70,7 +70,7 @@ export interface VisitorSurroundings {
   readonly people: readonly Named[];
   /** The residents who talk with this visitor. */
   readonly residents: readonly Named[];
-  /** The photos and recordings this visitor passed at the media desk and may bring. */
+  /** The photos and recordings this visitor passed at the world and may bring. */
   readonly passed: readonly { readonly item: string; readonly kind: "photo" | "sound" }[];
 }
 

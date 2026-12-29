@@ -44,7 +44,7 @@ const FORMATS: Readonly<
 /**
  * The largest file of each kind. Decision: a photograph or recording is never larger than one
  * tool's answer carries, so each opens in every app that shows its kind; a film, which no tool's
- * answer carries, is at most the 25 MiB the media desk takes of a photo.
+ * answer carries, is at most the 25 MiB the world takes of a photo.
  */
 const LARGEST: Readonly<Record<FoundMedia["kind"], number>> = {
   photograph: MAX_SHOWN_BYTES,

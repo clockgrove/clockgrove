@@ -638,7 +638,7 @@ export function openGameStore(db: GameSql, now: () => number) {
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
   return {
     key,
-    /** What the games keep of brought photos and recordings, and the desk work still to do. */
+    /** What the games keep of brought photos and recordings, and the world work still to do. */
     media,
     /**
      * Erases `item`'s words in game `id`, with each reported model input that may quote them, and

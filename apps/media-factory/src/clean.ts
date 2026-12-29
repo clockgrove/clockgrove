@@ -201,7 +201,7 @@ interface BoxAt {
 /**
  * Every box in `[start, end)`, which they must fill exactly, each of a type in `known`: a trailing
  * byte, a box that runs past its parent, a size of zero (to the end of the file) or smaller than its
- * own header, or a type the desk doesn't know there is a failure, thrown as `fail()`. There is no
+ * own header, or a type the factory doesn't know there is a failure, thrown as `fail()`. There is no
  * partial answer.
  */
 function scanBoxes(
@@ -282,7 +282,7 @@ export class EditRange {
 /**
  * Reads the recording's boxes on the way to its sound track's edit list, accounting for every byte
  * of each list it scans: the file's top level, the movie, the track, its media and its edit box,
- * each holding only box types the desk knows there (an unknown type could hide an edit box).
+ * each holding only box types the factory knows there (an unknown type could hide an edit box).
  * The movie must hold one movie header and one track, whose media handler is sound. Any failure on
  * the way refuses the recording (`EditedError` inside the edit box, `CleanError` before it); nothing
  * after it runs.
@@ -296,7 +296,7 @@ export class EditRange {
 export function readEditRange(bytes: Uint8Array): EditRange {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const unreadable = () => new CleanError("The recording's boxes don't account for every byte");
-  const edited = () => new EditedError("An edit list the desk can't clean");
+  const edited = () => new EditedError("An edit list the factory can't clean");
   const moov = only(
     scanBoxes(view, 0, bytes.byteLength, FILE_BOXES, unreadable),
     "moov",
@@ -375,7 +375,7 @@ async function copySound(
     const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
     const tracks = await input.getTracks();
     const [track] = await input.getAudioTracks();
-    // One track and nothing beside it: with two, the desk can't know which one the sender meant.
+    // One track and nothing beside it: with two, the factory can't know which one the sender meant.
     if (track === undefined || tracks.length !== 1)
       throw new CleanError("A recording must hold exactly one audio track");
     const codec = await track.getCodec();

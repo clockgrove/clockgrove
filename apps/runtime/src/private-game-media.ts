@@ -18,7 +18,6 @@ import { sha256Hex } from "@clockgrove/persistence";
 import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
-  type DeskAccess,
   decodeMediaRequest,
   findersNotice,
   MEDIA_ROUTES,
@@ -31,28 +30,29 @@ import {
   NOT_OPENED,
   type Openable,
   ownMedia,
+  type PlayerMediaAccess,
   refusedUpload,
   type SentFile,
-} from "./media-desk.js";
+} from "./player-media.js";
 import { checkPlayerMedia, type PlayerMediaEnvironment } from "./player-media-intake.js";
 import { playerMediaStore } from "./player-media-store.js";
-import { deskSender, everBrought } from "./private-game-media-store.js";
+import { everBrought, gameSender } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
 
-export interface MediaDeskSettings extends PlayerMediaEnvironment {
+export interface GameMediaSettings extends PlayerMediaEnvironment {
   readonly BRING_MEDIA?: string;
 }
 
-/** The world's desk as its private games use it, with the deployment's cap on what may be brought. */
-export interface PrivateGameDesk extends DeskAccess {
+/** The world's uploads as its private games use it, with the deployment's cap on what may be brought. */
+export interface PrivateGameMedia extends PlayerMediaAccess {
   readonly cap: BringingCap | undefined;
 }
 
-export function privateGameDesk(
-  env: MediaDeskSettings,
-  access: DeskAccess | undefined,
-): PrivateGameDesk | undefined {
+export function privateGameMedia(
+  env: GameMediaSettings,
+  access: PlayerMediaAccess | undefined,
+): PrivateGameMedia | undefined {
   if (!access) return undefined;
   let cap: BringingCap | undefined;
   if (env.BRING_MEDIA)
@@ -87,7 +87,7 @@ export function gameMediaRoute(path: string) {
 export async function openGameMedia(
   route: "open" | "file",
   {
-    desk,
+    uploads,
     store,
     world,
     allowed,
@@ -96,7 +96,7 @@ export async function openGameMedia(
     bringing,
     fresh,
   }: {
-    readonly desk: PrivateGameDesk | undefined;
+    readonly uploads: PrivateGameMedia | undefined;
     readonly store: GameStore;
     readonly world: MediaWorld;
     readonly allowed: readonly MediaKind[];
@@ -123,12 +123,12 @@ export async function openGameMedia(
     body.presents === undefined
       ? "text"
       : literal(body.presents, CLIENT_PRESENTS, "media.presents");
-  const sender = deskSender(gameId, viewer);
+  const sender = gameSender(gameId, viewer);
   const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
   const answer = async (opened: Openable) =>
-    route === "file" && desk
-      ? mediaFile(opened, gates, desk, world, sender)
-      : { status: 200, body: { ...mediaOpening(opened, gates, desk) } };
+    route === "file" && uploads
+      ? mediaFile(opened, gates, uploads, world, sender)
+      : { status: 200, body: { ...mediaOpening(opened, gates, uploads) } };
   const refused: MediaAnswer = { status: 404, body: { ...NOT_OPENED } };
   if (byItem) {
     const items = store.media.items(gameId, viewer, world);
@@ -161,7 +161,8 @@ export async function openGameMedia(
   const { objectId, medium, mediaId } = entry.event;
   const named = "objectId" in entry.action ? String(entry.action.objectId) : objectId;
   const late = played !== last || pass === undefined || !(await fresh(pass, named));
-  const notice = desk && (await findersNotice(bringing && capBringing(bringing, desk.cap), true));
+  const notice =
+    uploads && (await findersNotice(bringing && capBringing(bringing, uploads.cap), true));
   const words = mediaId === undefined ? undefined : store.media.words(gameId, mediaId);
   if (mediaId !== undefined && words === undefined) return refused;
   const opened =
@@ -186,13 +187,13 @@ export interface GameMediaCaller {
  */
 export async function answerGameMedia(
   {
-    desk,
+    uploads,
     store,
     scope,
     policy,
     withdraw,
   }: {
-    readonly desk: PrivateGameDesk;
+    readonly uploads: PrivateGameMedia;
     readonly store: GameStore;
     readonly scope: RuntimeScope;
     /** The pack's bringing rules; undefined where the game's own rules take nothing. */
@@ -213,17 +214,17 @@ export async function answerGameMedia(
   const input = decodeMediaRequest(route, { ...body, ...scope });
   if (route === "appeal" || route === "appeal-status") {
     const status = await playerMediaStore(
-      desk.intake.connect,
+      uploads.intake.connect,
       world,
-      desk.intake.allowanceMicrousd,
-    ).appeal(input.appealToken!, deskSender(gameId, viewer), route === "appeal");
+      uploads.intake.allowanceMicrousd,
+    ).appeal(input.appealToken!, gameSender(gameId, viewer), route === "appeal");
     return status
       ? { status: 200, body: { status } }
       : { status: 404, body: { error: "media_appeal_not_found" } };
   }
   const { media } = store;
   const items = media.items(gameId, viewer, world);
-  const uploads = media.uploads(gameId, viewer);
+  const records = media.uploads(gameId, viewer);
   const deletable = (key: string) => {
     const found = media.holder(gameId, key);
     if (!found) return undefined;
@@ -232,8 +233,8 @@ export async function answerGameMedia(
     return deletesAs === undefined ? undefined : { ...found, deletesAs };
   };
   let admitted: NonNullable<ReturnType<typeof deletable>> | undefined;
-  const { cap, ...access } = desk;
-  const context = { principalId: deskSender(gameId, viewer) } as TrustedExecutionContext;
+  const { cap, ...access } = uploads;
+  const context = { principalId: gameSender(gameId, viewer) } as TrustedExecutionContext;
   const answer = await answerMedia(
     {
       ...access,
@@ -244,7 +245,7 @@ export async function answerGameMedia(
         const account = playerMediaStore(intake.connect, world, intake.allowanceMicrousd);
         const item = await account.begin(sender, kind, mode, intake.limitMicrousd);
         const refuse = (category: string) =>
-          uploads.answer(authorization, scope, upload, refusedUpload(category));
+          records.answer(authorization, scope, upload, refusedUpload(category));
         if (!item) {
           await refuse("budget");
           return {};
@@ -279,7 +280,7 @@ export async function answerGameMedia(
           },
         });
         if (!current || !finished) {
-          await uploads.answer(authorization, scope, upload, {
+          await records.answer(authorization, scope, upload, {
             state: "refused",
             outcome: "not-allowed",
           });
@@ -298,7 +299,7 @@ export async function answerGameMedia(
       mode: async () => "invited",
       bringing: async () => policy && capBringing(policy, cap),
       items: (operation) => operation(items),
-      uploads: (operation) => operation(uploads),
+      uploads: (operation) => operation(records),
       brought: {
         async find(_authorization, _asked, key) {
           const found = deletable(key);
@@ -306,7 +307,7 @@ export async function answerGameMedia(
             found && {
               item: found.item,
               thing: found.thing,
-              sender: deskSender(gameId, found.viewer),
+              sender: gameSender(gameId, found.viewer),
               held: found.held,
               here: false,
               elsewhere: false,
@@ -329,7 +330,7 @@ export async function answerGameMedia(
             return brought ? withdraw(journal, thing, deletesAs) : undefined;
           });
           if (!brought) return undefined;
-          const sender = deskSender(gameId, target.viewer);
+          const sender = gameSender(gameId, target.viewer);
           return { item, thing, sender, held: false, here: false, elsewhere: false, deletesAs };
         },
       },
@@ -340,11 +341,11 @@ export async function answerGameMedia(
     {} as RuntimeAuthorizationContext,
     file,
   );
-  if (route === "erase") await sweepGameMedia(store, desk.intake);
+  if (route === "erase") await sweepGameMedia(store, uploads.intake);
   return answer;
 }
 
-export type GameCleanup = Pick<DeskAccess["intake"], "connect" | "bucket">;
+export type GameCleanup = Pick<PlayerMediaAccess["intake"], "connect" | "bucket">;
 // The game retains its removal until storage confirms deletion. The world also
 // records the removal in PostgreSQL, so losing the game cannot lose the retry.
 export async function sweepGameMedia(store: GameStore, intake: GameCleanup) {

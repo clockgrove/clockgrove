@@ -10,7 +10,7 @@ import { recordedFactory } from "./recorded-factory.js";
 it("paints the visitor's look and only their recent perceptions through the budgeted factory", async () => {
   const fixture = JSON.parse(
     await readFile(
-      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
+      new URL("../../media-factory/test/fixtures/painting/answers.json", import.meta.url),
       "utf8",
     ),
   );

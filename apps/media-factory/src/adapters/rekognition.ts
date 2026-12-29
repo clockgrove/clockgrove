@@ -10,7 +10,7 @@ import {
 import type { Box, ImageClassifier } from "../ports.js";
 
 // Rekognition's own default when MinConfidence is left out (DetectModerationLabels, DetectLabels).
-// Fixed: a higher floor would hide findings the desk must refuse, so no setting changes it.
+// Fixed: a higher floor would hide findings the factory must refuse, so no setting changes it.
 const MIN_CONFIDENCE = 50;
 
 // List price per image, Group 2 APIs (DetectModerationLabels, DetectFaces, DetectLabels,
@@ -55,7 +55,7 @@ function moderated(
   return labels.some((label) => names.has(label.Name ?? "") || names.has(label.ParentName ?? ""));
 }
 
-/** The moderation findings the desk reads from DetectModerationLabels. */
+/** The moderation findings the factory reads from DetectModerationLabels. */
 export function moderationFindings(
   labels: readonly {
     readonly Name?: string | undefined;

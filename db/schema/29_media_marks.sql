@@ -75,14 +75,14 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   -- An item is erased under this lock, so its writings are placed first and erased with it, or never kept.
   PERFORM pg_advisory_xact_lock_shared(hashtextextended(
-    'media_desk_items/' || NEW.tenant_id || '/' || NEW.world_id || '/' || (NEW.payload ->> 'mediaId'), 1926));
+    'media_items/' || NEW.tenant_id || '/' || NEW.world_id || '/' || (NEW.payload ->> 'mediaId'), 1926));
   UPDATE clockgrove.media_writings AS held SET object_id = NEW.payload ->> 'objectId'
    WHERE (held.tenant_id, held.world_id, held.writing_id) = (NEW.tenant_id, NEW.world_id, NEW.payload ->> 'writingId')
      AND held.principal_id = NEW.principal_id AND held.object_id IS NULL;
   IF NOT FOUND THEN RAISE EXCEPTION 'writing not held' USING ERRCODE = '42501'; END IF;
   DELETE FROM clockgrove.media_writings AS late
    WHERE (late.tenant_id, late.world_id, late.writing_id) = (NEW.tenant_id, NEW.world_id, NEW.payload ->> 'writingId')
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_items AS kept
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_items AS kept
        WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (NEW.tenant_id, NEW.world_id, NEW.payload ->> 'mediaId')
          AND kept.state <> 'erased');
   RETURN NEW;
@@ -92,11 +92,11 @@ CREATE TRIGGER media_writing_placed AFTER INSERT ON clockgrove.journal_events FO
   WHEN (NEW.event_type = 'visitor.written') EXECUTE FUNCTION clockgrove.place_media_writing();
 
 -- Tearing a thing up queues its item to be erased, in the same transaction: from then on nobody opens
--- its file or reads its words, whenever the desk confirms.
+-- its file or reads its words, whenever the world confirms.
 CREATE FUNCTION clockgrove.close_torn_media() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
-  INSERT INTO clockgrove.media_desk_gone (tenant_id, world_id, item_id, principal_id)
+  INSERT INTO clockgrove.media_gone (tenant_id, world_id, item_id, principal_id)
     SELECT e.tenant_id, e.world_id, e.payload ->> 'mediaId', e.principal_id FROM clockgrove.events AS e
      WHERE e.tenant_id = NEW.tenant_id AND e.world_id = NEW.world_id AND e.timeline_id = NEW.timeline_id
        AND e.partition_id = NEW.partition_id AND e.event_type = 'visitor.brought'
@@ -109,7 +109,7 @@ CREATE TRIGGER media_torn AFTER INSERT ON clockgrove.journal_events FOR EACH ROW
   WHEN (NEW.event_type = 'visitor.use' AND NEW.payload ->> 'use' = 'tear') EXECUTE FUNCTION clockgrove.close_torn_media();
 
 -- What a play of a brought thing shows: what had been written on it by then, oldest first, then its own
--- words. NULL once they are erased, or closed while the desk erases the file.
+-- words. NULL once they are erased, or closed while the world erases the file.
 CREATE FUNCTION clockgrove.played_media_words(t text, w text, played_event text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT coalesce((
@@ -125,21 +125,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
             WHERE cut.partition_id = wrote.partition_id AND cut.parent_timeline_id = wrote.timeline_id
               AND wrote.partition_sequence <= cut.head_sequence))), '') || kept.words
     FROM clockgrove.journal_events AS played
-    JOIN clockgrove.media_desk_items AS kept
+    JOIN clockgrove.media_items AS kept
       ON (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, played.payload ->> 'mediaId')
    WHERE played.tenant_id = t AND played.world_id = w AND played.event_id = played_event
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_gone AS gone
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_gone AS gone
        WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, kept.item_id))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.played_media_words(text,text,text) FROM PUBLIC;
 
 -- Whether an item is being erased, as a torn one is (issue 1932): not even its sender reads its words or
--- opens its file while the desk has yet to confirm. NULL without the tenant's runtime context.
-CREATE FUNCTION clockgrove.media_desk_closed(t text, w text, item text) RETURNS boolean
+-- opens its file while the world has yet to confirm. NULL without the tenant's runtime context.
+CREATE FUNCTION clockgrove.media_closed(t text, w text, item text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT EXISTS (SELECT FROM clockgrove.media_desk_gone AS gone
+  SELECT EXISTS (SELECT FROM clockgrove.media_gone AS gone
     WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, item))
   WHERE clockgrove.has_runtime_context(t)
 $$;
-REVOKE ALL ON FUNCTION clockgrove.media_desk_closed(text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.media_desk_closed(text, text, text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.media_closed(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.media_closed(text, text, text) TO clockgrove_runtime;

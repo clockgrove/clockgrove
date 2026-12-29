@@ -10,9 +10,9 @@ import type { EngineEnvironment } from "./engine-telemetry.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
-  type MediaDeskSettings,
-  type PrivateGameDesk,
-  privateGameDesk,
+  type GameMediaSettings,
+  type PrivateGameMedia,
+  privateGameMedia,
   sweepGameMedia,
 } from "./private-game-media.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
@@ -43,7 +43,7 @@ export type PrivateGameStub = (digest: string) => { fetch(request: Request): Pro
 export interface PrivateGameEnvironment
   extends EngineEnvironment,
     RequestAdmissionEnvironment,
-    MediaDeskSettings {
+    GameMediaSettings {
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: PrivateGameBucket;
   /** The digest of the definition this Worker version serves; unset, it serves none. */
@@ -113,7 +113,7 @@ export class PrivateGameHost {
   world:
     | { readonly tenantId: string; readonly worldId: string; readonly timelineId: string }
     | undefined;
-  private readonly desk: PrivateGameDesk | undefined;
+  private readonly uploads: PrivateGameMedia | undefined;
 
   constructor(
     private readonly state: {
@@ -144,7 +144,7 @@ export class PrivateGameHost {
     private readonly mediaConnect?: Intake["connect"],
     checkSlot?: Intake["slot"],
   ) {
-    this.desk = privateGameDesk(
+    this.uploads = privateGameMedia(
       environment,
       mediaConnect && playerMediaAccess(environment, mediaConnect, checkSlot),
     );
@@ -157,12 +157,15 @@ export class PrivateGameHost {
 
   /**
    * When the store next has work without a request: a game to retire, or something to erase or look
-   * up at the media desk. With no desk set up its work waits, so it wakes nothing.
+   * up at the world. With no uploads set up its work waits, so it wakes nothing.
    */
   private due(): number | undefined {
     const expiry = this.store.expiry();
-    const desk = this.environment.ARTIFACTS_BUCKET && this.mediaConnect && this.store.media.next();
-    return expiry === undefined || desk === undefined ? (expiry ?? desk) : Math.min(expiry, desk);
+    const uploads =
+      this.environment.ARTIFACTS_BUCKET && this.mediaConnect && this.store.media.next();
+    return expiry === undefined || uploads === undefined
+      ? (expiry ?? uploads)
+      : Math.min(expiry, uploads);
   }
 
   /**
@@ -228,7 +231,7 @@ export class PrivateGameHost {
         ? (JSON.parse(env.TRUSTED_ISSUER_KEYS) as Record<string, string>)
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
-      mediaDesk: this.desk,
+      playerMedia: this.uploads,
       worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });

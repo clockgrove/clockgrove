@@ -15,7 +15,7 @@ import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
 
 /**
- * What the command's lock found of the desk item a bring names: the caller's own item, kept or
+ * What the command's lock found of the media item a bring names: the caller's own item, kept or
  * reduced to its words, and the SHA-256 of those words. The words themselves never leave the
  * database here, so they can never reach the journal.
  */
@@ -35,7 +35,7 @@ export interface BroughtThing {
 }
 
 /**
- * The `visitor.brought` payload: the thing, the desk's random media id, who brought it, where, and
+ * The `visitor.brought` payload: the thing, the world's random media id, who brought it, where, and
  * the fingerprint of the words. Never the file, its name, the description or the transcript.
  */
 export interface BroughtPayload {
@@ -53,13 +53,13 @@ export interface BroughtPayload {
 
 /**
  * The `visitor.withdrawn` payload: a deleted thing left the world, from where, and whether its
- * bringer or the world's owner took it out, or the world itself did because the `desk` no longer keeps
+ * bringer or the world's owner took it out, or the world itself did because the `uploads` no longer keeps
  * its file. Who did is the event's attribution.
  */
 export interface WithdrawnPayload {
   readonly objectId: ObjectId;
   readonly mediaId: string;
-  readonly by: "bringer" | "owner" | "desk";
+  readonly by: "bringer" | "owner" | "world";
   readonly spaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
@@ -86,7 +86,7 @@ export function broughtEntity(
 type Refusal = { readonly ok: false; readonly code: string; readonly reason: string };
 
 /**
- * The player's own act brings their desk item into the room as a new thing in their hands. Refused
+ * The player's own act brings their media item into the room as a new thing in their hands. Refused
  * when the item isn't theirs (or not passed), was brought already, or its kind is no longer one
  * the world's bringing rules take.
  */
@@ -103,7 +103,7 @@ export function bringThing(
     return {
       ok: false,
       code: "absent",
-      reason: "You have no photo or recording that passed the desk with that id.",
+      reason: "You have no photo or recording that passed checks with that id.",
     };
   if (brought.some((thing) => thing.mediaId === item.item))
     return { ok: false, code: "unavailable", reason: "That is already in the world." };
@@ -146,7 +146,7 @@ export function bringThing(
 /** What the journal's own check says of a caller taking a brought thing out. */
 export interface Withdrawal {
   readonly by: WithdrawnPayload["by"];
-  /** The desk's item is still kept, so its deletion hasn't begun and the thing stays. */
+  /** The world's item is still kept, so its deletion hasn't begun and the thing stays. */
   readonly held: boolean;
 }
 

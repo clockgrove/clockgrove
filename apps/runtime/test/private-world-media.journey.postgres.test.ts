@@ -10,7 +10,7 @@ import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
+import art from "../../media-factory/test/fixtures/painting/answers.json" with { type: "json" };
 import { call, serve } from "./private-game-http.js";
 import { recordedFactory } from "./recorded-factory.js";
 

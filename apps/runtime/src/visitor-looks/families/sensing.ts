@@ -31,7 +31,7 @@ declare module "../family.js" {
     sensing: true;
   }
   interface LookReads {
-    /** Where a visitor is, as the media desk draws and sounds it (`turnMedia`). */
+    /** Where a visitor is, as the world draws and sounds it (`turnMedia`). */
     pastLook(stored: HydratedWorldOwner): Promise<PastLook | undefined>;
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }

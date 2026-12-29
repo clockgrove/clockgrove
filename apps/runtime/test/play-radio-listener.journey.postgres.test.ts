@@ -8,7 +8,7 @@ import {
   decodeWorldPerceptions,
   worldTurnRecord,
 } from "../../../packages/client/src/index.js";
-import { RADIO } from "../../media-desk/test/radio-desk.js";
+import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 

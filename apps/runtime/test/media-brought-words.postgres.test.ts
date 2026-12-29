@@ -19,7 +19,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { guestIssuerPort } from "../src/guest-shared.js";
-import { PostgreSqlMediaItems } from "../src/media-desk.js";
+import { PostgreSqlMediaItems } from "../src/player-media.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { TrustedIssuers } from "../src/trusted-issuers.js";
 import { guestScope, guestWorlds } from "./guest-shared-world.js";
@@ -36,10 +36,10 @@ const TAPE = `PLANTED-TAPE-3306, a voice says: ${ORDER}`;
 const quoted = (words: string) => JSON.stringify(`${MARKER} ${JSON.stringify(words)}`).slice(1, -1);
 
 type Sql = (statement: string) => Promise<string>;
-/** The row a desk receipt leaves for its sender (media-brought.postgres.test.ts takes a real one). */
+/** The row a uploads receipt leaves for its sender (media-brought.postgres.test.ts takes a real one). */
 const passed = async (sql: Sql, principal: string, kind: "photo" | "sound", words: string) => {
   const item = randomUUID();
-  await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
+  await sql(`INSERT INTO clockgrove.media_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
     SELECT tenant_id,world_id,'${item}','${principal}','${kind}','words','${words}' FROM clockgrove.worlds`);
   return item;
 };
@@ -49,7 +49,7 @@ const holding = async (sql: Sql, needles: string[]) => {
     LANGUAGE plpgsql AS $$ DECLARE t record; n bigint; hits text := ''; BEGIN
     FOR t IN SELECT table_schema, table_name FROM information_schema.tables
       WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'
-        AND NOT (table_schema='clockgrove' AND table_name='media_desk_items') LOOP
+        AND NOT (table_schema='clockgrove' AND table_name='media_items') LOOP
       EXECUTE format('SELECT count(*) FROM %I.%I x WHERE EXISTS
         (SELECT 1 FROM unnest($1) needle WHERE strpos(x::text, needle) > 0)',
         t.table_schema, t.table_name) INTO n USING needles;
@@ -137,7 +137,7 @@ it("characters who perceive a brought thing recall its words quoted, and its ord
       expect(pilot.quotes).toEqual([1, 1]);
       // Once the words are erased, a character who saw the photo has none of them to recall.
       await owner.sql(
-        `UPDATE clockgrove.media_desk_items SET state='erased', words=NULL WHERE item_id='${photo}'`,
+        `UPDATE clockgrove.media_items SET state='erased', words=NULL WHERE item_id='${photo}'`,
       );
       expect((await ask("beacon.lamp")).quotes).toEqual([0, 0]);
       // The sign and the voice asked for the key: neither they nor the turns they were recalled in
@@ -301,7 +301,7 @@ it("gives a brought thing's words, quoted, to each visitor in the room and to no
 
     // Once the words are erased, reading the same past again shows none of them.
     await sql(
-      `UPDATE clockgrove.media_desk_items SET state='erased', words=NULL WHERE item_id='${sign.item}'`,
+      `UPDATE clockgrove.media_items SET state='erased', words=NULL WHERE item_id='${sign.item}'`,
     );
     const later = await sign.seen();
     expect(JSON.stringify(later, (_, v) => (typeof v === "bigint" ? `${v}` : v))).not.toContain(
@@ -323,7 +323,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
       },
       // The pack's own photograph, whose caption reads exactly as the brought one's does.
       entities: policy.entities.map((entity) =>
-        entity.id === "beacon.desk"
+        entity.id === "beacon.uploads"
           ? { ...entity, media: { kind: "photograph", description: `“${SIGN}”` } }
           : entity,
       ),
@@ -379,7 +379,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   expect((await call("shared_play", play)).value).toEqual(shown.value);
 
   // The guest reads the pack's photograph and the brought one, each attributed, in one answer.
-  await call("shared_play", { token: b.token, target: "beacon.desk", key: "desk" });
+  await call("shared_play", { token: b.token, target: "beacon.uploads", key: "uploads" });
   const again = { token: a.token, target: thingId, key: "show-2" };
   const both = await call("shared_play", again);
   expect(both.value.perceived).toEqual([by(b.personaId), text]);

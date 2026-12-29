@@ -4,7 +4,7 @@
 // test-reason: The running clock, guest cursor and radio mix share a committed PostgreSQL receipt.
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
-import { RADIO } from "../../media-desk/test/radio-desk.js";
+import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";

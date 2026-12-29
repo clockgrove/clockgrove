@@ -2879,7 +2879,7 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
   /**
-   * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
+   * Takes a brought thing the world no longer keeps out of this place, admitted to the owner's
    * lane as any command is; true once it is out.
    */
   async withdrawGoneMedia(scope: RuntimeScope, thing: string): Promise<boolean> {

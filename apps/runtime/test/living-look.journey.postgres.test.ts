@@ -4,7 +4,7 @@
 // test-reason: Discovery and turn media cross the installed world, PostgreSQL, Worker and media command.
 import { expect, it } from "vitest";
 import { sceneText } from "../../../templates/play-view/index.js";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
+import art from "../../media-factory/test/fixtures/painting/answers.json" with { type: "json" };
 import { facts, hall, hammer, journey } from "./living-play.js";
 import { recordedFactory } from "./recorded-factory.js";
 

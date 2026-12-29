@@ -40,7 +40,7 @@ import worker, {
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
-  syncMediaDesk,
+  syncWithdrawals,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
@@ -355,7 +355,7 @@ export default {
     await compose(env);
     const results = await Promise.allSettled([
       recoverPlayerMedia(env),
-      syncMediaDesk(env),
+      syncWithdrawals(env),
       signalNews(env),
     ]);
     for (const result of results) if (result.status === "rejected") throw result.reason;

@@ -509,7 +509,7 @@ it("lets whoever may act in a room that is not its place's first do so there alo
     const item = randomUUID();
     await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
         VALUES ('${tenantId}', '${worldId}', '${authorization.principalId}', false);
-      INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
+      INSERT INTO clockgrove.media_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
         VALUES ('${tenantId}', '${worldId}', '${item}', '${authorization.principalId}', 'photo', 'words', 'A boat');
       INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other');
       INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m, jsonb_build_object('principal_id', 'other',

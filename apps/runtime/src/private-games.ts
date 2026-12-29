@@ -53,25 +53,25 @@ import {
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import {
-  carriesAsset,
-  MEDIUM_KINDS,
-  OPEN_WITHIN_S,
-  readMediaSettings,
-  sendFields,
-} from "./media-desk.js";
-import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
   type PersonalDetailsSpace,
   personalDetailsDoor,
   personalDetailsSeen,
 } from "./personal-details.js";
+import {
+  carriesAsset,
+  MEDIUM_KINDS,
+  OPEN_WITHIN_S,
+  readMediaSettings,
+  sendFields,
+} from "./player-media.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import {
   answerGameMedia,
   gameMediaRoute,
   openGameMedia,
-  type PrivateGameDesk,
+  type PrivateGameMedia,
 } from "./private-game-media.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
@@ -870,7 +870,7 @@ export function openPrivateGames(options: {
   /** The local database and command slot become available after this game host opens. */
   worldMedia?: () => WorldMedia | undefined;
   /** Upload consent and intake are independent of turn generation. */
-  mediaDesk?: PrivateGameDesk | undefined;
+  playerMedia?: PrivateGameMedia | undefined;
 }) {
   const pending = new Set<Promise<unknown>>();
   let authored: ReadonlySet<string> | undefined;
@@ -1482,7 +1482,7 @@ export function openPrivateGames(options: {
     // Whoever left the game may still delete what they brought; anything else is for its players.
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
-    const desk = options.mediaDesk;
+    const uploads = options.playerMedia;
     if (route === "settings") {
       try {
         const presentation = decodeGameMediaSettingsRequest(value);
@@ -1501,7 +1501,7 @@ export function openPrivateGames(options: {
         throw error;
       }
     }
-    if (!desk && route !== "open")
+    if (!uploads && route !== "open")
       return json(
         {
           error: "media_uploads_off",
@@ -1509,14 +1509,14 @@ export function openPrivateGames(options: {
         },
         503,
       );
-    if (!desk || route === "open" || route === "file") {
+    if (!uploads || route === "open" || route === "file") {
       const { allowedMedia = [], bringing, entities } = options.definition.policy;
       const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
       try {
         const opened = await openGameMedia(
           route === "file" ? "file" : "open",
           {
-            desk,
+            uploads,
             store,
             world: { tenantId, worldId },
             allowed: allowedMedia,
@@ -1542,7 +1542,7 @@ export function openPrivateGames(options: {
     try {
       const { status, body: answer } = await answerGameMedia(
         {
-          desk,
+          uploads,
           store,
           scope: guestScope() as unknown as RuntimeScope,
           // A cave and an expedition play by their own closed rules, which take nothing in.

@@ -149,7 +149,7 @@
       "dependsOn": [
         "transit",
         "@clockgrove/client#transit",
-        "@clockgrove/media-desk#transit",
+        "@clockgrove/media-factory#transit",
         "clockgrove#transit",
         "create-clockgrove#transit"
       ],
@@ -395,7 +395,7 @@
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
         "create-clockgrove#transit",
-        "@clockgrove/media-desk#transit"
+        "@clockgrove/media-factory#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -475,7 +475,7 @@
         "@clockgrove/application#transit",
         "@clockgrove/runtime#transit",
         "clockgrove#transit",
-        "@clockgrove/media-desk#transit"
+        "@clockgrove/media-factory#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -552,30 +552,10 @@
         "GITHUB_RUN_ATTEMPT"
       ]
     },
-    "@clockgrove/media-desk#check": {
-      "dependsOn": ["transit"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/db/**",
-        "$TURBO_ROOT$/examples/**",
-        "$TURBO_ROOT$/packages/world-toolchain/src/**",
-        "$TURBO_ROOT$/scripts/**",
-        "$TURBO_ROOT$/tests/**",
-        "$TURBO_ROOT$/worlds/**",
-        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
-        "$TURBO_ROOT$/templates/**",
-        "!$TURBO_ROOT$/templates/**/node_modules/**",
-        "!$TURBO_ROOT$/templates/**/.turbo/**",
-        "!$TURBO_ROOT$/templates/**/dist/**"
-      ],
-      "outputs": []
-    },
     "@clockgrove/media-factory#check": {
       "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/media-desk/test/fixtures/**",
-        "$TURBO_ROOT$/apps/media-desk/licenses/**",
         "$TURBO_ROOT$/packages/create-clockgrove/release/notices/**",
         "$TURBO_ROOT$/LICENSES/**",
         "$TURBO_ROOT$/provenance.json",

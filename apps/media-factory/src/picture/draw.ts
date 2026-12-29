@@ -1,5 +1,5 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
-// same record always gives the same picture (docs/adr/2026-12-23-media-desk-svg-pictures.md).
+// same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
 import { changes, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import type { SeenPerson, SeenThing, View } from "./view.js";

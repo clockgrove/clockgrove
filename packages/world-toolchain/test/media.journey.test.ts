@@ -15,7 +15,7 @@ it("previews the Chart gallery and reports player refusals and spending from the
   const cwd = await mkdtemp(join(tmpdir(), "media-guide-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const root = resolve(import.meta.dirname, "../../..");
-  const fixtures = join(root, "apps/media-desk/test/fixtures");
+  const fixtures = join(root, "apps/media-factory/test/fixtures");
   const [registry] = await Promise.all([
     mediaRegistry(cwd),
     installToolchain(cwd),

@@ -4,7 +4,7 @@ import { z } from "zod";
 const amount = z.number().int().positive();
 const model = z.string().trim().min(1);
 const route = z.strictObject({ model, maxMicrousd: amount });
-// Mirror MIN_READER_MICROUSD in the factory for both world and desk deployments.
+// Mirror MIN_READER_MICROUSD in the factory.
 const minReaderMicrousd = 25_745;
 const readerMessage = `reader.maxMicrousd must be at least ${minReaderMicrousd} for each painting read`;
 export function readerBudget(reader: { model?: string | undefined; maxMicrousd: number }) {

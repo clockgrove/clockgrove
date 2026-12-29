@@ -28,13 +28,13 @@ import {
   awaitNeonOperations,
   deployScope,
   hostedTofuEnv,
-  mediaDeskVars,
   ownedInventory,
   priorDatabaseCredentials,
   requestLimitBinding,
   resourceAddresses,
   restrictedRolePasswords,
   retainedZoneRulesetArgs,
+  retainMediaResources,
   roleConnections,
   scopeVars,
   stateSecrets,
@@ -56,15 +56,17 @@ import {
 } from "./evidence.mjs";
 import { mcpAppsReport, mcpAppVariables, publishMcpApps, readMcpApps } from "./mcp-apps-deploy.mjs";
 import {
+  bindFactory,
+  bindPlayerMedia,
+  factoryDeployment,
+  playerDeployment,
+  publishFactoryAssets,
+} from "./media-factory-deploy.mjs";
+import {
   assertContainerAccess,
-  assertMediaDeskReady,
-  mediaDeskDeployment,
-  mediaDeskWorldFiles,
-  removeMediaDesk,
-  removesMediaDesk,
-  withMediaDeskFiles,
-} from "./media-desk-deploy.mjs";
-import { bindFactory, factoryDeployment, publishFactoryAssets } from "./media-factory-deploy.mjs";
+  needsMediaRetirement,
+  retireMediaService,
+} from "./media-retirement.mjs";
 import { assertRoutingMetadata } from "./routing-metadata.mjs";
 import { assertUnlocked, backupState, describeLock, readLock } from "./state-store.mjs";
 import { assertQualifiedCandidate, deploymentRecord } from "./world-release.mjs";
@@ -344,11 +346,7 @@ export function telemetrySecrets(endpoint, headers) {
  * and authentication settings taken from the environment configuration. `PERSONAL_DETAILS`,
  * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
  * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
- * an old opt-out, a removed judge or an old cap. `MEDIA_DESK` is the deploy's own, added only when
- * it runs the world's desk (scripts/ci/media-desk-deploy.mjs). Here it is left out: Wrangler
- * deletes every var before setting the file's own, so an earlier desk goes. Only a file with
- * `keep_vars: true`, which keeps earlier vars, gets it as the empty string, which the runtime reads
- * as off.
+ * an old opt-out, a removed judge or an old cap. Clear retired settings even with keep_vars.
  * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
  * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
@@ -468,20 +466,6 @@ export async function publishWorker(
   } finally {
     await rm(secretsFile, { force: true });
   }
-}
-
-/**
- * Publishes the world's media desk Worker, which fronts its container, from the deploy's own
- * Wrangler file for it, with the desk's secrets uploaded alongside that exact version.
- * @param {Function} phase
- * @param {string} executable
- * @param {string} work the deploy's work directory
- * @param {{ wrangler: object, secrets: Record<string, string> }} desk
- */
-export async function publishMediaDesk(phase, executable, work, desk) {
-  const file = path.join(work, "wrangler-media-desk.json");
-  await writeFile(file, JSON.stringify(desk.wrangler));
-  await publishWorker(phase, executable, file, desk.secrets, "Wrangler media desk publication");
 }
 
 export function providerMessage(detail) {
@@ -849,9 +833,9 @@ export async function assertProvisionableWorld(directory) {
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
     // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
-    const { packWorld } = await import("../../apps/runtime/local/world-pack.ts");
+    const { packWorld, packMediaFiles } = await import("../../apps/runtime/local/world-pack.ts");
     const { artifact, birth } = await packWorld(directory);
-    return { artifact, world: birth.world };
+    return { artifact, world: birth.world, media: await packMediaFiles(directory) };
   } catch (error) {
     throw new assert.AssertionError({
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
@@ -1123,12 +1107,9 @@ export async function runDeployment() {
     const search = mediaSearchBindings(config, declarations, env, pack.world);
     const factory = factoryDeployment(config, declarations, env, root);
     const gateway = modelGatewaySecrets(config, declarations, env);
-    // Every missing desk setting or secret, and a look file or sound set the desk would refuse, is
-    // named before anything is applied, and the token's reach to Cloudflare Containers is checked.
-    assertMediaDeskReady(config, declarations, env);
-    const deskFiles = await mediaDeskWorldFiles(config, world.directory);
+    const player = playerDeployment(config, declarations, env, root, pack.world);
     const apps = await readMcpApps(config, world.directory, wrangler);
-    if (config.mediaDesk || factory) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
+    if (player || factory) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
@@ -1170,7 +1151,7 @@ export async function runDeployment() {
         };
       };
       const { inventory, credentials: priorCredentials } = await readInventory(1);
-      const removesDesk = await removesMediaDesk(
+      const retiring = await needsMediaRetirement(
         config,
         world.slug,
         target,
@@ -1195,7 +1176,7 @@ export async function runDeployment() {
             `-var=preserve_bindings=${preserveBindings}`,
             `-var=preserve_public_activation=${preservePublic}`,
             ...retainedZoneRulesetArgs(inventory, stage),
-            ...mediaDeskVars(inventory),
+            ...retainMediaResources(inventory, stage),
           ],
           review: (proposed) => verifyPlan(proposed, config, stage, preservePublic),
           ...options,
@@ -1225,20 +1206,6 @@ export async function runDeployment() {
         ]),
       );
       connections = roleConnections(credentials, config);
-      const desk = config.mediaDesk
-        ? mediaDeskDeployment({
-            config,
-            world,
-            environment: target,
-            seeds: JSON.parse(
-              await phase("media desk key seeds", "tofu", ["output", "-json", "media_desk_seeds"]),
-            ),
-            env,
-            placement: wrangler.placement,
-            root,
-            files: deskFiles,
-          })
-        : undefined;
       const rolePasswords = restrictedRolePasswords(credentials, config);
       await awaitNeonOperations(credentials.project_id, env.NEON_API_KEY, { since: started });
       const migrator = new URL(connections.MIGRATION_DATABASE_URL);
@@ -1278,9 +1245,7 @@ export async function runDeployment() {
         ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
         ...gateway.vars,
         ...search.vars,
-        ...desk?.world.vars,
       };
-      if (desk) wrangler.services = [...(wrangler.services ?? []), ...desk.world.services];
       assert.equal(
         config.authentication.providerEnvironment,
         target,
@@ -1289,12 +1254,14 @@ export async function runDeployment() {
       wrangler.account_id = config.safeIds.cloudflareAccountId;
       const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
       bindFactory(wrangler, factory);
+      bindPlayerMedia(wrangler, player);
       await publishFactoryAssets(
         factory,
         phase,
         wranglerBin,
         config.resources.buckets.assets,
         work,
+        pack.media,
       );
       const definition = await publishPrivateGameDefinition(
         phase,
@@ -1332,14 +1299,6 @@ export async function runDeployment() {
           },
         );
       }
-      // The desk first, so the world never names a desk that is not there; its route follows in
-      // the routing stage.
-      if (desk) {
-        await withMediaDeskFiles(root, deskFiles, () =>
-          publishMediaDesk(phase, wranglerBin, work, desk),
-        );
-        output.log(`media desk: ${desk.url} (${desk.region.hint})`);
-      }
       await publishWorker(phase, wranglerBin, wranglerFile, {
         ...workerSecrets(
           env.RUNTIME_SIGNING_SECRET,
@@ -1352,21 +1311,18 @@ export async function runDeployment() {
         ...gateway.secrets,
         ...factory?.secrets,
         ...search.secrets,
-        ...desk?.world.secrets,
+        ...player?.secrets,
         ...telemetry,
       });
-      // A desk turned off goes once the world no longer names it, before the routing plan drops
-      // its route and keys; its bucket stays.
-      if (removesDesk) {
-        const { removed, left } = await removeMediaDesk(
+      if (retiring) {
+        const { removed, left } = await retireMediaService(
           config,
           world.slug,
           target,
           env.CLOUDFLARE_API_TOKEN,
         );
-        for (const part of removed) output.log(`media desk removed: ${part}`);
-        for (const other of left)
-          output.log(`media desk left: ${other}, which is not the desk Worker's own`);
+        for (const part of removed) output.log(`retired: ${part}`);
+        for (const other of left) output.log(`left unrelated ${other}`);
       }
       await apply("routing");
       result.status = "passed";

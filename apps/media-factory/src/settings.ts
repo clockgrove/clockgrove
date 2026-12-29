@@ -68,10 +68,7 @@ export interface TranscriptionBilling {
   readonly microusdPerMinute: number;
 }
 
-export function billing(
-  text: string,
-  name = "MEDIA_DESK_TRANSCRIBE_BILLING",
-): TranscriptionBilling {
+export function billing(text: string, name = "transcribe.billing"): TranscriptionBilling {
   const { kind, microusdPerMinute } = exactKeys(
     json(text, name),
     ["kind", "microusdPerMinute"],
@@ -116,8 +113,8 @@ function makingRoute(
   return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
 }
 
-/** Reads `MEDIA_DESK_MAKING`; the reader defaults to `DEFAULT_READER` and is never the painter. */
-export function readMaking(text: string, setting = "MEDIA_DESK_MAKING"): MakingConfig {
+/** Reads `making`; the reader defaults to `DEFAULT_READER` and is never the painter. */
+export function readMaking(text: string, setting = "making"): MakingConfig {
   const given = json(text, setting);
   const speaks = typeof given === "object" && given !== null && Object.hasOwn(given, "speech");
   const parts = exactKeys(

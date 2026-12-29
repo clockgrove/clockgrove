@@ -12,7 +12,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { recoverPlayerMedia } from "../src/cloudflare-entry.js";
 import { eventClient, poster } from "./guest-shared-world.js";
-import { standInDesk } from "./media-desk-stand-in.js";
+import { standInMedia } from "./player-media-stand-in.js";
 import { connectionString } from "./world-fixture.js";
 
 const LIGHTHOUSE = path.resolve(
@@ -176,7 +176,7 @@ export async function lighthouseWorld(
     testOwner?: import("../local/world.js").LocalWorldOptions["testOwner"];
   } = {},
 ) {
-  const desk = await standInDesk(() => words);
+  const desk = await standInMedia(() => words);
 
   const pack = await lighthouse(hum, effects, hearing, art, tables);
   const logged: string[] = [];
@@ -237,7 +237,7 @@ export async function lighthouseWorld(
 }
 
 interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
-  readonly desk: Awaited<ReturnType<typeof standInDesk>>;
+  readonly desk: Awaited<ReturnType<typeof standInMedia>>;
   readonly sql: (statement: string) => Promise<string>;
   readonly catchUp: () => Promise<void>;
   readonly stored: (text: string) => Promise<boolean>;

@@ -107,7 +107,7 @@ doesn't link here.
 - [docs/protocols/mcp/token-authentication.md](protocols/mcp/token-authentication.md): who must show a token, and the exception for guests
 - [docs/protocols/mcp/visitor-events.md](protocols/mcp/visitor-events.md): telling a player what happens, and when a game ends
 - [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
-- [docs/protocols/media-desk.md](protocols/media-desk.md): pictures, sound and radio plays from the world's turn route
+- [docs/protocols/player-media.md](protocols/player-media.md): pictures, sound and radio plays from the world's turn route
 - [docs/protocols/notebook.md](protocols/notebook.md): what a player perceived and was told
 - [docs/protocols/perception-feed.md](protocols/perception-feed.md): who is here, and when a visitor counts as away
 - [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included

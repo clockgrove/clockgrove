@@ -8,7 +8,7 @@ import {
   sha256Hex,
 } from "@clockgrove/persistence";
 import { checkUpload } from "./media-container.js";
-import type { DeskAccess } from "./media-desk.js";
+import type { PlayerMediaAccess } from "./player-media.js";
 import {
   MAX_WORDS,
   type MediaFilters,
@@ -22,7 +22,7 @@ import {
   refusedUpload,
   validTimes,
   type WorldMode,
-} from "./media-desk.js";
+} from "./player-media.js";
 import { playerMediaStore } from "./player-media-store.js";
 import type { RuntimeScope } from "./types.js";
 
@@ -253,12 +253,12 @@ export function playerMediaAccess(
   env: PlayerMediaEnvironment,
   connect: Intake["connect"],
   checkSlot?: Intake["slot"],
-): DeskAccess | undefined {
+): PlayerMediaAccess | undefined {
   const bucket = playerBucket(env);
   if (!env.PLAYER_MEDIA || !bucket) return;
   try {
     const settings = JSON.parse(env.PLAYER_MEDIA) as PlayerMediaSettings;
-    const paid = JSON.parse(env.WORLD_MEDIA ?? "{}").paid;
+    const paid = JSON.parse(env.WORLD_MEDIA || "{}").paid;
     const allowanceMicrousd = paid?.allowanceMicrousd ?? settings.allowanceMicrousd;
     if (
       !settings.providers?.judge ||

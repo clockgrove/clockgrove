@@ -1,10 +1,10 @@
 // How every AI-made picture is made and checked, a painting and a Why strip alike: the reader proves
 // itself on a board drawn by code, the painter paints, the file must carry the AI mark, a second
 // model reads it back and code compares the reading with what was asked. One that passed is kept and
-// returned when it is asked for again. Every call goes through the desk's making, so it spends from
+// returned when it is asked for again. Every call goes through the factory's making, so it spends from
 // the owner's one budget.
 import { createHash } from "node:crypto";
-import type { MakingJobs as Desk } from "../making.js";
+import type { MakingJobs } from "../making.js";
 import type { MadeMedia, MakeRequest, Making, PaintingShelf, ReadRequest } from "../ports.js";
 import type { Look } from "./look.js";
 import type { Verdict } from "./paint.js";
@@ -39,10 +39,10 @@ export interface CheckJob<Form> {
 }
 
 export interface CheckDeps<Form> {
-  readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
+  readonly factory: Pick<MakingJobs, "make" | "read" | "makers" | "countPainting">;
   readonly shelf: PaintingShelf;
   readonly deadlineMs?: number;
-  /** The reading of the desk's own board, fixed, so no caller's facts can make it misread. */
+  /** The reading of the factory's own board, fixed, so no caller's facts can make it misread. */
   readonly qualification?: { model: string | undefined };
   board(): Promise<ReadRequest<Form>>;
   readsBoard(form: Form | null): boolean;
@@ -64,7 +64,7 @@ export function digestOf(look: Look | undefined): string {
 
 /** Makes and checks the picture kept under `name`, or returns the one already kept there. */
 export function createCheck<Form>(deps: CheckDeps<Form>) {
-  const { desk, shelf } = deps;
+  const { factory, shelf } = deps;
   const deadlineMs = deps.deadlineMs ?? PAINT_DEADLINE_MS;
   // The reader must read the board, where the truth is known, before any picture is painted.
   let qualified = false;
@@ -77,12 +77,12 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
     signal: AbortSignal,
   ): Promise<Checked> => {
     const no = (why: Unmade): Checked => ({ ok: false, why });
-    const models = desk.makers();
+    const models = factory.makers();
     if (models === undefined) return no("off");
     const stored = await shelf.read(name).catch(() => undefined);
     if (stored !== undefined) return { ok: true, media: stored };
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
-    const count = (passed: boolean) => desk.countPainting(world, models.painter, passed);
+    const count = (passed: boolean) => factory.countPainting(world, models.painter, passed);
     // Not counted: no call went out (off, budget), or the visitor moved on.
     const failed = (answer: Extract<Making<unknown>, { ok: false }>): Checked => {
       if (answer.error === "off" || answer.error === "budget") return no(answer.error);
@@ -92,7 +92,7 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
     };
     if (!qualified && deps.qualification?.model !== models.reader) {
       if (misread) return no("unqualified");
-      const board = await desk.read(await deps.board(), { signal: deadline });
+      const board = await factory.read(await deps.board(), { signal: deadline });
       if (!board.ok) return failed(board);
       if (!deps.readsBoard(board.value)) {
         misread = true;
@@ -102,13 +102,13 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
       qualified = true;
       if (deps.qualification) deps.qualification.model = models.reader;
     }
-    const made = await desk.make(await job.request(), { signal: deadline });
+    const made = await factory.make(await job.request(), { signal: deadline });
     if (!made.ok) return failed(made);
     if (!marked(made.value.bytes)) {
       count(false);
       return no("unmarked");
     }
-    const reading = await desk.read(job.reading(made.value), { signal: deadline });
+    const reading = await factory.read(job.reading(made.value), { signal: deadline });
     if (!reading.ok) return failed(reading);
     const verdict = job.verdict(reading.value);
     if (verdict !== "match") {

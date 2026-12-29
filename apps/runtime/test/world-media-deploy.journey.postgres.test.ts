@@ -8,7 +8,7 @@ import { declaredSecrets } from "../../../infra/check-configuration.mjs";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { bindFactory, factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
+import art from "../../media-factory/test/fixtures/painting/answers.json" with { type: "json" };
 import { containerFactory, type FactoryState, mediaSlot } from "../src/media-container.js";
 import type { RuntimeScope } from "../src/types.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -22,7 +22,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
   const key = randomUUID();
   const files = { "ink.png": "YWJj" };
   const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid, files }) };
-  expect(() => factoryDeployment({ mediaDesk: { parts: ["making"] } }, {}, {}, "/repo")).toThrow(
+  expect(() => factoryDeployment({ playerMedia: { parts: ["making"] } }, {}, {}, "/repo")).toThrow(
     /mediaFactory/,
   );
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();

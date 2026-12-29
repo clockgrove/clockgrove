@@ -53,7 +53,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
   designates the listed visitor space `gate` for the three most recent writings from this ending.
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
-  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
+  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/player-media.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
 - `needs` lists up to 32 requirements on acts in a begun game. For example,
   `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`

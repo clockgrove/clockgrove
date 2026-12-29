@@ -283,7 +283,7 @@ const escapeXml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /**
- * The facts of the board the reader is tried on: fixed by the desk, never a caller's, short enough
+ * The facts of the board the reader is tried on: fixed by the factory, never a caller's, short enough
  * that every row fits, and with a count, a gauge, a light's state and a held thing among them.
  */
 export const BOARD_FACTS: Facts = {
@@ -302,7 +302,7 @@ export const BOARD_FACTS: Facts = {
 
 /**
  * A board drawn by code where the truth is known: each piece's kind, words, number, state and
- * holder in a plain row. The reader must read it exactly before the desk trusts it with a painting.
+ * holder in a plain row. The reader must read it exactly before the factory trusts it with a painting.
  */
 export async function factBoard(
   facts: Facts = BOARD_FACTS,

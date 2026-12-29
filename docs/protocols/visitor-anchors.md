@@ -230,7 +230,7 @@ An accepted command records one public `visitor.media` event at the locked ancho
 without changing the physical revision. Its payload holds `objectId`, `spaceId`,
 `kind` (`recording`, `photograph` or `film`), `text` (the transcript or description,
 nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. For a
-[brought thing](media-desk.md#its-words) it holds exactly `objectId`, `spaceId`, `kind` and
+[brought thing](player-media.md#its-words) it holds exactly `objectId`, `spaceId`, `kind` and
 `mediaId`, never the words. The engine
 never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
 missing or unplayable asset changes nothing in the world. The event never holds the
@@ -552,7 +552,7 @@ none. The act's ordinary rules then judge the result. Words that leave a part ou
 
 An attempt in words alone is kept as an id: its sentence goes to the place's owner beside the
 command, and the authority decision then records it. A sentence that becomes
-[writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
+[writing on a brought thing](player-media.md#writing-on-it-tearing-it-up-and-answering-it) is never
 recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
 `visitor.write` whose words are screened, kept and erased as a named one's. The id is made
 from the command ID and the words, so the same ID with other words is `command_id_reused`. The words'

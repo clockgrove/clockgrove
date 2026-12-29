@@ -33,7 +33,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
-import { passFile, standInDesk } from "./media-desk-stand-in.js";
+import { passFile, standInMedia } from "./player-media-stand-in.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
@@ -78,13 +78,13 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
 
-    const desk = standInDesk((kind) => (kind === "photo" ? description : transcript));
+    const uploads = standInMedia((kind) => (kind === "photo" ? description : transcript));
     const uploadScope = { ...target, spaceId: route.spaceId };
     const connect: Parameters<typeof passFile>[1] = (run) => withClient(fixture.environment, run);
     const photoFile = Buffer.from(pictureBytes);
     const soundFile = Buffer.from(recordingBytes);
     const photo = await passFile(
-      desk,
+      uploads,
       connect,
       uploadScope,
       authorization,
@@ -93,7 +93,7 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       photoFile,
     );
     const sound = await passFile(
-      desk,
+      uploads,
       connect,
       uploadScope,
       authorization,
@@ -101,8 +101,8 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       "file",
       soundFile,
     );
-    expect(desk.files.has(photo)).toBe(false);
-    const keptRecording = desk.files.get(sound)!.bytes;
+    expect(uploads.files.has(photo)).toBe(false);
+    const keptRecording = uploads.files.get(sound)!.bytes;
     await submit("join");
     await submit("alice-join", undefined, null, alice);
     const bring = (key: string, item: string, actor = identity, extra = {}) =>
@@ -324,7 +324,7 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       LANGUAGE plpgsql AS $$ DECLARE t record; n bigint; hits text := ''; BEGIN
       FOR t IN SELECT table_schema, table_name FROM information_schema.tables
         WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'
-          AND NOT (table_schema='clockgrove' AND table_name='media_desk_items') LOOP
+          AND NOT (table_schema='clockgrove' AND table_name='media_items') LOOP
         EXECUTE format('SELECT count(*) FROM %I.%I x WHERE EXISTS
           (SELECT 1 FROM unnest($1) needle WHERE strpos(x::text, needle) > 0)',
           t.table_schema, t.table_name) INTO n USING needles;

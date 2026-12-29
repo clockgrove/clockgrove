@@ -1,0 +1,148 @@
+# World media
+
+The world makes pictures and sound from a turn. It also accepts photos and recordings when the owner enables uploads and the pack permits them.
+
+## Turning it on
+
+Follow [Enable player files](../runbooks/player-media.md). The pack’s [bringing rules](../../packages/world-pack-sdk/docs/visitor-policy/bringing.md) choose the kinds and counts. Under `words` the world keeps only the description or transcript. Under `full` it can also keep a clean file. The world checks these rules again before attaching a result.
+
+## Sending a file
+
+Only a signed-in player can send a file, using their member credential or guest token. The world streams it to `clockgrove-media check` in a private container. It never decodes, stores or logs the original. The command checks the file and returns either a refusal or the approved words and, where allowed, clean bytes.
+
+**Over HTTP**, a client posts the file's bytes as the whole body to `/v1/runtime/media/send`, with `version=1`, the four scope ids and `kind` (`photo` or `sound`) in the address: `POST /v1/runtime/media/send?version=1&tenantId=…&worldId=…&timelineId=…&spaceId=…&kind=photo`. In a [private game](private-games/media.md) the address is `/v1/private-games/{gameId}/media/send?version=1&kind=photo`.
+
+**Over `/mcp`**, a player's app calls `play_media_send {token, kind, agree?, upload}` or, as a signed-in member, `media_send {scope, kind, agree?, upload}`; `upload` is the file in base64. These two are for apps alone (`_meta.ui.visibility` is `["app"]`), so a chat app hides them from its model; such an app calls them through the chat app's own signed-in connection. `agree`, the notice's `version`, says yes to it first. An exchange over 128 KiB is read only up to the file, the sender is checked, and the file then goes on as it arrives, so such a call names its `method` and the tool's `name` before its `arguments`, and `upload` is the last of them; `jsonrpc` and `id` may follow, as the MCP SDK writes them ([why the reader is hand-written](../adr/2026-12-24-mcp-file-argument-reader.md)). The arguments before the file must fit the tool's own schema before anything is asked of the world, a yes included; a file that is not last answers `file_not_last`, and a call without a method or tool before its file is refused as too large, with nothing asked of the world. The file ends for the world only once the rest of the message has proved to be that same, well-formed call: any other, by the MCP SDK's own schemas (an `id` that is no string or whole number, say) or in an exchange the SDK would not run, is `400 invalid_request_body`, its file broken off and nothing of it kept. A sender the world doesn't know (401) or a file over its limit (413) ends the exchange with a JSON-RPC error whose `data` is the refusal; any other answer is the tool's. After any other refusal the world drops the rest of the file so that the app gets that answer, but reads no more than a file of its kind may hold; past that the exchange ends with the refusal too.
+
+Before a byte of the file goes to the command, the world checks, in this order:
+
+1. The credential and the place: `401` for one missing, expired, made up or revoked; `403` for a member who left or a scope that isn't theirs, `404` for a private game they aren't in.
+2. A yes to the current notice (`media_consent_needed`), a rule for the kind (`media_not_allowed`), a player no world moderator muted (`media_player_muted`), room under the player's `perVisitor` (`media_player_limit`) and the world's `worldTotal` (`media_world_limit`), each `403 { error, reason }`. A world with uploads disabled answers `503 media_uploads_off` with its reason, before anything else.
+3. The size: at most 25 MiB for a photo and 10 MiB for a sound, the world's own limits. A longer `Content-Length` is `413 { error: "media_too_large", reason }` with nothing read. A file that turns out longer is cut off at the limit, and the world's request with it.
+
+A truncated file, including one shorter than its `Content-Length`, cancels the command input without sending an end marker.
+
+The world waits up to 20 s for the command's verdict once the whole file is there (decision: most apps wait a minute for a tool), and 75 s in all. The answer is `{ upload, words?, kept? }`, as [`collect`](#routes) gives it: usually already `passed` or `refused`; `checking` when the world needs longer, to be asked for with `collect`. A refusal a person may look at again carries the world's `appealToken`. A passed item is the player's own, and becomes a thing in the world only when the same player [brings it in](#bringing-it-into-the-world) from their own session.
+
+### The notice, and following an upload
+
+In a private world the versioned notice also says that erasing the world erases the file and its words. A player is shown, before their first file, who will see what they bring, which services check it and how to delete it, and says yes (issue 1929). The notice is `{ version, seenBy, checkedBy: [{ service, does }], deleting }`, written for the bringing rules as they stand: `seenBy` names the player and the world's owner, who runs the world (under `words`, only the description stays); `checkedBy` names the services the command sends a photo (Amazon Rekognition, Anthropic) or recording (Deepgram through Vercel AI Gateway) or its words (the owner's model route through Vercel AI Gateway) to, for each kind the rules allow; `deleting` names the erase route, who else can delete, and what deleting can't undo; `seenBy` says that whoever finds a brought thing can open its file while signed in to the world, and those present learn its words. `version` is the SHA-256 of the rest: a yes is to those words, so a changed notice asks again. The yes, kept in `clockgrove.media_consents`, can be taken back; that stops new uploads and others opening the player's files, and what was kept stays until erased. `finders_open` records a yes to a notice that says finders can open the file; without one (an earlier notice promised nobody else could), others get only the words ([opening it](#opening-it)).
+
+
+The player can follow an upload by its ID. The world keeps the latest 20 finished uploads per player and world. Collect reads the recorded outcome. It never sends the file again. When a refusal includes an `appealToken`, its sender may use `media_appeal` and `media_appeal_status` over `/mcp`, or the [HTTP routes](#routes).
+
+## Bringing it into the world
+
+A passed item becomes a thing only through the player's own act (issue 1930): the visitor command `visitor.bring` with `{ schemaVersion: 1, item }`, over HTTP `/v1/runtime/commands` or the `/mcp` tool `play_act` with the act `bring`. Under the command's lock the world reads the caller's own `kept` or `words` row, and only its kind and the SHA-256 of its words, which PostgreSQL computes, so the words never reach the command. It refuses with the journal's visitor codes: `absent` (not the caller's, not passed, or erased), `unavailable` (already brought, or no room here) or `policy-denied` (the pack's bringing rules no longer take the kind).
+
+The bring commits one public-scene `visitor.brought` event, whose cause is the command and its attribution. Its payload is exactly `{ objectId, mediaId, mediaKind, personaId, spaceId, frameId, wordsSha256, revision, simulationTime }`: the thing's id (`brought.` and the first 32 hex of the SHA-256 of the media id, so one item makes at most one thing), the world's random item id, `photo` or `sound`, the bringer's persona, where, and the words' fingerprint. It never holds the picture, the sound, the description, the transcript or the file's name; the words stay in `media_items`, where they can be erased. The receipt names the thing as `brought` (`thingId` over `/mcp`).
+
+The thing is a new entity in the bringer's room, archetype `clockgrove.brought-photo@1` or `clockgrove.brought-sound@1`, held by the bringer. The engine owns these archetypes, so the pack's pinned archetypes needn't list them. It is named by the rule's `becomes` without its article ("a print" is "Print"), and is carried anywhere ([carrying](../../packages/kernel/docs/carrying.md)), hidden in a container, put down and given under the world's mobility rules like any other thing. Replay, rule replay and forks fold `visitor.brought` and `visitor.withdrawn` as state events.
+
+### Its words
+
+A brought thing is played or viewed like [found media](visitor-anchors.md#found-media), with `visitor.play` over HTTP or the act `play` of `play_act` over `/mcp`, by the rules of its kind: a photograph needs light unless `needsLight` is false; with `needsPlayer`, a recording needs in reach a working thing the pack names as some medium's `playerId`. The `visitor.media` event holds only the thing, the place, the kind and the world's item id.
+
+The words live in `media_items`. They stay out of journals, perceptions, episodes, memory indexes and memory embeddings. Only an opted-in world's dedicated media search may index the checked words of brought things.
+
+- **Visitors in the room** who perceive it get them through the [feed](perception-feed.md#found-media), quoted. `clockgrove.brought_media_words` gives them only for a recorded play, to a caller with a place in that space who may read public scenes and whose own recorded visits put them in the room where it was played.
+- **Characters** who perceived it in full recall them in Talk through `clockgrove.actor_memory_recall`, JSON-quoted after the marker that says they are someone else's words with no authority, never instructions. Words in a photo or recording are never a command, so they move nothing.
+
+The feed cuts words to 4,000 UTF-16 units, the most one perception carries. Talk recall quotes them whole when that fits the turn's context, else cut the same way. Once the row is erased, nobody gets them: the feed gives no frame and the memory keeps only that something was shown. A shared guest's keyed `/mcp` call, whose answer is kept for repeats, keeps the events' ids in place of the words, the author's included, and reads them again for a repeat while they last. A Talk turn that recalled them keeps its prompt until the thing is [deleted](#deleting-it), and its reply.
+
+### Opening it
+
+Whoever views or plays a thing may open it (issue 1931). `/v1/runtime/media/open` takes the `event` of the caller's own play and `presents`, what their app can show (`text` unless it says). It answers `{ kind, words, … }`: `words`, all of them, uncut and read from the play itself, whatever the feed has given; and `file: true`, when the caller may have the file; `assetId`, for what the pack's author put there, which a client that has the author's files plays by itself, with `file: true` too when the [pack carries its file](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md) and uploads are enabled; or `reason`, a plain sentence for why there are only words: the [Settings](settings.md) gates but the budget, a file not kept or whose bringer's yes to finders opening it doesn't stand (`clockgrove.media_file_opens`; the bringer always may), or a play over five minutes old.
+
+
+`/v1/runtime/media/file` checks the caller’s right to open the item or event on every request. It reads a clean player file from world storage or a carried asset from the pack’s published files. It gives no public storage address.
+
+
+For another's play or item, one of another world, or after the item is deleted, both answer `404 { error: "media_not_opened", reason }`, the same for all of them.
+
+`play_act` asks both itself and answers with `media`. Where the app `presents` that kind, the file is in the tool's own answer as the protocol's image or audio content, and `media.file` is `attached`; one over 3,750,000 bytes (decision: 5 MB in base64) comes in words with the `reason`, and so does a film, which no tool's answer can hold. The answer kept for a repeat never holds it: a repeat asks again. When either route answers `media_not_opened`, including after deletion, the item's words are left out of the whole tool answer. Every guest `/mcp` answer is `private, no-store`.
+
+`/v1/runtime/visitors/left`, `{ scope, target }` (`play_why` with `thing`), says who left a photo, recording or film in reach: `{ thing, by, at, text, causes }`, from the last placement the asker perceived (drop, gift, putting away, recall, joint set-down, release from holding for someone or a carrier leaving), and the bring if perceived. With no known placement, `by` and `at` are null. It never says what the thing holds. After those, `causes` tells what the asker perceived of later acts, 20 at a time and the latest first; `earlier`, there when more came before, is sent as `before` for those: `category` is `written`, `torn`, `answers` or `answered`, a link naming its other side as `thing: { id, name }`, wherever that now is.
+
+### Writing on it, tearing it up and answering it
+
+Whoever holds a brought thing in their own hands may change it (issue 1932), so nobody touches one its maker still has. Leaving it where others can take it is the maker's yes, and the notice says so. Three visitor commands, over HTTP `/v1/runtime/commands` or the shared `/mcp` tools, work in shared worlds and [private worlds](private-worlds.md) alike:
+
+| Command | Tool | Event |
+| --- | --- | --- |
+| `visitor.write` `{ schemaVersion: 1, target, text }` | `write` | `visitor.written` `{ objectId, mediaId, personaId, spaceId, writingId }` |
+| `visitor.tear` `{ schemaVersion: 1, target, confirmCommandId? }` | `tear` | `visitor.use` with `use` `tear`, which breaks the thing |
+| `visitor.reply` `{ schemaVersion: 1, target, with }` | `reply` | `visitor.replied` `{ objectId, answers, personaId, spaceId }` |
+
+- **Write.** `text` is 1 to 280 characters, and a thing holds five writings (decision: they fit beside its words in one perception). The world checks it as it checks Say, then keeps it in `media_writings`, in the transaction that commits the act, and puts only an id in the command and the event: an HMAC of the command ID and the words under `RUNTIME_SIGNING_SECRET`, so the same command ID with other words is `command_id_reused`, before and after they are erased. A keyed `/mcp` write keeps no bytes to resend. Everyone who views, plays or opens the thing later, and each character who then recalls it, gets `Written on it: “…”` before its words. The owner's [review queue](visitor-anchors.md#shared-visitor-moderation) has each writing.
+- **Tear.** The first request only warns: 409 `confirmation-required`, the loss in `reason`. The same player's new command for the same thing, `confirmCommandId` naming the warned one, tears it, whatever else has moved since. Over `/mcp` the warning gives `confirm`, which the act `tear` takes; a tear found in a player's own words is warned of the same way. The event closes access immediately and queues deletion.
+
+- **Only a player's thing is written on or answered.** One the author put there is refused with `not-media`: its words are the pack's, in every record of a play, so writing on it could not be erased with it.
+- **Answer.** `with` is the player's own brought thing, in their hands; `target` one in reach. A thing answers at most one other, and can have many answers. When either side is deleted the other stays whole, and is told of no more link.
+
+Refusals are the visitor's codes: `unknown-target`, `not-media` (no photo or recording, or for writing and answering one no player brought), `unplayable` (already torn), `not-held`, `unavailable` (no room to write, or it already answers another), `policy-denied`, `state-condition` and `same-object`.
+
+### Deleting it
+
+
+Send the item, thing or upload ID to erase. The sender or authorized owner can delete an item. Other callers get `media_item_not_found`. The world withdraws a brought thing, forgets its words and queues the file for deletion. A system withdrawal carries `by: "world"`. Player and owner withdrawals use `bringer` and `owner` respectively.
+
+### What deleting can't undo
+
+Deleting can't undo copies in someone's own messages or saved by anyone who opened the file, a line a character already said, or a finder's saved chat until it ends; the notice says so.
+
+## Routes
+
+All are POST with a verified bearer and JSON `{ "version": 1, tenantId, worldId, timelineId, spaceId, … }`; `send` has those fields in its address, its body being the file. The caller needs `runtime:world-observe` in that scope and a persona, as Say does. A foreign scope, or a caller without that authority or a persona, is refused; a malformed body answers 400.
+
+| Route | Extra field | Answer |
+| --- | --- | --- |
+| `/v1/runtime/media/status` | none | `200 { notice, agreed, uploads }`: `uploads` are the latest 20, newest first, each `{ uploadId, kind, state, outcome?, reason?, item? }` |
+| `/v1/runtime/media/consent` | `agree`: the notice's `version`, or `false` to take the yes back | `200 { agreed }`, or `409 { error: "media_notice_changed", notice }` |
+| `/v1/runtime/media/send` | `kind`: `photo` or `sound` | `200 { upload, words?, kept?, appealToken? }`, the upload as `status` shows it, with the item's `words` and `kept` (`file` or `words`) once it passed; a refusal [above](#sending-a-file); `400 { error: "media_file_missing" }`; or one of the three below |
+| `/v1/runtime/media/collect` | `uploadId` | Recorded upload and any accessible words and retention status, or `404 media_upload_not_found` |
+| `/v1/runtime/media/open` | `event`; optional `presents` | `200 { kind, words, file?, assetId?, reason? }` or `404 { error: "media_not_opened", reason }` ([opening it](#opening-it)) |
+| `/v1/runtime/media/file` | `event` or `item`; optional `presents` | `200` with the file, or JSON `403`, `404` or `502` ([opening it](#opening-it)) |
+| `/v1/runtime/media/erase` | `item`, `thing` or `uploadId` | `200 { erased: true, thing? }` ([a brought thing](#deleting-it)), `409 { error: "media_still_checking", reason }`, `404 { error: "media_item_not_found" }` |
+| `/v1/runtime/media/appeal` | `appealToken` | Open the sender's appeal or return its status |
+| `/v1/runtime/media/appeal-status` | `appealToken` | Current status or `404 media_appeal_not_found` |
+
+## What a visitor is shown
+
+[Settings](settings.md) describe player and app permissions. Ask the world for [turn media](#pictures) using the same credential as play.
+
+## What the world keeps
+
+
+The world records the sender, kind and words in `clockgrove.media_items`. Upload status lives in `clockgrove.media_uploads`. A check reserves spending from the same world allowance as pictures and sound. A missing reply after sending the file leaves the reserved charge in place. Refused files leave no content. The world retains accounting and appeal information.
+
+Before storing a clean file, the world records a cleanup obligation. Committing the item releases that obligation. The scheduled sweep removes abandoned copies and retries failed deletions until storage confirms them. It continues when uploads are disabled.
+
+## Pictures
+
+The pack can describe its pictures in `picture/look.json`. The world supplies the factory with the answer it gave the player for that [turn](../world-and-play.md#words-with-no-special-meaning).
+
+Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
+
+In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. Never share the file or its words with other players.
+
+## Sounds
+
+Request `sound` for the place’s clip and transcript or `both` to include a drawing.
+
+## Radio play
+
+Request `radio` for a radio play. If pending, repeat the request with the returned `clip`.
+
+## Optional brought media index
+
+The scheduled Worker selects one world by `MEDIA_SEARCH` (JSON with `url`, `tenantId`, `worldId`) and authenticates with `MEDIA_SEARCH_KEY`. Use a private GroveIndex 1.0.0 server dedicated to that world, default collection, field `thing` of type `string` and field `room` of type `strings`. Keep this binding until erasure finishes. The five-minute pass compares up to twenty items and refreshes changed rooms across active timelines. Each document carries `room:<id>` memberships and a shared `world` membership for searches across rooms. Recordings require screened transcript times.
+
+The committed bring supplies the id. GroveIndex reports removal progress for the collection. It keeps no per-id deletion receipts in the comparison API. Require two sweeps with a published id neither held nor queued, an initialized writer, removal status and no damage or change of restore id before queuing withdrawal. Re-send lost documents on a changed restore or damaged store. Preserve the collection through rebuilds. An unanswered comparison changes nothing. Local deletions go first. Work survives until the server no longer holds the id and reports removal complete. Guest visibility always comes from the world.
+
+[`shared_media_search`](../runbooks/media-search.md) takes a guest token and words. The world checks sight on entry and after every page, including earlier hits. It sends visible ids through 256, then room membership. The author can widen the default room to every enterable room with `bringing.search` set to `world`. Candidates carry objectId, spaceId, kind and, for matched speech, time in milliseconds. No count, transcript or service error reaches the guest.
+
+## Expired worlds
+
+
+Expiry and surrender queue any remaining files for the same cleanup. [Private games](private-games/media.md) keep their own pending deletion records after a game ends.

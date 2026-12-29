@@ -52,7 +52,7 @@ The containment `capacity` count still applies.
 
 ## Brought things
 
-A photo or recording a player brought ([media desk](../../../docs/protocols/media-desk.md#bringing-it-into-the-world))
+A photo or recording a player brought ([player files](../../../docs/protocols/player-media.md#bringing-it-into-the-world))
 has the engine's archetype `clockgrove.brought-photo@1` or `clockgrove.brought-sound@1` (`src/brought.ts`).
 With no mobility archetype of the pack's for it, its ceiling is `world`, not `anchored`: it goes
 wherever the world's mobility bindings let a thing go. It has no `mass` fact, so it weighs

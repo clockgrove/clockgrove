@@ -8,7 +8,7 @@ The examples run from the checkout root after `pnpm install --frozen-lockfile` a
 
 ```bash
 media=apps/media-factory/clockgrove-media
-jq '.cave[0]' apps/media-desk/test/fixtures/painting/answers.json > answer.json
+jq '.cave[0]' apps/media-factory/test/fixtures/painting/answers.json > answer.json
 jq -cn --slurpfile a answer.json '{answer:$a[0],format:"png"}' | "$media" draw > result
 head -n1 result
 tail -n+2 result > room.png
