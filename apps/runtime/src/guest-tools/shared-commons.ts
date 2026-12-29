@@ -1,8 +1,9 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
+import { assistsOff } from "../player-assists.js";
 import type { GuestCommonsAction } from "./family.js";
 import { guestFamilies, inOrder } from "./listed-families.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
-import { type Fields, kind, message, text, ticket } from "./schema.js";
+import { type Fields, kind, list, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 const families = inOrder(
@@ -46,7 +47,7 @@ defineSharedTool<Args>({
     ticket,
   },
   optional: [...fields, "ticket"],
-  run: async ({ scopeOf, perform }, args) => {
+  run: async ({ scopeOf, perform, lookAt, observe }, args) => {
     const token = args.token!;
     const action: Fields = { kind: args.kind };
     const taken = actions.get(args.kind!);
@@ -62,7 +63,40 @@ defineSharedTool<Args>({
     }
     for (const field of taken?.optional ?? [])
       if (field !== "confirm" && args[field] !== undefined) action[field] = args[field];
-    const result: Fields = await perform(token, await scopeOf(token), "commons", {
+    const scope = await scopeOf(token);
+    if (action.kind === "game-hint") {
+      const { assists } = await observe(
+        "/v1/runtime/visitors/context",
+        token,
+        scope,
+        { revision: false },
+        { assists: "read" },
+      );
+      if (!assists) return { outcome: { status: "refused", ...assistsOff } };
+    }
+    if (
+      (action.kind === "accept" || action.kind === "decline") &&
+      (!action.personId ||
+        !action.help ||
+        !(action.help === "lift" ? action.objectId : action.exit))
+    ) {
+      const look = await lookAt(token, scope);
+      const matches = [...list(look.lifts), ...list(look.wayHelp)]
+        .flatMap((request) => list(request.actions))
+        .filter((choice) =>
+          Object.entries(action).every(([field, value]) => choice[field] === value),
+        );
+      if (matches.length !== 1)
+        return {
+          outcome: {
+            status: "refused",
+            code: "request-unclear",
+            reason: "Choose one request from lifts or wayHelp in your look.",
+          },
+        };
+      Object.assign(action, matches[0]);
+    }
+    const result: Fields = await perform(token, scope, "commons", {
       action,
       ...(args.confirm !== undefined && { confirmCommandId: args.confirm }),
     });

@@ -94,9 +94,10 @@ export async function tell(
     const world = await shared.observe(WORLD_ROUTE, token, scope);
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
-    const offered = catchingUp
-      ? []
-      : await openActs(shared, token, scope, world, fresh ? seen : undefined);
+    const offered =
+      catchingUp || world.assists === false
+        ? []
+        : await openActs(shared, token, scope, world, fresh ? seen : undefined);
     const act = offered.filter(({ kind }) => kind === "wait");
     // A stepped-out visitor sees no targets. A one-minute wait is the shortest
     // timed command and also works in worlds that declare no rousing events.
@@ -140,6 +141,7 @@ export async function tell(
     }
     return {
       ...told,
+      ...(world.assists === false && { assists: false }),
       ...(seen && {
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),

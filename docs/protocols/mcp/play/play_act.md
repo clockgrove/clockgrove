@@ -8,6 +8,10 @@ One act, in the player's own [words](../../visitor-anchors.md) or as data. Named
 
 ## Acting
 
+Use `{kind: "talk", personId}` to greet a resident here with “Hello.” Supply `text` to choose the words.
+
+For a single request in `look.lifts` or `look.wayHelp`, send `{kind: "accept"}` or `{kind: "decline"}`. Include `personId` to choose who asked. If several requests match, send the full action from the look.
+
 `play_act` answers `{outcome, look, perceived, speech, items}`. An outcome is `committed` (the world's own
 words), `refused` (`code` and `reason`; [`sensitive-text`](../../sensitive-text.md) adds `category`), `waiting` (for
 an earlier act to end; it is done then, once, and `look.acts` says how its `id` turned out) or `pending` after

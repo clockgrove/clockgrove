@@ -79,6 +79,7 @@ export interface LivingInputs {
     before?: string;
   };
   play_hint: Player & {
+    assists?: boolean;
     level?: "nudge" | "pointer" | "answer";
     gameId?: string;
     backTo?: string;
@@ -171,6 +172,7 @@ const item = fields({
   speech: maybe(speech),
 });
 const state = {
+  assists: maybe(flag),
   may: maybe(
     fields({
       act: list(action),
