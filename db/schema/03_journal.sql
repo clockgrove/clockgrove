@@ -1395,6 +1395,10 @@ BEGIN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act->>'commandId';
     END IF;
+    -- Settle provisional entry under this visitor's identity, atomically with the join receipt.
+    IF v_act->>'commandType' = 'visitor.join' THEN
+      PERFORM clockgrove.settle_entry(v_tenant, v_world, v_timeline, v_act->>'outcome' = 'committed');
+    END IF;
     -- A listener of a physical act is judged for that act's own open command, as `begin_command` opens it.
     IF v_act ? 'reached' THEN
       PERFORM set_config('app.journal_command', jsonb_build_object('commandId', v_act->>'commandId',
