@@ -15,6 +15,10 @@ it("withdraws one invitation and requires a new one after leaving an open world 
     expect(error, tool).toBe(false);
     return value;
   };
+  const solo = await ok("play_start", { entry: "one" });
+  expect((await call("play_leave", { token: solo.token, permanent: true })).error).toBe(true);
+  await ok("play_look", { token: solo.token });
+
   const validUntil =
     "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
   const host = await ok("play_start", { entry: "anyone" });
@@ -34,6 +38,7 @@ it("withdraws one invitation and requires a new one after leaving an open world 
   expect((await ok("play_join", { invitation: watch.invitation })).as).toBe("watch");
   const before = await ok("play_invite", leader);
   expect((await ok("play_leave", { token, permanent: true })).outcome.status).toBe("committed");
+  expect((await call("play_leave", { ...leader, permanent: true })).error).toBe(true);
   for (const way of [
     {},
     { worldId: host.world.worldId },
