@@ -882,7 +882,12 @@ export async function readScenePerceptions(
       };
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
-      transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
+      transition?(
+        before: WorldState,
+        state: WorldState,
+        event: StoredEvent,
+        onRound?: boolean,
+      ): void;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
@@ -1345,7 +1350,7 @@ export async function readScenePerceptions(
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
-    request.guestEvidence?.transition?.(entry.before, at, event);
+    request.guestEvidence?.transition?.(entry.before, at, event, kernelEvent?.onRound);
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     const person = (id: string, state = at) =>
       (id === actingPersona ? residentPlayer(visitors, event.attribution) : undefined) ??

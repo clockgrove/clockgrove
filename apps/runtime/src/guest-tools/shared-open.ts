@@ -1,4 +1,5 @@
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { guestCitation } from "../guest-why.js";
 import { citations, paperDay, readPaper } from "./paper.js";
 import { list, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -15,7 +16,7 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
     if (day === undefined) return { events };
     // A guest that joined later perceived none of an earlier day: the paper's citations are public.
     const perceived = new Set(list(events).map(({ eventId }) => eventId));
-    const rest = eventIds.filter((id) => !perceived.has(id));
+    const rest = eventIds.filter((id) => !perceived.has(guestCitation(id)));
     if (!rest.length) return { events };
     const paper = await readPaper(() => cited(BigInt(day), rest));
     if ("ok" in paper) throw new SharedRefusal(paper);

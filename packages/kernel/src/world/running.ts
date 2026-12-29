@@ -599,11 +599,12 @@ export function runWorld(
         for (const actor of victims) integrateActor(actor, at);
         ({ moves, actions, blocked, mutations } = plan());
       }
-      for (const move of moves) emit(move);
+      for (const move of moves) emit({ ...move, onRound: true });
       for (const action of actions) {
         const planned = event(action.type, at, action.payload);
         emit({
           ...planned,
+          onRound: true,
           attribution: { ...planned.attribution, effectiveActorId: due.actorId },
         });
       }

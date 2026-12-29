@@ -48,3 +48,8 @@ It selects a response and a motive. If the exit is blocked the fallback applies.
 Inspect the command with operator evidence access to read the `visitor.decision` event
 for the resident, trigger, point, choice and reason. The scene feed carries a call or
 departure to those who perceived it. Replay applies the recorded effects directly.
+
+A choice can carry the optional `cue` value `trust` or `doubt` when the act
+shows the visitor trust or reluctance to confide. Only the visitor who prompted
+the act and perceived it in full gets those words from `play_why`. Silence
+has no visible act. Leave the cue out for a private motive.

@@ -18,6 +18,7 @@ interface ResidentDecision {
   readonly choices: readonly {
     readonly id: string;
     readonly label: string;
+    readonly cue?: "trust" | "doubt";
     readonly effect:
       | { readonly kind: "say"; readonly line: string }
       | { readonly kind: "quiet" }
@@ -110,15 +111,21 @@ function readDecisions(
     if (triggers.has(key)) fail("INVALID_POLICY", at + ".when", "duplicate trigger in this space");
     triggers.add(key);
     const names = new Set<string>();
-    const choices = list(raw.choices, at + ".choices").map((item, j) => {
-      const here = at + ".choices[" + j + "]";
-      const choice = exact(item, ["id", "label", "effect"], [], here, "INVALID_POLICY");
-      return {
-        id: unique(choice.id, here + ".id", names),
-        label: spokenLine(choice.label, here + ".label"),
-        effect: effect(choice.effect, here + ".effect", exits),
-      };
-    });
+    const choices: ResidentDecision["choices"] = list(raw.choices, at + ".choices").map(
+      (item, j) => {
+        const here = at + ".choices[" + j + "]";
+        const choice = exact(item, ["id", "label", "effect"], ["cue"], here, "INVALID_POLICY");
+        const cue = choice.cue;
+        if (cue !== undefined && cue !== "trust" && cue !== "doubt")
+          fail("INVALID_POLICY", here + ".cue", "expected trust or doubt");
+        return {
+          id: unique(choice.id, here + ".id", names),
+          ...(cue !== undefined && { cue }),
+          label: spokenLine(choice.label, here + ".label"),
+          effect: effect(choice.effect, here + ".effect", exits),
+        };
+      },
+    );
     if (choices.length < 2)
       fail("INVALID_POLICY", at + ".choices", "expected at least two alternatives");
     const fallback = text(raw.fallback, at + ".fallback", "INVALID_POLICY");

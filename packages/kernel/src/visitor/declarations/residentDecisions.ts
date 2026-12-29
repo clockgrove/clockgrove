@@ -7,6 +7,7 @@ export interface ResidentDecision {
   readonly choices: readonly {
     readonly id: string;
     readonly label: string;
+    readonly cue?: "trust" | "doubt";
     readonly effect:
       | { readonly kind: "say"; readonly line: string }
       | { readonly kind: "quiet" }
