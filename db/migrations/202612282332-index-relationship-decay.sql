@@ -63,6 +63,8 @@ CREATE TRIGGER replace_relationship_decay AFTER INSERT ON clockgrove.actor_relat
 -- Event payloads are still read through the caller's ordinary cognition policies.
 CREATE FUNCTION clockgrove.due_relationships(t text,w text,tl text,cutoff bigint)
 RETURNS SETOF text LANGUAGE sql STABLE STRICT SECURITY DEFINER
+-- A small, recently refreshed table can look cheaper to scan even when no edge is due.
+SET enable_seqscan TO off
 SET search_path TO pg_catalog, pg_temp AS $$
   SELECT event_id FROM (
     SELECT r.revision_event_id AS event_id FROM clockgrove.actor_relationships r

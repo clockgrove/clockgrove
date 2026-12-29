@@ -412,7 +412,8 @@ export class PostgreSqlPerceptionStore {
            ), current AS (
              SELECT edge.timeline_id, edge.actor_id, edge.relationship_id, edge.payload
                FROM clockgrove.actor_relationships AS edge
-              WHERE edge.tenant_id = $1 AND edge.world_id = $2
+              WHERE cardinality($4::text[] || $5::text[]) > 0
+                AND edge.tenant_id = $1 AND edge.world_id = $2
                 AND edge.timeline_id IN ($3, (SELECT parent_timeline_id FROM cognitive_cut))
                 AND edge.actor_id = ANY ($4::text[] || $5::text[])
                   AND (edge.actor_id = ANY ($4::text[])
