@@ -318,7 +318,8 @@ async function render(
   const allowed = async () =>
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
-    frame = (await run()).frame;
+    const bill = await run();
+    frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
     if (!paid) return missing("This world has paid media off.");
@@ -376,7 +377,9 @@ async function render(
       if (!(await allowed())) return missing();
       // The factory can finish long after the caller got the pending response.
       if (result.attempt) await factory.store(scope).tellFailure(result.attempt, holder);
-      const notice = missing(failure ?? "The world couldn't verify the result.");
+      const notice = missing(
+        failure ?? (result.lost ? "The job failed." : "The world couldn't verify the result."),
+      );
       if (result.drawing && (await allowed()))
         return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
       return notice;

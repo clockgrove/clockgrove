@@ -39,7 +39,7 @@ interface MediaBill {
 export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
   | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" }
-  | { status: "failed"; attempt?: string; drawing?: Uint8Array };
+  | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
 export function worldMediaStore(
@@ -133,6 +133,7 @@ export function worldMediaStore(
         return {
           status: "failed",
           attempt: dispatch,
+          lost: bill.rejection !== "verification",
           ...(bill.drawing && { drawing: bill.drawing }),
         };
       return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };

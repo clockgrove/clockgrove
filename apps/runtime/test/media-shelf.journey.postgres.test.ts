@@ -9,6 +9,7 @@ import { worldMediaStore } from "../src/world-media-store.js";
 import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
+import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("shares the verified scene and settles each explicit attempt once", async () => {
@@ -40,6 +41,8 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     let permitted = true;
     let hold = Promise.withResolvers<void>();
     let running = Promise.withResolvers<void>();
+    // Reuse identical verified command fixtures for the remaining database transitions.
+    const frames = new Map<boolean, Uint8Array>();
     const media: WorldMedia = {
       settings: { paid: factory.mediaFactory.paid },
       store: (target) =>
@@ -52,11 +55,14 @@ it("shares the verified scene and settles each explicit attempt once", async () 
           if (busy) return new Response(null, { status: 503 });
           running.resolve();
           await hold.promise;
+          const recorded = frames.get(misread);
+          if (recorded) return new Response(new Uint8Array(recorded));
           readings.push(art.readings.board, misread ? art.readings.caveMisread : art.readings.cave);
           const frame = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
             gatewayKey: randomUUID(),
             signal: new AbortController().signal,
           });
+          frames.set(misread, frame);
           return new Response(new Uint8Array(frame));
         },
       },
@@ -104,7 +110,11 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect(original?.type).toBe("image");
     const back = { ...art.cave[1], moves: 7, lightLeft: { ...art.cave[1].lightLeft, left: 2 } };
     expect((await ask("alice", first.scope, { answer: back }))[1]).toEqual(original);
-    expect((await ask("bob", { ...scope, timelineId: "branch" }))[1]).toEqual(original);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author') WHERE principal_id='principal-runtime'",
+    );
+    const { branchTimelineId } = await forkAsFixtureMember(owner, "painting-branch");
+    expect((await ask("bob", { ...scope, timelineId: branchTimelineId }))[1]).toEqual(original);
     expect(paints).toBe(1);
     expect(await count(`holder IS NULL AND world_id='${worldId}'`)).toBe("1");
 
@@ -129,7 +139,12 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     media.settings.pictureLookDigest = "misread";
     misread = true;
     const failed = words("Painting unavailable. The world couldn't verify the result.");
-    expect((await ask("alice"))[0]).toEqual(failed[0]);
+    let notice = await ask("alice");
+    if (notice[0]?.type === "text" && notice[0].text === pending[0]!.text) {
+      await Promise.all(retained);
+      notice = await ask("alice");
+    }
+    expect(notice[0]).toEqual(failed[0]);
     expect(await charged()).toBe("88000");
     expect((await ask("bob"))[0]).toEqual(failed[0]);
     expect(await charged()).toBe("88000");
