@@ -21,6 +21,7 @@ interface Report {
     at: string;
     status: Status;
   }[];
+  withdrawals: { item: string; attempts: number; next_at: string }[];
   removals: { job: string; attempts: number; next_at: string }[];
 }
 
@@ -116,6 +117,12 @@ export function playerMediaStore(
           await client.query("SELECT clockgrove.drop_player_media($1,$2,$3,$4)", scope);
         return true;
       });
+    },
+    attached(job: string) {
+      return query<boolean>("SELECT clockgrove.player_media_attached($1,$2,$3) AS value", job);
+    },
+    queue(job: string) {
+      return query<boolean>("SELECT clockgrove.queue_player_media($1,$2,$3) AS value", job);
     },
     drop(job: string, sender: string) {
       return query<boolean>(

@@ -292,7 +292,8 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
-import { sweepPlayerMedia } from "./player-media-store.js";
+import { answerMediaOwner, MEDIA_OWNER_ROUTE } from "./player-media-owner.js";
+import { playerMediaStore, sweepPlayerMedia } from "./player-media-store.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -745,19 +746,23 @@ function mediaDeskPort(
   };
 }
 
-/** What deleting an item the media desk no longer keeps needs; undefined while no desk is on. */
+/** Queued withdrawals continue even when new uploads are disabled. */
 function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
   const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
   const connection = env.HYPERDRIVE?.connectionString;
-  if (config === undefined || config === "invalid" || !connection) return undefined;
+  if (!connection) return undefined;
   const sql: MediaGonePorts["sql"] = (operation) =>
     withHyperdrivePostgreSqlClient(connection, operation);
   return {
-    desk: {
-      url: config.url,
-      signer: mediaDeskSigner(config, deskIssuer(env)),
-      fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
-    },
+    attached: (gone) => playerMediaStore(sql, gone, 0).attached(gone.item),
+    ...(config &&
+      config !== "invalid" && {
+        desk: {
+          url: config.url,
+          signer: mediaDeskSigner(config, deskIssuer(env)),
+          fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
+        },
+      }),
     sql,
     forget: (gone) =>
       sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
@@ -774,7 +779,7 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
 async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promise<Response> {
   const ports = mediaGonePorts(env);
   const token = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-  const message = token && (await ports?.desk.signer.gone(token));
+  const message = token && (await ports?.desk?.signer.gone(token));
   if (!ports || !message) return Response.json({ error: "invalid_request" }, { status: 401 });
   if (!gameSender(message.sender)) return takeGoneMessage(ports, message);
   const { PRIVATE_GAMES: local } = env as {
@@ -2594,7 +2599,8 @@ export interface RuntimeEnvironment {
   readonly MEDIA_CONTAINERS?: DurableObjectNamespace<{
     fetch(request: Request): Promise<Response>;
   }>;
-  /** Upload service credentials stay separate from generated media. */
+  /** JSON secret with tenantId, worldId and a dedicated review token. */
+  readonly PLAYER_MEDIA_OWNER?: string;
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
   readonly MEDIA_DESK_SERVICE?: MediaDeskService;
@@ -4379,6 +4385,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           turnChoices(client, scope, context, choices),
         ),
+      appealMedia: (scope, sender, token, submit) =>
+        playerMediaStore((run) => withHyperdrivePostgreSqlClient(connection, run), scope, 0).appeal(
+          token,
+          sender,
+          submit,
+        ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
@@ -5183,6 +5195,15 @@ export default {
               verifyCaller(env, guestIssuer(env)),
               verifyTicketCaller(env),
             )) ?? runtimeFetch(inner, env);
+          if (request.method === "POST" && url.pathname === MEDIA_OWNER_ROUTE) {
+            const refused = await admitRequest(request, env);
+            if (refused) return refused;
+            const ports = mediaGonePorts(env);
+            if (!ports) return Response.json({ error: "unavailable" }, { status: 503 });
+            return answerMediaOwner(request, env.PLAYER_MEDIA_OWNER, ports.sql, (item) =>
+              finishDue(ports, item),
+            );
+          }
           if (request.method === "POST" && url.pathname === MEDIA_GONE_ROUTE)
             return (await admitRequest(request, env)) ?? answerMediaGone(request, env);
           if (!guestMcp) return today(request);
