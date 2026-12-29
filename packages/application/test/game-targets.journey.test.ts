@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Both bearers score the actual lift and drop. Directed acts score only against the resolved object or passage.
 import { decodeOpaqueId } from "@clockgrove/contracts";
