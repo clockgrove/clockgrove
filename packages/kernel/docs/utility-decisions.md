@@ -183,10 +183,10 @@ policyVersion, ambiguityVersion: 2, condition, candidates, fallbackAction}`
 - `condition` is `{kind: "score-margin", maxMarginBp, margin}` or `{kind: "unperceived-target", targetObjectId}`.
 - `candidates` preserves eligible trace order, features and scores. `fallbackAction` stays fixed.
 
-With two or more eligible candidates and unique keys, the first point matching actor/archetype
+With at least two distinct eligible keys, the first point matching actor/archetype
 scope and trigger reads `WorldKernelInput.utilityAnswers` in trial order.
-Only menu keys qualify. Missing (off), null (unavailable), accessor or unknown
-(invalid) answers use the fallback. Replay verifies menu and resolution.
+Missing (off), null (unavailable), accessor or unlisted (invalid) answers and spent
+limits (budget) use the fallback. Replay verifies menu and resolution.
 
 Trial and execution share one captured answer, retaining original jitter.
 `WorldKernelResult.utilityDecisions` includes unchanged routines and, for replay,

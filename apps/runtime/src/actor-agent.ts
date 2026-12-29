@@ -789,7 +789,12 @@ export class TurnFibers {
             if (current.outcomeCode === "provider_blocked")
               response = {
                 text: "Model unavailable. I could not finish this turn.",
-                ...(this.host.research === undefined ? {} : { outcomeCode: "model_unavailable" }),
+                plainReason: "answer not allowed",
+                ...(this.host.research === undefined &&
+                !spokenTurn(current) &&
+                !isGuestPrincipal(participant.principalId)
+                  ? {}
+                  : { outcomeCode: "model_unavailable" }),
               };
             if (response === undefined && this.host.research !== undefined) {
               const policy = this.host.research.policy;
@@ -921,6 +926,7 @@ export class TurnFibers {
               )
                 response = {
                   text: "Model unavailable. The model returned an invalid tool proposal.",
+                  plainReason: "answer not allowed",
                   outcomeCode: "model_unavailable",
                   ...(response.usage === undefined ? {} : { usage: response.usage }),
                 };
@@ -938,6 +944,14 @@ export class TurnFibers {
                 ? reply
                 : sayable({
                     ...unsaid,
+                    plainReason:
+                      reply.plainReason ??
+                      (reply.refusalCause === "usage_budget_exhausted" ||
+                      reply.refusalCause === "preview_model_budget_exhausted" ||
+                      reply.outcomeCode === "cost_budget_exhausted" ||
+                      reply.outcomeCode === "model_steps_exhausted"
+                        ? "budget spent"
+                        : "call failed"),
                     text: plain,
                     sources: authoredSources(plain, current.actorId),
                   });

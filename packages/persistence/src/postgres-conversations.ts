@@ -1371,9 +1371,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
               fiber.runId,
               response.outcomeCode,
               response.usage,
-              response.refusalCause === undefined
-                ? undefined
-                : `Usage refused: ${response.refusalCause}`.slice(0, 256),
+              response.plainReason && response.spoken
+                ? `Author's line (${response.plainReason})`
+                : response.refusalCause === undefined
+                  ? undefined
+                  : `Usage refused: ${response.refusalCause}`.slice(0, 256),
             );
         }
         if (

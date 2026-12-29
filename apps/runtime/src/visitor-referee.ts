@@ -160,7 +160,11 @@ export function decisionWords(
           );
           const record = kept ?? result.record;
           if (result.status !== "completed")
-            return { status: "failed", code: result.code, record } as const;
+            return {
+              status: "failed",
+              code: result.invalidChoice ? "invalid_output" : result.code,
+              record,
+            } as const;
           const labels = Object.fromEntries(
             Object.entries({ ...result.answers, [first]: result.value }).map(
               ([name, { label }]) => [name, label],
@@ -176,6 +180,12 @@ export function decisionWords(
 /** The answer of a structured call that is asked closed questions: one label for each. */
 export function wordsAnswer(names: readonly string[]) {
   return z.strictObject(Object.fromEntries(names.map((name) => [name, z.string()])));
+}
+
+// The referee reserves only its primary route. Refusing an unpriced fallback
+// after that route failed is not exhaustion of the player's allowance.
+function primaryFailure(code: string, record: ModelCallRecord) {
+  return code === "budget_exceeded" && record.attempts.length ? "unavailable" : code;
 }
 
 const CLOSED_QUESTIONS =
@@ -206,7 +216,7 @@ export function structuredWords(gateway: ModelGateway, alias: ModelAliasDefiniti
           const { record } = result;
           return result.status === "completed"
             ? { status: "completed", labels: result.value as Record<string, string>, record }
-            : { status: "failed", code: result.code, record };
+            : { status: "failed", code: primaryFailure(result.code, record), record };
         },
       };
     },
@@ -459,32 +469,40 @@ export async function dispatchVisitorReferee(
       return { ok: false, code, reason: "The referee has no budget left for this action." };
     return UNAVAILABLE;
   }
-  if (!model) return UNAVAILABLE;
-  const identities = await withClientTransaction(client, { authorization }, () =>
-    playerMentions(client, { ...request, timelineId: visitor.timelineId }),
-  );
-  const players = modelPlayers([
-    { ...request, worldMembershipId: visitor.worldMembershipId },
-    ...identities,
-  ]);
-  const { menu } = request;
-  if (menu)
-    return model?.words
-      ? answerWords(model.words, { ...request, menu }, players, admit, signal)
-      : UNAVAILABLE;
-  const call = strikeCall(model, {
-    ...request,
-    action: players.mask(request.action),
-    ...(request.tool && { tool: players.mask(request.tool) }),
-    ...(request.target && { target: players.mask(request.target) }),
-    ...(request.objects && {
-      objects: request.objects.map((item) => ({
-        ...item,
-        description: players.mask(item.description),
-      })),
-    }),
-  });
-  if (!call) return UNAVAILABLE;
-  if ("code" in call) return { ok: false, ...call };
-  return (await admit(call.ceilingMicrousd)) ?? { ok: true, reply: await call.send(signal) };
+  if (!model || (request.menu && !model.words))
+    return { ok: false, code: "referee-off", reason: "The referee is off for this game." };
+  // Settle a failed dispatch once, even if admission or the provider threw.
+  try {
+    const identities = await withClientTransaction(client, { authorization }, () =>
+      playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+    );
+    const players = modelPlayers([
+      { ...request, worldMembershipId: visitor.worldMembershipId },
+      ...identities,
+    ]);
+    const { menu } = request;
+    if (menu) return await answerWords(model.words!, { ...request, menu }, players, admit, signal);
+    const call = strikeCall(model, {
+      ...request,
+      action: players.mask(request.action),
+      ...(request.tool && { tool: players.mask(request.tool) }),
+      ...(request.target && { target: players.mask(request.target) }),
+      ...(request.objects && {
+        objects: request.objects.map((item) => ({
+          ...item,
+          description: players.mask(item.description),
+        })),
+      }),
+    });
+    if (!call) return UNAVAILABLE;
+    if ("code" in call) return { ok: false, ...call };
+    const refused = await admit(call.ceilingMicrousd);
+    if (refused) return refused;
+    const reply = await call.send(signal);
+    if (reply.status === "failed" && primaryFailure(reply.code, reply.record) !== reply.code)
+      return { ok: true, reply: { ...reply, code: "unavailable" } };
+    return { ok: true, reply };
+  } catch {
+    return UNAVAILABLE;
+  }
 }

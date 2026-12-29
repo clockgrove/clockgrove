@@ -109,6 +109,15 @@ export const SHADOW_USAGE_UNKNOWN: ShadowUsage = Object.freeze({
 /** The failure code of a call a budget refused before any provider call. */
 export const SHADOW_BUDGET_REFUSED = "budget_exceeded";
 
+export function spentDecisionBudget(code: string) {
+  return (
+    code === SHADOW_BUDGET_REFUSED ||
+    code === "spend-cap-reached" ||
+    code === "usage_refused:usage_budget_exhausted" ||
+    code === "usage_refused:preview_model_budget_exhausted"
+  );
+}
+
 /** The application's view of a decision model; the runtime adapts the ModelGateway to it. */
 export interface ShadowDecider {
   pick(
@@ -563,7 +572,13 @@ export function liveUtilityRun(
       used,
     );
     if (answer?.shadow.status === "picked") return answer.shadow.choice;
-    return answer?.shadow.detail === "unknown-label" ? "" : null;
+    if (answer?.shadow.status === "over-budget" || spentDecisionBudget(answer?.shadow.detail ?? ""))
+      return { status: "budget" } as const;
+    return answer?.shadow.detail === "unknown-label" ||
+      answer?.shadow.status === "cant-tell" ||
+      answer?.shadow.status === "low-confidence"
+      ? ""
+      : null;
   };
 }
 

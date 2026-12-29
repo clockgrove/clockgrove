@@ -283,10 +283,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             request.spendFor,
           )
         : undefined;
-    if (local === null) {
+    if (typeof local === "string") {
       options.budget.settle(reservation, 0);
       moved(routeBreaker.released(ticket), now());
-      return fail("spend-cap-reached", false, withMoves({}));
+      return fail(local, local === "unavailable", withMoves({}));
     }
     const adapter = options.decisionAdapters?.[route.provider] as DecisionAdapter;
     const controller = new AbortController();
@@ -488,10 +488,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       scope,
       requestCostCeilingMicrousd(alias, inputTokens),
     );
-    const refused = async (): Promise<ModelOutcome<T>> => {
+    const refused = async (code: ModelFailureCode): Promise<ModelOutcome<T>> => {
       const record: ModelCallRecord = {
         ...base,
-        decision: "budget_refused",
+        decision: code === "unavailable" ? "exhausted" : "budget_refused",
         attempts: [],
         reservedMicrousd: 0,
         costMicrousd: 0,
@@ -500,12 +500,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       await accounting?.record(record, accountingContext(request.attribution));
       return {
         status: "failed",
-        code: reservation === undefined ? "budget_exceeded" : "spend-cap-reached",
+        code,
         retryable: reservation === undefined,
         record,
       };
     };
-    if (reservation === undefined) return refused();
+    if (reservation === undefined) return refused("budget_exceeded");
 
     const results: RouteResult[] = [];
     // A fallback route the caller did not admit for its own worst case is not tried (issue 349).
@@ -539,8 +539,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         safetyIdentifier,
         inputTokens,
       );
-      if (result === undefined) {
-        fallbackRefused = "spend-cap-reached";
+      if (typeof result === "string") {
+        fallbackRefused = result;
         break;
       }
       results.push(result);
@@ -559,7 +559,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       ? null
       : attempts.reduce((sum, attempt) => sum + (attempt.costMicrousd ?? 0), 0);
     options.budget.settle(reservation, costMicrousd ?? reservation.microusd);
-    if (results.length === 0) return refused();
+    if (results.length === 0) return refused(fallbackRefused!);
     const last = results[results.length - 1] as RouteResult;
     let outcome = last.attempt.outcome;
     let value: unknown = last.text;
@@ -571,7 +571,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const record: ModelCallRecord = {
       ...base,
       decision: fallbackRefused
-        ? "budget_refused"
+        ? fallbackRefused === "unavailable"
+          ? "exhausted"
+          : "budget_refused"
         : fallsBack(last.attempt)
           ? "exhausted"
           : results.length === 1
@@ -617,7 +619,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     jsonSchema: Readonly<Record<string, unknown>> | undefined,
     safetyIdentifier: string | undefined,
     inputBound: number,
-  ): Promise<RouteResult | undefined> {
+  ): Promise<RouteResult | "spend-cap-reached" | "unavailable"> {
     const started = now();
     const routeBreaker = breaker(route);
     const attempt = (
@@ -666,9 +668,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             request.spendFor,
           )
         : undefined;
-    if (local === null) {
+    if (typeof local === "string") {
       routeBreaker.released(ticket);
-      return undefined;
+      return local;
     }
 
     const controller = new AbortController();

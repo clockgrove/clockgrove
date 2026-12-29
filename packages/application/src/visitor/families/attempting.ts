@@ -280,7 +280,9 @@ export interface RefereeEvidence {
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
-  readonly receipt: Receipt;
+  readonly modelStatus: "picked" | "off" | "budget" | "unavailable" | "invalid" | "not-asked";
+  readonly refusal?: { readonly code: string; readonly reason?: string };
+  readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
   readonly operandsReceipt?: Receipt;
 }
@@ -302,6 +304,14 @@ function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
     : reply.status === "failed" && menu?.acts.some(takesApart);
   return {
     ...(!apart && { action }),
+    modelStatus:
+      reply.status === "completed"
+        ? ("picked" as const)
+        : reply.code === "invalid_output" || reply.code === "refused"
+          ? ("invalid" as const)
+          : reply.code === "budget_exceeded" || reply.code === "spend-cap-reached"
+            ? ("budget" as const)
+            : ("unavailable" as const),
     receipt: record,
     ...(operandsRecord && { operandsReceipt: operandsRecord }),
   };
@@ -424,7 +434,7 @@ export function settleVisitorReferee(
   const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
     ({
       state,
-      evidence,
+      evidence: code ? { ...evidence, refusal: { code, reason } } : evidence,
       ...(takesNoTime && { takesNoTime: true as const }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
@@ -658,6 +668,7 @@ function refereeDeathEvents(
   ]);
 }
 
+const off = { code: "referee-off", reason: "The referee is off for this game." };
 const unavailable = {
   code: "unavailable",
   reason: "The referee is unavailable for this action.",
@@ -680,7 +691,7 @@ function prepare(
   if (target && !target.ok) return refused(target);
   const { alias, words } = act.referee;
   const alone = toolId === undefined && targetId === undefined;
-  if (alone && !words) return refused(unavailable);
+  if (alone && !words) return refused(off);
   const scene = alone && words && visitorScene(act, action, words.around);
   const prepared = prepareVisitorReferee(
     context,
@@ -766,6 +777,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       lifecycle: act.behavior.policy.lifecycle,
       visitor: act,
     };
+    if (!named.toolId && !named.targetId && !act.referee?.words && !act.locked.refereeDecision)
+      return refused(off);
     const action = named.action ?? act.referee?.words?.held;
     if (action === undefined) return refused(unavailable);
     const referee = { ...named, action };
@@ -783,8 +796,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (!answer.ok)
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
-        // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
-        visitorDenial: "unavailable",
+        visitorDenial: answer.code ?? "unavailable",
       };
     const { reply } = answer;
     const { request } = decision.prepared;

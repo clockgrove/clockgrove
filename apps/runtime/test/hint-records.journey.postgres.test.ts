@@ -114,10 +114,18 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
         cost: 0,
         outcome: "withheld",
         ruling: "spoiler",
+        modelStatus: "invalid",
       };
       expect(records).toMatchObject([
         held,
-        { level: "pointer", text: pointer, cost: 2, outcome: "given", ruling: "cleared" },
+        {
+          level: "pointer",
+          text: pointer,
+          cost: 2,
+          outcome: "given",
+          ruling: "cleared",
+          modelStatus: "picked",
+        },
         held,
         {
           level: "pointer",
@@ -127,7 +135,14 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
           ruling: "cleared",
         },
         { level: "nudge", text: nudge, cost: 0, outcome: "given", ruling: "cleared" },
-        { level: "nudge", text: "Try again.", cost: 0, outcome: "withheld", ruling: "failed" },
+        {
+          level: "nudge",
+          text: "Try again.",
+          cost: 0,
+          outcome: "withheld",
+          ruling: "failed",
+          modelStatus: "unavailable",
+        },
       ]);
       expect(JSON.stringify(records)).not.toContain(answer);
       expect(await spent()).toBe(total);
@@ -164,7 +179,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
         world.owner.credential,
       );
       expect(await owner.json()).toEqual({ history: all });
-      expect(all).toMatchObject([own[0], { text: nudge }]);
+      expect(all).toMatchObject([own[0], { text: nudge, modelStatus: "picked" }]);
       expect((await ask(saved, { history: true, before: own[0].position })).history).toMatchObject([
         { text: nudge },
       ]);

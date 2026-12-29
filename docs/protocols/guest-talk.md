@@ -1,16 +1,13 @@
 # Guest talk
 
 `POST /v1/runtime/guests/talk` (`version`, scope, `actorId`, `messageId`, `text`) lets a [player](../world-and-play.md#player)
-talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
-personal-details checks. The resident then takes one Talk turn in a session it shares with that
-guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear
-either line perceives it, and residents remember it. Its `sources` are
-those said aloud. The resident
-[stays](../../packages/kernel/docs/characters.md#exchanges) until the talk is done. Only this route submits that `visitor.answer`.
+speak aloud with a resident. The usual `visitor.say` moderation and personal-details checks apply.
+The resident [stays](../../packages/kernel/docs/characters.md#exchanges) for one Talk turn with that guest alone.
+Only this route submits `visitor.answer`, journaled as `VisitorSpeech` with `speakerActorId` and spoken
+`sources`. Anyone hearing either line perceives it and residents remember it.
 
-Membership authorizes the place. The guest's body and the resident must be in the
-same room there. When the room differs from the membership, the guest's own
-journaled line naming the resident as a witness admits their session in the place.
+Membership authorizes the place. Both must share a room. Outside the membership room,
+the guest's journaled line naming the resident as witness admits their session.
 
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
 [generated form](personal-details.md#the-doors) is replaced.
@@ -29,13 +26,15 @@ The turn holds `world.command` alone, under the pack's actor-command policy. The
 
 Past a usage budget, with models off or on any other refusal, `reply.text` is the resident's
 [`unavailable`](../../packages/world-pack-sdk/docs/visitor-policy/manner.md) line and the guest is told no cause.
+The owner's `model_attempt` step records a model answer or why the author's line was used
+(models off, budget spent, call failed or answer not allowed). Without a turn, the resident's
+answer keeps the reason in the authority decision's private `referee.talk` evidence.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
 Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)
 get its author's line, models on or off.
 
-A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
-and by where it was heard. This holds for a member's Talk too.
+Speech recall searches the newest 512 heard lines by words and place, including in members' Talk.
 
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.
