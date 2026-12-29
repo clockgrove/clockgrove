@@ -113,7 +113,6 @@ import {
   PORTAL_COMMAND_TYPES,
   type RuleDefinition,
   SPATIAL_MAX_TIME,
-  visitorKey,
   WORLD_COMMAND_DEFINITIONS,
   type WorldState,
 } from "@clockgrove/domain";
@@ -1472,19 +1471,8 @@ export class PostgreSqlCommandOwner {
     );
     if (!view.ok) return view;
 
-    const requestId =
-      !watching &&
-      state.clockPolicy?.reports?.find(
-        (report) =>
-          report.player === visitorKey({ ...visitor, principalId: authorization.principalId }),
-      )?.requestId;
     const fields = await lookFields({
-      ...(requestId && {
-        releasedWait: async () => {
-          const value = await this.waited(visitor, requestId);
-          return value && { commandId: requestId, value };
-        },
-      }),
+      waits: this,
       play,
       client: this.client,
       authorization,

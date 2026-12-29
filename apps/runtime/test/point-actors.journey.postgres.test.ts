@@ -203,9 +203,9 @@ it("credits the returning player's pickup after stepping out", async ({ onTestFi
   );
   const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value;
   expect(outcome.scoreChanges).toMatchObject([
-    { worth: 3, act: "take", commandId: expect.any(String) },
+    { worth: 3, act: "pickup", commandId: expect.any(String) },
   ]);
   expect((await call("play_why", { token, gameId: "game-1" })).value.score.changes).toMatchObject([
-    { act: "take", commandId: outcome.scoreChanges[0].commandId },
+    { act: "pickup", commandId: outcome.scoreChanges[0].commandId },
   ]);
 });

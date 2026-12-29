@@ -93,9 +93,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
-  readonly releasedWait?: () => Promise<
-    { commandId: string; value: Readonly<Record<string, unknown>> } | undefined
-  >;
+  readonly waits?: Pick<import("../world-commands.js").PostgreSqlCommandOwner, "waited">;
   readonly introductions?: ReadonlySet<string>;
   readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
