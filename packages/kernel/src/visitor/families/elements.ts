@@ -12,6 +12,7 @@ import {
   materialScene,
   worldElementRules,
 } from "../../world/elements.js";
+import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
@@ -66,23 +67,24 @@ export function decideVisitorElement(
   let protectedLoad:
     | ReturnType<typeof fireDenial>
     | { readonly ok: false; readonly code: string; readonly reason: string };
+  let forecast: readonly { change: DamageChange<undefined> }[] = [];
   const scene = elementScene(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
     (id, _, alight) => {
       const collapse = policy.playerNeeds?.harmSteps?.collapse;
-      if (!state.structure || (!policy.consent && !collapse)) return false;
+      if (!state.structure) return false;
       const map = { ...policy, spaceDefinitions: [] };
       const criticalHealth = collapse ? behavior.wellbeing?.criticalHealth : undefined;
       // Body safety applies even in worlds without property consent.
-      if (collapse) {
-        const plan = endangered(map, current, id, alight, criticalHealth);
-        if (plan && !plan.ok && plan.code === "no-harm") {
-          protectedLoad = plan;
-          return true;
-        }
+      const plan = endangered(map, current, id, alight, criticalHealth);
+      if (collapse && plan && !plan.ok && plan.code === "no-harm") {
+        protectedLoad = plan;
+        return true;
       }
+      if (plan?.ok) forecast = plan.changes.map((change) => ({ change }));
+      if (!policy.consent) return false;
       protectedLoad = fireDenial(
         policy,
         state,
@@ -146,6 +148,7 @@ export function decideVisitorElement(
   return {
     ok: true,
     fact,
+    forecast,
     caught: step.changes.some((change) => change.kind === "caught"),
     state: { ...state, elements: { ...elements, ...step.elements } },
   } as const;

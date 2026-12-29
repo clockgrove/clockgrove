@@ -59,7 +59,8 @@ export function structuralExposure(
   if (
     !state.structure?.length ||
     !state.elements ||
-    (!state.elements.water.some(([, depth]) => depth === "deep") &&
+    (!state.elements.waters &&
+      !state.elements.water.some(([, depth]) => depth === "deep") &&
       !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
   )
     return { scene };
@@ -71,6 +72,26 @@ export function structuralExposure(
   let current: MobilityState = { state, possessions: visitorsOf(state).held() };
   const soaked = new Set<string>();
   const absent = new Set<string>();
+  // Moving water can lift a post even below the deep mark. Keep its old landing
+  // place when the current has already moved it out of the structure.
+  if (state.elements.waters) {
+    const wet = new Set(
+      state.elements.waters.filter((body) => body.level > 0).map((body) => body.spaceId),
+    );
+    for (const { id, standingAt } of state.structure) {
+      const thing = findEntity(state.entities, id);
+      if (!thing || thing.damage?.fallen) continue;
+      if (
+        scene.where.get(id)?.floatingAt !== undefined ||
+        (standingAt &&
+          wet.has(standingAt.spaceId) &&
+          (standingAt.spaceId !== thing.spaceId ||
+            standingAt.pose.coordinates.some((value, i) => value !== thing.pose.coordinates[i])))
+      )
+        absent.add(id);
+    }
+  }
+  const drifting = absent.values().next().value;
   function accept(id: string, kind: "fire" | "water", setter?: string, carrier?: string) {
     const missing = kind === "fire" ? new Set(absent).add(id) : absent;
     const plan = loss(map, current, id, kind, missing, policy.wellbeing?.criticalHealth);
@@ -153,6 +174,7 @@ export function structuralExposure(
       );
     },
     finish(elements: Elements) {
+      if (drifting) accept(drifting, "water");
       if (soaked.size)
         for (const part of state.structure ?? []) {
           const at = scene.where.get(part.id);
@@ -165,6 +187,7 @@ export function structuralExposure(
             at.container ||
             at.holder ||
             isBorne(state, part.id) ||
+            absent.has(part.id) ||
             at.floatingAt !== undefined
           )
             continue;

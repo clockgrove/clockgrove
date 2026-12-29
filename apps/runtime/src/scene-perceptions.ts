@@ -3219,19 +3219,23 @@ export async function readScenePerceptions(
         >((modality) => {
           if (modality === "sight" ? !(sight && lit && room === spaceId) : !hearing) return [];
           if (!policy) {
-            if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
             const local = room === spaceId;
+            // An environmental fall has no acting visitor to carry its sound beyond the room.
+            if (!(local && notice) && (!visitors || event.type !== VISITOR_USE || !actingPersona))
+              return [];
             if (
               !local &&
-              !hearsBeyond(
-                state,
-                visitors,
-                policy,
-                anchor,
-                room,
-                actingPersona,
-                VISITOR_SOUNDS.noise.carries,
-              )
+              (!visitors ||
+                !actingPersona ||
+                !hearsBeyond(
+                  state,
+                  visitors,
+                  policy,
+                  anchor,
+                  room,
+                  actingPersona,
+                  VISITOR_SOUNDS.noise.carries,
+                ))
             )
               return [];
             return [

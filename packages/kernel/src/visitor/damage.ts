@@ -696,7 +696,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (denied) return denied;
     }
   } else if (act.kind === "exposure") {
-    if (act.loss === "water") {
+    if (act.loss === "water" && !act.absent.has(act.root.objectId)) {
       const matter = substance(policy, act.root);
       if (matter && !sealed(policy, act.root.objectId, "condition")) {
         const denied = wear(act.root, matter);
