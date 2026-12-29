@@ -1,4 +1,9 @@
-import { type GamePerson, type PersonEventData, personOf } from "@clockgrove/domain";
+import {
+  type GamePerson,
+  gameCharacterSeat,
+  type PersonEventData,
+  personOf,
+} from "@clockgrove/domain";
 import { type GameWorld, resolveVisitorTarget, visitorItemById } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
@@ -166,6 +171,7 @@ export function listenerEvidence({ type, payload }: JournalEventDraft): GamesBef
 export function jointEvidence(
   events: readonly JournalEventDraft[],
   players: readonly (GamePerson & { readonly spaceId?: string })[],
+  placeOf: (id: string) => string | undefined,
 ): Evidence[] {
   const evidence: Evidence[] = [];
   for (const { type, payload, eventId } of events) {
@@ -177,8 +183,10 @@ export function jointEvidence(
     >;
     const { bearers, objectId } = told.payload;
     for (const bearer of bearers) {
-      if (bearer.kind !== "persona") continue;
-      const player = players.find((one) => one.personaId === bearer.personaId);
+      const player =
+        bearer.kind === "character"
+          ? { ...gameCharacterSeat(bearer.objectId), spaceId: placeOf(bearer.objectId) }
+          : players.find((one) => one.personaId === bearer.personaId);
       if (player)
         evidence.push({
           ...personOf(player),

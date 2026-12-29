@@ -37,10 +37,21 @@ it("scores a joint lift and set-down for exactly its bearers in their room", asy
     (policy) => ({
       ...policy,
       carrying: true,
+      standingSounds: [
+        {
+          id: "bell",
+          spaceId: "beacon.gallery",
+          radius: 0,
+          description: "A bell.",
+          stopped: "Quiet.",
+          returned: "Ringing.",
+        },
+      ],
       games: games(
         acted("lift", hammer),
-        point("down", { is: "dropped", thing: hammer, space: hall }),
-        point("away", { is: "dropped", thing: hammer, space: "beacon.gallery" }),
+        point("heard", { is: "sensed", sound: "bell" }),
+        point("away", { is: "dropped", thing: hammer, space: hall }),
+        point("down", { is: "dropped", thing: hammer, space: "beacon.gallery" }),
         { ...acted("drop", hammer), repeat: true },
       ),
     }),
@@ -63,8 +74,15 @@ it("scores a joint lift and set-down for exactly its bearers in their room", asy
     { kind: "accept", help: "lift", objectId: hammer, personId: PLAYERS.ada },
   ]);
   expect(scores()).toEqual([1, 1, 0]);
+  await world.act("ada", "visitor.move", { exit: "north" });
+  expect(scores()).toEqual([2, 2, 0]);
   await world.play(["bo", { kind: "let-go" }]);
-  expect(scores()).toEqual([3, 3, 0]);
+  expect(scores()).toEqual([4, 4, 0]);
+  expect(world.state().games!.open[0]!.players.map((player) => player.awarded)).toEqual([
+    ["lift", "heard", "down", "drop"],
+    ["lift", "heard", "down", "drop"],
+    [],
+  ]);
 });
 
 it("scores the resolved targets of tools, locks, bars, braces, writing and playback", async () => {

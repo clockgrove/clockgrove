@@ -313,7 +313,11 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...jointEvidence(recent, visitors), ...hearings],
+      evidence: [
+        ...(gameEvidence ?? []),
+        ...jointEvidence(recent, visitors, (id) => thing(id)?.spaceId),
+        ...hearings,
+      ],
       eventSequence(id) {
         const index = events.findIndex((event) => event.eventId === id);
         return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();

@@ -1,4 +1,4 @@
-import type { GameCondition } from "@clockgrove/domain";
+import type { GameCondition, PersonEventData } from "@clockgrove/domain";
 import {
   burningSpaces,
   type GameWorld,
@@ -12,9 +12,13 @@ import {
   visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
+import { decodeCanonicalNode } from "../canonical-node.js";
+import type { JournalEventDraft } from "../journal.js";
+import { plainValue } from "../partition-state.js";
 import type { VisitorAct } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
+import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -27,21 +31,42 @@ function asksForSense({ when }: { when: GameCondition }): boolean {
   return asks(when);
 }
 
+function arrivals(actor: VisitorAct, event: JournalEventDraft) {
+  if (event.type === VISITOR_TRANSITION) {
+    const spaceId = placeAfter(decodeVisitorTransition(event));
+    return spaceId ? [{ by: visitorOf(event.attribution), spaceId }] : [];
+  }
+  // A joint crossing has a single kernel event and no individual transitions.
+  if (event.type !== "lift.carried" || !isRecord(event.payload) || !event.payload.kernelEvent)
+    return [];
+  const {
+    payload: { bearers, spaceId },
+  } = plainValue(decodeCanonicalNode(event.payload.kernelEvent as never)) as Extract<
+    PersonEventData,
+    { type: "lift.carried" }
+  >;
+  return bearers.flatMap((bearer) => {
+    if (bearer.kind !== "persona") return [];
+    const body = (actor.locked.players ?? actor.locked.visitorListeners)?.find(
+      (player) => player.personaId === bearer.personaId,
+    );
+    return body ? [{ by: visitorOf(body), spaceId }] : [];
+  });
+}
+
 /** Resolve the same personal view and audible routes as an arrival, before later acts can change them. */
 export function perceivedSubjects(actor: VisitorAct, result: WorldCommandAppend) {
   const evidence: NonNullable<GameWorld["evidence"]>[number][] = [];
   const { policy } = actor;
-  for (const event of result.events) {
-    if (event.type !== VISITOR_TRANSITION) continue;
-    if (
-      !policy.games?.some(
-        (game) => game.score?.points.some(asksForSense) || game.endings.some(asksForSense),
-      )
+  const arrived = result.events.flatMap((event) => arrivals(actor, event));
+  if (
+    !arrived.length ||
+    !policy.games?.some(
+      (game) => game.score?.points.some(asksForSense) || game.endings.some(asksForSense),
     )
-      break;
-    const spaceId = placeAfter(decodeVisitorTransition(event));
-    if (!spaceId) continue;
-    const by = visitorOf(event.attribution);
+  )
+    return evidence;
+  for (const { spaceId, by } of arrived) {
     // A live move can bring a light or the source itself into the room.
     const state =
       result.after?.state ??
