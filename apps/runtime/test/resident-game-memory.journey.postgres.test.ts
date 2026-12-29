@@ -42,7 +42,7 @@ it("plays from a remembered whisper and sees another whisper without its words",
                 start: { on: "players" },
                 turns: {
                   acts: ["take", "game-agree"],
-                  pieces: ["beacon.hammer"],
+                  pieces: ["beacon.hammer", "beacon.axe-01"],
                   leaveOnExit: false,
                   characters: [
                     { actorId, fallback: "take", model: { alias: "choose", maxCostMicrousd: 1 } },
@@ -96,18 +96,35 @@ it("plays from a remembered whisper and sees another whisper without its words",
         undefined,
         "visitor.whisper",
       );
+    await whisper("past", actorId, "red kite");
     await whisper("heard", actorId, "blue heron");
     await whisper("seen", "beacon.pilot", "silver bittern");
     const act = (key: string, action: object) =>
       submit(key, { action }, null, undefined, "visitor.commons");
     await act("start", { kind: "game-start", game: "table" });
-    await act("pass", { kind: "game-pass", gameId: "game-1" });
+    // The oldest whisper became inaccessible before this decision.
+    await sql(`CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
+      WHERE actor_id='beacon.master' AND event_type='EpisodeRecorded' AND command_id='past';
+      UPDATE fading SET event_id='fading', event_type='EpisodeAccessibilityChanged', schema_version=1,
+        actor_sequence=(SELECT max(actor_sequence)+1 FROM clockgrove.cognitive_events WHERE actor_id='beacon.master'),
+        payload=jsonb_build_object('episodeId',payload->>'episodeId','accessibility','inaccessible',
+          'consolidationId','consolidation-recall','simulationTime',simulation_time,'provenance',payload->'provenance');
+      UPDATE fading SET payload_hash='sha256:'||encode(sha256(convert_to(payload::text,'UTF8')),'hex');
+      INSERT INTO clockgrove.cognitive_events SELECT * FROM fading`);
+    expect(
+      await sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE event_id='fading'"),
+    ).toBe("1");
+    await submit("take", { kind: "pickup", objectId: "beacon.axe-01" });
     expect(prompts).toHaveLength(1);
     const { state, options } = JSON.parse(prompts[0]!);
     expect(JSON.parse(state).memory.filter((m: Json) => m.event === "VisitorSpeech")).toEqual([
       expect.objectContaining({ modality: "sound", words: "blue heron" }),
       expect.objectContaining({ modality: "sight" }),
     ]);
+    expect(JSON.parse(state).memory.at(-1)).toMatchObject({
+      handling: { act: "picked up", thing: "Axe" },
+    });
+    expect(prompts[0]).not.toContain("red kite");
     expect(prompts[0]).not.toContain("silver bittern");
     expect(prompts[0]).not.toContain(PLANTED.found);
     expect(Object.values(options).join()).toContain(PLANTED.held);

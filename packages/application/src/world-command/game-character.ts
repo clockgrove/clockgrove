@@ -1,5 +1,6 @@
 import type { GameDeclaration } from "@clockgrove/domain";
 import type { ShadowDecider } from "../decision-shadow.js";
+import type { CharacterMemory } from "./resident-memory.js";
 
 type Seat = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
 export type CharacterModel = (
@@ -17,7 +18,8 @@ export interface CharacterAnswers {
 export class CharactersPrepared extends Error {
   constructor(
     readonly recorded: { revision: string; keys: string[] },
-    readonly resolve: () => Promise<CharacterAnswers>,
+    readonly resolve: (memory?: CharacterMemory) => Promise<CharacterAnswers>,
+    readonly remember?: readonly string[],
   ) {
     super("Game characters ready to play");
   }
@@ -30,7 +32,7 @@ export interface CharacterChoice {
   readonly index: number;
   readonly operand?: string;
   readonly state: object;
-  readonly memory: readonly object[];
+  readonly memory: (stored?: CharacterMemory) => readonly object[];
   readonly options: Record<string, string>;
 }
 
@@ -38,7 +40,13 @@ function choiceKey({ gameId, phase, seat, index, operand }: CharacterChoice) {
   return JSON.stringify({ gameId, phase, actorId: seat.actorId, index, operand });
 }
 
-async function ask(model: CharacterModel, commandId: string, key: string, choice: CharacterChoice) {
+async function ask(
+  model: CharacterModel,
+  commandId: string,
+  key: string,
+  choice: CharacterChoice,
+  stored?: CharacterMemory,
+) {
   const { seat, state, options } = choice;
   const { alias, maxCostMicrousd } = seat.model!;
   const decider = model(seat.actorId, commandId, alias, maxCostMicrousd);
@@ -52,7 +60,7 @@ async function ask(model: CharacterModel, commandId: string, key: string, choice
     bytes(JSON.stringify({ type: "choice", options, instructions })) -
     bytes(JSON.stringify({ ...state, memory: [] }));
   const memory = [];
-  for (const item of choice.memory) {
+  for (const item of choice.memory(stored)) {
     const size = bytes(JSON.stringify(item)) + (memory.length ? 1 : 0);
     if (size > remaining) continue;
     memory.push(item);
@@ -77,21 +85,28 @@ export function characterChoices<T>(
   turns: Generator<CharacterChoice, T, string | undefined>,
   commandId: string,
   revision: string,
-  model?: CharacterModel,
-  answers?: CharacterAnswers,
+  model: CharacterModel | undefined,
+  answers: CharacterAnswers | undefined,
+  remember: () => string[],
 ): T {
   let step = turns.next();
   if (!step.done && model && !answers) {
-    throw new CharactersPrepared({ revision, keys: [choiceKey(step.value)] }, async () => {
-      const gameCharacters = [];
-      while (!step.done) {
-        const key = choiceKey(step.value);
-        const action = await ask(model, commandId, key, step.value).catch(() => undefined);
-        gameCharacters.push({ key, ...(action && { action }) });
-        step = turns.next(action);
-      }
-      return { revision, gameCharacters };
-    });
+    throw new CharactersPrepared(
+      { revision, keys: [choiceKey(step.value)] },
+      async (stored) => {
+        const gameCharacters = [];
+        while (!step.done) {
+          const key = choiceKey(step.value);
+          const action = await ask(model, commandId, key, step.value, stored).catch(
+            () => undefined,
+          );
+          gameCharacters.push({ key, ...(action && { action }) });
+          step = turns.next(action);
+        }
+        return { revision, gameCharacters };
+      },
+      remember(),
+    );
   }
   const saved = new Map(
     answers?.revision === revision

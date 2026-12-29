@@ -1135,17 +1135,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (row.prepared && row.answer) saved = row;
             }
           }
-          const characterMemory =
-            !physicalBranch && !saved && learning?.gameActors
-              ? await readCharacterMemory(this.client, place, learning.gameActors)
-              : undefined;
           let stepped: WorldCommandAppend;
           const gameTables = new Map<string, GameTable | null>();
           try {
             const stepOnce = () =>
               step({
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
-                ...(characterMemory && { characterMemory }),
                 ...(warningActHash ? { warningActHash } : {}),
                 ...(saved &&
                 typeof saved.answer === "object" &&
@@ -1227,6 +1222,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               )
             )
               throw error;
+            if (error instanceof CharactersPrepared && !physicalBranch && error.remember?.length) {
+              // Resolve outside the transaction with the same private snapshot as the menu.
+              const memory = await readCharacterMemory(this.client, place, error.remember);
+              return new CharactersPrepared(error.recorded, () => error.resolve(memory));
+            }
             return error;
           }
           // The journal went back in this transaction, so an undo that is not recorded must not stand.
@@ -1665,10 +1665,13 @@ async function readCharacterMemory(
 ) {
   const result = await client.query(
     `SELECT actor.actor_id, p.payload,
-            CASE WHEN e.payload->>'speakerActorId' = actor.actor_id
+            CASE WHEN e.event_type='visitor.commons' AND e.payload#>>'{fact,action}' IN ('play','game-ended')
+                 THEN e.payload#>>'{fact,says}'
+              WHEN e.event_type='visitor.media' AND NOT e.payload ? 'mediaId' THEN e.payload->>'text'
+              WHEN e.event_type='VisitorSpeech' AND (e.payload->>'speakerActorId' = actor.actor_id
               OR e.payload->>'kind' IN ('say','emote') AND e.payload->'witnesses' ? actor.actor_id
               OR e.payload->>'kind' = 'whisper' AND e.payload->>'recipientActorId' = actor.actor_id
-                 AND NOT e.payload ? 'recipientUnheard'
+                 AND NOT e.payload ? 'recipientUnheard')
               THEN e.payload->>'text' END AS words
        FROM unnest($4::text[]) AS actor(actor_id)
        CROSS JOIN LATERAL (
@@ -1692,8 +1695,8 @@ async function readCharacterMemory(
         AND p.payload->>'sourceEventId'=recent.payload->>'sourceEventId'
        LEFT JOIN clockgrove.events e
          ON e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
-        AND e.event_id=p.payload->>'sourceEventId' AND e.event_type='VisitorSpeech'
-        AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
+        AND e.event_id=p.payload->>'sourceEventId' AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
+        AND p.payload->>'detailLevel'='full' AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
       ORDER BY actor.actor_id, recent.actor_sequence DESC`,
     [key.tenantId, key.worldId, key.timelineId, actors, LEARNED_READ_LIMIT],
   );

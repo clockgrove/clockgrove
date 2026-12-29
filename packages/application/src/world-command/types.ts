@@ -9,7 +9,6 @@ import {
   type EventId,
   type ObjectId,
   type PartitionId,
-  type PerceptionRecordedPayload,
   type RelationshipRevisedPayload,
   type RuleFiringId,
   type SimTimeMs,
@@ -191,13 +190,6 @@ export interface LockedPartitionState {
   readonly departing?: VisitorBody | null;
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
-  readonly characterMemory?: ReadonlyMap<
-    string,
-    readonly {
-      perception: PerceptionRecordedPayload;
-      words?: string;
-    }[]
-  >;
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
@@ -289,7 +281,6 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
-  readonly gameActors?: readonly string[];
   readonly encounters?: readonly string[];
   readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
