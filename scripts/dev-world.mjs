@@ -202,8 +202,6 @@ async function launch() {
     if (standalone && mediaFactory)
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
-      // Disposable CLI worlds use the fixture bridge to reset clean sessions between operations.
-      reuseSessions: !!values.ephemeral,
       storage: values.ephemeral ? "ephemeral" : "saved",
       // A playtest owns its cluster. Let successive guest operations reuse reset
       // sessions on its socket bridge without sharing a database across runs.
