@@ -1344,7 +1344,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             cognition,
           );
           const live = new LivePartition(locked.document);
-          const visitors = new PlaceVisitors(live, brought);
           const headSequence = BigInt(row.head_sequence as string);
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
@@ -1352,7 +1351,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           // The reads remembered while this loaded are this memory's from the start.
           const remembered = this.#seeds;
           this.#seeds = new Map();
-          return {
+          const loaded: PlaceMemory = {
             incarnation: this.#incarnation,
             scope,
             locked: { ...locked, live },
@@ -1367,7 +1366,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             clockPolicy,
             clockPolicyText: (row.clock_policy as string | null) ?? null,
             cognition,
-            visitors,
+            // A whole-state append (including a resident turn) replaces the live partition.
+            visitors: new PlaceVisitors(
+              {
+                get visitors() {
+                  return loaded.live.visitors;
+                },
+              },
+              brought,
+            ),
             sharedWorld: false,
             learned: new Map(),
             rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
@@ -1383,7 +1390,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               clockPolicyText: (row.clock_policy as string | null) ?? null,
               clockPolicy,
             },
-          } satisfies PlaceMemory;
+          };
+          return loaded;
         },
       ),
     );
