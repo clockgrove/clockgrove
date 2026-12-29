@@ -137,15 +137,15 @@ export function onLead(state: WorldState, spaceId: string, held: readonly string
 }
 
 /** Whether the pack's mobility keeps someone in their room: a ceiling, or a denial naming them. */
-export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
-  const denied = mobility?.bindings.some(
+export function staysInRoom(policy: VisitorMap, body: WorldEntity) {
+  const denied = policy.mobility?.bindings.some(
     ({ scopeType, scopeId, rules }) =>
       rules.crossSpace === "deny" &&
       ((scopeType === "object" && scopeId === body.objectId) ||
         (scopeType === "archetype" && scopeId === bodyKind(body))),
   );
   if (denied) return true;
-  return ceilingOf({ mobility }, body.archetypeId, "world") !== "world";
+  return ceilingOf(policy, body.archetypeId, "world") !== "world";
 }
 
 /** Why a body cannot climb `exit`, from the hands its kind has; undefined when it can take it. */
