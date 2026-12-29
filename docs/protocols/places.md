@@ -91,8 +91,9 @@ joins again is as they were when they left, which is the cause of their joining.
 both are members of; on the way they cannot be.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
-is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to
-[replay](../runbooks/runtime.md), like any dispatch; until then its travellers are on the way.
+is as far off on arrival as it was. After a restart, the local timer and deployed cron retry
+unconsumed departures and refusals when their leases expire, even after publication.
+Dead letters still await [operator replay](../runbooks/runtime.md).
 
 [word-budget]: # (357)
 
