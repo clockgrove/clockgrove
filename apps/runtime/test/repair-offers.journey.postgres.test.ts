@@ -76,12 +76,19 @@ it("pries up a cover and mends a marked desk, then a cracked repair, until the w
   const patch = { ...mend, materialId: axe };
   expect.soft(marked.act).toContainEqual(patch);
   expect(marked.act).not.toContainEqual({ ...mend, materialId: hammer });
-  expect.soft((await play(patch)).may.inputs).not.toContainEqual({ kind: "mend" });
+  const warning = (await call("play_act", { token, action: patch })).value.outcome;
+  expect(warning).toMatchObject({ status: "refused", code: "confirmation-required" });
+  const repaired = await play({ ...patch, confirm: warning.confirm });
+  expect.soft(repaired.may.inputs).not.toContainEqual({ kind: "mend" });
   const hit = { kind: "hit", ...tools };
   const { may: cracked } = await play(hit);
-  expect.soft(cracked.act).toContainEqual({ ...mend, materialId: chair });
-  const { structured } = await call("shared_attempt", { token, text: words });
-  expect(structured).toMatchObject({ outcome: { status: "committed", ruling: { changed: true } } });
+  const second = { ...mend, materialId: chair };
+  expect.soft(cracked.act).toContainEqual(second);
+  const spoken = (await call("shared_attempt", { token, text: words })).value.outcome;
+  expect(spoken).toMatchObject({ status: "refused", code: "confirmation-required" });
+  // Only the exact repair selected in words can use this confirmation.
+  const mended = await play({ ...second, confirm: spoken.confirm });
+  expect(mended.may.act).not.toContainEqual(second);
   const { may: bare } = await play(hit);
   expect(bare.inputs).not.toContainEqual({ kind: "mend" });
   expect(bare.act).not.toContainEqual(expect.objectContaining({ kind: "mend" }));
