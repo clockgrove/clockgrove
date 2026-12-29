@@ -2103,10 +2103,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           "expected the resident's initial space",
         );
     }
-    if (
-      inputs.has(item.located.entry.id) &&
-      !resourceSchema.safeParse(components["clockgrove.resource"]?.state).success
-    )
+    const resource = components["clockgrove.resource"];
+    const pile = resource && resourceSchema.safeParse(resource.state).data;
+    if (inputs.has(item.located.entry.id) && !pile)
       conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
     const physics = components["clockgrove.physics"]?.state;
     if (visitorPolicy)
@@ -2116,7 +2115,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           typeof physics.material === "string" && { material: physics.material }),
         character,
         ...(item.placement && { space: item.placement.space.id }),
-        resource: !!components["clockgrove.resource"],
+        ...(pile && { resourceKind: pile.kind }),
       });
     if (shopResidents.has(actorId) && !character)
       conflicts.report(
@@ -2124,11 +2123,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         item.located.loc,
         "expected a resident for player payments",
       );
-    if (
-      tills.has(actorId) &&
-      resourceSchema.safeParse(components["clockgrove.resource"]?.state).data?.kind !==
-        behaviorPolicy?.shops?.money
-    )
+    if (tills.has(actorId) && pile?.kind !== behaviorPolicy?.shops?.money)
       conflicts.report(
         "INVALID_POLICY",
         item.located.loc,
@@ -2141,7 +2136,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         resolved.state.containerId
       )
         unavailable.add(actorId);
-      const pile = resourceSchema.safeParse(components["clockgrove.resource"]?.state).data;
       if (pile?.kind === behaviorPolicy.shops.money && !unavailable.has(actorId))
         accounts.set(actorId, {
           placement: item.placement,
@@ -2151,13 +2145,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         unavailable.add(actorId);
     }
     if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
-      const resource = resourceSchema.safeParse(
-        resolved.state.components["clockgrove.resource"]?.state,
-      );
       if (
-        !resource.success ||
-        resource.data.kind === behaviorPolicy.shops.money ||
-        (!isBuiltInKind(resource.data.kind) && !amountKind(behaviorPolicy, resource.data.kind))
+        !pile ||
+        pile.kind === behaviorPolicy.shops.money ||
+        (!isBuiltInKind(pile.kind) && !amountKind(behaviorPolicy, pile.kind))
       )
         conflicts.report(
           "INVALID_POLICY",

@@ -1,4 +1,4 @@
-import { materialKind, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import { amountKind, materialKind, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -22,7 +22,9 @@ export function checkGameNeeds(
     const value = fact(id, "material");
     // Only absent rows can be proposed. Sealed and unanswered rows stay unavailable.
     const pending = (name: string) => awaitingProposals && !values.has(`${id}\n${name}`);
-    if (!actor?.material && !fact(id, "mass") && !pending("mass")) return;
+    if (!actor?.material && !fact(id, "mass") && !pending("mass")) {
+      if (!behavior || !amountKind(behavior, actor?.resourceKind)?.mass) return;
+    }
     if (typeof value === "string") return materialKind(value);
     if (pending("material")) return "pending";
     return actor?.material ? materialKind(actor.material) : undefined;

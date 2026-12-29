@@ -4,10 +4,15 @@
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts } from "../../simulator/src/index.js";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
-import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
-import { buildWorldPack, type PlainFactRecord } from "../../world-pack-sdk/src/index.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  type PlainFactRecord,
+} from "../../world-pack-sdk/src/index.js";
 import { createTimelineClockPolicy } from "../src/index.js";
 import { living, PLAYERS, type Policy } from "./living-lighthouse.js";
 
@@ -453,4 +458,56 @@ it("rejects unused needs at the offending field", async () => {
     await expect(living((policy) => declare(policy, false, [need(when, "No.")]))).rejects.toThrow(
       `needs[0].when.${field}`,
     );
+});
+
+it("checks additional uses on an amount with only unit mass", async () => {
+  const source = await chairSource({});
+  const { manifest, resources } = source;
+  const targetId = containerId;
+  manifest.facts = manifest.facts.filter(
+    (row: PlainFactRecord) => row.subject !== targetId || row.fact !== "mass",
+  );
+  const chest = "archetypes/chest.json";
+  const definition = decodeResource(resources[chest]!, chest) as Json;
+  definition.components["clockgrove.resource"] = {
+    type: "clockgrove.resource",
+    version: 1,
+    state: { kind: "basket", quantity: 1 },
+  };
+  resources[chest] = encodeResource(definition);
+  manifest.archetypes.find((row: Json) => row.path === chest).sha256 = await sha256Hex(
+    resources[chest],
+  );
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(resources[path]!, path) as Json;
+  behavior.policy.amounts = {
+    schemaVersion: 1,
+    kinds: [
+      {
+        kind: "basket",
+        one: "basket",
+        many: "baskets",
+        mass: 2000,
+        splits: true,
+        archetypeId: "beacon.chest-kind@1",
+      },
+    ],
+  };
+  resources[path] = encodeResource(behavior);
+  manifest.policies.find((row: Json) => row.path === path).sha256 = await sha256Hex(
+    resources[path],
+  );
+  const world = await living(
+    await editVisitorPolicy(source, (policy) =>
+      declare(policy, false, [need({ kind: "use", use: "hit", targetId }, "Bring the key.")]),
+    ),
+  );
+  await start(world);
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).code,
+  ).toBeUndefined();
+  await passKey(world);
+  await blocked(world, "Bring the key.", "visitor.use", {
+    action: { kind: "hit", toolId: objectId, targetId },
+  });
 });
