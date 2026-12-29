@@ -709,8 +709,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */
   async function replay(token: string, answer: string): Promise<Fields> {
-    const { result = {}, refusal } = JSON.parse(answer) as { result?: Fields; refusal?: Fields };
+    const {
+      result: original = {},
+      refusal,
+      wait,
+    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; wait?: string };
+    let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
+    if (wait) {
+      const outcome = await submit(token, wait);
+      if (outcome.status === "committed")
+        result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
+    }
     const eventIds = erasable(result).flatMap((item) =>
       Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
     );
@@ -770,16 +780,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
-      if (state.state === "answer") {
-        const saved = String(state.answer);
-        const result = await replay(token, saved);
-        const wait = message(JSON.parse(saved))?.wait;
-        if (typeof wait !== "string") return result;
-        const outcome = await submit(token, wait);
-        return outcome.status === "committed"
-          ? { ...result, outcome: { ...message(result.outcome), ...outcome } }
-          : result;
-      }
+      if (state.state === "answer") return replay(token, String(state.answer));
       // The other call is still running (or left the key unanswered): ask again with this key.
       return { outcome: RUNNING };
     };
@@ -793,7 +794,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           : {
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(waitBytes &&
-                Array.isArray(message(result.outcome)?.waitingFor) && { wait: waitBytes }),
+                Array.isArray(message(result.outcome)?.waitingFor) &&
+                message(decodeCanonicalNode(message(JSON.parse(waitBytes))?.command))?.type ===
+                  "visitor.wait" && { wait: waitBytes }),
             },
       );
       const state = await step({ step: "answer", answer: kept });
@@ -818,7 +821,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (typeof claimed.bytes === "string") {
         const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
-        if (sent?.type === "visitor.wait") waitBytes = claimed.bytes;
+        waitBytes = claimed.bytes;
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
         result = await observed(
@@ -846,12 +849,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
-            if (
-              !withheld &&
-              message(decodeCanonicalNode(message(JSON.parse(bytes))?.command))?.type ===
-                "visitor.wait"
-            )
-              waitBytes = bytes;
+            waitBytes = withheld ? undefined : bytes;
             return {
               bytes: typeof row.bytes === "string" && row.bytes !== "" ? row.bytes : bytes,
               listener: typeof row.listener === "string" ? row.listener : undefined,

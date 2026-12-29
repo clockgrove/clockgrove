@@ -30,7 +30,8 @@ function race(when: object) {
   };
 }
 it("names the resident on rounds", async (ctx) => {
-  const { act, run, ada } = await journey(ctx, {
+  const { act, run, ada, events } = await journey(ctx, {
+    decisionAndTideIntervalMs: 600000n,
     policy: {
       livingOnly: true,
       carrying: true,
@@ -39,7 +40,7 @@ it("names the resident on rounds", async (ctx) => {
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 105000,
+          intervalMs: 100001,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
@@ -48,6 +49,7 @@ it("names the resident on rounds", async (ctx) => {
   });
   await act({ kind: "go", exit: "north" });
 
+  expect((await events()).map((e) => e.type)).toContain("character.arrived");
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
@@ -109,11 +111,13 @@ it("uses the executed sealed order for the point and bonus", async ({ onTestFini
 
 it("names the pilot who comes by rule when the player rings", async (ctx) => {
   const pilot = "beacon.pilot";
-  const { act, run, ada } = await journey(ctx, {
+  const { call } = await (await guestWorlds(ctx.onTestFinished))("rulepoints", true, undefined, {
     bell: true,
-    ...{ steadyWeather: undefined },
+    time: "play",
+    modelsOff: true,
     policy: {
       carrying: true,
+      livingOnly: true,
       residentRounds: [
         {
           actorId: pilot,
@@ -125,7 +129,10 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
       games: [race({ is: "thing-in", thing: pilot, space: "beacon.tower" })],
     },
   });
-  const { token } = ada;
+  const run = async (name: string, args: object) => (await call(name, args)).value;
+  const { token } = await run("play_join", { name: "Ada" });
+  const act = async (action: object) =>
+    expect((await run("play_act", { token, action })).outcome.status).toBe("committed");
   expect(
     (await run("shared_carry", { token, act: "pickup", thingId: hammer })).outcome.status,
   ).toBe("committed");
