@@ -20,3 +20,34 @@ export function turnAct(
     return { kind, target: act.target } as const;
   return undefined;
 }
+
+/** Identified handling and anonymous door sounds use distinct resolvers. */
+export const doorResolvers = {
+  fasten: "visitor-heard-fasten@1",
+  unfasten: "visitor-heard-unfasten@1",
+  bar: "visitor-heard-bar@1",
+  force: "visitor-heard-force@1",
+  door: "visitor-heard-door@1",
+} as const;
+
+export function anonymousDoorResolver(effect?: string | null) {
+  if (effect === null) return doorResolvers.door + "/silent";
+  return effect ? doorResolvers.door + "/effect/" + effect : doorResolvers.door;
+}
+
+export function heardDoor(frame: import("./scene-connection.js").ScenePerception) {
+  const prefix = doorResolvers.door + "/effect/";
+  if (frame.resolverVersion === anonymousDoorResolver(null))
+    return { doorSound: { kind: "door" as const, effect: null } };
+  if (frame.resolverVersion.startsWith(prefix))
+    return {
+      doorSound: { kind: "door" as const, effect: frame.resolverVersion.slice(prefix.length) },
+    };
+  for (const kind of Object.keys(doorResolvers) as (keyof typeof doorResolvers)[]) {
+    if (frame.resolverVersion !== doorResolvers[kind]) continue;
+    if (frame.detailLevel === "full" && kind !== "door" && frame.targetId)
+      return { doorSound: { kind, target: frame.targetId } };
+    return { doorSound: { kind: "door" as const } };
+  }
+  return {};
+}
