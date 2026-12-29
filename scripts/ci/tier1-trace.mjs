@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { TEST_FILE, tierEntry, tierListDirectory } from "../test-tiers.mjs";
+import { TEST_FILE, tierListDirectory } from "../test-tiers.mjs";
 import { tier1Commands } from "./change-checks.mjs";
 
 export function failedTests(artifacts) {
@@ -129,7 +129,6 @@ export function trace(tests, revisions, repository = process.cwd()) {
             undefined;
           result.issue =
             Number(message.match(/(?:closes|fixes|resolves)\s+#(\d+)/iu)?.[1]) || undefined;
-          result.claim = tierEntry(path.resolve(repository, test.file))?.claim;
         }
         return result;
       } catch (error) {

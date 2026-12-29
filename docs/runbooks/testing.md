@@ -44,7 +44,7 @@ PRs and merge groups run affected tier 0 suites (30 s/file) and edited tier 1 jo
 - `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - Quality names only edited runtime database tests (`change-checks.mjs runtime-files <base>`). Keep database attack checks. `runtime.yml` covers tier 0 runtime after merge.
-- Red runs open P0 issues ([evidence](red-tier-evidence.md)). One nonblocking `tier1-red` tracks merges. Pendulum groups `tier1-repair` Bugs for parallel fixes. Qualification verifies completed work and retries survivors.
+- Red runs open P0 issues ([evidence](red-tier-evidence.md)). Pendulum repairs one `tier1-red` alert. Qualification verifies the merge, closing on green or reopening with remaining failures.
 - Before cave deployment run `gh workflow run qualification.yml --ref main -f only=tier1 -f commit=<full-sha>`. Admission requires five passing shares on that main commit.
 
 [word-budget]: # (280)

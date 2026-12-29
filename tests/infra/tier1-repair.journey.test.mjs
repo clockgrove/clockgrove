@@ -1,15 +1,15 @@
 // test-tier: 0
 // test-seconds: 8
-// test-claim: A failed main journey traces through Git and Vitest to independent repairs and closes only after automatic verification.
+// test-claim: A failed main journey traces through Git and Vitest to one Pendulum repair and closes only after automatic verification.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { ready, reconcile } from "../../scripts/ci/tier1-repair.mjs";
 import { diagnose, failedTests, history, replay, trace } from "../../scripts/ci/tier1-trace.mjs";
 
-it("traces recorded runs, launches repairs together, retries survivors and closes on green", () => {
+it("traces recorded runs, alerts Pendulum, retries survivors and closes on green", () => {
   const root = mkdtempSync(path.join(tmpdir(), "recorded-main-"));
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   const file = "apps/runtime/test/lantern.test.mjs";
@@ -62,22 +62,23 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     const mixed = diagnose({ file, name: "clock" }, [green, sha], () => "passed");
     expect(mixed.detail).toBe(`Intermittent on ${sha} — 1/3 failed.`);
     const issues = [],
-      comments = [];
-    const references = [],
-      fixes = new Map();
+      comments = [],
+      updates = [],
+      references = [];
+    const fixes = new Map();
     const github = {
       timeline: () => references,
-      alert: () => issues[0],
-      read: (id) => fixes.get(id) ?? issues[id - 1],
-      context: (id) =>
-        id === 39
-          ? {
-              body: "## Acceptance\n1. Keep the key.\n2. Turn off the lantern light.\n## Context\nMore",
-            }
-          : undefined,
+      alert: () => issues.find((issue) => issue.state === "open"),
+      read: (id) => fixes.get(id),
+      context: (id) => (id === 41 ? { body: "Closes #39" } : undefined),
       create: (issue) => issues.push({ ...issue, number: issues.length + 1, state: "open" }),
       comment: (id, body) => comments.push([id, body]),
-      update: (id, fields) => Object.assign(issues[id - 1], fields),
+      update: (id, fields) => {
+        updates.push(fields);
+        Object.assign(issues[id - 1], fields);
+        if (fields.state === "open")
+          references.push({ event: "reopened", created_at: "2026-12-29T11:00:00Z" });
+      },
     };
     const scheduled = {
       sha,
@@ -87,26 +88,42 @@ it("traces recorded runs, launches repairs together, retries survivors and close
       tests: [failure, { ...failure, name: "other" }, mixed],
     };
     reconcile(scheduled, github);
-    expect(issues.map((issue) => issue.labels)).toEqual([
-      ["P0", "tier1-red"],
-      ["P0", "tier1-repair"],
-      ["P0", "tier1-repair"],
-    ]);
-    expect(issues.map((issue) => issue.type)).toEqual(["Bug", "Bug", "Bug"]);
-    expect(issues[1].body).toContain(`Merge #41 ${merge}`);
-    expect(issues[1].body).toContain(
-      "Likely intentional behaviour change. Check acceptance #39 — 2. Turn off the lantern light.",
+    expect(issues).toHaveLength(1);
+    const [alert] = issues;
+    expect(alert).toMatchObject({ type: "Bug", labels: ["P0", "tier1-red"], state: "open" });
+    const workflow = readFileSync(
+      path.resolve(import.meta.dirname, "../../.github/workflows/pendulum.yml"),
+      "utf8",
     );
-    expect(issues[1].body).toContain("other");
-    expect(issues[2].body).toContain("1/3 failed");
-    const dispatched = { ...scheduled, url: "runs/52", tests: [mixed] };
+    const labels = workflow
+      .match(/PENDULUM_RED_FIX_LABELS: ([^#\n]+)/u)[1]
+      .trim()
+      .split(/,\s*/u);
+    expect(labels.filter((label) => alert.labels.includes(label))).toEqual(["tier1-red"]);
+    expect(alert.body).toContain(file);
+    expect(alert.body).toContain(name);
+    expect(alert.body).toContain(`Merge ${merge}`);
+    expect(alert.body).toContain("https://github.com/clockgrove/clockgrove/pull/41");
+    expect(alert.body).toContain("https://github.com/clockgrove/clockgrove/issues/39");
+    expect(alert.body).toContain("other");
+    expect(alert.body).toContain("1/3 failed");
+    expect(alert.body).not.toMatch(/likely (intentional|fault)/iu);
+    const first = alert.body;
+    const dispatched = {
+      ...scheduled,
+      url: "runs/52",
+      tests: [{ ...failure, issue: undefined }, mixed],
+    };
     reconcile(dispatched, github);
-    expect(issues).toHaveLength(3);
-    expect(comments).toContainEqual([1, `Tier 1 failure on ${sha} — runs/52 (attempt 1)`]);
+    expect(issues).toHaveLength(1);
+    expect(comments).toContainEqual([1, first]);
+    expect(alert.body).toContain("runs/52");
+    expect(alert.body).toContain("https://github.com/clockgrove/clockgrove/issues/39");
     const completed = { state: "closed", state_reason: "completed" };
-    // Recorded Pendulum references. A later comment about #3 does not cover it.
-    function recordFix(number, alerts) {
+    // Recorded Pendulum references. Only the Objective naming this alert covers it.
+    function recordFix(number, alerts, hour = 10) {
       fixes.set(number, {
+        created_at: `2026-12-29T${hour}:00:00Z`,
         labels: [{ name: "pendulum:objective" }],
         body: `<!-- pendulum:red-fix {"alerts":[${alerts}]} -->\n## Goal`,
         ...completed,
@@ -123,17 +140,23 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     }
     recordFix(40, "20,30");
     expect(ready(issues[0], github)).toBe(false);
-    recordFix(41, "2,3");
-    expect(ready(issues[0], github)).toBe(true);
-    const verification = issues[0].body;
-    reconcile({ ...dispatched, url: "runs/53", verification }, github);
-    expect(issues).toHaveLength(4);
-    expect(issues.slice(1, 3).map((issue) => issue.state)).toEqual(["closed", "closed"]);
-    expect(issues[3].labels).toEqual(["P0", "tier1-repair"]);
-    expect(issues[3].body).toContain("clock");
-    expect(issues[3].body).not.toContain("lantern light");
-    expect(ready(issues[0], github)).toBe(false);
-    recordFix(42, "4");
+    recordFix(41, "1,3");
+    expect(ready(alert, github)).toBe(true);
+    const verification = alert.body;
+    reconcile({ ...dispatched, tests: [mixed], url: "runs/53", verification }, github);
+    expect(issues).toHaveLength(1);
+    expect(updates.slice(-3)).toEqual([
+      { body: alert.body },
+      { state: "closed", state_reason: "not_planned" },
+      { state: "open", state_reason: "reopened" },
+    ]);
+    expect(alert.body).toContain("clock");
+    expect(alert.body).not.toContain("lantern light");
+    expect(ready(alert, github)).toBe(false);
+    recordFix(41, "1,3");
+    expect(ready(alert, github)).toBe(false);
+    recordFix(42, "1", 12);
+    expect(ready(alert, github)).toBe(true);
     const repaired = commit("Repair (#43)\n\nCloses #42", true);
     expect(replay(root, { file, name })).toBe("passed");
     const passed = {
@@ -146,7 +169,7 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     reconcile(passed, github);
     expect(issues[0].state).toBe("open");
     reconcile({ ...passed, verification: issues[0].body }, github);
-    expect(issues[3].state).toBe("closed");
+    expect(alert.state_reason).toBe("completed");
     expect(issues[0].state).toBe("closed");
   } finally {
     rmSync(root, { recursive: true, force: true });

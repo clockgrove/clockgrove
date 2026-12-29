@@ -24,10 +24,23 @@ function* greenRuns(event) {
   }
 }
 
+// The matrix reports its own size, including for runs before a change in share count.
+function firstShare(jobs) {
+  return jobs
+    .map((job) => /^tier1 \(1\/([1-9]\d*)\) ([a-f0-9]{40})$/u.exec(job.name))
+    .find(Boolean);
+}
+
 export function passedShares(jobs, sha) {
-  return [1, 2, 3, 4, 5].every((index) =>
-    jobs.some((job) => job.name === `tier1 (${index}/5) ${sha}` && job.conclusion === "success"),
-  );
+  const first = firstShare(jobs);
+  if (!first || first[2] !== sha) return false;
+  const count = Number(first[1]);
+  if (count > jobs.length) return false;
+  const passed = new Set(jobs.filter((job) => job.conclusion === "success").map((job) => job.name));
+  for (let index = 1; index <= count; index++) {
+    if (!passed.has(`tier1 (${index}/${count}) ${sha}`)) return false;
+  }
+  return true;
 }
 
 // Comparisons can include a large patch. Admission only needs the ancestry fields.
@@ -57,7 +70,7 @@ async function admit(sha) {
   );
 }
 
-// A red non-tier job does not erase a passing five-share baseline. For a
+// A red non-tier job does not erase a passing tier 1 baseline. For a
 // pinned dispatch the job names, not the workflow head, identify that baseline.
 function* baselines() {
   for (let page = 1; ; page++) {
@@ -78,10 +91,7 @@ function* baselines() {
         `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
         ".jobs | map({name,conclusion})",
       );
-      const sha = jobs
-        .find((job) => job.name.startsWith("tier1 (1/5) "))
-        ?.name.split(" ")
-        .at(-1);
+      const sha = firstShare(jobs)?.[2];
       if (sha && passedShares(jobs, sha)) yield sha;
     }
     if (runs.length < 100) return;
