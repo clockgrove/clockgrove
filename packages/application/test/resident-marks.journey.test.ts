@@ -202,3 +202,47 @@ it("joins a distant sound to the force marks on arrival without inventing a face
   expect(sound!.deed).not.toHaveProperty("doer");
   expect(inspection!.deed?.doer).not.toHaveProperty("personId");
 });
+
+it("records the usable passage at both ends when a resident cannot climb or meet an item requirement", async () => {
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      spaces: policy.spaces.map((room) =>
+        room.id === gallery
+          ? {
+              ...room,
+              exits: [
+                { name: "ladder", to: hall, way: { climb: true } },
+                {
+                  name: "workshop",
+                  to: hall,
+                  requires: {
+                    entityId: "beacon.hammer",
+                    state: "held",
+                    reason: "Bring the hammer.",
+                  },
+                },
+                ...room.exits.map((exit) =>
+                  exit.name === "south" ? { ...exit, reverse: "north" } : exit,
+                ),
+              ],
+            }
+          : room,
+      ),
+    }),
+    [
+      { subject: "beacon.pilot-kind", fact: "hands", value: 0 },
+      { subject: gallery, fact: "footing", value: "soft" },
+      { subject: hall, fact: "footing", value: "soft" },
+    ],
+  );
+  const walk = await world.act(pilot, "character.go", {
+    toSpaceId: hall,
+    reason: "Visit the hall.",
+  });
+  expect(walk.types).toContain("character.arrived");
+  expect(world.state().footprints).toMatchObject([
+    { spaceId: gallery, direction: "toward", exit: "south" },
+    { spaceId: hall, direction: "from", exit: "north" },
+  ]);
+});

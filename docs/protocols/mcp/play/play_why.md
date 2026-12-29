@@ -2,9 +2,9 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_why {eventIds?, day?, gameId?, thing?, before?, damage?}`
+`play_why {refusalId?, eventIds?, day?, gameId?, thing?, before?, damage?}`
 
-The recorded causes of what they perceived, by default the last of it; or their score history by `gameId`, perceived changes to a `thing` or who left media.
+The recorded causes of what they perceived, by default the latest perception or your own refusal if it came last; or their score history by `gameId`, perceived changes to a `thing` or who left media.
 
 Ask `play_why` with a game’s `gameId` for that game’s score and its private `changes`. Each gives the signed `worth`,
 the author’s `says`, world milliseconds `at` and `act`. Your acts have a `commandId`. Another's has an
@@ -20,3 +20,7 @@ marks `why` private. Each link in `why.causes` comes from the player's own
 perceptions or an act of theirs marked `you: true`. The chain stops at a
 missing link. Treat event ids as opaque. A scheduled act can have a guest
 citation that hides the room embedded in the journal key.
+
+Pass `refusalId` alone from a refused play_act or a recap act’s outcome.
+Only the player in that world can read the `refusal`, with its act kind, code and reason.
+An unknown or inaccessible reference returns null.

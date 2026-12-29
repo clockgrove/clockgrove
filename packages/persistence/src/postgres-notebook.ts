@@ -10,6 +10,96 @@ import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visito
 
 type VisitorScope = Parameters<typeof authorizeReader>[2];
 
+/** A choice can precede an act with a different command id or leave no scene event at all.
+ * Read the author's decision, and resolve writing only from the surviving mark. */
+export function visitorAttempts(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  latest: number,
+  acrossPlaces: boolean,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { cut } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `WITH recent AS (
+       SELECT evidence->>'action' AS action, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation,
+              r.committed_at, r.command_id, child.command_id AS played,
+              coalesce(child.result#>>'{value,refusal,reason}', r.result#>>'{value,refusal,reason}') AS refusal
+       FROM clockgrove.authority_decisions d
+       JOIN clockgrove.command_receipts r USING (tenant_id, command_id, authority_decision_id)
+       CROSS JOIN LATERAL (SELECT d.inputs->'referee' AS evidence) decision
+       CROSS JOIN LATERAL (SELECT coalesce(r.referee_dispatch#>>'{route,partitionId}', evidence->>'partitionId') AS part) route
+       LEFT JOIN clockgrove.command_receipts child ON evidence ? 'chosen'
+         AND child.tenant_id=r.tenant_id AND child.command_id=r.command_id||':act'
+         AND child.target_address->>'worldId'=$2 AND child.target_address->>'timelineId'=$3
+         AND child.attribution->>'principalId'=r.attribution->>'principalId'
+         AND child.attribution->>'personaId'=r.attribution->>'personaId'
+       LEFT JOIN clockgrove.undo_lines u ON u.tenant_id=d.tenant_id AND u.timeline_id=d.timeline_id
+       WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+         AND evidence IS NOT NULL
+         AND (u.line IS NULL OR u.line=0 OR (
+           NOT EXISTS (
+             SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)
+             WHERE tstzrange(u.out_of_play[i], u.out_of_play[i+1], '[)') @> r.committed_at
+                OR tstzrange(u.out_of_play[i], u.out_of_play[i+1], '[)') @> child.committed_at
+           )
+           AND NOT EXISTS (
+             SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back g USING (tenant_id,timeline_id,partition_id)
+             WHERE e.tenant_id=$1 AND e.timeline_id=$3 AND e.command_id IN (r.command_id,child.command_id)
+               AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+           )))
+         AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
+         AND ((part=$4 AND r.routed_space_id=$5
+               AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7)
+           OR ($9 AND EXISTS (
+             SELECT 1 FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id()) m
+              WHERE r.attribution->>'worldMembershipId'=m.membership_id
+                AND r.attribution->>'personaId'=m.persona_id
+                AND clockgrove.visitor_authorized($1,$2,$3,part,
+                  r.routed_space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
+           )))
+       ORDER BY r.committed_at DESC, r.command_id DESC LIMIT $8)
+       SELECT recent.*, wrote.event_id IS NOT NULL AS written,
+              CASE WHEN wrote.event_id IS NOT NULL THEN clockgrove.own_writing($1,$2,wrote.event_id)
+                   ELSE action END AS words
+       FROM recent LEFT JOIN clockgrove.events wrote ON interpretation->>'kind'='write'
+         AND wrote.tenant_id=$1 AND wrote.world_id=$2 AND wrote.timeline_id=$3 AND wrote.command_id=played
+         AND wrote.event_type='visitor.written' AND wrote.principal_id=clockgrove.runtime_principal_id()
+       ORDER BY recent.committed_at, recent.command_id`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        scope.spaceId,
+        scope.worldMembershipId,
+        scope.personaId,
+        latest,
+        acrossPlaces && !cut,
+      ],
+    );
+    return (
+      rows as {
+        words: string | null;
+        interpretation: Readonly<Record<string, string | number>>;
+        written: boolean;
+        refusal: string | null;
+      }[]
+    ).map(({ words, interpretation, written, refusal }) => ({
+      words,
+      interpretation,
+      ...(interpretation.kind === "write" &&
+        (written
+          ? { writing: words === null ? "gone" : "written" }
+          : {
+              writing: "refused",
+              reason: refusal ?? "The writing did not pass the checks to be put on the thing.",
+            })),
+    }));
+  });
+}
+
 /** Private birth opens an undo line even before the first act (open_undo_line). */
 export function keepsNotebook(
   client: PostgreSqlClient,
@@ -117,6 +207,39 @@ export function visitorSince(
     if (sequence === null) return undefined;
     const [since, own] = [BigInt(sequence), cut ? BigInt(cut.sequence) + 1n : 0n];
     return since > own ? since : own;
+  });
+}
+
+/** Scope a player's remembered introductions to this stay and the current undo line. */
+export function recognitionVisit(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  head: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values, cut } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT event_id, partition_sequence::text AS sequence,
+              (SELECT max(through_sequence)::text FROM clockgrove.taken_back
+                WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=$4) AS undone
+         ${lineage} AND event_type='VisitorTransition' AND partition_sequence <= $10
+           AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+           AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+         ORDER BY partition_sequence DESC LIMIT 1`,
+      [...values, head.toString()],
+    );
+    const visit = rows[0] as
+      | { event_id: string; sequence: string; undone: string | null }
+      | undefined;
+    if (!visit) return undefined;
+    const after = BigInt(visit.sequence) - 1n;
+    return {
+      entry: visit.event_id,
+      undone: visit.undone,
+      after: cut && BigInt(cut.sequence) > after ? BigInt(cut.sequence) : after,
+    };
   });
 }
 

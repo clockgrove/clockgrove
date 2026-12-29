@@ -462,6 +462,35 @@ const packWith = (ways: Record<string, object>, entities: Record<string, object>
   entities: policy.entities.map((entity) => ({ ...entity, ...entities[entity.id] })),
 });
 
+it("counts nested cargo once when leaving tracks on an errand", async () => {
+  const play = new Play();
+  play.pack = packWith({ out: { bears: 300 } });
+  play.holds = { lamp: "keeper" };
+  play.facts = [
+    ...facts,
+    { subject: "lamp", fact: "mass", value: 200 },
+    { subject: "coin", fact: "mass", value: 100 },
+    { subject: "hall", fact: "footing", value: "soft" },
+    { subject: "road", fact: "footing", value: "soft" },
+  ];
+  play.state = createWorldState({
+    ...world,
+    entities: [
+      ...world.entities.filter((item) => item.objectId !== "coin"),
+      thing("coin", "hall", {
+        containment: { kind: "object", capacity: 1, containerId: "lamp" },
+      }),
+    ],
+  } as never);
+  expect((await play.send("keeper", "mill", { kind: "find", objectId: "axe" }))[0]).toBe("sent");
+  await play.until(5);
+  expect(play.where("coin")).toBe("road");
+  expect(play.state.footprints).toMatchObject([
+    { spaceId: "hall", direction: "toward", exit: "out" },
+    { spaceId: "road", direction: "from", exit: "in" },
+  ]);
+});
+
 it("lets a character fetch only what the giver's own hands could take up and carry back", async () => {
   const fetching = async (more: Partial<Play>) => {
     const play = Object.assign(new Play(), more);

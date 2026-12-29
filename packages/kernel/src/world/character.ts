@@ -304,7 +304,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
       objectId,
       fromSpaceId: actor.spaceId,
       ...(input.answeredCall && { answeredCall: input.answeredCall }),
-      ...arrivalEvidence(state, input.people, actor, spaceId),
+      ...arrivalEvidence(state, input.people, actor, spaceId, input.residentExit),
       spaceId,
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
       ...(along.length > 0 && { along }),

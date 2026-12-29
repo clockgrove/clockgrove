@@ -74,11 +74,16 @@ async function picture(
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   if (!desk) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
-    const [boardModule] = await Promise.all([
+    const [boardModule, bandModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
+      body.layout === "band" ? import("./picture/band.js") : undefined,
       import("sharp"),
     ]);
     ready?.();
+    if (bandModule) {
+      const band = bandModule.drawBand(body.answer, body.before, body.seen, look);
+      return typeof band === "string" ? { error: band } : render([band], "png");
+    }
     if (boardModule) {
       const { notebookBoard } = boardModule;
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
@@ -93,7 +98,11 @@ async function picture(
         body.format,
       );
     }
-    const result = createPictures(look).picture(body.answer, body.before, body.seen);
+    const result = createPictures(look, body.living === true).picture(
+      body.answer,
+      body.before,
+      body.seen,
+    );
     return typeof result === "string" ? { error: result } : render([result], body.format);
   }
   const reader = desk.makers()?.reader;
@@ -116,7 +125,13 @@ async function picture(
     const fallback = drawStrip(body.chain, look);
     return { ...result, ...meta, ...(fallback ? await render([fallback], body.format) : {}) };
   }
-  const paintings = createPaintings({ desk, look, shelf, qualification });
+  const paintings = createPaintings({
+    desk,
+    look,
+    shelf,
+    qualification,
+    captionChanges: body.living === true,
+  });
   const result =
     body.panels === undefined
       ? await paintings.paint(
@@ -132,7 +147,17 @@ async function picture(
       : await paintings.strip(holder, { panels: body.panels, before: body.before }, signal);
   if (typeof result === "string") return { error: result };
   return {
-    ...(await render("panels" in result ? result.panels : [result], body.format)),
+    ...(await render(
+      "panels" in result
+        ? result.panels
+        : body.living === true &&
+            !result.painted &&
+            result.why !== "budget" &&
+            result.why !== "dark"
+          ? [{ svg: result.svg, alt: result.alt }]
+          : [result],
+      body.format,
+    )),
     reader,
     qualifiedReader: qualification.model ?? null,
   };
@@ -155,6 +180,12 @@ async function sound(
       const { previewWind } = await import("./radio/set.js");
       const bytes = previewWind(CLIP_SECONDS);
       source = { sounds: new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }])) };
+    }
+    if (source?.sounds.size && body.door === true) {
+      const { doorSound } = await import("./radio/set.js");
+      const sounds = new Map(source.sounds);
+      sounds.set("door", { key: "door", path: "", bytes: doorSound() });
+      source = { sounds };
     }
     const sounds = await createSounds(source, mixer);
     if (!sounds) return { error: "no-sounds" };

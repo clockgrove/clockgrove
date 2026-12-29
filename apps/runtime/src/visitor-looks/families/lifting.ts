@@ -18,7 +18,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import { recognisesVisitorsAt } from "../../scene-perceptions.js";
-import { actsOf, type LookFamily } from "../family.js";
+import { actsOf, type Look, type LookFamily, type LookFields } from "../family.js";
 
 type Participant = { readonly id: string; readonly name: string };
 type HelpAction =
@@ -76,7 +76,17 @@ declare module "../family.js" {
   }
 }
 
-export const liftingLookFamily: LookFamily<"lifting"> = {
+type LiftView = Pick<Look, "state" | "person" | "introductions"> & {
+  view: Pick<Look["view"], "spaceId">;
+  visitor: Pick<Look["visitor"], "personaId" | "worldMembershipId">;
+  authorization: Pick<Look["authorization"], "principalId">;
+  resources: Pick<Look["resources"], "resources">;
+  sight: Pick<Look["sight"], "policy" | "observer">;
+};
+
+export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
+  readonly looks: readonly { order: number; show(view: LiftView): Partial<LookFields> }[];
+} = {
   id: "lifting",
   acts({ installed: { policy }, state, visitor, authorization }) {
     const { personaId } = visitor;
@@ -129,10 +139,11 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         state,
         resources,
         person,
+        introductions,
         visitor,
         authorization,
         sight: { policy, observer },
-      }) {
+      }: LiftView) {
         if (!state.lifts && !state.waySupport && !state.holdsFor) return {};
         const { personaId } = visitor;
         const self = personaHolder(personaId);
@@ -149,7 +160,10 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         const participant = (one: Holder): Participant | undefined => {
           if (one.kind === "persona") {
             const { id, name } = person(one.personaId);
-            return { id, name: recognise || isSelf(one) ? name : "Someone" };
+            return {
+              id,
+              name: recognise || isSelf(one) || introductions?.has(id) ? name : "Someone",
+            };
           }
           const character = identifiableItem(policy, observer, one.objectId, lit);
           return character && { id: character.id, name: character.name };
@@ -179,7 +193,12 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         const lifts = openLifts(state).flatMap((lift) => {
           const { objectId, people, bearers, asked, up } = lift;
           const ask = invitation(lift, self);
-          const askedBy = ask && participant(ask.by);
+          const askedBy =
+            ask &&
+            (participant(ask.by) ?? {
+              id: pendingLift(lift, self),
+              name: "Someone",
+            });
           const unknown = !identifiableItem(policy, observer, objectId, lit);
           const thing = unknown
             ? { id: ask ? pendingLift(lift, self) : "shared-load", name: "something" }

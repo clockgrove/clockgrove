@@ -7,6 +7,7 @@ import {
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "../amounts.js";
+import { ashUseDenial } from "../ash.js";
 import { personName, promisedDenial } from "../characters.js";
 import {
   type RecordedUse,
@@ -82,7 +83,8 @@ export function decideVisitorTending(
   const holder = possessions.find(({ objectId }) => objectId === toolId)?.holder;
   if (!tool || holder?.kind !== "persona" || holder.personaId !== personaId)
     return refuse("tool-unreachable", "You need to hold it first.");
-  if (state.elements?.things[toolId]?.ash) return refuse("unusable", "Only ash remains.");
+  const ash = ashUseDenial(state, toolId);
+  if (ash) return ash;
   if (use === "show") return settled(was);
   if (tool.useCondition?.broken || tool.useCondition?.consumed)
     return refuse("unusable", "Broken or consumed objects cannot be used.");

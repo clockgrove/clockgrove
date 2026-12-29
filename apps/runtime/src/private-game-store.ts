@@ -180,7 +180,7 @@ export type GuestActionStep =
   | { holder: string; bytes: string; listener?: string; replaces?: string }
   | { check: string }
   | { answer: string }
-  | { release: string };
+  | { release: string; held?: boolean };
 export type GuestActionState =
   | { state: "reused" | "running" | "free" }
   | { state: "answer"; answer: string }
@@ -497,6 +497,9 @@ export function openGameStore(db: GameSql, now: () => number) {
     ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer, holder = NULL,
       claimed_until = NULL
   `);
+  const releaseHeldAction = statement(
+    "UPDATE guest_actions SET bytes = NULL, listener = NULL, holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
+  );
   const releaseGuestAction = statement(
     "UPDATE guest_actions SET holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
   );
@@ -821,7 +824,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         if ("check" in step)
           return mine(step.check) ? { state: "run" } : { state: running ? "running" : "free" };
         if ("release" in step && holder === step.release) {
-          releaseGuestAction(owner, key, step.release);
+          (step.held ? releaseHeldAction : releaseGuestAction)(owner, key, step.release);
           return { state: "free" };
         }
         return { state: running ? "running" : "free" };

@@ -7,7 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { story } from "../../turn-art.js";
-import type { TurnChoices } from "../../turn-choices.js";
+import type { rememberLook, TurnAudio, TurnChoices, TurnLook } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
@@ -19,6 +19,12 @@ import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
+    readonly rememberLook?: (
+      scope: RuntimeScope,
+      context: TrustedContext,
+      look: TurnLook,
+      audio: TurnAudio,
+    ) => ReturnType<typeof rememberLook>;
     readonly turnChoices?: (
       scope: RuntimeScope,
       context: TrustedContext,
@@ -67,6 +73,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 turnMedia,
                 record(body, "turn"),
               );
+            let textOnly = false;
             let selection = turnMedia;
             if (turnMedia === "choices" || turnMedia === "preferred") {
               if (
@@ -94,7 +101,9 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               if (!server.bindings.turnChoices) return { answer: { content: [] }, ok: !change };
               const saved = await server.bindings.turnChoices(scope, context, choices);
               if (change) return { answer: saved, ok: true };
-              if (!saved.pictures && !saved.sound) return { answer: { content: [] }, ok: true };
+              textOnly = !saved.pictures && !saved.sound;
+              if (textOnly && (!server.bindings.worldMedia || !guestTurns.has(request)))
+                return { answer: { content: [] }, ok: true };
               selection = saved.pictures ? (saved.sound ? "both" : "pictures") : "sound";
             }
             const asked = literal(
@@ -121,6 +130,24 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const grant = () => server.mediaGrant(scope, context);
             const turn = await read(scope, context);
             if (!turn.ok) return { answer: turn, ok: false };
+            const saved = guestTurns.get(request);
+            const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
+            let audio: TurnAudio;
+            if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
+            if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
+            const prior =
+              !clip &&
+              !saved?.replay &&
+              (asked !== "available" || saved) &&
+              factory &&
+              server.bindings.rememberLook
+                ? await server.bindings.rememberLook(
+                    scope,
+                    context,
+                    { answer, partitionId: turn.partitionId, doorSequence: turn.doorSequence },
+                    audio,
+                  )
+                : undefined;
             if (asked === "available")
               return {
                 answer: {
@@ -130,8 +157,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 },
                 ok: true,
               };
-            const saved = guestTurns.get(request);
-            const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
+            if (textOnly) return { answer: { content: [] }, ok: true };
             const media = factory
               ? await worldTurn(
                   factory,
@@ -141,6 +167,9 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     grant,
                     presents: shows,
                     answer,
+                    ...(prior?.before && { before: prior.before }),
+                    ...(turn.hearing &&
+                      (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),

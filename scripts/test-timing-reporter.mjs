@@ -34,6 +34,9 @@ export default class TestTimingReporter {
       file: path.relative(root, module.moduleId).replaceAll("\\", "/"),
       seconds: module.diagnostic().duration / 1000,
       result: module.state(),
+      ...(module.state() === "failed" && {
+        failures: [...module.children.allTests("failed")].map((test) => test.fullName),
+      }),
     });
   }
   onTestRunEnd(modules, errors, reason) {

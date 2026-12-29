@@ -30,6 +30,7 @@ import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import { checkSpeechAudience } from "../personal-details.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
@@ -43,6 +44,7 @@ import {
   SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
+import type { VisitorAct } from "../visitor/act.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
@@ -52,6 +54,7 @@ import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
+import { withDoorWitnesses } from "./door-witnesses.js";
 import { meetResidents } from "./encounters.js";
 import {
   GamesUnreadError,
@@ -470,7 +473,7 @@ export async function runWorldCommand(
             );
           const finish = (result: WorldCommandAppend) => {
             const { after: _, ...done } = quotes ? quotes(journalRequest, result) : result;
-            return done;
+            return withDoorWitnesses(journalRequest, locked, installed, done);
           };
           const first = settle(step);
           if (
@@ -628,6 +631,10 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
+                  ...(request.unheardOnly && {
+                    inspect: (act: VisitorAct) =>
+                      checkSpeechAudience(act, request.unheardOnly === "watched"),
+                  }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,

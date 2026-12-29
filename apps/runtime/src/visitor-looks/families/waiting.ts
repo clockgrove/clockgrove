@@ -43,6 +43,7 @@ const JOURNALED = new Set([
   "eventCount",
   "stateHash",
   "refereeTargetId",
+  "refereeToolId",
   "clockPolicy",
 ]);
 
@@ -50,7 +51,16 @@ const JOURNALED = new Set([
 function cameOf({ settled }: WaitedAct) {
   if (settled === undefined) return undefined;
   if ("refusal" in settled) return { status: "refused" as const, ...settled.refusal };
-  const { status, result } = settled.outcome;
+  return waitedResult(settled.outcome.status, settled.outcome.result);
+}
+
+export function waitedResult(
+  status: string,
+  result: {
+    value: Readonly<Record<string, unknown>>;
+    events: readonly { type: string; eventId: string; payload: unknown }[];
+  },
+) {
   const { value } = result;
   if (status === "rejected") {
     const { code, reason } = (value.refusal ?? {}) as { code?: string; reason?: string };
@@ -67,6 +77,15 @@ function cameOf({ settled }: WaitedAct) {
       .filter(({ type }) => type === "visitor.referee" || type === "visitor.media")
       .map(({ type, eventId, payload }) => {
         const { outcome } = payload as { outcome?: unknown };
+        const { refereeTargetId, refereeToolId } = value;
+        if (type === "visitor.referee" && refereeTargetId && refereeToolId)
+          return {
+            type,
+            eventId,
+            payload: {
+              outcome: { ...message(outcome), targetId: refereeTargetId, toolId: refereeToolId },
+            },
+          };
         return { type, eventId, payload: outcome === undefined ? {} : { outcome } };
       }),
   };

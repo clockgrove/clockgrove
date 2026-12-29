@@ -1,7 +1,7 @@
 name: Qualification
 
 # The full gate, on a daily schedule and on manual dispatch; never a required pull-request check,
-# and nothing releases or deploys after it. It runs every canonical command (test:runtime among
+# only a tier1 dispatch qualifies the cave pin. It runs every canonical command (test:runtime among
 # them), the long-run suites on independent standard runners, and Wave 0 recovery and reproduction
 # qualification, and, in parallel jobs, the Wave 1 30-day and one-year runs on Node and workerd and
 # the Wave 3 load curves. A failed scheduled run opens a P0 issue. It also records every receipt,
@@ -13,8 +13,7 @@ name: Qualification
 # A dispatch may instead name one hosted command in `hosted`: only the `hosted` job runs (see it).
 run-name: ${{ inputs.hosted && format('Qualification (hosted {0})', inputs.hosted) || inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
 on:
-  # Decision (2026-10-27): once a day; the `stale` job skips the day when this workflow already
-  # succeeded on main's head. 10:17 UTC
+  # Run every night even if main has not moved. 10:17 UTC
   # avoids the top of the hour, when GitHub delays scheduled runs most.
   schedule:
     - cron: "17 10 * * *"
@@ -28,6 +27,7 @@ on:
         # schedule.
         options:
           - all
+          - tier1
           - long-run
           - qualification-commands
           - wave1-long-runs
@@ -38,17 +38,18 @@ on:
           - wave8-local
           - media-factory-image
           - advisories
+      commit:
+        description: Full main SHA for only=tier1 (defaults to the dispatch commit)
+        type: string
+        default: ""
       hosted:
         description: Run one hosted command against staging alone, e.g. qualify:wave6:staging (waits for the staging environment's approval; `only` is ignored)
         type: string
         default: ""
 
-# GitHub keeps one pending run per group and cancels an older pending one. A dispatch of one job
-# (`only`) has a group of its own, so it never cancels a nightly run waiting on main; a scheduled
-# run has no inputs, so its group is still qualification-<ref>, as is a full dispatch's. A hosted
-# dispatch has a group of its own too, so at most one runs against staging at a time.
+# Separate dispatches from the nightly group so no manual run displaces a night.
 concurrency:
-  group: qualification-${{ github.ref }}${{ inputs.hosted && '-hosted' || inputs.only && inputs.only != 'all' && '-partial' || '' }}
+  group: qualification-${{ github.ref }}-${{ github.event_name }}-${{ inputs.hosted && 'hosted' || inputs.only || 'all' }}-${{ inputs.only == 'tier1' && inputs.commit || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -60,59 +61,75 @@ env:
   QUALIFICATION_ROOT: /tmp/clockgrove-qualification-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  stale:
-    # Scheduled runs only: qualify main's head unless an earlier run of this workflow already
-    # succeeded on that exact commit. A failed run does not count, so a flake or a step timeout is
-    # retried the next day; rerunning a commit that passed cannot change the result. The browser
-    # jobs run only on schedule, so for them only an earlier successful scheduled run counts: a
-    # manual run's success never skips that night's browser jobs. The concurrency
-    # group queues this behind a run already qualifying main, so that run has finished. A few API
-    # reads on the standard runner keep a skipped day off the paid QUALITY_RUNNER; a failed read
-    # qualifies main and runs the browser jobs, so an API outage never skips a night. A successful
-    # run qualifies the commit only when its `qualification` job passed: a dispatch of one job
-    # (`only`) skips that job, so its success never skips a night. The oldest run is read first:
-    # the later ones are mostly skipped days.
-    if: ${{ github.event_name == 'schedule' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      qualify: ${{ steps.passed.outputs.qualify }}
-      browsers: ${{ steps.passed.outputs.browsers }}
+  tier1:
+    if: ${{ github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1') }}
+    name: tier1 (${{ matrix.share }}/5) ${{ inputs.commit || github.sha }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5]
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    env:
+      TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
     steps:
-      - name: Look for a successful run of this workflow on main's head
-        id: passed
-        shell: bash
+      # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
+      - name: Record runner facts
         env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ github.sha }}
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s cpu=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)"
+
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: ${{ inputs.commit && '0' || '1' }}
+          lfs: true
+          persist-credentials: false
+
+      - name: Verify the checked out commit belongs to main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TARGET: ${{ inputs.commit || github.sha }}
         run: |
-          fail_open() {
-            echo 'a read failed or returned no count: qualifying main and running the browser jobs'
-            printf 'qualify=true\nbrowsers=true\n' >>"$GITHUB_OUTPUT"
-            exit 0
-          }
-          count() { case "$1" in '' | *[!0-9]*) fail_open ;; esac; }
-          runs="repos/$GITHUB_REPOSITORY/actions/workflows/qualification.yml/runs?head_sha=$COMMIT&status=success"
-          found=0
-          ids=$(gh api --paginate "$runs&per_page=100" --jq '.workflow_runs[].id' | sort -n) || fail_open
-          for id in $ids; do
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "qualification" and .conclusion == "success")] | length') || fail_open
-            count "$passed"
-            if [ "$passed" -gt 0 ]; then found=1; break; fi
-          done
-          scheduled=$(gh api "$runs&event=schedule&per_page=1" --jq .total_count) || fail_open
-          count "$scheduled"
-          printf 'commit=%s qualified=%s scheduled=%s\n' "$COMMIT" "$found" "$scheduled"
-          {
-            if [ "$found" -eq 0 ]; then echo qualify=true; else echo qualify=false; fi
-            if [ "$scheduled" -eq 0 ]; then echo browsers=true; else echo browsers=false; fi
-          } >>"$GITHUB_OUTPUT"
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run tier 1
+        timeout-minutes: 10
+        run: pnpm run test:tier1 --share=${{ matrix.share }}/5
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
 
   long-run-start:
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'long-run')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'long-run')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -207,8 +224,7 @@ jobs:
           if-no-files-found: error
 
   runtime:
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'qualification-commands')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'qualification-commands')) }}
     runs-on: ubuntu-26.04
     # recordCommand enforces 30 minutes per share. Allow setup and evidence transfer as above.
     timeout-minutes: 35
@@ -393,8 +409,8 @@ jobs:
 
   qualification:
     # This exact job name is consumed by the Wave 0 release check.
-    needs: [stale, long-run-start, long-run, qualification-commands]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && inputs.only == 'all') }}
+    needs: [long-run-start, long-run, qualification-commands]
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && inputs.only == 'all') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -470,8 +486,7 @@ jobs:
   wave1-long-runs:
     # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd
     # (plan §9.3, §13). A job of its own, so the year-long runs do not lengthen the canonical gate.
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave1-long-runs')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave1-long-runs')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 150
     env:
@@ -528,8 +543,7 @@ jobs:
   fixture-soak:
     # Dedicated lane for the four-cell 365-day fixture matrix (#959).
     # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'fixture-soak')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'fixture-soak')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 100
     env:
@@ -566,8 +580,7 @@ jobs:
     # 10 minutes on the reference host (WALL_TIME_BOUND_MS in
     # scripts/ci/qualify-wave3-load-curves.mjs), scaled up for a slower host by its calibration and
     # handed to the fixture as CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS.
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave3-load-curves')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave3-load-curves')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 30
     env:
@@ -627,8 +640,7 @@ jobs:
   visitor-crowd:
     # Issue 1472 requires ten minutes at full load. Allow fifteen more for setup, smaller
     # crowds and journal verification, plus ten for installation and evidence upload.
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'visitor-crowd')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'visitor-crowd')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 35
     env:
@@ -667,8 +679,7 @@ jobs:
           retention-days: 90
 
   wave7-local:
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave7-local')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave7-local')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -715,8 +726,7 @@ jobs:
           if-no-files-found: error
 
   wave8-local:
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave8-local')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave8-local')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     # Allow 5 minutes after the 240-minute suite deadline to record failure,
     # plus the Wave 7 job’s 10 minutes for setup and upload.
@@ -772,7 +782,7 @@ jobs:
   # hides a new advisory in its thread: `advisories` when advisories were found (the scan wrote
   # vulnerabilities.json), `advisory-scan-incomplete` when the lookup could not complete (a registry
   # outage). The job itself passes once the issue is filed, so an open advisory does not fail the
-  # run and make `stale` rerun the whole qualification every night on an unchanged main. Decision: 15 minutes, the bulk
+  # run on an advisory outage. Decision: 15 minutes, the bulk
   # lookup's own 180 s limit and registry retries (scripts/supply-chain.mjs) plus the install fit
   # well within it.
   advisories:
@@ -847,8 +857,7 @@ jobs:
 
   game-target-replay:
     # Owner decision #1015 (2026-12-13): browser suites run nightly on main, not per pull request.
-    needs: [stale]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.browsers == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -877,8 +886,7 @@ jobs:
 
   browser-host:
     # Owner decision #1013: browser qualification is nightly on main, after the host scripts merge.
-    needs: [stale]
-    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.stale.outputs.browsers == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -910,8 +918,7 @@ jobs:
   # Each night the media factory's image is built and must make the same bytes as the command does
   # outside it (issue 2858). A world's deploy would be the first to find a broken image otherwise.
   media-factory-image:
-    needs: [stale]
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'media-factory-image')) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'media-factory-image')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -927,8 +934,7 @@ jobs:
         run: node apps/media-factory/test/image.mjs
 
   # A dispatch of one job: the run's summary says it is partial. The run's result is that job's
-  # alone; skipped jobs fail nothing, and with `qualification` skipped neither `stale` nor the
-  # Wave 0 release check takes the run for a pass.
+  # alone. The Wave 0 release check requires a successful qualification job.
   partial:
     if: ${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && inputs.only != 'all' }}
     runs-on: ubuntu-26.04
@@ -1006,14 +1012,27 @@ jobs:
   # silent (owner decision 2026-12-01: per-PR CI runs only the fast checks, so this run is the only
   # one that runs test:runtime and the long runs).
   report:
-    needs: [qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
+    needs: [tier1, qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       issues: write
+      actions: read
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.tier1.result == 'failure'
+        with:
+          persist-credentials: false
+      - name: Report every failed journey and the intervening merges
+        if: needs.tier1.result == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/ci/nightly-tier1.mjs report
       - name: Open or update the nightly-red issue
+        if: needs.tier1.result != 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

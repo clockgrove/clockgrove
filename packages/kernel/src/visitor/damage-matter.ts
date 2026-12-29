@@ -5,9 +5,11 @@ import {
   ownerOf,
   type WorldEntity,
   type WorldState,
+  withResourceQuantity,
   wornBy,
 } from "@clockgrove/domain";
 import { authoredStep, conditionValue, PIECE_ARCHETYPE, piecesOf } from "../breakage.js";
+import { isAsh, residueMass } from "./ash.js";
 import {
   amountMass,
   type CarryingFact,
@@ -32,7 +34,13 @@ export function storedMass(policy: CarryingMap, thing: WorldEntity) {
 }
 
 /** A thing's mass as a load: every unit of an amount, or its own mass and its stores'. */
-export function loadOf(policy: CarryingMap, thing: WorldEntity) {
+export function loadOf(policy: CarryingMap, state: WorldState, thing: WorldEntity) {
+  if (isAsh(state, thing.objectId))
+    return residueMass(thing, visitorFact(policy, thing.objectId, "mass"));
+  return intactLoad(policy, thing);
+}
+
+function intactLoad(policy: CarryingMap, thing: WorldEntity) {
   const mass = massOf(policy, thing);
   return isAmount(policy, thing)
     ? mass * thing.resource!.quantity
@@ -66,7 +74,7 @@ export function oneOf(policy: CarryingMap, group: WorldEntity, objectId: ObjectI
 /** The group once `oneOf` it is gone. */
 export const fewer = (group: WorldEntity): WorldEntity => ({
   ...group,
-  resource: { ...group.resource!, quantity: group.resource!.quantity - 1 },
+  resource: withResourceQuantity(group.resource!, group.resource!.quantity - 1),
 });
 
 /** The made thing that all its pieces are again once `mended` together. */
@@ -90,7 +98,7 @@ export function madeWhole(policy: CarryingMap, piece: WorldEntity, cause: string
   };
   const damage = { cause, step: "whole", mended: true } as const;
   // Its weight is told apart only where an earlier mend had changed it.
-  return { ...thing, damage: { ...damage, ...(loadOf(policy, thing) !== mass && { mass }) } };
+  return { ...thing, damage: { ...damage, ...(intactLoad(policy, thing) !== mass && { mass }) } };
 }
 
 /** A live repair replaces the starting condition. A later mark can only worsen it. */

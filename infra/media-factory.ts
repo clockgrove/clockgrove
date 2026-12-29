@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { z } from "zod";
 
@@ -64,6 +65,42 @@ export const deployedFactory = factorySettings.safeExtend({
   maxInstances: z.number().int().positive(),
 });
 
+const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
+
+/** Identify the picture inputs before deployment strips the look and files from world settings. */
+export function pictureSettings(look?: Record<string, unknown>, files?: Record<string, string>) {
+  const thingIds: string[] = [];
+  if (!look) return { pictureLookDigest: pictureDigest(undefined, []), thingIds };
+  const paths = z.record(z.string(), z.string()).parse(look.pieces);
+  const pieces = Object.entries(paths).sort(byKey).map(([key, file]) => {
+    const path = posix.normalize(file);
+    const data = files?.[path];
+    if (typeof data !== "string") throw new Error(`Missing picture file: ${path}`);
+    if (key.startsWith("thing:")) thingIds.push(key.slice("thing:".length));
+    return [key, sha256(Buffer.from(data, "base64"))];
+  });
+  return { pictureLookDigest: pictureDigest(look, pieces), thingIds };
+}
+
+/** Raw settings and the factory's resolved look must identify the same painting inputs. */
+export function pictureDigest(look: object | undefined, pieces: readonly (readonly string[])[]) {
+  if (!look) return sha256("null");
+  const { style, kind, size, cell, tile, token, sign, places, slots } = look as Record<string, unknown>;
+  const picture = JSON.stringify(
+    {
+      style, pieces, kind, size, cell, tile, token, sign,
+      places: places instanceof Map ? Object.fromEntries(places) : places,
+      slots,
+    },
+    (_, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(byKey))
+        : value,
+  );
+  return sha256(picture);
+}
+
 export function localFactory(raw: string | undefined, key: string | undefined) {
   if (!raw) return undefined;
   let settings;
@@ -85,6 +122,7 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
   const { look, set, files, paid } = settings;
   return {
+    ...pictureSettings(look, files),
     ...(look && { look }),
     ...(set && { set }),
     ...(files && { files }),

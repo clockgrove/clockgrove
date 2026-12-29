@@ -23,12 +23,14 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { explanation, guestCitation, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
+import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   DANGER,
   gameNotice,
@@ -137,7 +139,12 @@ export type GuestPerceptionQuery =
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number; readonly before?: number; readonly at?: string };
+  | {
+      readonly latest: number;
+      readonly attempts?: true;
+      readonly before?: number;
+      readonly at?: string;
+    };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -147,6 +154,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  history?: HistoryRequest,
   worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
@@ -162,6 +170,7 @@ export async function readGuestPerceptions(
   const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
+  let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
   const page = again && "latest" in again ? again : undefined;
   if (page?.at && isWorldWatcher(context))
     throw new AuthorizationRefusedError("only players may revisit a look");
@@ -204,7 +213,7 @@ export async function readGuestPerceptions(
   const changedThings =
     again && "changedThings" in again ? new Set(again.changedThings) : undefined;
   let change: string | undefined;
-  const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
+  const after = again ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
@@ -236,7 +245,7 @@ export async function readGuestPerceptions(
         )
       : undefined;
     const complete = () => history?.complete() ?? full();
-    let admitted = inStay || !!changedThings || !again || watchedFrom !== null;
+    let admitted = inStay || !again || watchedFrom !== null;
     let current: { id: string; origin: ReturnType<typeof residentOrigin> } | undefined;
     const { frames } = await readScenePerceptions(
       client,
@@ -257,9 +266,9 @@ export async function readGuestPerceptions(
         worldMedia,
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
-          ...((page || inStay || follow) && {
+          ...((page || inStay || follow || changedThings) && {
             page: {
-              through: follow ? head : through,
+              through: follow || changedThings ? head : through,
               complete,
             },
           }),
@@ -278,10 +287,11 @@ export async function readGuestPerceptions(
             },
           }),
           joined(sequence) {
-            if (sequence <= through) admitted = true;
+            if (changedThings || sequence <= through) admitted = true;
           },
           changed(text, ids) {
-            if (changedThings && ids.some((id) => id && changedThings.has(id))) change = text;
+            if (admitted && changedThings && ids.some((id) => id && changedThings.has(id)))
+              change = text;
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;
@@ -357,6 +367,7 @@ export async function readGuestPerceptions(
             } else {
               items.push({ ...item, eventIds: [citation] });
               if (page) {
+                latestPosition = { partitionId: stored.partitionId, sequence };
                 count++;
                 if (items.length > page.latest) items.shift();
                 return;
@@ -449,6 +460,10 @@ export async function readGuestPerceptions(
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  const attempts =
+    page?.attempts && !isWorldWatcher(context)
+      ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
+      : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
@@ -465,6 +480,8 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(history && (await playerHistory(client, authorization, scope, history, latestPosition))),
+    ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),

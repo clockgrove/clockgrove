@@ -1,4 +1,5 @@
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -22,6 +23,7 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       revision: boolean | "stored",
+      history?: Parameters<PostgreSqlCommandOwner["visitorContext"]>[3],
     ): ReturnType<PostgreSqlCommandOwner["visitorContext"]>;
     visitorMap?(
       scope: RuntimeScope,
@@ -49,7 +51,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
         visitorRead(server, request, note, right, {
           name: "look",
           ask: async (read, scope, context) => {
-            const { premise, ...answer } = await read(
+            const { premise, introductions, ...answer } = await read(
               scope,
               context,
               !request.headers.has("clockgrove-defer-opening"),
@@ -62,7 +64,8 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               !request.headers.has("clockgrove-defer-opening") &&
               (await server.bindings.worldCommands?.claimOpening?.(scope, context, premise));
             const look = opening ? { opening: premise, ...answer } : answer;
-            if (!leader) return { answer: look, ok: true };
+            if (!leader || (!leader.self && introductions && !introductions.includes(leader.id)))
+              return { answer: look, ok: true };
             const { id, name, self } = leader;
             const notice = "You lead this world. You can invite and remove players.";
             return {
@@ -87,7 +90,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               : { scope: body, query: true };
           },
           ask: async (read, scope, context, revision) => ({
-            answer: await read(scope, context, revision),
+            answer: await read(scope, context, revision, historyRequests.get(request)),
             ok: true,
           }),
         }),

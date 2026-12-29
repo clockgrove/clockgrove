@@ -1,4 +1,5 @@
 // package-export: *
+
 import {
   decodeOpaqueId,
   type EventId,
@@ -8,6 +9,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   bracesAfter,
+  canBeAmount,
   claimOn,
   claimsAfterDamage as claimsAfter,
   entitiesInside,
@@ -46,6 +48,7 @@ import { thingsInWorld } from "../world/executing.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
+import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
 import { visitorBodySenses } from "./body-senses.js";
 import {
@@ -63,7 +66,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -331,6 +334,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     takenIds().add(id);
     return oneOf(policy, group, id);
   };
+  // Replay has no pack facts with which to distinguish a purse from a pile of coins.
+  const damageFrom = (thing: WorldEntity) => ({
+    ...thing.damage,
+    ...(canBeAmount(thing) && !isAmount(policy, thing) && { holder: true as const }),
+    cause,
+  });
+
   function strain(
     thing: WorldEntity,
     steps: number,
@@ -339,7 +349,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   ) {
     const { objectId: id, damage } = thing;
     if (visitorItemById(policy, id)?.protected) return;
-    if (state.elements?.things[id]?.ash) return;
+    if (isAsh(state, id)) return;
     // A blow has one target. A fall or a load meets every unit of a group.
     const single = (how === "blow" || how === "wear") && isGroup(policy, thing);
     const matter = substance(policy, thing, !single);
@@ -375,7 +385,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     }
     if (to !== "broken") {
       changes.push(change);
-      replace({ ...thing, damage: { ...damage, cause, step: to } });
+      replace({ ...thing, damage: { ...damageFrom(thing), step: to } });
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
@@ -536,7 +546,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     for (const id of ids) {
       if (
         !view?.has(id) ||
-        state.elements?.things[id]?.ash ||
+        isAsh(state, id) ||
         get(id)?.useCondition?.consumed ||
         isBorne(state, id)
       )
@@ -643,7 +653,12 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           ...rest,
           ...(useCondition?.opened && { useCondition: { opened: true } }),
           ...(rest.physics && { physics: { ...rest.physics, mass } }),
-          damage: { ...rest.damage, cause, step: "whole", mended: true, mass },
+          damage: {
+            ...damageFrom(rest),
+            step: "whole",
+            mended: true,
+            mass,
+          },
         });
       }
     }
@@ -655,7 +670,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
     affected.add(tool.objectId);
-    const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
+    const worn = { ...tool, damage: { ...damageFrom(tool), uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
   }
@@ -701,8 +716,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (act.kind === "drop" || act.kind === "placeInContainer") {
       const thing = get(act.kind === "drop" ? act.objectId : act.containerId)!;
       const matter =
-        !state.elements?.things[thing.objectId]?.ash &&
-        substance(policy, thing, act.kind === "placeInContainer");
+        !isAsh(state, thing.objectId) && substance(policy, thing, act.kind === "placeInContainer");
       if (matter) {
         if (act.kind === "drop" && visitor.contact && policy.playerNeeds?.harmSteps?.fall)
           contacts.push({
@@ -713,7 +727,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           });
         const load = () =>
           children(state, thing.objectId).reduce(
-            (sum, t) => sum + loadOf(policy, t),
+            (sum, t) => sum + loadOf(policy, state, t),
             storedMass(policy, thing),
           );
         const denied =
@@ -729,11 +743,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const loose = new Set(state.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id));
   const standing = (id: string) => {
-    if (
-      loose.has(id) ||
-      state.elements?.things[id]?.ash ||
-      (act.kind === "exposure" && act.absent.has(id))
-    )
+    if (loose.has(id) || isAsh(state, id) || (act.kind === "exposure" && act.absent.has(id)))
       return false;
     const t = get(id);
     return (
@@ -746,7 +756,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       !t.useCondition?.consumed
     );
   };
-  const mass = (id: string) => loadOf(policy, get(id)!);
+  const mass = (id: string) => loadOf(policy, state, get(id)!);
   for (
     let part = nextFall(ordered, standing, mass);
     part;
@@ -783,7 +793,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       ...(on && { on }),
     });
     replace(
-      { ...falling, ...position, damage: { ...falling.damage, cause, fallen: cause } },
+      { ...falling, ...position, damage: { ...damageFrom(falling), fallen: cause } },
       ...contents.map((t) => ({ ...t, ...position })),
     );
     if (place.spaceId !== falling.spaceId) {
@@ -804,7 +814,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const tool = substance(policy, falling);
       const target = substance(policy, below);
       if (tool && target) {
-        const blow = { ...tool, mass: loadOf(policy, falling) };
+        const blow = { ...tool, mass: loadOf(policy, state, falling) };
         const denied = strain(below, blowSteps(blow, target), "blow", part.id);
         if (denied) return denied;
       }

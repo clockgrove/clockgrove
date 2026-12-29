@@ -43,7 +43,11 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
     expect((await run(p, "play_undo")).outcome).toMatchObject({ status: "committed" });
   await act(a, { kind: "touch" });
   expect((await carry(a, "pickup")).inventory).toEqual([handle]);
-  expect((await look(b)).people[0]).not.toHaveProperty("carrying");
+  expect((await look(b)).people).toEqual([]);
+  await act(a, { kind: "say", text: "Over here." });
+  const heard = (await look(b)).people;
+  expect(heard.map((person: { id: string }) => person.id)).toEqual([a.personaId]);
+  expect(heard[0]).not.toHaveProperty("carrying");
   await act(a, { kind: "light", target: handle });
   expect((await look(b)).people).toContainEqual(
     expect.objectContaining({ id: a.personaId, carrying: [{ id: handle, name: "Axe" }] }),

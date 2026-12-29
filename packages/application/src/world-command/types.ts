@@ -620,6 +620,8 @@ export interface WorldCommandRequest {
   readonly authorizedSpaceId?: SpaceId;
   /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
   readonly visitorSpaceId?: SpaceId;
+  /** Speech must have no listener under the lock to proceed without judgement. */
+  readonly unheardOnly?: "watched" | "players";
   /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /** The words of a writing whose command names them by id: kept when its act commits. */
@@ -659,6 +661,7 @@ export type WorldCommandValue =
         readonly spaceId?: SpaceId;
       };
       refereeTargetId?: ObjectId;
+      refereeToolId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
       inventory?: readonly string[];

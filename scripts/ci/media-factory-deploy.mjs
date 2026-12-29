@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pictureSettings } from "../../infra/media-factory.ts";
 
 // The plan and publication consume the same container declaration. No second Worker or route.
 export function factoryDeployment(config, declarations, env, root) {
@@ -23,6 +24,7 @@ export function factoryDeployment(config, declarations, env, root) {
   const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
   const settings = {
+    ...pictureSettings(look, files),
     maxInstances,
     paid,
     digest,

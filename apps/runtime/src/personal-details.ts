@@ -121,6 +121,7 @@ export type PersonalDetailsAnswer =
 
 /** What the act's one question already read and admitted for the judge (issue 2051). */
 export interface PreparedJudgement {
+  readonly watchedEntry: boolean;
   readonly players?: readonly ModelPlayer[];
   readonly call: string;
   /** Throws when the world could not be read, as `PersonalDetailsPort.world` does. */
@@ -425,7 +426,12 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
   const judge = bound(port, door);
   if (judge === undefined) return;
   const work = (async () => {
-    const judgement = await judged(door, judge, door.texts.join("\n"), newAttempt());
+    const judgement = await judged(
+      door,
+      judge,
+      door.texts.join("\n"),
+      newAttempt(door.prepared?.call),
+    );
     if (judgement === undefined || judgement === OFF || judgement.kinds.length === 0) return;
     console.info(
       JSON.stringify({

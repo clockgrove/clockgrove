@@ -30,6 +30,7 @@ import {
   type RuntimeResponseCode,
   runtimeLogRecord,
   type SafetyRuleName,
+  SpeechNeedsCheck,
   soundCue,
   soundReceipt,
   speechReceipt,
@@ -402,6 +403,12 @@ export interface RuntimeOwnerBindings extends RouteBindings {
    */
   readonly journal?: Journal;
   readonly worldCommands?: VisitorReads & {
+    /** Owner checks the audience under lock and rolls back with SpeechNeedsCheck for a listener. */
+    submitUnheard?(
+      input: WorldCommandInput,
+      context: TrustedContext,
+      placed?: boolean,
+    ): Promise<WorldCommandResult>;
     previewVisitor?(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -799,6 +806,7 @@ export class RuntimeWorker {
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
         let seen: readonly string[] | undefined;
+        let publicIds = false;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
           // The caller's own metadata is screened too: it reaches the request log and receipts,
@@ -827,6 +835,7 @@ export class RuntimeWorker {
             input.command.commandId,
             ...causes,
           ].filter((id) => !generatedId(id));
+          publicIds = metadata.length > 0;
           if (senderOnlyVisitorCommand(input.command.type)) {
             seen = leaves;
             if (metadata.length > 0) heard = metadata;
@@ -857,7 +866,7 @@ export class RuntimeWorker {
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
-          ...(preview || heard === undefined ? {} : { heard }),
+          ...(preview || heard === undefined ? {} : { heard, publicIds }),
           ...(preview || seen === undefined ? {} : { seen }),
           ...(writing === undefined ? {} : { writing }),
           ...(attempt === undefined ? {} : { attempt }),
@@ -1005,6 +1014,7 @@ export class RuntimeWorker {
           readonly sensitive?: readonly string[];
           /** A visitor's texts others will hear; judged for personal details once authorized. */
           readonly heard?: readonly string[];
+          readonly publicIds?: boolean;
           /** A visitor's texts only its sender sees; judged in the background, never held. */
           readonly seen?: readonly string[];
           /** Words others will read on a thing, kept apart from the command that names their id. */
@@ -1231,18 +1241,50 @@ export class RuntimeWorker {
         if (unsafe !== undefined) return unsafe;
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
-      if (decoded.heard !== undefined) {
+      const heard = decoded.heard;
+      let residentOnly = false;
+      if (
+        heard &&
+        bindings.submitUnheard &&
+        !decoded.publicIds &&
+        ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
+        personalDetailsJudged(personalDetails, input.scope, heard)
+      ) {
+        try {
+          const result = await bindings.submitUnheard(
+            { ...input, unheardOnly: judgement?.watchedEntry === false ? "players" : "watched" },
+            context,
+            prepared.placed,
+          );
+          const seen = {
+            texts: heard,
+            scope: input.scope,
+            context,
+            ...(judgement && { prepared: judgement }),
+          };
+          // Take the prepared grant before unused-grant cleanup.
+          afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+          return answer(result, undefined, context.personaId, context);
+        } catch (error) {
+          if (!(error instanceof SpeechNeedsCheck)) throw error;
+          residentOnly = !error.player;
+        }
+      }
+      if (heard !== undefined) {
         const resume = personalDetails?.defer?.();
         if (resume !== undefined) afterwards.unshift(resume);
         const held = await this.personalDetails(
-          decoded.heard,
+          heard,
           input.scope,
           context,
           note,
           request,
           judgement,
         );
-        if (held !== undefined) return held;
+        if (held !== undefined) {
+          if (held.status === 503 && residentOnly) note.dropped = true;
+          return held;
+        }
       }
       if (decoded.seen !== undefined) {
         const seen = { texts: decoded.seen, scope: input.scope, context };
@@ -1418,7 +1460,7 @@ export class RuntimeWorker {
    * the resident answers through its ordinary Talk turn, and the answer is journaled as the resident's
    * speech, so whoever hears either line perceives it. A turn that gives no answer is answered with
    * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
-   * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
+   * guest is told. Words the judge left unjudged are not kept: they get the plain line alone.
    */
   guestTalk(request: Request, note: RequestNote): Promise<Response>;
   /**
@@ -1523,7 +1565,7 @@ export class RuntimeWorker {
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
       const say = await line("said", first.type, first.fields, heardWords, sayNote);
-      if (say instanceof Response && sayNote.spent !== true) return say;
+      if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
       const answered = (body: object) =>
@@ -1850,7 +1892,6 @@ export class RuntimeWorker {
     });
     if (answer === undefined) return undefined;
     note.outcome = answer.status === 503 ? "unavailable" : "refused";
-    if (answer.status === 503 && answer.spent) note.spent = true;
     return jsonResponse(answer.body, answer.status);
   }
 
@@ -2258,8 +2299,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
           };
         }
         if (command.type === VISITOR_SHOVE) {
-          const { characterId } = command.payload as { characterId: string };
-          const payload = { use: "shove", targetId: characterId };
+          const target = command.payload as { characterId: string } | { objectId: string };
+          const payload = {
+            use: "shove",
+            targetId: "characterId" in target ? target.characterId : target.objectId,
+          };
           return {
             ...event,
             policyVersions: {},
@@ -2290,9 +2334,12 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       const targetId =
         (command.payload as { targetId?: string }).targetId ??
         (result.value.status === "committed" ? result.value.refereeTargetId : undefined);
-      if (!targetId) throw new TypeError("Missing visitor referee target handle.");
+      const toolId =
+        (command.payload as { toolId?: string }).toolId ??
+        (result.value.status === "committed" ? result.value.refereeToolId : undefined);
+      if (!targetId || !toolId) throw new TypeError("Missing visitor referee operand handle.");
       const payload = {
-        outcome,
+        outcome: { ...outcome, targetId, toolId },
         effect: { ...effect, transition: withoutLead({ ...effect.transition, targetId }) },
       };
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
@@ -2311,7 +2358,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
-    const { refereeTargetId: _target, ...value } = result.value;
+    const { refereeTargetId: _target, refereeToolId: _tool, ...value } = result.value;
     return { ...result, value, events: events.map(withoutPlace) };
   }
   return { ...result, events: events.map(withoutPlace) };

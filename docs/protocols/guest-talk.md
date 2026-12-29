@@ -20,8 +20,9 @@ The turn holds `world.command` alone, under the pack's actor-command policy. The
 - When an operator [muted](context-assembly.md#operator-mute) the resident or the conversation, or
   [sanctioned](conversation-fibers.md#sanctions) the guest, no line is spoken for the resident: `reply` is null, with the refusal's `code` and a
   `reason`. A warning is told this way.
-- `said` is null when a spent budget left the guest's words unjudged for personal details: they are
-  neither said nor kept, and the resident gives its `unavailable` line alone.
+- `said` is null when the personal-details check cannot run and no other player would hear.
+  The guest's words are dropped and the resident gives its `unavailable` line alone.
+  With another player listening, the words are held for retry.
 - `act.status` is `done`, or `declined` with the world's `reason` when it names no internal ID.
 
 Past a usage budget, with models off or on any other refusal, `reply.text` is the resident's

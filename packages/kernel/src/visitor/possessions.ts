@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgr
 import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
 import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
+import { isAsh } from "./ash.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
 import { consentDenial } from "./owning.js";
@@ -183,6 +184,12 @@ export function visitorInventory(possessions: readonly Possession[], personaId: 
       holder.kind === "persona" && holder.personaId === personaId ? [objectId] : [],
     )
     .sort();
+}
+
+/** A held key or tool can still be carried after its use is gone. */
+export function carriesUsable({ state, possessions }: MobilityState, personaId: WorldPersonaId) {
+  const carried = new Set<string>(visitorInventory(possessions, personaId));
+  return (id: string) => carried.has(id) && !isAsh(state, id);
 }
 
 interface PlacedBinding {

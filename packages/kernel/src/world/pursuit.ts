@@ -18,7 +18,7 @@ import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { declaredActors } from "../perception/declarations.js";
 import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
-import { goingAlong } from "../visitor/characters.js";
+import { residentJourney } from "../visitor/characters.js";
 import { heldLightReaches, lighting } from "../visitor/light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../visitor/loads.js";
 import { routes } from "../visitor/routes.js";
@@ -269,7 +269,7 @@ export function characterWalk(
       : destination;
   if (!first) return;
   const toSpaceId = decodeOpaqueId(first, "SpaceId");
-  const along = goingAlong(
+  const journey = residentJourney(
     map,
     { state, possessions: visitorsOf(state).held() },
     actor,
@@ -277,14 +277,14 @@ export function characterWalk(
     false,
     exit,
   );
-  if (!along) return;
+  if (!journey) return;
   const { continuation: _continuation, ...base } = input;
   const attribution = { ...input.attribution, effectiveActorId: actor.objectId };
   const { authorityDecisionId: _decision, ...intent } = attribution;
   const nested = executeWorldKernel({
     ...base,
     rooms,
-    along,
+    ...journey,
     byCharacter: true,
     attribution,
     schedules,

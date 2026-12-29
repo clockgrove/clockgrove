@@ -12,8 +12,10 @@ import {
   validateWorldState,
   type WorldEntity,
   type WorldState,
+  withResourceQuantity,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "./amounts.js";
+import { ashUseDenial } from "./ash.js";
 import { sealed } from "./damage-matter.js";
 import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
@@ -120,7 +122,10 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
   const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
     if (thing.resource?.kind !== kind || thing.resource.quantity < quantity)
       throw new Error("Missing units a recorded use took.");
-    return { ...thing, resource: { kind, quantity: thing.resource.quantity - quantity } };
+    return {
+      ...thing,
+      resource: withResourceQuantity(thing.resource, thing.resource.quantity - quantity),
+    };
   };
   const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
     after ? { ...thing, useCondition: after } : thing;
@@ -209,8 +214,8 @@ export function visitorUseLimit(
       "target-unreachable",
       closedAround(policy, current, here, targetId) ?? "Choose a loose target in this space.",
     );
-  if (state.elements?.things[toolId]?.ash || state.elements?.things[targetId]?.ash)
-    return refuse("unusable", "Only ash remains.");
+  const ash = ashUseDenial(state, toolId, targetId);
+  if (ash) return ash;
   if (!toolPolicy.toolUses?.includes(use))
     return refuse("tool-unsupported", "The tool does not support that use.");
   if (!targetPolicy.targetUses?.includes(use))

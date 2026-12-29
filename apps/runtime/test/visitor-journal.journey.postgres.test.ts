@@ -47,6 +47,7 @@ import { perceptionReplayPorts } from "../src/perceptions.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js";
+import { rememberLook, type TurnAudio } from "../src/turn-choices.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -503,11 +504,22 @@ it("settles private hearings with the act and replays each listener at the reque
     const alice = await addAlice(world);
     await submit("join");
     await submit("alice-join", undefined, null, alice);
+    const replayRanges: unknown[] = [];
+    const projectionReads: string[] = [];
     const guestLook = () =>
       withClient(fixture.environment, (client) => {
         const { tenantId, worldId, timelineId } = target;
         const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-        return new PostgreSqlCommandOwner(client).look(
+        return new PostgreSqlCommandOwner({
+          query(text, values) {
+            if (text.includes("resource.resource_kind = ANY($2::text[])"))
+              projectionReads.push("pack");
+            if (text.includes("event_type='visitor.hearing'")) projectionReads.push("hearings");
+            if (text.includes("SELECT partition_sequence, NULL, NULL, event_bytes"))
+              replayRanges.push(values?.slice(3));
+            return client.query(text, values);
+          },
+        }).look(
           scope,
           constructTrustedExecutionContext({
             version: 1,
@@ -525,6 +537,13 @@ it("settles private hearings with the act and replays each listener at the reque
         );
       });
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
+    expect(replayRanges.length).toBeGreaterThan(0);
+    const coldReads = projectionReads.splice(0);
+    replayRanges.length = 0;
+    expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
+    expect(replayRanges).toEqual([]);
+    expect(projectionReads).toEqual(["pack", "hearings"]);
+    expect(coldReads).toEqual(projectionReads);
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
     });
@@ -1267,5 +1286,42 @@ it("keeps inherited inventory, containment and visitor anchors local to the fork
     await expect(inventory(branch, end)).rejects.toThrow(
       "You do not have permission to visit this world.",
     );
+  });
+});
+
+it("consumes each place's door sightings once across crossings and late looks", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "places");
+    const { scope, context } = await observeAsReader(world);
+    const [below, above] = (
+      await world.sql(
+        "SELECT string_agg(partition_id, ',' ORDER BY space_id) FROM clockgrove.timeline_partitions",
+      )
+    ).split(",");
+    expect(below).toBeTruthy();
+    expect(above).toBeTruthy();
+    await withClient(fixture.environment, async (client) => {
+      const answer = { guestId: world.identity.personaId, moves: 0 };
+      const look = (partitionId: string, doorSequence: string, audio: TurnAudio) =>
+        rememberLook(client, scope, context, { answer, partitionId, doorSequence }, audio);
+      const cue = async (partitionId: string, doorSequence: string) =>
+        (await look(partitionId, doorSequence, "clip")).door;
+      expect(await cue(below!, "100")).toBe(true);
+      expect(await cue(above!, "0")).toBe(false);
+      expect(await cue(below!, "100")).toBe(false);
+      expect(await cue(above!, "4")).toBe(true);
+      expect(await cue(below!, "99")).toBe(false);
+      expect(await cue(below!, "100")).toBe(false);
+      expect((await look(above!, "5", undefined)).door).toBe(true);
+      expect(await cue(below!, "100")).toBe(true);
+      expect(await cue(above!, "5")).toBe(false);
+
+      // Destination radio cannot play a sighting first read on departure.
+      answer.moves++;
+      expect(await look(above!, "6", undefined)).toMatchObject({ door: true, radioDoor: false });
+      expect((await look(above!, "6", "radio")).radioDoor).toBe(false);
+      expect(await cue(above!, "6")).toBe(true);
+      expect(await cue(above!, "6")).toBe(false);
+    });
   });
 });

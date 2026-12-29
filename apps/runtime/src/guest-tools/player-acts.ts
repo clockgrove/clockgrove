@@ -74,7 +74,7 @@ export function registerPlayerActs() {
     description: "Shove a resident here.",
     properties: { characterId: text },
     optional: [],
-    run: (shared, { token, characterId }) => shared.act(String(token), "shove", { characterId }),
+    run: (shared, { token, ...target }) => shared.act(String(token), "shove", target),
   });
   definePlayedAct("take-out", {
     description: "Take a thing out of a container.",

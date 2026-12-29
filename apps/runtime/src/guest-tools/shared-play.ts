@@ -8,6 +8,7 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
+import { type HistoryRequest, historyRequests } from "../player-history.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
@@ -26,11 +27,14 @@ import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import {
   committedOutcome,
+  enrichOutcome,
+  historyOutcome,
   lookedAct,
   performedOf,
   plain,
   receiptId,
   waitingOutcome,
+  withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
@@ -60,8 +64,7 @@ const lookFields = inOrder(namedParts((family) => family.look?.fields));
 type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
 
 /** A personal-details answer: the command was held before anything was kept. */
-function personalDetailsHold(body: unknown) {
-  const error = message(body)?.error;
+function personalDetailsHold(error: unknown) {
   return error === "personal-details" || error === "personal-details-unavailable";
 }
 
@@ -240,6 +243,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     body?: unknown,
     ticket?: string,
     turn?: GuestTurn,
+    history?: HistoryRequest,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -260,6 +264,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
     const response = await handler(request);
     if (
@@ -285,6 +290,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     token: string,
     scope: Fields,
     extra: Fields = {},
+    history?: HistoryRequest,
     held?: Claim["held"],
   ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
@@ -292,7 +298,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A look, report or catch-up delay can outlive the claim.
       if (held) await held();
       try {
-        return await required("runtime", path, token, { version: 1, ...scope, ...extra });
+        return await required(
+          "runtime",
+          path,
+          token,
+          { version: 1, ...scope, ...extra },
+          undefined,
+          undefined,
+          history,
+        );
       } catch (error) {
         if (
           !(error instanceof SharedRefusal) ||
@@ -312,7 +326,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     entry?: { entering: true },
     held?: Claim["held"],
   ) {
-    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, held);
+    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, undefined, held);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
@@ -378,7 +392,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     let uncertain = mayHaveCommitted;
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
+      if (status >= 500 && !personalDetailsHold(message(body)?.error)) uncertain = true;
       try {
         ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
       } catch (error) {
@@ -413,7 +427,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
         .sign(encoder.encode(guest.retrySecret!)),
     });
-    if (uncertain && personalDetailsHold(body)) {
+    if (uncertain && personalDetailsHold(message(body)?.error)) {
       // The check could not run: the original command, unchanged, may be asked about again. Its
       // token goes back only to its own sender.
       if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
@@ -427,7 +441,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return committedOutcome(value, list(result?.events), result?.commandId);
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
-    if (declined) return declined;
+    if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
     if (message(body)?.error === "place_overloaded" && !uncertain) {
       const seconds = message(body)?.retryAfterSeconds;
       return {
@@ -437,9 +451,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
       };
     }
-    if (status >= 500 && !personalDetailsHold(body) && holdsSensitiveText(bytes))
+    if (status >= 500 && !personalDetailsHold(message(body)?.error) && holdsSensitiveText(bytes))
       return { ...unkept, code: message(body)?.error ?? `http-${status}` };
-    if (status >= 500 && !personalDetailsHold(body))
+    if (status >= 500 && !personalDetailsHold(message(body)?.error))
       return retry(message(body)?.error ?? `http-${status}`);
     return refused(status, body);
   }
@@ -550,14 +564,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     let answer: unknown;
     let uncertain = false;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(answer)) uncertain = true;
+      if (status >= 500 && !personalDetailsHold(message(answer)?.error)) uncertain = true;
       ({ status, body: answer } = await call("runtime", path, token, body, ticket));
       if (status < 500) break;
     }
     return {
       status,
       body: answer,
-      unanswered: uncertain || (status >= 500 && !personalDetailsHold(answer)),
+      unanswered: uncertain || (status >= 500 && !personalDetailsHold(message(answer)?.error)),
       refusal: () => commandRefusal(answer) ?? refused(status, answer),
     };
   }
@@ -600,7 +614,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const words = outcome.status === "committed" ? command : undefined;
     const sent = { payload, listener };
     const committed = outcome;
-    if (words?.told) outcome = { ...outcome, text: words.told(sent) };
+    if (words?.told) outcome = enrichOutcome(outcome, { text: words.told(sent) });
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
@@ -633,13 +647,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
-      if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
+      if (words?.seen) outcome = enrichOutcome(outcome, { text: words.seen(sent, outcome, look) });
       const performed =
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)
           : undefined;
       return {
-        outcome: performed ? { ...outcome, performed } : outcome,
+        outcome: performed ? enrichOutcome(outcome, { performed }) : outcome,
         look,
         ...report,
         ...unread,
@@ -724,7 +738,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * nor observes: it waits for that call's answer, else answers pending), or this call's to run,
    * with the command bytes a lost holder kept, which are resubmitted unchanged and answered from
    * their one receipt. Just before observing, the holder checks it still holds the claim; a call
-   * that lost it answers as the key now stands and reads nothing. Every answer but a pending one,
+   * that lost it answers as the key now stands and reads nothing. Every definitive answer,
    * and every refusal of the request itself, is kept under the key; a pending answer or a failure
    * releases the claim. The store keeps a digest of `request`, never its text, and an answer
    * without a brought thing's words, which a repeat reads again.
@@ -734,6 +748,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     key: string,
     request: string,
     run: (claim: Claim) => Promise<Fields>,
+    recovered?: (result: Fields, operation: string) => Promise<Fields>,
   ) {
     await charge(token);
     const scope = guest.member && (await authorizedScope(token));
@@ -798,6 +813,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           listener,
           held,
         );
+        if (recovered) result = await recovered(result, String(claimed.operation));
       } else
         result = await run({
           operation: String(claimed.operation),
@@ -830,9 +846,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw failure instanceof ClaimCheckFailed ? failure.cause : failure;
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
-    const status = message(result.outcome)?.status;
-    if (status === "pending" || status === "waiting") {
-      await step({ step: "release", holder }).catch(() => undefined);
+    const outcome = message(result.outcome);
+    const definiteHold = outcome?.status === "refused" && personalDetailsHold(outcome.code);
+    if (definiteHold || outcome?.status === "pending" || outcome?.status === "waiting") {
+      // A definite hold, unlike a lost reply, proves the withheld bytes never committed.
+      await step({ step: definiteHold ? "held" : "release", holder }).catch(() => undefined);
       return result;
     }
     return keep({ result });
@@ -881,9 +899,9 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
-/** The token identifies the player separately. */
+/** The token identifies the player separately. A ticket can clear the same request. */
 function request(tool: string, args: Fields) {
-  const { token: _token, ...rest } = args;
+  const { token: _token, ticket: _ticket, ...rest } = args;
   return orderedJson({ tool, ...rest });
 }
 
@@ -974,8 +992,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     type RouteArgs = Parameters<SharedPlay["send"]>;
     const bindRoute =
       <T>(route: (...args: RouteArgs) => T): typeof route =>
-      (serve, path, token, body, original, turn) =>
-        route(serve, path, token, body, serve === "runtime" ? share : original, turn);
+      (serve, path, token, body, original, ...rest) =>
+        route(serve, path, token, body, serve === "runtime" ? share : original, ...rest);
     const play: SharedPlay = {
       ...shared,
       act: (token, kind, payload, _ticket, claim) => shared.act(token, kind, payload, share, claim),
@@ -999,12 +1017,53 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       optional: spec.optional ?? [],
       run,
     });
+  async function remember(shared: SharedPlay, args: Fields, result: Fields, operation?: string) {
+    const outcome = message(result.outcome);
+    if (
+      name !== "play_act" ||
+      !outcome ||
+      !["refused", "committed", "waited"].includes(String(outcome.status))
+    )
+      return result;
+    const token = String(args.token);
+    // A queued command may already have been recorded before the caller recovers its answer.
+    const commandId = receiptId(outcome);
+    const id =
+      typeof commandId === "string"
+        ? commandId
+        : (operation ??
+          (typeof args.retry === "string"
+            ? sha256Hex(encoder.encode(args.retry))
+            : crypto.randomUUID()));
+    const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
+    const { status } = outcome;
+    const summary = historyOutcome(id, outcome);
+    try {
+      const scope = await shared.authorizedScope(token);
+      const saved = await shared.observe(
+        "/v1/runtime/visitors/context",
+        token,
+        scope,
+        { revision: false },
+        { save: { id, kind, outcome: summary } },
+      );
+      if (saved.recorded && status === "refused") return { ...result, refusalId: id };
+    } catch (error) {
+      // A failed history write cannot undo a committed action or invite a resubmission.
+      if (shared.refusalOf(error)?.error === "player-removed") throw error;
+      return { ...result, historyUnavailable: true };
+    }
+    return result;
+  }
   /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
-      return { answered: await run(context.shared, given, context), fresh: true };
+      return {
+        answered: await remember(context.shared, given, await run(context.shared, given, context)),
+        fresh: true,
+      };
     let made: Fields | undefined;
     const answered = await context.shared.keyed(
       String(rest.token),
@@ -1026,8 +1085,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           rest,
           { ...context, key: chosen, claim },
         );
+        made = await remember(context.shared, rest, made, claim.operation);
         return made;
       },
+      (result, operation) => remember(context.shared, rest, result, operation),
     );
     return { answered, fresh: answered === made };
   }
@@ -1069,6 +1130,32 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
             if (context.member && given.token === undefined) given.token = "town";
+            // A fresh invitation can restore membership. Other tools can answer
+            // locally or replay a saved answer without otherwise checking it.
+            if (
+              typeof given.token === "string" &&
+              !((name === "play_join" || name === "enter_world") && given.invitation !== undefined)
+            ) {
+              try {
+                const scope = await context.shared.authorizedScope(given.token);
+                await context.shared.observe("/v1/runtime/visitors/context", given.token, scope, {
+                  revision: false,
+                });
+              } catch (error) {
+                if (error instanceof SharedRefusal && error.body.error === "player-removed") {
+                  if (name !== "play_worlds") throw error;
+                  // The directory checks current memberships independently of the revoked world.
+                  let directory: Fields;
+                  try {
+                    directory = (await invoke(context, given)).answered;
+                  } catch (listingError) {
+                    if (listingError instanceof SharedRefusal) throw error;
+                    throw listingError;
+                  }
+                  throw new SharedRefusal({ ...directory, ...error.body });
+                }
+              }
+            }
             // Metadata belongs to this request, never to a keyed action or its saved answer.
             const report = mcpReq._meta?.[LIVING_REPORT_META];
             if (report !== undefined && (name === "play_act" || name === "play_look")) {
@@ -1104,7 +1191,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                     fresh,
                   )
                 : opened;
+            // Joining already gives a first look, without asking for media.
+            if (name === "play_join" && result.look && typeof result.token === "string")
+              await visitorTurn(context.shared, result.token, result, {
+                fresh,
+                turnMedia: "available",
+                clip: undefined,
+              });
             const turn = await visitorTurn(context.shared, String(given.token), result, {
+              fresh,
               turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
               clip,
               presents,
@@ -1134,7 +1229,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             let refusal = error.body;
             if (
               typeof token === "string" &&
-              (refusal.error === "guests-not-shared" || refusal.error === "not-invited")
+              (name === "play_join" || name === "enter_world") &&
+              refusal.error !== "player-removed"
             ) {
               try {
                 const scope = await context.shared.scopeOf(token);
