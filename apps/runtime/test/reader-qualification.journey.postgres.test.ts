@@ -64,6 +64,7 @@ it("shares the board check by town, reader and recipe until a failed reading", a
         media,
         {
           scope: target as RuntimeScope,
+          privateGame: target === game.scope,
           holder: "alice",
           answer: art.cave[0],
           grant: async () => ({ allowed: ["picture"], granted: ["picture"] }),
@@ -92,11 +93,17 @@ it("shares the board check by town, reader and recipe until a failed reading", a
       painted: true,
       spentMicrousd: 42000,
     });
+    expect(await paint(reader, [caveMisread], game.scope)).toMatchObject({
+      painted: false,
+      why: "mismatch",
+    });
+    expect(await rows()).toBe("");
+    await cold();
     for (const [why, reading] of [
       ["mismatch", caveMisread],
       ["cant-tell", JSON.stringify({ light: "cant-tell", pieces: "cant-tell" })],
     ]) {
-      expect(await paint(reader, [reading], game.scope)).toMatchObject({ checkFailure: why });
+      expect(await paint(reader, [reading])).toMatchObject({ checkFailure: why });
       expect(await rows()).toBe("");
       await cold();
     }
