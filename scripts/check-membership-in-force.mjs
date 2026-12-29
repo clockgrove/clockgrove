@@ -123,8 +123,8 @@ export const BANS = new Map([
 // statement's digest.
 export const PINNED = new Map([
   [
-    "943b3827fa92c2efd109414b20e49bc8",
-    "owner_join observes only current non-actor command memberships on entry.",
+    "93e1e999ab7b347bcb5f3fe9a8831ee5",
+    "owner_join observes only current non-actor command memberships on accepted entry.",
   ],
   [
     "84f1ddc79a99232d97c1e40177182805",

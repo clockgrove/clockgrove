@@ -90,8 +90,11 @@ CREATE TRIGGER owner_close AFTER UPDATE OF surrendered ON clockgrove_birth.kept_
 CREATE TRIGGER owner_ending AFTER INSERT ON clockgrove.journal_events
   FOR EACH ROW WHEN (NEW.event_type='visitor.commons' AND NEW.payload#>>'{fact,action}'='game-ended')
   EXECUTE FUNCTION clockgrove.record_owner_event('ending');
-CREATE TRIGGER owner_join AFTER INSERT OR UPDATE OF committed_at ON clockgrove.world_memberships
-  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
+-- Entry first copies provisional rights. Only acceptance clears pending_entry
+-- while retaining play rights. Refusal deletes the row or restores prior rights.
+CREATE TRIGGER owner_join AFTER UPDATE OF pending_entry ON clockgrove.world_memberships
+  FOR EACH ROW WHEN (OLD.pending_entry IS NOT NULL AND NEW.pending_entry IS NULL
+    AND 'runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
     AND clockgrove.membership_in_force(NEW))
   EXECUTE FUNCTION clockgrove.record_owner_event('join');
 CREATE TRIGGER owner_visit AFTER INSERT OR UPDATE OF guest_seen_at ON clockgrove.member_feed_cursors

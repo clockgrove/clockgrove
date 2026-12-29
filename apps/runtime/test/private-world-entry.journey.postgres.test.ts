@@ -5,12 +5,13 @@
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
-
 import { truthOf } from "./world-fixture.js";
 
 it("starts a world by /mcp and HTTP, and lets in only whom its entry says", async () => {
   const start = await guestWorlds(onTestFinished);
-  const { world, call, fixture } = await start("town", true, undefined, { policy: { maximumPlayers: 2 } });
+  const { world, call, fixture } = await start("town", true, undefined, {
+    policy: { maximumPlayers: 2 },
+  });
   const post = poster(world.origin);
 
   const guest = (await call("start_world", { key: "first" })).value.token;

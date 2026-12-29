@@ -90,8 +90,11 @@ CREATE TRIGGER owner_close AFTER UPDATE OF surrendered ON clockgrove_birth.kept_
 CREATE TRIGGER owner_ending AFTER INSERT ON clockgrove.journal_events
   FOR EACH ROW WHEN (NEW.event_type='visitor.commons' AND NEW.payload#>>'{fact,action}'='game-ended')
   EXECUTE FUNCTION clockgrove.record_owner_event('ending');
-CREATE TRIGGER owner_join AFTER INSERT OR UPDATE OF committed_at ON clockgrove.world_memberships
-  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
+-- Entry first copies provisional rights. Only acceptance clears pending_entry
+-- while retaining play rights. Refusal deletes the row or restores prior rights.
+CREATE TRIGGER owner_join AFTER UPDATE OF pending_entry ON clockgrove.world_memberships
+  FOR EACH ROW WHEN (OLD.pending_entry IS NOT NULL AND NEW.pending_entry IS NULL
+    AND 'runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
     AND clockgrove.membership_in_force(NEW))
   EXECUTE FUNCTION clockgrove.record_owner_event('join');
 CREATE TRIGGER owner_visit AFTER INSERT OR UPDATE OF guest_seen_at ON clockgrove.member_feed_cursors
@@ -149,7 +152,7 @@ INSERT INTO clockgrove_birth.owner_events(tenant_id,town,world_id,timeline_id,ki
           FROM clockgrove.world_memberships m
           LEFT JOIN clockgrove.member_feed_cursors c USING (tenant_id,world_id,timeline_id,principal_id)
          WHERE m.tenant_id=k.tenant_id AND m.world_id=k.world_id AND m.timeline_id=l.timeline_id
-           AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+           AND m.pending_entry IS NULL AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
       ), (
         SELECT max(d.decided_at) FROM clockgrove.authority_decisions d
          WHERE d.tenant_id=k.tenant_id AND d.world_id=k.world_id AND d.timeline_id=l.timeline_id
