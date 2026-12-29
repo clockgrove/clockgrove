@@ -23,7 +23,6 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
-  UNSEEN,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
@@ -33,7 +32,6 @@ import {
   visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
-  visitorRoomSight,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -45,7 +43,13 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
-import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
+import {
+  type Named,
+  type VisitorOffer,
+  type VisitorScene,
+  visitorScene,
+  visitorSight,
+} from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -82,10 +86,16 @@ export interface VisitorRefereePair {
   readonly targetId: ObjectId;
 }
 
+function describePair({ policy, current, visitor }: Context, pair: VisitorRefereePair) {
+  const { named } = visitorSight(policy, current.state, visitor);
+  return {
+    tool: named(visitorItemById(policy, pair.toolId)!),
+    target: named(visitorItemById(policy, pair.targetId)!),
+  };
+}
+
 function candidates({ policy, current, visitor }: Context) {
-  const lit =
-    visitor.spaceId &&
-    visitorRoomSight(policy, visitor.spaceId, current.state, visitor.senses).visible;
+  const { lit, named } = visitorSight(policy, current.state, visitor);
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
@@ -95,14 +105,14 @@ function candidates({ policy, current, visitor }: Context) {
     if (spaceId !== visitor.spaceId) return [];
     const item = visitorItemById(policy, objectId);
     if (!item) return [];
-    const view = visitorItem(policy, visitor, item, !!lit, entity);
+    const view = visitorItem(policy, visitor, item, lit, entity);
     return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
       ? [
           {
             objectId,
             item,
             id: view.id,
-            description: `${view.name}: ${lit ? view.description : UNSEEN}`,
+            description: named(view),
           },
         ]
       : [];
@@ -238,10 +248,6 @@ export function prepareVisitorReferee(
   const pair = !hints.onlyNamed && toolId && targetId ? { toolId, targetId } : undefined;
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
-  const description = (id: ObjectId) => {
-    const item = visitorItemById(policy, id)!;
-    return `${item.name}: ${item.description}`;
-  };
   const { tenantId, worldId, timelineId, partitionId, revision } = current.state;
   return {
     ok: true,
@@ -256,8 +262,7 @@ export function prepareVisitorReferee(
       spaceId: visitor.spaceId,
       ...(eligible && pair
         ? {
-            tool: description(pair.toolId),
-            target: description(pair.targetId),
+            ...describePair(context, pair),
             ...((eligible.conditions.length || !eligible.offers.length) && {
               conditions: eligible.conditions,
               offers: eligible.offers,
