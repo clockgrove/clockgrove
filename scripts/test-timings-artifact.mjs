@@ -58,6 +58,9 @@ export async function assembleTimings(directory) {
         prior
           ? {
               file: observation.file,
+              ...((prior.failures || observation.failures) && {
+                failures: [...(prior.failures ?? []), ...(observation.failures ?? [])],
+              }),
               seconds: prior.seconds + observation.seconds,
               result:
                 severity[prior.result] >= severity[observation.result]
