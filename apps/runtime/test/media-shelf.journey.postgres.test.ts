@@ -31,7 +31,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     const charged = () =>
       sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
     const count = (where: string) =>
-      sql(`SELECT count(*) FROM clockgrove.media_shelf WHERE ${where}`);
+      sql(`SELECT count(*) FROM clockgrove.media_shelf WHERE kind='painting' AND (${where})`);
     const retained: Promise<unknown>[] = [];
     const cap = 2_000_000;
     let allowance = cap;
@@ -57,7 +57,8 @@ it("shares the verified scene and settles each explicit attempt once", async () 
           await hold.promise;
           const recorded = frames.get(misread);
           if (recorded) return new Response(new Uint8Array(recorded));
-          readings.push(art.readings.board, misread ? art.readings.caveMisread : art.readings.cave);
+          if (!JSON.parse(String(init?.body)).qualifiedReader) readings.push(art.readings.board);
+          readings.push(misread ? art.readings.caveMisread : art.readings.cave);
           const frame = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
             gatewayKey: randomUUID(),
             signal: new AbortController().signal,
@@ -145,13 +146,13 @@ it("shares the verified scene and settles each explicit attempt once", async () 
       notice = await ask("alice");
     }
     expect(notice[0]).toEqual(failed[0]);
-    expect(await charged()).toBe("88000");
+    expect(await charged()).toBe("86000");
     expect((await ask("bob"))[0]).toEqual(failed[0]);
-    expect(await charged()).toBe("88000");
+    expect(await charged()).toBe("86000");
     expect(paints).toBe(3);
     misread = false;
     expect((await ask("bob"))[1]?.type).toBe("image");
-    expect(await charged()).toBe("132000");
+    expect(await charged()).toBe("130000");
     expect(paints).toBe(4);
 
     media.settings.pictureLookDigest = "lost";
@@ -170,7 +171,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     late.resolve();
     await stalled;
     await Promise.all(retained);
-    expect(await charged()).toBe("276000");
+    expect(await charged()).toBe("274000");
 
     media.settings.pictureLookDigest = "";
     const personal = (persona: string, things: string[], personas: string[] = []) => ({
@@ -183,7 +184,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect((await ask("alice", scope, alice))[1]?.type).toBe("image");
     expect((await ask("alice", scope, personal("a", ["other-rope"])))[1]).toEqual(original);
     expect(await count("'other-rope'=ANY(things)")).toBe("1");
-    expect(await charged()).toBe("364000");
+    expect(await charged()).toBe("362000");
     expect(await count("'rope'=ANY(things)")).toBe("2");
     async function erase(kind: "thing" | "persona", id: string) {
       await sql(`BEGIN;
@@ -203,7 +204,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     // The private game read this look before withdrawal, but reserves after it.
     expect((await ask("alice", scope, alice)).some((block) => block.type === "image")).toBe(false);
     expect(await count("'rope'=ANY(things)")).toBe("0");
-    expect(await charged()).toBe("364000");
+    expect(await charged()).toBe("362000");
     await ask("alice", scope, personal("a", []));
     await ask("bob", scope, personal("b", [], ["a"]));
     expect(await count("holder IS NOT NULL")).toBe("2");
@@ -220,7 +221,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect(await count("holder IS NOT NULL")).toBe("0");
     expect(await count("holder IS NULL")).toBe("3");
     expect((await ask("bob", second))[1]).toEqual(original);
-    expect(await charged()).toBe("496000");
+    expect(await charged()).toBe("494000");
 
     // A different successful ask by the same holder cannot supersede the first.
     media.settings.pictureLookDigest = "old";
@@ -238,7 +239,7 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     await Promise.all(retained);
     media.settings.pictureLookDigest = "old";
     expect((await ask("alice"))[1]).toEqual(original);
-    expect(await charged()).toBe("584000");
+    expect(await charged()).toBe("582000");
     const brought = personal("b", ["brought.photo"]);
     await ask("bob", scope, brought);
     expect(await count("'brought.photo'=ANY(things)")).toBe("1");
@@ -246,6 +247,6 @@ it("shares the verified scene and settles each explicit attempt once", async () 
       VALUES ('${tenantId}','${worldId}','brought.photo')`);
     expect(await count("'brought.photo'=ANY(things)")).toBe("0");
     expect((await ask("bob", scope, brought)).some((block) => block.type === "image")).toBe(false);
-    expect(await charged()).toBe("628000");
+    expect(await charged()).toBe("626000");
   });
 });

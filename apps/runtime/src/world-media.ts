@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { bandText, decodeAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
+  DEFAULT_READER,
   MAX_SHOWN_BYTES,
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
@@ -123,6 +124,9 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   } else content = blocksFor(header, bytes, audio, clip, painting);
   return {
     spentMicrousd,
+    reader: header.reader,
+    qualifiedReader: header.qualifiedReader,
+    checkFailure: header.checkFailure ?? header.why,
     painted: header.painted === true,
     why: header.why ?? header.error,
     content,
@@ -187,6 +191,10 @@ function blocksFor(
     : undefined;
 }
 
+export function qualifiedInput(input: string, qualifiedReader?: string) {
+  return qualifiedReader ? JSON.stringify({ ...JSON.parse(input), qualifiedReader }) + "\n" : input;
+}
+
 export async function mediaBill(
   response: Response,
   audio: boolean,
@@ -210,20 +218,26 @@ export async function mediaBill(
     return { spentMicrousd: 0 };
   }
   if (!frame) throw new Error("Incomplete command");
-  const { content, spentMicrousd, why, painted } = unpack(frame, audio, clip);
+  const { content, spentMicrousd, why, painted, reader, qualifiedReader, checkFailure } = unpack(
+    frame,
+    audio,
+    clip,
+  );
+  const qualification = { reader, qualifiedReader, checkFailure };
   if (painting && (!painted || !content || why)) {
     if (why === "budget" && spentMicrousd === 0)
-      return { spentMicrousd, rejection: "budget" as const };
+      return { ...qualification, spentMicrousd, rejection: "budget" as const };
     failed("The world couldn't verify the result.");
     return {
       spentMicrousd,
+      ...qualification,
       rejection: "verification" as const,
       ...(!why && content && !painted && { drawing: frame }),
     };
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
   else if (why) failed("The world couldn't verify the result.");
-  return { spentMicrousd, ...(content && !why && { frame }) };
+  return { ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
@@ -286,7 +300,7 @@ async function render(
       ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
     }) + "\n";
   let failure: string | undefined;
-  async function run() {
+  async function run(qualifiedReader?: string) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
     const acknowledge = free && !!turn.privateGame && !factory.dispatch;
@@ -295,7 +309,7 @@ async function render(
     try {
       response = await factory.service.fetch("https://factory/" + verb, {
         method: "POST",
-        body: input,
+        body: qualifiedInput(input, qualifiedReader),
         ...(free && { signal }),
         ...(acknowledge && { headers: { Prefer: "respond-async" } }),
       });
@@ -333,6 +347,8 @@ async function render(
     const personal =
       privacy.personal || !!scene?.people.some((person) => person.kind === "visitor");
     const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
+    const readerModel =
+      (paid.making as { reader?: { model?: string } }).reader?.model ?? DEFAULT_READER;
     const moment = scene
       ? await paintingKey(
           scene,
@@ -352,7 +368,7 @@ async function render(
         ).toString("hex"));
     const request: PaidJob["request"] = {
       holder,
-      ...(scene && { shelf: { ...privacy, personal, scene } }),
+      ...(scene && { shelf: { ...privacy, personal, scene, readerModel } }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",
@@ -370,9 +386,9 @@ async function render(
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
-      result = await factory.store(scope)({ ...request, allowed }, async () => {
+      result = await factory.store(scope)({ ...request, allowed }, async (_, qualifiedReader) => {
         pending();
-        return run();
+        return run(qualifiedReader);
       });
     }
     if (result.status === "failed") {

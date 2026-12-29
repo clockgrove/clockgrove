@@ -134,6 +134,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
         limitMicrousd: paid.limitMicrousd,
         automatic: false,
         shelf: {
+          readerModel: "google/gemini-3-flash",
           scene: paintingScene(answer)!,
           personal: false,
           things: [] as string[],

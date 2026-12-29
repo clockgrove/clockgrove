@@ -3,14 +3,14 @@
 CREATE TABLE clockgrove.media_shelf (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
-  kind text NOT NULL CHECK (kind = 'painting'),
+  kind text NOT NULL CHECK (kind IN ('painting','reader')),
   key text NOT NULL,
-  dispatch uuid NOT NULL,
+  dispatch uuid,
   origin_world text NOT NULL,
   budget_world text NOT NULL,
-  state text NOT NULL CHECK (state IN ('making','kept','failed')),
+  state text NOT NULL CHECK (state IN ('making','kept','failed','qualified')),
   reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  ceiling bigint NOT NULL CHECK (ceiling BETWEEN 1 AND 9007199254740991),
+  ceiling bigint CHECK (ceiling BETWEEN 1 AND 9007199254740991),
   spent bigint CHECK (spent BETWEEN 0 AND ceiling),
   frame bytea CHECK (octet_length(frame) BETWEEN 1 AND 33554432), -- factory frameLimit
   failure text,
@@ -19,9 +19,16 @@ CREATE TABLE clockgrove.media_shelf (
   persona text,
   personas text[] NOT NULL,
   things text[] NOT NULL,
-  place text NOT NULL,
-  light text NOT NULL,
-  scene jsonb NOT NULL,
+  place text,
+  light text,
+  scene jsonb,
+  CONSTRAINT media_shelf_shape CHECK (
+    (kind='painting' AND state<>'qualified' AND dispatch IS NOT NULL AND ceiling IS NOT NULL
+      AND place IS NOT NULL AND light IS NOT NULL AND scene IS NOT NULL)
+    OR (kind='reader' AND state='qualified' AND dispatch IS NULL AND ceiling IS NULL AND spent=0
+      AND origin_world=world_id AND budget_world=world_id AND holder IS NULL
+      AND place IS NULL AND light IS NULL AND scene IS NULL)
+  ),
   PRIMARY KEY (tenant_id,world_id,kind,key),
   UNIQUE (tenant_id,dispatch),
   FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds,
@@ -46,7 +53,7 @@ ALTER TABLE clockgrove.media_shelf_withdrawals FORCE ROW LEVEL SECURITY;
 
 CREATE FUNCTION clockgrove.begin_media_shelf(t text,w text,player text,m text,
   job uuid,allowance bigint,reserve bigint,details jsonb)
-RETURNS TABLE(status text,result bytea,failure_reason text)
+RETURNS TABLE(status text,result bytea,failure_reason text,qualified boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   town text := clockgrove.governing_world(t,w);
@@ -72,7 +79,7 @@ BEGIN
        OR EXISTS (SELECT FROM clockgrove.journal_events
                   WHERE tenant_id=t AND world_id=w AND event_type='visitor.withdrawn'
                     AND payload->>'objectId'=ANY(shown)) THEN
-      RETURN QUERY SELECT 'refused'::text,NULL::bytea,NULL::text;
+      RETURN QUERY SELECT 'refused'::text,NULL::bytea,NULL::text,false;
       RETURN;
     END IF;
   END IF;
@@ -109,6 +116,8 @@ BEGIN
         CASE WHEN personal THEN details->>'persona' END,visitors,shown,
         details#>>'{scene,place}',details#>>'{scene,light}',details->'scene');
       status := 'reserved';
+      qualified := EXISTS (SELECT FROM clockgrove.media_shelf
+        WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=details->>'readerKey');
     ELSE
       status := 'spent';
     END IF;
@@ -122,12 +131,13 @@ BEGIN
           personas=ARRAY(SELECT DISTINCT id FROM unnest(prior.personas || visitors) id ORDER BY id)
       WHERE tenant_id=t AND dispatch=prior.dispatch;
   END IF;
-  RETURN QUERY SELECT status, result, failure_reason;
+  RETURN QUERY SELECT status, result, failure_reason, qualified;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,bigint,bigint,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,bigint,bigint,jsonb) TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.finish_media_shelf(t text,w text,job uuid,cost bigint,answer bytea,reason text)
+CREATE FUNCTION clockgrove.finish_media_shelf(t text,w text,job uuid,cost bigint,answer bytea,reason text,
+  reader_key text,qualified boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text; refund bigint;
 BEGIN
@@ -153,12 +163,21 @@ BEGIN
       RETURNING ceiling-spent INTO refund;
   END IF;
   IF refund IS NULL THEN RETURN false; END IF;
+  IF qualified THEN
+    INSERT INTO clockgrove.media_shelf(tenant_id,world_id,kind,key,origin_world,budget_world,
+      state,spent,personas,things)
+    VALUES(t,town,'reader',reader_key,town,town,'qualified',0,'{}','{}')
+    ON CONFLICT (tenant_id,world_id,kind,key) DO NOTHING;
+  ELSIF qualified IS FALSE THEN
+    DELETE FROM clockgrove.media_shelf
+      WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=reader_key;
+  END IF;
   UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-refund
     WHERE tenant_id=t AND world_id=town AND purpose='media';
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.tell_media_failure(t text,w text,job uuid,player text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

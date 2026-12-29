@@ -1,4 +1,5 @@
-import { decodeOpaqueId, type PaintingScene } from "@clockgrove/contracts";
+import { Buffer } from "node:buffer";
+import { decodeOpaqueId, PAINTING_RECIPE, type PaintingScene } from "@clockgrove/contracts";
 import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -15,7 +16,7 @@ export interface ShelfPrivacy {
 }
 
 export interface MediaRequest {
-  readonly shelf?: ShelfPrivacy & { scene: PaintingScene };
+  readonly shelf?: ShelfPrivacy & { scene: PaintingScene; readerModel: string };
   /** Stable authenticated holder, scoped to the game or membership. */
   readonly holder: string;
   readonly medium: "picture" | "sound";
@@ -29,6 +30,9 @@ export interface MediaRequest {
 }
 
 interface MediaBill {
+  readonly reader?: unknown;
+  readonly qualifiedReader?: unknown;
+  readonly checkFailure?: unknown;
   readonly rejection?: "budget" | "busy" | "verification";
   readonly drawing?: Uint8Array;
   readonly spentMicrousd: number | "unknown";
@@ -66,7 +70,7 @@ export function worldMediaStore(
 
   async function requestMedia(
     request: MediaRequest,
-    run: (limitMicrousd: number) => Promise<MediaBill>,
+    run: (limitMicrousd: number, qualifiedReader?: string) => Promise<MediaBill>,
   ): Promise<Outcome> {
     const { holder, medium, moment, limitMicrousd, automatic } = request;
     if (
@@ -82,6 +86,16 @@ export function worldMediaStore(
     const { shelf } = request;
     if (shelf && (automatic || request.collect)) return { status: "refused" };
     const dispatch = request.collect ? null : crypto.randomUUID();
+    const readerKey = shelf
+      ? Buffer.from(
+          await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(
+              JSON.stringify(["reader", shelf.readerModel, PAINTING_RECIPE]),
+            ),
+          ),
+        ).toString("hex")
+      : undefined;
     const admission = (
       shelf
         ? await transaction("SELECT * FROM clockgrove.begin_media_shelf($1,$2,$3,$4,$5,$6,$7,$8)", [
@@ -90,7 +104,7 @@ export function worldMediaStore(
             dispatch,
             allowanceMicrousd,
             limitMicrousd,
-            JSON.stringify(shelf),
+            JSON.stringify({ ...shelf, readerKey }),
           ])
         : await transaction(
             "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
@@ -99,7 +113,7 @@ export function worldMediaStore(
     ) as
       | { status: "kept"; result: Uint8Array }
       | { status: "failed"; failure_reason: string }
-      | { status: "spent" | "attempted" | "pending" | "refused" | "reserved" };
+      | { status: "spent" | "attempted" | "pending" | "refused" | "reserved"; qualified?: boolean };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
@@ -111,7 +125,7 @@ export function worldMediaStore(
     if (!dispatch) return { status: "refused" };
     let bill: MediaBill;
     try {
-      bill = await run(limitMicrousd);
+      bill = await run(limitMicrousd, admission.qualified ? shelf?.readerModel : undefined);
     } catch {
       bill = { spentMicrousd: "unknown" };
     }
@@ -125,9 +139,23 @@ export function worldMediaStore(
         : null;
     const frame = bill.frame;
     if (shelf) {
+      const failure = bill.checkFailure;
+      const qualified =
+        failure === "mismatch" || failure === "cant-tell" || failure === "unqualified"
+          ? false
+          : bill.reader === shelf.readerModel && bill.qualifiedReader === bill.reader
+            ? true
+            : null;
       const { settled } = (await transaction(
-        "SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6) AS settled",
-        [dispatch, cost, frame ?? null, bill.rejection ?? (frame ? null : "failed")],
+        "SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8) AS settled",
+        [
+          dispatch,
+          cost,
+          frame ?? null,
+          bill.rejection ?? (frame ? null : "failed"),
+          readerKey,
+          qualified,
+        ],
       )) as { settled: boolean };
       if (!settled) return { status: "refused" };
       if (bill.rejection === "budget") return { status: "spent" };
