@@ -822,18 +822,13 @@ function internalGames(env: RuntimeEnvironment, member = false) {
           : undefined;
 }
 
-/**
- * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164),
- * then what expired worlds alone stored in the bucket. Decision: 20 worlds a pass, as the media sweep
- * takes, so one pass holds its locks for under a second, and 100 objects, as that sweep takes; the
- * next pass takes the next ones.
- */
-export async function expireKeptWorlds(env: RuntimeEnvironment) {
-  if (!env.HYPERDRIVE?.connectionString) return undefined;
-  const result = await withHyperdrivePostgreSqlClient(
-    env.HYPERDRIVE.connectionString,
-    async (client) => {
-      const worlds = await expireIdleWorlds(client, 20);
+/** The local server drains deletions too, without scheduling idle expiry on its own. */
+export async function drainExpiredPlay(env: RuntimeEnvironment, client?: PostgreSqlClient): Promise<void> {
+  if (!client) {
+    if (env.HYPERDRIVE?.connectionString && internalGames(env))
+      await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (connection) => drainExpiredPlay(env, connection));
+    return;
+  }
       const games = internalGames(env);
       if (games) {
         await withClientTransaction(client, {}, async () => {
@@ -846,6 +841,21 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
           if (response.status !== 204) throw new Error("World play cleanup failed");
         });
       }
+}
+
+/**
+ * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164),
+ * then what expired worlds alone stored in the bucket. Decision: 20 worlds a pass, as the media sweep
+ * takes, so one pass holds its locks for under a second, and 100 objects, as that sweep takes; the
+ * next pass takes the next ones.
+ */
+export async function expireKeptWorlds(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return undefined;
+  const result = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE.connectionString,
+    async (client) => {
+      const worlds = await expireIdleWorlds(client, 20);
+      await drainExpiredPlay(env, client);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
       return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
     },

@@ -37,7 +37,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
-  expireKeptWorlds,
+  drainExpiredPlay,
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
@@ -355,7 +355,7 @@ export default {
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
-      expireKeptWorlds(env),
+      drainExpiredPlay(env),
       recoverPlayerMedia(env),
       syncMediaDesk(env),
       signalNews(env),
