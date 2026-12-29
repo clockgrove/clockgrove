@@ -224,6 +224,68 @@ export function claimGuestOpening(
   });
 }
 
+// Look and independent replay use exactly the same seat and membership checks.
+const personalEndings = `CROSS JOIN LATERAL (
+           SELECT $5::text AS membership_id, $6::text AS persona_id WHERE e.partition_id=$3
+           UNION ALL
+           SELECT DISTINCT m.membership_id, m.persona_id
+             FROM clockgrove.player_memberships(e.tenant_id,$1,$2,clockgrove.runtime_principal_id()) m
+            WHERE e.partition_id<>$3 AND (m.space_id=e.space_id OR
+              clockgrove.home_of_space(e.tenant_id,$1,m.space_id)=e.space_id)
+         ) who
+        WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=$1 AND e.timeline_id=$2
+          AND e.partition_sequence>b.prior AND e.partition_sequence<=b.head
+          AND e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-ended'
+          AND e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
+            'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',who.membership_id,'personaId',who.persona_id))`;
+
+/** Merge the player's game notices, even those from places they left, into their
+ * own ordered items. Journal positions never become visitor cursors. */
+export function replayGuestEndings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope & { personaId: string; worldMembershipId: string },
+  through: bigint,
+  items: readonly { partition: string; sequence: string }[],
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `WITH bounds AS (
+         SELECT partition_id, 0 AS prior,
+                CASE WHEN partition_id=$3 THEN $4::bigint ELSE covered_head_sequence END AS head
+           FROM clockgrove.partition_states
+          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+       ), seen AS MATERIALIZED (
+         SELECT e.journal_position
+           FROM jsonb_to_recordset($7::jsonb) AS i(partition text, sequence bigint)
+           JOIN clockgrove.events e ON e.partition_id=i.partition AND e.partition_sequence=i.sequence
+          WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=$1 AND e.timeline_id=$2
+       )
+       SELECT e.event_id, who.membership_id, who.persona_id, e.payload->'fact' AS fact,
+              (SELECT count(*)::int FROM seen WHERE journal_position < e.journal_position) AS preceding
+         FROM bounds b JOIN clockgrove.events e USING (partition_id)
+         ${personalEndings}
+        ORDER BY e.journal_position`,
+      [
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        through.toString(),
+        scope.worldMembershipId,
+        scope.personaId,
+        JSON.stringify(items),
+      ],
+    );
+    return rows as readonly {
+      event_id: string;
+      membership_id: string;
+      persona_id: string;
+      fact: unknown;
+      preceding: number;
+    }[];
+  });
+}
+
 /**
  * A private hearing can follow the last public event. Keep its position out of the public feed.
  * `watching`: the guest begins to watch here, which is kept once.
@@ -272,19 +334,7 @@ export async function advanceGuestScenePosition(
        )
        SELECT e.event_id, who.membership_id, who.persona_id, e.payload->'fact' AS fact
          FROM bounds b JOIN clockgrove.events e USING (partition_id)
-         CROSS JOIN LATERAL (
-           SELECT $5::text AS membership_id, $6::text AS persona_id WHERE e.partition_id=$3
-           UNION ALL
-           SELECT DISTINCT m.membership_id, m.persona_id
-             FROM clockgrove.player_memberships(e.tenant_id,$1,$2,clockgrove.runtime_principal_id()) m
-            WHERE e.partition_id<>$3 AND (m.space_id=e.space_id OR
-              clockgrove.home_of_space(e.tenant_id,$1,m.space_id)=e.space_id)
-         ) who
-        WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=$1 AND e.timeline_id=$2
-          AND e.partition_sequence>b.prior AND e.partition_sequence<=b.head
-          AND e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-ended'
-          AND e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
-            'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',who.membership_id,'personaId',who.persona_id))
+         ${personalEndings}
         ORDER BY e.journal_position`,
       [
         scope.worldId,

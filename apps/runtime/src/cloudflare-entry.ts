@@ -4870,6 +4870,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               context,
               query,
               env.RUNTIME_SIGNING_SECRET,
+              env.WORLD_MEDIA,
             ),
           );
         },

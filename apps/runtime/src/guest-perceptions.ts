@@ -23,6 +23,7 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  replayGuestEndings,
   visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -156,6 +157,12 @@ export async function readGuestPerceptions(
   query?: GuestPerceptionQuery,
   history?: HistoryRequest,
   worldMedia?: string,
+  subscription?: {
+    stored: HydratedWorldOwner;
+    outcomes: boolean;
+    live: boolean;
+    received(item: Perception & { eventIds: string[] }, position: number, outcome?: string): void;
+  },
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -164,10 +171,13 @@ export async function readGuestPerceptions(
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
     throw new AuthorizationRefusedError("only a visitor reads their perceptions here");
   const authorization = worldAuthorization(context);
-  const stored = await reader.hydrate(authorization, scope);
+  const stored = subscription?.stored ?? (await reader.hydrate(authorization, scope));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
+  const acrossPlaces =
+    (!again || follow) && stored.document.state.place && !isWorldWatcher(context);
+  const mergePlaces = follow && acrossPlaces;
+  const positions: { partition: string; sequence: string }[] = [];
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
   let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
@@ -217,12 +227,16 @@ export async function readGuestPerceptions(
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
-  const full = () => pageable && page?.before !== undefined && count >= page.before;
+  const full = () =>
+    (pageable && page?.before !== undefined && count >= page.before) ||
+    (subscription && !subscription.live && !mergePlaces && follow
+      ? count > follow.after + 1
+      : false);
   const evidence = new Map<string, Evidence>();
   const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
-  const through = page?.at === "last" ? head : consumed;
+  const through = follow || page?.at === "last" ? head : consumed;
   const read = async (
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -265,10 +279,11 @@ export async function readGuestPerceptions(
         ...(artifacts && { artifacts }),
         worldMedia,
         guestEvidence: {
+          describeHearings: !!subscription && !subscription.outcomes && !subscription.live,
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow || changedThings) && {
             page: {
-              through: follow || changedThings ? head : through,
+              through: changedThings ? head : through,
               complete,
             },
           }),
@@ -297,7 +312,12 @@ export async function readGuestPerceptions(
             if (changedThings) return;
             if (!admitted || (again && !follow && sequence > through)) return;
             // Count only what this player perceived. Activity elsewhere cannot move their cursor.
-            if (follow && ++count <= follow.after) return;
+            if (subscription?.outcomes && !source.outcome) return;
+            if (follow && !mergePlaces) {
+              count++;
+              if (count <= follow.after || subscription?.live) return;
+              if (subscription && count > follow.after + 1) return;
+            }
             if (complete()) return;
             const seat = category === "game" && frame.reasonCode === "direct-target";
             if (seat && acrossPlaces) return;
@@ -342,6 +362,7 @@ export async function readGuestPerceptions(
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
                     ...heardDoor(frame),
+                    ...(source.hearing && { change: source.hearing }),
                     ...subject,
                   };
             const { eventId } = source;
@@ -350,6 +371,15 @@ export async function readGuestPerceptions(
               return;
             }
             const citation = guestCitation(eventId);
+            if (mergePlaces) {
+              positions.push({ partition: stored.partitionId, sequence: String(sequence) });
+              items.push({ ...item, eventIds: [citation] });
+              return;
+            }
+            if (subscription) {
+              subscription.received({ ...item, eventIds: [citation] }, count, source.outcome);
+              return;
+            }
             if (eventIds) {
               // A public description of the same event must not displace a personal injury.
               if (!evidence.get(citation)?.injury)
@@ -397,8 +427,11 @@ export async function readGuestPerceptions(
     return look && selected ? { ...look, speech: selected.speech } : undefined;
   };
   let past: Awaited<ReturnType<typeof read>>;
+  const seatsOnly = mergePlaces && subscription?.outcomes;
   const stays =
-    (page || eventIds) && partitioned ? await playerStays(client, authorization, place) : [];
+    (mergePlaces && !seatsOnly) || ((page || eventIds) && partitioned)
+      ? await playerStays(client, authorization, place)
+      : [];
   if (stays.length) {
     for (const stay of stays) {
       if (full() || (past && page?.at !== "last")) break;
@@ -422,8 +455,56 @@ export async function readGuestPerceptions(
           true,
         )) ?? past;
     }
-  } else if (through !== null && after !== null) {
+  } else if (!seatsOnly && through !== null && after !== null) {
     past = await read(scope, context, stored, after, through);
+  }
+  // A crossing changes the membership that names the same player. Recheck the
+  // seat against that identity for both unread looks and independent replay.
+  function notice(row: {
+    fact: unknown;
+    membership_id: string;
+    persona_id: string;
+    event_id: string;
+  }) {
+    const fact = gameFactOf(row.fact);
+    const ending =
+      fact &&
+      gameEndingFor(fact, {
+        principalId: context.principalId,
+        worldMembershipId: row.membership_id,
+        personaId: row.persona_id,
+      });
+    if (!ending) return;
+    return {
+      item: {
+        category: "game",
+        private: true as const,
+        text: gameNotice(ending),
+        eventIds: [row.event_id],
+      },
+      outcome: ending.result === "win" ? "won" : "ended",
+    };
+  }
+  if (mergePlaces) {
+    const notices = await replayGuestEndings(client, authorization, place, head, positions);
+    let inserted = 0;
+    let outcome: string | undefined;
+    for (const row of notices) {
+      const result = notice(row);
+      if (!result) continue;
+      const index = row.preceding + inserted++;
+      if (index === follow.after) outcome = result.outcome;
+      items.splice(index, 0, result.item);
+    }
+    count = items.length;
+    items.splice(0, follow.after);
+    if (subscription) {
+      if (items[0]) subscription.received(items[0], follow.after + 1, outcome);
+    } else
+      for (const item of items) {
+        if ("speech" in item) heard.push(item.speech);
+        else if (!item.private) perceived.push(item.text);
+      }
   }
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
@@ -441,22 +522,8 @@ export async function readGuestPerceptions(
       acrossPlaces ? player : undefined,
     );
     for (const row of notices) {
-      const fact = gameFactOf(row.fact);
-      // Crossing changes the membership that names the same player.
-      const ending =
-        fact &&
-        gameEndingFor(fact, {
-          principalId: context.principalId,
-          worldMembershipId: row.membership_id,
-          personaId: row.persona_id,
-        });
-      if (ending)
-        items.push({
-          category: "game",
-          private: true,
-          text: gameNotice(ending),
-          eventIds: [row.event_id],
-        });
+      const result = notice(row);
+      if (result) items.push(result.item);
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
@@ -515,19 +582,31 @@ export async function readVisitorPage(
   context: TrustedExecutionContext,
   { name, cursor, maxEvents }: VisitorEventQuery,
   secret: string | undefined,
+  worldMedia?: string,
 ) {
   const { personaId, worldMembershipId, principalId } = context;
   if (
     !secret ||
     !personaId ||
     !worldMembershipId ||
-    !["visitor.speech", "visitor.arrived", "visitor.left", "visitor.place"].includes(name) ||
+    ![
+      "visitor.perception",
+      "visitor.outcome",
+      "visitor.speech",
+      "visitor.arrived",
+      "visitor.left",
+      "visitor.place",
+    ].includes(name) ||
     !Number.isSafeInteger(maxEvents) ||
     maxEvents < 1 ||
     maxEvents > 1000
   )
     throw new AuthorizationRefusedError("visitor events refused");
-  const subject = digest([name, scope, principalId, worldMembershipId, personaId]);
+  const personal = name === "visitor.perception" || name === "visitor.outcome";
+  // Players keep their principal when a crossing changes their place membership.
+  const subject = personal
+    ? digest([name, scope.tenantId, scope.worldId, scope.timelineId, principalId])
+    : digest([name, scope, principalId, worldMembershipId, personaId]);
   const key = encoder.encode(secret);
   let previous: VisitorPosition | undefined;
   if (cursor !== null) {
@@ -549,6 +628,41 @@ export async function readVisitorPage(
     reader,
   ).lookWithState(scope, context);
   if (!look.ok) throw new AuthorizationRefusedError("visitor unavailable");
+  if (personal) {
+    // The SDK attaches the new cursor only to the last occurrence of a batch.
+    // Give each item its own checkpoint, including siblings of one journal event.
+    const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
+    const after = Number(previous?.scene ?? 0);
+    const read = await readGuestPerceptions(
+      client,
+      reader,
+      artifacts,
+      scope,
+      context,
+      { after },
+      undefined,
+      worldMedia,
+      {
+        stored,
+        outcomes: name === "visitor.outcome",
+        live: !previous,
+        received(item, position, outcome) {
+          if (!previous || events.length) return;
+          events.push({
+            eventId: digest([subject, position, item.eventIds]),
+            timestamp: nowDate().toISOString(),
+            data: name === "visitor.outcome" ? { outcome } : item,
+          });
+        },
+      },
+    );
+    const scene = previous ? after + events.length : read.next!;
+    const next = await new SignJWT({ scene: String(scene) })
+      .setSubject(subject)
+      .setProtectedHeader({ alg: "HS256", typ: cursorType })
+      .sign(key);
+    return { events, cursor: next, truncated: false, hasMore: scene < read.next! };
+  }
   const authorization = worldAuthorization(context);
   const attachment = {
     principalId,
