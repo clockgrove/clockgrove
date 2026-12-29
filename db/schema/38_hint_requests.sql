@@ -101,7 +101,7 @@ BEGIN
   END IF;
   IF ticket IS NOT NULL THEN
     -- A failed call belongs in history but leaves no verdict to reuse.
-    IF decision='failed' THEN
+    IF decision IN ('failed','invalid','referee-budget') THEN
       DELETE FROM clockgrove.hint_rulings
         WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
           (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;

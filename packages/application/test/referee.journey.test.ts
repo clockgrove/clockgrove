@@ -367,7 +367,12 @@ it("separates a local AI decision from its private receipt and replays only the 
     target: "Desk: Oak",
   });
   const decision = settleVisitorReferee(context, prepared, reply, eventId);
-  expect(decision.evidence).toEqual({ action: call.action, pair, receipt: record });
+  expect(decision.evidence).toEqual({
+    action: call.action,
+    modelStatus: "picked",
+    pair,
+    receipt: record,
+  });
   expect(decision.outcome).toEqual({
     changed: true,
     reason: "The tool left a mark on the target.",

@@ -37,6 +37,7 @@ declare module "../family.js" {
   interface VisitorFamilies {
     speech: {
       readonly speech: Speech;
+      readonly plainReason?: "budget" | "invalid" | "unavailable";
       /** The character the words are said to, which stays to talk; the rest of the room hears them too. */
       readonly addressedId?: ObjectId;
     };
@@ -174,10 +175,21 @@ export const speechFamily: VisitorFamily<"speech"> = {
     const addresses = type === "visitor.say" && "actorId" in payload;
     const clarify = addresses && payload.clarify === true;
     const sourced = answers && "sources" in payload;
+    const plainReason = answers ? payload.plainReason : undefined;
+    if (
+      plainReason !== undefined &&
+      plainReason !== "budget" &&
+      plainReason !== "invalid" &&
+      plainReason !== "unavailable"
+    )
+      return undefined;
     if (
       !validSpeechText(text) ||
       Object.keys(payload).length !==
-        (whispers || answers || addresses ? 3 : 2) + Number(sourced) + Number(clarify)
+        (whispers || answers || addresses ? 3 : 2) +
+          Number(sourced) +
+          Number(clarify) +
+          Number(plainReason !== undefined)
     )
       return undefined;
     const speech: Speech = {
@@ -191,6 +203,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
     };
     return joined({
       speech,
+      ...(plainReason && { plainReason }),
       ...(addresses && { addressedId: decodeOpaqueId(payload.actorId, "ObjectId") }),
     });
   },
@@ -231,7 +244,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
   reads: ({ type, payload }) => ({
     stops: type === VISITOR_ANSWER || (type === "visitor.say" && "actorId" in payload),
   }),
-  run(act, { speech, addressedId }) {
+  run(act, { speech, addressedId, plainReason }) {
     if (
       addressedId &&
       isRecord(act.request.command.payload) &&
@@ -291,9 +304,10 @@ export const speechFamily: VisitorFamily<"speech"> = {
       },
       record,
     );
-    if (kept) return act.perceiveEvents(append);
-    if (witnessed.kind === "whisper" && character === undefined) return append;
-    return perceivedSpeech(act, witnessed, append);
+    const recorded = plainReason ? { ...append, referee: { talk: plainReason } } : append;
+    if (kept) return act.perceiveEvents(recorded);
+    if (witnessed.kind === "whisper" && character === undefined) return recorded;
+    return perceivedSpeech(act, witnessed, recorded);
   },
   recover(event) {
     const source = visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId);

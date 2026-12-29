@@ -119,6 +119,9 @@ export function localSpend(
             ? Math.ceil(input * price.input + output * price.output)
             : 0;
         // No await between checking and charging. A lost settlement keeps its whole ceiling.
+        // A missing tariff or malformed estimate cannot tell us the cap is spent.
+        if (!Number.isSafeInteger(ceiling) || ceiling <= 0)
+          return Response.json({ code: "unavailable" }, { status: 400 });
         if (!reserve(ceiling)) {
           if (forReferee) referee.refusedCalls++;
           return Response.json({ code }, { status: 402 });

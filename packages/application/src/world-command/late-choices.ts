@@ -1,7 +1,10 @@
 import type { LateChoiceStep, RecordedUtilityDecisions, UtilityPick } from "./types.js";
 
 /** A model's answer, and the command of the step that took it, if one has. */
-export type HeldChoice = Readonly<{ choice: string; takenBy?: string }>;
+export type HeldChoice = Readonly<{
+  choice: NonNullable<Awaited<ReturnType<UtilityPick>>>;
+  takenBy?: string;
+}>;
 
 /** Where answers are kept: with the world's owner, so that they outlast its restarts. */
 export interface HeldChoices {
@@ -14,7 +17,10 @@ export interface HeldChoices {
 const usedBy = (decisions: RecordedUtilityDecisions) =>
   new Set(
     decisions
-      .filter(({ record: { status } }) => status === "picked" || status === "invalid")
+      .filter(
+        ({ record: { status } }) =>
+          status === "picked" || status === "invalid" || status === "budget",
+      )
       .map(({ record }) => record.actorId),
   );
 
@@ -50,7 +56,7 @@ export class LateChoices {
       this.#asking.add(actorId);
       earlier = earlier
         .then(() => ask(subject))
-        .then((choice) => (choice ? this.held.put(actorId, { choice }) : undefined))
+        .then((choice) => (choice != null ? this.held.put(actorId, { choice }) : undefined))
         .catch(() => undefined)
         .finally(() => this.#asking.delete(actorId));
       this.background(earlier);

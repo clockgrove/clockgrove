@@ -1629,6 +1629,10 @@ export class RuntimeWorker {
           actorId,
           text,
           ...(journaled.length > 0 && { sources: journaled }),
+          // Without a completed turn there is no model step to hold the reason.
+          ...(!words.length && {
+            plainReason: !said ? "budget" : receipt ? "invalid" : "unavailable",
+          }),
         });
         if (!(spoken instanceof Response)) {
           spokenIn.push(ownEvent(spoken.events)?.eventId);

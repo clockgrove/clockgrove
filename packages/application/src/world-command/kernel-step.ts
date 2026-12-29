@@ -42,6 +42,7 @@ import {
   sha256Hex,
   type ThingLookup,
   thingsOf,
+  type UtilityAnswer,
   type UtilityDecisionResolution,
   versionOf,
   visitorsOf,
@@ -667,13 +668,13 @@ export function runKernel(
     const initial = result.utilityDecisions;
     throw new UtilityPrepared(async () => {
       let trial = initial;
-      const answers: (string | null | undefined)[] = [];
+      const answers: UtilityAnswer[] = [];
       const decisions: UtilityDecisionResolution[] = [];
       while (answers.length < trial.length) {
         const subject = trial[answers.length]!;
         const answer = await pick(subject);
-        answers.push(answer);
         const record = resolveLiveDecision(subject.record, answer);
+        answers.push(typeof answer === "object" && answer !== null ? record : answer);
         if (record.choice !== record.fallback) {
           const next = kernel({
             ...inputOf(kernelCommand, basis.state()),

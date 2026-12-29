@@ -541,6 +541,18 @@ export function visitorAnswer(
   locked: LockedPartitionState,
   answer: WorldCommandAppend,
 ): WorldCommandAppend {
+  if (request.command.type === "visitor.referee" && answer.outcome === "rejected") {
+    const { refusal } = answer.stableResult as { refusal: { code: string; reason?: string } };
+    const modelStatus =
+      refusal.code === "referee-off"
+        ? "off"
+        : refusal.code === "referee-budget"
+          ? "budget"
+          : locked.refereeDecision
+            ? "unavailable"
+            : "not-asked";
+    answer = { ...answer, referee: { modelStatus, ...answer.referee, refusal } };
+  }
   const player = actingPlayer(request);
   if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
   const key = visitorKey(player);

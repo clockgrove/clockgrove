@@ -48,6 +48,7 @@ export function explain(record: Pick<CaveRecord, "events" | "decisions">) {
     invalid: "Invalid choice, using the fallback",
     unavailable: "Model unavailable, using the fallback",
     off: "Models off, using the fallback",
+    budget: "Budget spent, using the fallback",
   };
   function decision(point: string) {
     const d = record.decisions?.find((d) => d.pointId === point);
