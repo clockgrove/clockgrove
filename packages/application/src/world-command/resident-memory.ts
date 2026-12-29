@@ -44,22 +44,31 @@ export function residentMemory(
       step.events,
       request.command.commandId,
     ).perceptions;
+  const events = new Map(step.events.map((event) => [String(event.eventId), event]));
   for (const { draft } of (drafts ?? []).slice().reverse()) {
+    if (memory.length >= LEARNED_READ_LIMIT) break;
     if (draft.type !== "PerceptionRecorded" || draft.actorId !== actorId) continue;
     const p = decodePerceptionRecorded(draft.payload);
-    const source = step.events.find(
-      (event) => event.eventId === p.sourceEventId && event.type === p.sourceEventType,
-    )?.payload;
+    const event = events.get(p.sourceEventId);
+    const source = event?.type === p.sourceEventType ? event.payload : undefined;
     let words: string | undefined;
     if (isRecord(source)) {
       if (
         p.sourceEventType === VISITOR_SPEECH &&
         typeof source.text === "string" &&
-        (source.kind === "say" ||
-          source.kind === "emote" ||
+        (source.speakerActorId === actorId ||
+          ((source.kind === "say" || source.kind === "emote") &&
+            Array.isArray(source.witnesses) &&
+            source.witnesses.includes(actorId)) ||
           (source.kind === "whisper" &&
             source.recipientActorId === actorId &&
             !source.recipientUnheard))
+      )
+        words = source.text;
+      if (
+        p.sourceEventType === "visitor.media" &&
+        !("mediaId" in source) &&
+        typeof source.text === "string"
       )
         words = source.text;
       if (

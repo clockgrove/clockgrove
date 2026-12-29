@@ -372,7 +372,10 @@ function choicesFor(
     hand,
     seen,
   };
-  const memory = (stored?: CharacterMemory) => residentMemory(acting, step, seat.actorId, stored);
+  // All operand questions share this menu's snapshot.
+  let recalled: ReturnType<typeof residentMemory> | undefined;
+  const memory = (stored?: CharacterMemory) =>
+    (recalled ??= residentMemory(acting, step, seat.actorId, stored));
   return {
     options,
     context,
