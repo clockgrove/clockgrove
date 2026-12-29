@@ -75,6 +75,7 @@ export function parseGames(
   holdings: readonly HoldingDeclaration[] = [],
   sounds: ReadonlySet<string> = new Set(),
   report: NonNullable<GameReader["report"]> = fail,
+  ways: ReadonlySet<string> = new Set(),
 ): readonly GameDeclaration[] {
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
@@ -103,6 +104,7 @@ export function parseGames(
     spaces,
     things,
     sounds,
+    ways,
     pieces: (id) =>
       new Set(
         holdings

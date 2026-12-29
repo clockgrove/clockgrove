@@ -58,7 +58,7 @@ import {
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { attributedTo } from "./acting.js";
 import { GameTableForgottenError } from "./errors.js";
-import { listenerEvidence } from "./game-evidence.js";
+import { jointEvidence, listenerEvidence } from "./game-evidence.js";
 import { dealHands } from "./holdings.js";
 import { commandPerceptions } from "./perceive.js";
 import { visitorActKind } from "./play-time.js";
@@ -313,7 +313,7 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...hearings],
+      evidence: [...(gameEvidence ?? []), ...jointEvidence(recent, visitors), ...hearings],
       eventSequence(id) {
         const index = events.findIndex((event) => event.eventId === id);
         return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();

@@ -102,7 +102,7 @@ it("scores only the listener or actor and wins with a subset of earned points", 
     act("visitor.sense", { action: { kind, ...(target && { target }) } });
   await sense("listen");
   await sense("touch");
-  expect(awards()).toEqual([["heard", "felt"], []]);
+  expect(awards()).toEqual([["heard", "felt"], ["heard"]]);
   await act("visitor.mobility", { action: { kind: "pickup", objectId: lamp } });
   await sense("light", lamp);
   const repeated = await world.act("ada", "visitor.sense", {
@@ -116,7 +116,7 @@ it("scores only the listener or actor and wins with a subset of earned points", 
   await sense("extinguish", lamp);
   expect(awards()).toEqual([
     ["heard", "felt", "lit", "quiet", "back"],
-    ["quiet", "back"],
+    ["heard", "back"],
   ]);
   const hit = () =>
     act("visitor.use", { use: "strike", toolId: lamp, targetId: "visitor-object-2" });
@@ -160,4 +160,41 @@ it("scores a shove against the character named by the recorded use", async () =>
   const pushed = await world.act("ada", "visitor.shove", { characterId: thing });
   expect(pushed.code, JSON.stringify(pushed.refusal)).toBeUndefined();
   expect(world.state().games!.ended[0]?.players).toMatchObject([{ score: 1, result: "win" }]);
+});
+
+it("scores plain sight and arrival hearing, and a fresh examination of a previously found thing", async () => {
+  const world = await living(
+    await pack([point("seen", { is: "sensed", thing: lamp })]),
+    [],
+    {},
+    undefined,
+    undefined,
+    false,
+    true,
+  );
+  await world.join("ada");
+  expect(world.state().games!.open[0]!.players[0]!.awarded).toEqual(["heard", "seen"]);
+  const start = await editVisitorPolicy(await pack(), (policy) => ({
+    ...policy,
+    games: policy.games!.map((game) => ({ ...game, start: { on: "players" } })),
+  }));
+  const later = await living(start, [], {}, undefined, undefined, false, true);
+  await later.join("ada");
+  const play = async (type: string, payload: object) =>
+    expect((await later.act("ada", type, payload)).refusal).toBeUndefined();
+  await play("visitor.sense", { action: { kind: "touch" } });
+  await play("visitor.commons", { action: { kind: "game-start", game: "humming" } });
+  const awards = () => later.state().games!.open[0]!.players[0]!.awarded;
+  expect(awards()).toEqual([]);
+  await play("visitor.examine", { target: "visitor-object-2", sense: "touch" });
+  expect(awards()).toEqual(["felt"]);
+});
+
+it("rejects impossible acts and subjects inside nested game conditions", async () => {
+  for (const [when, field] of [
+    [{ is: "acted", act: "invented" }, "act"],
+    [{ is: "acted", act: "wait", thing: lamp }, "thing"],
+    [{ is: "acted", act: "light", thing: shelf }, "thing"],
+  ] as const)
+    await expect(pack([point("bad", { is: "not", of: when })])).rejects.toThrow("when.of." + field);
 });

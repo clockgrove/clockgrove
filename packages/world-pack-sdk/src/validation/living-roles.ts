@@ -20,6 +20,7 @@ export function checkLivingRoles(
   report: PolicyConflicts["report"],
   actors?: ReadonlyMap<string, RoleActor>,
   behavior?: WorldBehaviorPolicy,
+  actKinds?: readonly string[],
 ) {
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
   const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
@@ -203,8 +204,51 @@ export function checkLivingRoles(
     }),
   );
 
+  // The journal identifies uses by what the tool did, even when several share one clock length.
+  const uses = policy.entities.flatMap((item) => item.toolUses ?? []);
+  const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
+  const directed = new Set([
+    "pickup",
+    "drop",
+    "give",
+    "placeInContainer",
+    "removeFromContainer",
+    "light",
+    "extinguish",
+    "hide",
+    "shove",
+    "tear",
+    "hit",
+    "mend",
+    "examine",
+    "fasten",
+    "unfasten",
+    "force",
+    "bar",
+    "brace",
+    "lift",
+    "write",
+    "play",
+    ...uses,
+  ]);
   function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
     switch (when.is) {
+      case "not":
+        goal(when.of, at + ".of", ending, destination);
+        break;
+      case "acted":
+        if (actKinds && (!acts.has(when.act) || when.act === "use"))
+          report(code, at + ".act", "expected a living act or declared tool use");
+        if (
+          when.thing !== undefined &&
+          (!directed.has(when.act) ||
+            (when.act === "brace" &&
+              !policy.spaces.some((room) => room.exits.some((exit) => exit.name === when.thing))) ||
+            ((when.act === "light" || when.act === "extinguish") &&
+              !entities.get(when.thing)?.light))
+        )
+          report(code, at + ".thing", "this act cannot target that subject");
+        break;
       case "all":
       case "any": {
         const room =
@@ -265,7 +309,10 @@ export function checkLivingRoles(
         break;
     }
   }
-  forEachEntry(policy.games, ({ score, endings }, i) => {
+  forEachEntry(policy.games, ({ score, endings, actRules }, i) => {
+    actRules?.forEach(({ when }, j) =>
+      goal(when, `${path}.games[${i}].actRules[${j}].when`, false),
+    );
     score?.points.forEach(({ when }, j) =>
       goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
     );

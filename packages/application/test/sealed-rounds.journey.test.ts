@@ -32,7 +32,7 @@ const { orders: _orders, ...choosing } = night;
 const never = { is: "elapsed", ms: 1_000_000_000 };
 
 async function table(
-  phase: object,
+  phase: object | undefined,
   when: object = never,
   players = ["ada", "bo", "cal"],
   { game = {}, turns = {}, others = [], policy: more = {}, source } = {} as {
@@ -54,13 +54,15 @@ async function table(
           about: "One set of orders a day.",
           start: { on: "world" },
           players: { min: players.length, max: 3 },
-          turns: {
-            acts: ["drop", "take", "move"],
-            pieces: [HAMMER, AXE],
-            leaveOnExit: false,
-            phases: [phase].flat(),
-            ...turns,
-          },
+          ...(phase && {
+            turns: {
+              acts: ["drop", "take", "move"],
+              pieces: [HAMMER, AXE],
+              leaveOnExit: false,
+              phases: [phase].flat(),
+              ...turns,
+            },
+          }),
           endings: [
             { id: "end", name: "End", how: "Choose.", says: "It is settled.", when, result: "win" },
           ],
@@ -617,31 +619,24 @@ it("credits fair tests to each player under sealed orders, following and standin
     when: { is: "tried", test: id, result: "fair" },
   }));
   for (const sealed of [true, false]) {
-    const { world, clock, act, give } = await table(night, never, ["ada", "bo", "cal"], {
-      game: {
-        start: { on: "players" },
-        tests,
-        score: { name: "Trials", points },
-        ...(!sealed && { turns: undefined }),
+    const { world, clock, act, give } = await table(
+      sealed ? night : undefined,
+      never,
+      ["ada", "bo", "cal"],
+      {
+        game: {
+          start: { on: "players" },
+          tests,
+          score: { name: "Trials", points },
+        },
       },
-    });
+    );
     const action = { kind: "game-start", game: "valleys" };
     expect((await world.act("ada", "visitor.commons", { action }, clock)).refusal).toBeUndefined();
     for (const who of ["bo", "cal"] as const) {
       await act("ada", { kind: "game-invite", personaId: PLAYERS[who] });
       expect((await act(who, { kind: "game-join" })).refusal).toBeUndefined();
     }
-    const play = createTimelineClockPolicy(
-      {
-        epoch: world.now(),
-        wallEpoch: "1970-01-01T00:00:00.000Z",
-        simulationMillisecondsPerWallMillisecond: 1,
-        decisionIntervalMs: 100n,
-        time: "play",
-      },
-      world.now(),
-      0n,
-    );
     if (sealed) {
       await give("ada", [take(HAMMER), north]);
       await give("bo", [north]);
@@ -654,12 +649,21 @@ it("credits fair tests to each player under sealed orders, following and standin
     }
     const result = sealed
       ? await world.alarm(clock, NOW)
-      : await world.act("ada", north.type, north.payload, play);
+      : await world.act("ada", north.type, north.payload);
+    const later = sealed
+      ? []
+      : (
+          await world.act("ada", "world.advance", {
+            targetTime: world.now() + 1n,
+            maxInputs: 64,
+            maxEvents: 1024,
+          })
+        ).events;
     const earned = world.state().games!.open[0]!.players.map((p) => p.awarded);
     expect(earned).toEqual(
       sealed ? [["climb", "take"], ["climb"], []] : [["climb"], ["climb"], ["ear"]],
     );
-    const tries = result.events.flatMap(({ payload, attribution }) => {
+    const tries = [...result.events, ...later].flatMap(({ payload, attribution }) => {
       const { fact } = payload as {
         fact?: { action: string; personaId: string; test: string; source: string };
       };

@@ -1,6 +1,8 @@
-import { personOf } from "@clockgrove/domain";
-import { type GameWorld, resolveVisitorTarget } from "@clockgrove/kernel";
+import { type GamePerson, type PersonEventData, personOf } from "@clockgrove/domain";
+import { type GameWorld, resolveVisitorTarget, visitorItemById } from "@clockgrove/kernel";
+import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
+import { plainValue } from "../partition-state.js";
 import type { VisitorAct } from "../visitor/act.js";
 import {
   VISITOR_HEARING,
@@ -8,9 +10,18 @@ import {
   VISITOR_SENSE,
   VISITOR_USE,
 } from "../visitor/events.js";
-import { usingFamily } from "../visitor/families.list.js";
+import {
+  fasteningFamily,
+  usingFamily,
+  VISITOR_EXAMINED,
+  VISITOR_FASTENING,
+  VISITOR_MEDIA,
+  VISITOR_REPLIED,
+  VISITOR_WRITTEN,
+} from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import type { GamesBefore } from "../world-continuation.js";
+import { perceivedSubjects } from "./game-perceptions.js";
 import { visitorActKind } from "./play-time.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -24,34 +35,78 @@ export function withActEvidence(
 ): WorldCommandAppend {
   if (result.outcome !== "committed" || result.tried?.fact.happens === false) return result;
   const by = personOf(actor);
-  const evidence: Evidence[] = [...(result.gameEvidence ?? [])];
+  const evidence: Evidence[] = [
+    ...(result.gameEvidence ?? []),
+    ...perceivedSubjects(actor, result),
+  ];
   let act = visitorActKind(type, payload);
   let thing: string | undefined;
   let container: string | undefined;
+  // Asking alone does not lift anything. The last agreement raises it for all bearers.
+  if (act === "lift") return { ...result, gameEvidence: evidence };
   // Read the resolved operand. A handle can differ between two players.
-  const recordedType = usingFamily.commands.includes(type) ? VISITOR_USE : type;
-  if (recordedType === VISITOR_USE || recordedType === VISITOR_MOBILITY) {
-    const recorded = result.events.find((event) => event.type === recordedType)?.payload;
-    if (isRecord(recorded)) {
-      if (
-        recordedType === VISITOR_USE &&
-        typeof recorded.use === "string" &&
-        typeof recorded.targetId === "string"
-      ) {
-        act = recorded.use;
-        thing = recorded.targetId;
+  const fastening = fasteningFamily.commands.includes(type);
+  const recordedType = usingFamily.commands.includes(type)
+    ? VISITOR_USE
+    : fastening
+      ? VISITOR_FASTENING
+      : type;
+  const event = result.events.find((one) => one.type === recordedType) ?? result.events[0];
+  const recorded = event?.payload;
+  if (event && isRecord(recorded)) {
+    if (
+      recordedType === VISITOR_USE &&
+      typeof recorded.use === "string" &&
+      typeof recorded.targetId === "string"
+    ) {
+      act = recorded.use;
+      thing = recorded.targetId;
+    } else if (
+      recordedType === VISITOR_MOBILITY &&
+      isRecord(recorded.action) &&
+      typeof recorded.action.objectId === "string" &&
+      typeof recorded.action.kind === "string"
+    ) {
+      act = recorded.action.kind;
+      thing = recorded.action.objectId;
+      if (act === "placeInContainer" && typeof recorded.action.containerId === "string")
+        container = recorded.action.containerId;
+    } else if (
+      [VISITOR_EXAMINED, VISITOR_MEDIA, VISITOR_WRITTEN, VISITOR_REPLIED].includes(event.type) &&
+      typeof recorded.objectId === "string"
+    ) {
+      thing = recorded.objectId;
+    } else if (fastening && isRecord(payload)) {
+      // A held board or brace is recorded as a move. A loose one changes the fastening directly.
+      const target =
+        recorded.barTarget ??
+        (isRecord(recorded.bar) ? recorded.bar.targetId : undefined) ??
+        recorded.targetId ??
+        recorded.bracedAt ??
+        recorded.exit;
+      if (typeof target === "string") thing = target;
+      else if (act === "brace" && typeof payload.exit === "string") thing = payload.exit;
+      else if (isRecord(recorded.latch)) {
+        const latch = recorded.latch;
+        const on = actor.policy.fastenings?.find((one) => one.id === latch.id)?.on;
+        // The latch can be declared on the other side of the passage.
+        if (on && "entityId" in on) thing = on.entityId;
+        else if (typeof payload.target === "string") thing = payload.target;
       }
       if (
-        recordedType === VISITOR_MOBILITY &&
-        isRecord(recorded.action) &&
-        typeof recorded.action.objectId === "string" &&
-        typeof recorded.action.kind === "string"
-      ) {
-        act = recorded.action.kind;
-        thing = recorded.action.objectId;
-        if (act === "placeInContainer" && typeof recorded.action.containerId === "string")
-          container = recorded.action.containerId;
-      }
+        act === "force" &&
+        thing &&
+        typeof recorded.toolId === "string" &&
+        visitorItemById(actor.policy, recorded.toolId)?.toolUses?.includes("pry")
+      )
+        evidence.push({
+          ...by,
+          is: "acted",
+          act: "pry",
+          thing,
+          eventId: event.eventId,
+          space: actor.spaceId,
+        });
     }
   }
   if (type === VISITOR_SENSE) {
@@ -81,7 +136,6 @@ export function withActEvidence(
       if (target.ok) thing = target.objectId;
     }
   }
-  const event = result.events.find((one) => one.type === recordedType) ?? result.events[0];
   evidence.push({
     ...by,
     ...(event && { eventId: event.eventId }),
@@ -94,7 +148,7 @@ export function withActEvidence(
   return { ...result, gameEvidence: evidence };
 }
 
-/** A change belongs to each recorded listener, even when the world itself caused it. */
+/** A return is heard individually. Stopping a sound is credited at its source. */
 export function listenerEvidence({ type, payload }: JournalEventDraft): GamesBefore["hearings"] {
   if (type !== VISITOR_HEARING || !isRecord(payload)) return [];
   const { personaId, principalId, worldMembershipId, kind, soundId } = payload;
@@ -102,7 +156,38 @@ export function listenerEvidence({ type, payload }: JournalEventDraft): GamesBef
     typeof principalId === "string" &&
     typeof worldMembershipId === "string" &&
     typeof soundId === "string" &&
-    (kind === "sound-stopped" || kind === "sound-returned")
+    kind === "sound-returned"
     ? [{ personaId, principalId, worldMembershipId, is: kind, sound: soundId }]
     : [];
+}
+
+/** A joint act belongs to every bearer, even when a resident set the thing down. */
+export function jointEvidence(
+  events: readonly JournalEventDraft[],
+  players: readonly (GamePerson & { readonly spaceId?: string })[],
+): Evidence[] {
+  const evidence: Evidence[] = [];
+  for (const { type, payload, eventId } of events) {
+    if (type !== "lift.set-down" && type !== "lift.raised") continue;
+    if (!isRecord(payload) || !payload.kernelEvent) continue;
+    const told = plainValue(decodeCanonicalNode(payload.kernelEvent as never)) as Extract<
+      PersonEventData,
+      { type: typeof type }
+    >;
+    const { bearers, objectId } = told.payload;
+    for (const bearer of bearers) {
+      if (bearer.kind !== "persona") continue;
+      const player = players.find((one) => one.personaId === bearer.personaId);
+      if (player)
+        evidence.push({
+          ...personOf(player),
+          is: "acted",
+          act: type === "lift.set-down" ? "drop" : "lift",
+          thing: objectId,
+          eventId,
+          ...(player.spaceId && { space: player.spaceId }),
+        });
+    }
+  }
+  return evidence;
 }
