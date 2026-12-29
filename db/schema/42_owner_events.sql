@@ -7,13 +7,16 @@ CREATE TABLE clockgrove_birth.owner_events (
   position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   kind text NOT NULL CHECK (kind IN ('started','won','ended','idle')),
   at_ms bigint NOT NULL,
+  -- A play can wait on the town lock past a short idle deadline. Order
+  -- that late deadline by publication while reporting its true timestamp.
+  visible_ms bigint NOT NULL DEFAULT floor(extract(epoch FROM clock_timestamp())*1000),
   until_ms bigint,
   FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove_birth.kept_worlds ON DELETE CASCADE
 );
 ALTER TABLE clockgrove_birth.owner_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.owner_events FORCE ROW LEVEL SECURITY;
 CREATE INDEX owner_events_feed ON clockgrove_birth.owner_events (tenant_id,town,kind,position);
-CREATE INDEX owner_events_idle ON clockgrove_birth.owner_events (tenant_id,town,at_ms,position) WHERE kind='idle';
+CREATE INDEX owner_events_idle ON clockgrove_birth.owner_events (tenant_id,town,visible_ms,position) WHERE kind='idle';
 CREATE INDEX owner_events_child ON clockgrove_birth.owner_events (tenant_id,world_id);
 CREATE UNIQUE INDEX owner_events_active ON clockgrove_birth.owner_events (tenant_id,world_id)
   WHERE kind='idle' AND until_ms IS NULL;
@@ -89,7 +92,7 @@ CREATE TRIGGER owner_ending AFTER INSERT ON clockgrove.journal_events
   EXECUTE FUNCTION clockgrove.record_owner_event('ending');
 CREATE TRIGGER owner_join AFTER INSERT OR UPDATE OF committed_at ON clockgrove.world_memberships
   FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
-    AND NEW.revoked_at IS NULL AND NEW.banned_at IS NULL AND NEW.committed_at<=statement_timestamp())
+    AND clockgrove.membership_in_force(NEW))
   EXECUTE FUNCTION clockgrove.record_owner_event('join');
 CREATE TRIGGER owner_visit AFTER INSERT OR UPDATE OF guest_seen_at ON clockgrove.member_feed_cursors
   FOR EACH ROW WHEN (NEW.guest_seen_at IS NOT NULL)
@@ -101,7 +104,7 @@ CREATE TRIGGER owner_act AFTER INSERT ON clockgrove.authority_decisions
 
 CREATE FUNCTION clockgrove.owner_event_page(t text, parent text, tl text, place text,
   requested text, delay_ms bigint, after_ms bigint, after_position bigint, page_size integer)
-RETURNS TABLE(child text, line text, happened bigint, seq bigint)
+RETURNS TABLE(child text, line text, happened bigint, checkpoint bigint, seq bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   cutoff bigint;
@@ -118,17 +121,18 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,parent)::text,2791));
   cutoff := floor(extract(epoch FROM clock_timestamp())*1000);
   IF after_position IS NULL THEN
-    RETURN QUERY SELECT NULL::text,NULL::text,cutoff,coalesce(max(e.position),0)
+    RETURN QUERY SELECT NULL::text,NULL::text,cutoff,cutoff,coalesce(max(e.position),0)
       FROM clockgrove_birth.owner_events e WHERE e.tenant_id=t AND e.town=parent AND e.kind=requested;
   ELSIF requested='idle' AND delay_ms>0 THEN
-    RETURN QUERY SELECT e.world_id,e.timeline_id,e.at_ms+delay_ms,e.position
+    RETURN QUERY SELECT e.world_id,e.timeline_id,e.at_ms+delay_ms,greatest(e.at_ms+delay_ms,e.visible_ms),e.position
       FROM clockgrove_birth.owner_events e
       WHERE e.tenant_id=t AND e.town=parent AND e.kind='idle'
-        AND (e.at_ms,e.position)>(after_ms-delay_ms,after_position)
+        AND e.visible_ms>=after_ms-delay_ms
+        AND (greatest(e.at_ms+delay_ms,e.visible_ms),e.position)>(after_ms,after_position)
         AND e.at_ms<=cutoff-delay_ms AND (e.until_ms IS NULL OR e.until_ms-e.at_ms>=delay_ms)
-      ORDER BY e.at_ms,e.position LIMIT least(greatest(page_size,0),101);
+      ORDER BY greatest(e.at_ms+delay_ms,e.visible_ms),e.position LIMIT least(greatest(page_size,0),101);
   ELSIF requested IN ('won','ended','started') THEN
-    RETURN QUERY SELECT e.world_id,e.timeline_id,e.at_ms,e.position
+    RETURN QUERY SELECT e.world_id,e.timeline_id,e.at_ms,e.at_ms,e.position
       FROM clockgrove_birth.owner_events e
       WHERE e.tenant_id=t AND e.town=parent AND e.kind=requested AND e.position>after_position
       ORDER BY e.position LIMIT least(greatest(page_size,0),101);

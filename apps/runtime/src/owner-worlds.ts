@@ -7,7 +7,17 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { assertIdLengths } from "./inspector.js";
 import { modelCallsSql } from "./model-costs.js";
 
-import { ownerEventFilter } from "./owner-events.js";
+export const ownerEventPoint = z.strictObject({
+  at: z.int().nonnegative(),
+  position: z.string().regex(/^(0|[1-9][0-9]{0,18})$/u),
+});
+const ownerEventFilter = z
+  .strictObject({
+    kind: z.enum(["started", "won", "ended", "idle"]),
+    idleMs: z.int().positive().optional(),
+    after: ownerEventPoint.nullable(),
+  })
+  .refine(({ kind, idleMs }) => (kind === "idle") === (idleMs !== undefined));
 
 const query = z.strictObject({
   version: z.literal(1),
@@ -84,11 +94,14 @@ export async function queryOwnerWorlds(
         limit + 1,
       ]),
     );
-    const points = (rows as { child: string; line: string; happened: string; seq: string }[])
+    const points = (
+      rows as { child: string; line: string; happened: string; checkpoint: string; seq: string }[]
+    )
       .slice(0, limit)
       .map((row) => ({
         scope: { ...scope, worldId: row.child, timelineId: row.line },
-        point: { at: Number(row.happened), position: String(row.seq) },
+        happened: Number(row.happened),
+        point: { at: Number(row.checkpoint), position: String(row.seq) },
       }));
     return {
       events: event.after ? points : [],

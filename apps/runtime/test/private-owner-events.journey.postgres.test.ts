@@ -173,7 +173,12 @@ it("follows private play once across undo, resumed delivery and a full town", as
       key,
       "one",
     );
-  for (let n = 0; n < 101; n++) await birth("new-" + n);
+  const worlds = [scope.worldId, other.worldId];
+  for (let n = 0; n < 101; n++) {
+    const fresh = await birth("new-" + n);
+    if ("status" in fresh) throw new Error(fresh.status);
+    worlds.push(fresh.worldId);
+  }
   await birth("new-0");
   expect(points).toEqual(
     Array(101).fill({
@@ -182,6 +187,12 @@ it("follows private play once across undo, resumed delivery and a full town", as
       indexes: [town.tenantId],
     }),
   );
+  // The saved position predates a full SDK page. Inspect the whole sequence,
+  // including the boundary and the repeated key.
+  const backlog = await subscribe("started", started);
+  const iterator = backlog[Symbol.asyncIterator]();
+  for (const id of worlds) expect((await iterator.next()).value.data.worldId).toBe(id);
+  await backlog.cancel();
   const quietSub = await subscribe("idle", idle, "poll", delay);
   await read(quietSub, quiet.scope, new Date(quiet.lastPlayedAtMs + delay).toISOString());
   await quietSub.cancel();

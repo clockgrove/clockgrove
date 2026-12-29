@@ -1,31 +1,20 @@
 import { z } from "@clockgrove/model-gateway";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
+import { ownerEventPoint as point } from "./owner-worlds.js";
 import { dispatchRead, type WorldMcpReadApplication } from "./world-mcp-reads.js";
 import type { WorldEvents } from "./world-mcp-subscriptions.js";
 
 const id = z.string().min(1).max(1024);
 const scope = z.strictObject({ tenantId: id, worldId: id, timelineId: id, spaceId: id });
 const idle = scope.extend({ idleMs: z.int().positive() });
-const point = z.strictObject({
-  at: z.int().nonnegative(),
-  position: z.string().regex(/^(0|[1-9][0-9]{0,18})$/u),
-});
 const kinds = {
   started: "A private world started in this town.",
   won: "A player won a game in a private world.",
   ended: "A private game ended without a human winner.",
   idle: "A private world went idle for idleMs milliseconds.",
 };
-export const ownerEventFilter = z
-  .strictObject({
-    kind: z.enum(["started", "won", "ended", "idle"]),
-    idleMs: z.int().positive().optional(),
-    after: point.nullable(),
-  })
-  .refine(({ kind, idleMs }) => (kind === "idle") === (idleMs !== undefined));
-
 const page = z.strictObject({
-  events: z.array(z.strictObject({ scope, point })),
+  events: z.array(z.strictObject({ scope, point, happened: z.int() })),
   next: point,
   hasMore: z.boolean(),
 });
@@ -75,9 +64,9 @@ export function registerOwnerEvents(
           );
         const { events, next, hasMore } = page.parse(result.value);
         return {
-          events: events.map(({ point, scope }) => ({
+          events: events.map(({ point, scope, happened }) => ({
             eventId: `${name}:${point.position}${idleMs === undefined ? "" : ":" + idleMs}`,
-            timestamp: new Date(point.at).toISOString(),
+            timestamp: new Date(happened).toISOString(),
             data: scope,
           })),
           hasMore,
