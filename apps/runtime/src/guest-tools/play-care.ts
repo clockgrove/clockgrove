@@ -9,6 +9,20 @@ const targeted = ["wear", "remove", "eat", "drink", "observe", "treat"];
 const dayMinutes = 1440;
 
 export function defineCare() {
+  definePlayedAct("condition", {
+    properties: {},
+    optional: [],
+    run: (shared, { token }) =>
+      shared.act(String(token), "care", { action: { kind: "condition" } }),
+  });
+  definePlayedAct("injure", {
+    description:
+      "Accept a reversible injury to yourself only with the player's explicit agreement.",
+    properties: { agree: { type: "array", items: choices("harm"), minItems: 1, maxItems: 1 } },
+    optional: [],
+    run: (shared, { token, agree }) =>
+      shared.act(String(token), "care", { action: { kind: "injure", agree } }),
+  });
   definePlayedAct("harm-agreement", {
     description:
       "Read the harm question to the player. Only send their explicit choice. Including away allows injuries even while stepped out.",
