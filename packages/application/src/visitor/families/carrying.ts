@@ -12,7 +12,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { answerGift, applyGift, offerGift, type Reply, replies } from "../gifts.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
-import { giftTakers, movableKinds, offer } from "../offers.js";
+import { giftTakers, movable, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -73,7 +73,6 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     const { things, policy, act } = scene;
     const { mobility } = policy;
     if (!mobility || !act.installed.spaceDefinitions) return [];
-    const movable = movableKinds(policy);
     const takers = giftTakers(scene);
     return [
       ...replies(scene),
@@ -95,7 +94,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
               ),
             ),
           ];
-        return loose && (entity.damage?.piece || movable.has(entity.archetypeId.split("@")[0]!))
+        return loose && movable(policy, entity)
           ? [carry("pickup", "pick up")]
           : [];
       }),
