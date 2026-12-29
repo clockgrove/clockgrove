@@ -53,20 +53,17 @@ it("remembers sounds crossing a threshold and sources spent by pouring and fire"
       await advance(160000n);
       const keeper = "beacon.master",
         pilot = "beacon.pilot";
-      const stop = (who: string, command: string, what: string) => [
+      const hearing = (who: string, command: string, words: string) => [
         who,
         command,
-        `I heard a sound stop: ${what} Gone.`,
+        words,
         null,
         null,
       ];
-      const start = (who: string, command: string, what: string) => [
-        who,
-        command,
-        `I heard a sound start again: ${what} Back.`,
-        null,
-        null,
-      ];
+      const stop = (who: string, command: string, what: string) =>
+        hearing(who, command, `I heard a sound stop: ${what} Gone.`);
+      const start = (who: string, command: string, what: string) =>
+        hearing(who, command, `I heard a sound start again: ${what} Back.`);
       expect(await memories("standingSound")).toEqual([
         stop(keeper, "north", "tick"),
         start(keeper, "south", "tick"),

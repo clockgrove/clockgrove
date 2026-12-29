@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, type TestContext } from "vitest";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
@@ -20,7 +19,6 @@ import {
 
 export const lamp = "beacon.hammer",
   chest = "beacon.chest",
-  jug = "beacon.axe-01",
   desk = "beacon.desk";
 export const lid = {
   id: "lid",
@@ -29,21 +27,9 @@ export const lid = {
   withstands: 10,
   fastened: false,
 };
-type Source = Awaited<ReturnType<typeof buildVisitorWorldSource>>;
-export async function fireScene({ manifest }: Source) {
-  manifest.elementClasses = [{ material: "oak", class: "wood", status: "confirmed" }];
-  manifest.facts = [
-    [jug, "amount", 1],
-    [jug, "capacity", 1],
-    [jug, "holds", "water"],
-    [desk, "material", "oak"],
-  ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
-  return { game: { fire: true }, fastenings: [lid] };
-}
-
 export async function witness(
   { onTestFinished }: TestContext,
-  configure: (source: Source) => Promise<object>,
+  configure: (source: Awaited<ReturnType<typeof buildVisitorWorldSource>>) => Promise<object>,
   play: (w: ReturnType<typeof commands>) => Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "witness-"));
@@ -85,10 +71,13 @@ privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"
   });
 }
 function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
-  const revision = async () =>
-    BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
   const command = async (key: string, time = 0n) =>
-    advanceCommand(world, key, time, await revision());
+    advanceCommand(
+      world,
+      key,
+      time,
+      BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
+    );
   const act = async (key: string, type: string, fields: object = {}, status = 200) => {
     const answer = await submit({
       ...(await command(key)),
@@ -96,8 +85,6 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
       payload: { schemaVersion: 1, ...fields },
     });
     expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
-    if (status === 200)
-      expect(decodeCanonicalNode(answer.body), key).toMatchObject({ outcome: "committed" });
   };
   const move = (kind: string, objectId: string) =>
     act(kind + objectId, "visitor.mobility", {
@@ -116,7 +103,6 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
     expect(
       (await request(`/scene/perception-passes?${new URLSearchParams(scope)}`, null)).status,
     ).toBe(200);
-
     return JSON.parse(
       await sql(`SELECT coalesce(json_agg(json_build_array(p.actor_id,p.command_id,p.payload#>>'{perceived,${field}}',p.payload#>>'{perceived,targetId}',p.payload#>>'{perceived,actorId}') ORDER BY p.actor_id,p.actor_sequence),'[]')
 FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'

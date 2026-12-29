@@ -5,26 +5,30 @@
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import { chest, desk, fireScene, jug, lamp, witness } from "./resident-witness.js";
-import { putResource } from "./visitor-fixture.js";
+import { chest, desk, lamp, lid, witness } from "./resident-witness.js";
 
 const other = "beacon.glass";
 it("names the keeper acting during another player's pass", (ctx) =>
   witness(
     ctx,
-    async (source) => {
-      const { manifest, resources } = source;
-      const clock = "policies/clock.json";
-      const rules = decodeResource(resources[clock]!, clock) as Json;
-      await putResource(source, "policies", clock, { ...rules, time: "play" });
+    async ({ manifest, resources }) => {
       const path = "actors/pilot.json";
       const pilot = decodeResource(resources[path]!, path) as Json;
       pilot.placement.space.id = "beacon.hall";
       resources[path] = encodeResource(pilot);
       manifest.actors.find((a: Json) => a.path === path).sha256 = await sha256Hex(resources[path]);
+      const jug = "beacon.axe-01";
+      manifest.elementClasses = [{ material: "oak", class: "wood", status: "confirmed" }];
+      manifest.facts = [
+        [jug, "amount", 1],
+        [jug, "capacity", 1],
+        [jug, "holds", "water"],
+        [desk, "material", "oak"],
+      ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
       const acts = ["fasten", "take", "hold", "pour"];
       return {
-        ...(await fireScene(source)),
+        game: { fire: true },
+        fastenings: [lid],
         steppedOutBody: "out",
         games: [
           {
