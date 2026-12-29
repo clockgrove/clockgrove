@@ -82,6 +82,9 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         return result.body;
       };
       await act("join", "visitor.join", { name: "Ada" });
+      await act("take", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      });
       await act("north", "visitor.move", { exit: "north" });
       await scene();
       const question = "Where is the moonstone?";
@@ -106,6 +109,13 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       ).toBe("0");
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
+      await act("gift", "visitor.mobility", {
+        action: {
+          kind: "give",
+          objectId: "beacon.hammer",
+          recipient: { kind: "character", objectId: keeper },
+        },
+      });
       await act("gone", "visitor.leave");
       await scene();
       await expectHistoryReplayInert(owner);
@@ -143,17 +153,24 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           (await post("talk", {
             sessionId,
             messageId: "remember",
-            text: "Who asked about the moonstone, answered, whispered or asked for silence?",
+            text: "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
           })) as TalkReceipt
         ).reply.text;
       };
+      expect(
+        await sql(
+          "SELECT actor_id FROM clockgrove.actor_beliefs WHERE payload#>>'{deed,doer,personId}'='persona-runtime' AND payload->'proposition'->>'relation'='gave' ORDER BY actor_id",
+        ),
+      ).toBe("beacon.master\nbeacon.pilot");
       const own = await recall(keeper);
+      expect(own).not.toMatch(/hammer|gave something/iu);
       expect(own).toContain('"Ada" speak to me');
       expect(own).toContain("I answered");
       expect(own).toContain(JSON.stringify(reply.text));
       expect(own).toContain("ask me to keep quiet");
       expect(own).toContain("The saffron seal.");
       const seen = await recall(pilot);
+      expect(seen).toContain("persona-runtime gave beacon.hammer");
       expect(seen).toContain('"Ada" speak to Keeper');
       expect(seen).toContain(question);
       expect(seen).toContain("Keeper answer");

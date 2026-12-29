@@ -3,6 +3,7 @@ import {
   type ConversationParticipant,
   citedSummaryContent,
   type DocumentCandidate,
+  decodeCanonicalNode,
   estimateTokens,
   type MemoryCandidate,
   type MemorySource,
@@ -26,6 +27,7 @@ import {
   type ContextInspectRequest,
   type ContextManifest,
   type ContextManifestEntry,
+  DEED_KINDS,
   DOCUMENT_RETENTION,
   type DocumentChangeReceipt,
   type DocumentOperation,
@@ -46,6 +48,7 @@ import {
   type SummaryProposal,
   withholdingRule,
 } from "@clockgrove/contracts";
+import { beliefIdOf, deedIdOf } from "@clockgrove/kernel";
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
 import { type RecallRow, recalledEpisodeHow, recalledEpisodeText } from "./memory-recall.js";
@@ -745,6 +748,7 @@ export class PostgreSqlActorDocuments {
         return (result.rows[0] as { state: MemoryRecallState }).state;
       };
       const state = turn ? await recallState(turn.request) : undefined;
+      const quiet = turn ? await this.quietFor(turn.request) : new Set<string>();
       let selection = state?.selection;
       const exact =
         turn && !selection
@@ -859,6 +863,13 @@ export class PostgreSqlActorDocuments {
       const estimate = async (
         entries: readonly RankedMemoryCandidate[],
       ): Promise<RankedMemoryCandidate[]> => {
+        if (turn && quiet.size) {
+          await bound();
+          const silent = await this.silentMemories(turn.request, entries, quiet);
+          entries = entries.map((item) =>
+            silent.has(item.sourceId) ? { ...item, withheldBy: "stance:quiet" } : item,
+          );
+        }
         const episodes = entries.filter(
           (item) => item.withheldBy === undefined && item.kind === "episode",
         );
@@ -1350,6 +1361,60 @@ export class PostgreSqlActorDocuments {
         ];
       }),
     );
+  }
+
+  private async quietFor({ scope, sessionId }: TurnFiber): Promise<ReadonlySet<string>> {
+    const { rows } = await this.client.query(
+      `SELECT component->1 AS node
+         FROM clockgrove.conversation_sessions s
+         JOIN clockgrove.partition_state_rows entity USING (tenant_id,timeline_id,partition_id)
+         CROSS JOIN LATERAL jsonb_array_elements(entity.value->1) component
+        WHERE s.tenant_id=$1 AND s.session_id=$2 AND entity.collection='thing'
+          AND entity.row_key=s.actor_id AND component->>0='quietFor'`,
+      [scope.tenantId, sessionId],
+    );
+    return new Set((rows as Row[]).flatMap(({ node }) => decodeCanonicalNode(node) as string[]));
+  }
+
+  private async silentMemories(
+    { scope: { tenantId, worldId }, sessionId, actorId }: TurnFiber,
+    entries: readonly MemoryCandidate[],
+    quiet: ReadonlySet<string>,
+  ) {
+    const wanted = entries.flatMap((item) =>
+      item.kind === "belief" ? [{ beliefId: item.sourceId, revision: item.revision }] : [],
+    );
+    // An episode can be retrieved without its belief. Check the first account the resident
+    // formed from that event, never a visitor's display name or the event's true attribution.
+    const episodes = entries.filter((item) => item.kind === "episode");
+    if (episodes.length) {
+      const { rows } = await this.client.query(
+        `SELECT perception->>'sourceEventId' AS event
+           FROM clockgrove.actor_memory_recall($1,$2,$3::text[])
+          WHERE perception->'perceived' ? 'handling'`,
+        [tenantId, sessionId, episodes.map((item) => item.sourceId)],
+      );
+      for (const { event } of rows as { event: string }[]) {
+        const subject = deedIdOf(worldId, event);
+        for (const relation of DEED_KINDS)
+          wanted.push({
+            beliefId: beliefIdOf(worldId, actorId, { subject, relation, object: actorId }),
+            revision: 1,
+          });
+      }
+    }
+    const silent = new Set<string>();
+    if (wanted.length) {
+      const grounds = await this.beliefGrounds(tenantId, sessionId, wanted, false, undefined);
+      for (const { belief } of grounds.values()) {
+        const person = belief.deed?.doer?.personId;
+        if (person !== undefined && quiet.has(person)) {
+          silent.add(belief.beliefId);
+          silent.add(belief.episodeId);
+        }
+      }
+    }
+    return silent;
   }
 
   /** Apply the live episode selectors without adding event IDs to recalled words. */
