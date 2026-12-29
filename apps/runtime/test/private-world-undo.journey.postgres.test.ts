@@ -390,10 +390,10 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect((await look(friend)).undo).toBeUndefined();
         const asks = await undo(ours);
         expect(asks).toMatchObject({ code: "agreement-needed" });
-        expect(await act(friend, "undo-agree", { undoId: asks.undoId })).toMatchObject({
-          status: "committed",
-          undone: { acts: 3, players: [ours.personaId, friend.personaId].sort() },
-        });
+        const agreed = await act(friend, "undo-agree", { undoId: asks.undoId });
+        expect(agreed).toMatchObject({ status: "committed", undone: { acts: 3 } });
+        // Listed by private principal, which says nothing of the order of this world's public ids.
+        expect(agreed.undone.players.sort()).toEqual([ours.personaId, friend.personaId].sort());
         expect((await look(ours)).undo).toBeUndefined();
 
         // One who came in after the act agrees to a world that has not seen them yet, and comes in again.

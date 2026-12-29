@@ -201,7 +201,7 @@ export async function choices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
         { people, shown, extra, available, refusedSense: (act) => refusedSenses.push(act) },
       ),
-    true,
+    "own",
   );
   const { ready = [], refused = [] } = judged ?? {};
   return {
