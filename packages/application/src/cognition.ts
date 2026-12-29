@@ -4,6 +4,7 @@ import {
   type ContextManifestEntry,
   type ContextRankFeatures,
   type ContextSection,
+  DEED_KINDS,
   type DocumentKind,
   type DocumentOperation,
   type DocumentRefusalCode,
@@ -18,7 +19,17 @@ import {
   type WriteClass,
 } from "@clockgrove/contracts";
 import { personalitySchema, type StancesHeard } from "@clockgrove/domain";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { beliefIdOf, canonicalBytes, deedIdOf, sha256Hex } from "@clockgrove/kernel";
+
+/** A handling episode may rank without its belief. Look up only this witness's own
+ * first account of the event, without inferring a doer from names or world truth. */
+export function witnessedDeedBeliefs(worldId: string, actorId: string, eventId: string) {
+  const subject = deedIdOf(worldId, eventId);
+  return DEED_KINDS.map(relation => ({
+    beliefId: beliefIdOf(worldId, actorId, { subject, relation, object: actorId }),
+    revision: 1,
+  }));
+}
 
 /** Validates an authored component before its communication style enters Talk context. */
 export function personalityCommunicationStyle(value: unknown): string {
