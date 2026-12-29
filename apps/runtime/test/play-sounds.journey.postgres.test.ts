@@ -115,10 +115,14 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         });
         expect(changed.outcome.status).toBe("committed");
       }
-      const reversed = await play({});
-      expect(reversed.world.performed).toBeUndefined();
-      expect(reversed.effects).toMatchObject([{ name: "A door." }]);
-      expect((await play({})).effects).toEqual([]);
+      const clip = async (player: string) => {
+        const start = results.length;
+        await tool("play_look", { token: player, turnMedia: "sound", presents: "sound" });
+        expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
+        return results[start]!.transcript.filter((line: Body) => line.words === "A door.");
+      };
+      expect(await clip(token)).toHaveLength(1);
+      expect(await clip(token)).toEqual([]);
       for (const [kind, fastening] of [
         ["unfasten", "open"],
         ["fasten", "fastened"],
@@ -171,8 +175,8 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         const turn = await tool("play_act", { token, action });
         expect(turn.outcome.status).toBe("committed");
       }
-      expect((await play({})).effects).toMatchObject([{ name: "A door." }]);
-      expect((await play({}, other.token)).effects).toEqual([]);
+      expect(await clip(token)).toHaveLength(1);
+      expect(await clip(other.token)).toEqual([]);
     },
     { factory, hum: true, effects: true },
   );
