@@ -25,16 +25,32 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
   const keeper = "beacon.master",
     pilot = "beacon.pilot",
     lamp = "beacon.lamp";
+  const axe = "beacon.axe-01",
+    chest = "beacon.chest";
   if (!isNativeWorldOwnerChild()) {
     const fixture = await buildVisitorWorldSource(true, false, true);
     const path = "policies/perception.json";
     const perception = decodeResource(fixture.resources[path]!, path) as Json;
     perception.policy.occlusions.push({ observerId: lamp, modality: "sight" });
     perception.policy.modalities[1].range = 20000;
+    const visitors = "policies/visitors.json",
+      behavior = "policies/behavior.json";
+    const mobility = decodeResource(fixture.resources[visitors]!, visitors) as Json;
+    mobility.carrying = true;
+    mobility.mobility.archetypes.find((kind: Json) => kind.id === "beacon.chest-kind").mobility =
+      "world";
+    const rules = decodeResource(fixture.resources[behavior]!, behavior) as Json;
+    rules.policy.ownership = {
+      schemaVersion: 1,
+      open: ["beacon.hall"],
+      belongings: [{ objectId: axe, owner: { kind: "character", objectId: keeper } }],
+    };
     const deeds = "policies/deeds.json";
     fixture.manifest.policies.push({ id: "beacon.deeds", path: deeds, version: 1 });
     for (const [file, policy] of [
       [path, perception],
+      [visitors, mobility],
+      [behavior, rules],
       [deeds, { type: "clockgrove.deed-policy", schemaVersion: 1, encounters: ["warn"] }],
     ] as const) {
       const bytes = encodeResource(policy);
@@ -85,6 +101,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       await act("take", "visitor.mobility", {
         action: { kind: "pickup", objectId: "beacon.hammer" },
       });
+      await act("axe", "visitor.mobility", { action: { kind: "pickup", objectId: axe } });
       await act("north", "visitor.move", { exit: "north" });
       await scene();
       const question = "Where is the moonstone?";
@@ -116,6 +133,10 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           recipient: { kind: "character", objectId: keeper },
         },
       });
+      await act("pack", "visitor.mobility", {
+        action: { kind: "placeInContainer", objectId: axe, containerId: chest },
+      });
+      await act("chest", "visitor.mobility", { action: { kind: "pickup", objectId: chest } });
       await act("gone", "visitor.leave");
       await scene();
       await expectHistoryReplayInert(owner);
@@ -145,7 +166,10 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           memory(id, "gone", id === lamp ? "sound" : "sight"),
         ]),
       );
-      const recall = async (actorId: string) => {
+      const recall = async (
+        actorId: string,
+        text = "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
+      ) => {
         const { sessionId } = (await post("conversations/create", { actorId })) as {
           sessionId: string;
         };
@@ -153,7 +177,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           (await post("talk", {
             sessionId,
             messageId: "remember",
-            text: "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
+            text,
           })) as TalkReceipt
         ).reply.text;
       };
@@ -178,6 +202,9 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(seen).toContain("ask Keeper to keep quiet");
       expect(seen).toContain("whisper to Keeper and caught no words");
       expect(seen).not.toContain("saffron");
+      // Search for the handling alone. The deed names only the axe inside.
+      expect(await recall(pilot, "Chest")).toContain("picked up something");
+      expect(await recall(keeper, "Chest")).not.toContain("picked up something");
       const heard = await recall(lamp);
       expect(heard).toContain(question);
       expect(heard).toContain(JSON.stringify(reply.text));
