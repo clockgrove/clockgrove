@@ -31,6 +31,7 @@ import { holdersOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
+import { driftingSupports } from "../world/waters.js";
 import { withAmounts } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
@@ -370,6 +371,7 @@ export function decideRestore(
     const loose = new Set(
       after.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id),
     );
+    for (const id of driftingSupports(after, policy)) loose.add(id);
     const standing = (id: string) => {
       const t = findEntity(after.entities, id);
       return (

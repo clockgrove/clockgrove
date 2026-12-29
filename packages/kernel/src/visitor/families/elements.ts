@@ -12,10 +12,11 @@ import {
   materialScene,
   worldElementRules,
 } from "../../world/elements.js";
+import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
-import { consentDenial, fireDenial } from "../owning.js";
+import { burningSupports, consentDenial, fireDenial, visible } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -66,30 +67,47 @@ export function decideVisitorElement(
   let protectedLoad:
     | ReturnType<typeof fireDenial>
     | { readonly ok: false; readonly code: string; readonly reason: string };
+  let forecast: readonly { change: DamageChange<undefined> }[] = [];
   const scene = elementScene(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
-    (id, _, alight) => {
+    (id) => {
       const collapse = policy.playerNeeds?.harmSteps?.collapse;
-      if (!state.structure || (!policy.consent && !collapse)) return false;
+      if (!state.structure?.some((part) => part.id === id)) return false;
+      const alight = burningSupports(state);
       const map = { ...policy, spaceDefinitions: [] };
       const criticalHealth = collapse ? behavior.wellbeing?.criticalHealth : undefined;
       // Body safety applies even in worlds without property consent.
-      if (collapse) {
-        const plan = endangered(map, current, id, alight, criticalHealth);
-        if (plan && !plan.ok && plan.code === "no-harm") {
-          protectedLoad = plan;
-          return true;
+      const plan = endangered(map, current, id, alight, criticalHealth);
+      if (collapse && plan && !plan.ok && plan.code === "no-harm") {
+        protectedLoad = plan;
+        return true;
+      }
+      if (plan?.ok && plan.changes.length) {
+        // A visible load may have another support burning out of sight.
+        const known = alight.filter((key) => visible(policy, state, visitor, key));
+        const seen = known.length === alight.length ? plan : endangered(map, current, id, known);
+        if (seen?.ok) {
+          const actual = new Set(
+            plan.changes.filter((c) => c.to === "fallen").map((c) => c.objectId),
+          );
+          forecast = seen.changes
+            .filter((c) => c.to !== "fallen" || actual.has(c.objectId))
+            .map((change) => ({ change }));
         }
       }
+      if (!policy.consent) return false;
       protectedLoad = fireDenial(
         policy,
         state,
         visitor,
         (burning) => {
-          const plan = endangered(map, current, id, burning, criticalHealth);
-          return { affected: plan?.ok ? [...plan.affected] : [] };
+          const projected =
+            burning.length === alight.length
+              ? plan
+              : endangered(map, current, id, burning, criticalHealth);
+          return { affected: projected?.ok ? [...projected.affected] : [] };
         },
         true,
       );
@@ -146,6 +164,7 @@ export function decideVisitorElement(
   return {
     ok: true,
     fact,
+    forecast,
     caught: step.changes.some((change) => change.kind === "caught"),
     state: { ...state, elements: { ...elements, ...step.elements } },
   } as const;

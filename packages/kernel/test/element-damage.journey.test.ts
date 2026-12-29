@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Each lost support settles its own load at exposure, with consent, witnesses, replay and undo.
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
@@ -15,6 +15,7 @@ import { executeWorldKernel, LiveWorld } from "../src/index.js";
 import { visitorsOf } from "../src/visitor/bodies.js";
 import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
+import { decideRestore } from "../src/visitor/restore.js";
 import { initialWorldElements } from "../src/world/elements.js";
 import { advanceInput, environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
@@ -303,6 +304,78 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
     advance({ ...owned(false), elements: lit.state.elements! }).elements?.things.post?.heat,
   ).toBe("burning");
 });
+it.each(["afloat", "displaced"])(
+  "water carries a support away (%s) without wearing it out",
+  async (mode) => {
+    const start = await yard("hold");
+    const post = findEntity(start.state.entities, "post")!;
+    const elements = initialWorldElements(
+      {
+        entities: map.entities,
+        elementClasses: [{ material: "pine", class: "wood" }],
+        facts: facts.map((f) =>
+          f.subject === "post" && f.fact === "material" ? { ...f, value: "pine" } : f,
+        ),
+      },
+      0n,
+      1000n,
+      [
+        {
+          spaceId: "zone",
+          driver: "rise",
+          levels: ["Dry", "Shallow", "Deep"],
+          deepAt: 2,
+          level: 0,
+          phase: 0,
+          every: 1,
+        },
+      ],
+    )!;
+    const state = createWorldState({
+      ...start.state,
+      elements,
+      structure: [
+        { ...part("post"), standingAt: { spaceId: post.spaceId, pose: post.pose } },
+        part("deck", "post"),
+      ],
+      entities: start.state.entities.map((t) =>
+        t === post && mode === "displaced" ? { ...t, spaceId: "outside" as SpaceId } : t,
+      ),
+    });
+    const run = runChain({ ...start, state }, "moving-water", 2000n);
+    expect(
+      run.events.flatMap((e) =>
+        e.type === "structure.damaged"
+          ? [
+              [
+                e.simulationTime,
+                e.payload.loss,
+                e.payload.root,
+                e.payload.change?.objectId,
+                e.payload.change?.to,
+              ],
+            ]
+          : [],
+      ),
+    ).toEqual([[1000n, "water", "post", "deck", "fallen"]]);
+    expect(findEntity(run.world.state.entities, "deck")).toMatchObject({
+      spaceId: post.spaceId,
+      pose: post.pose,
+    });
+    expect(findEntity(run.world.state.entities, "post")?.damage).toBeUndefined();
+    expect(run.events.reduce(reduceWorldEvent, state)).toEqual(run.world.state);
+    expect(
+      decideRestore(
+        map,
+        { state: run.world.state, possessions: [] },
+        "ann" as WorldPersonaId,
+        "deck" as ObjectId,
+        "restore" as EventId,
+      ),
+    ).toMatchObject({ ok: false, code: "missing-support", supports: ["post"] });
+  },
+);
+
 it("deep water wears a soaked support through and drops its load", async () => {
   const start = await yard("water");
   const run = runChain(start, "water", 9000n);
