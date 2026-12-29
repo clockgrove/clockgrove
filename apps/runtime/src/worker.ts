@@ -1279,7 +1279,7 @@ export class RuntimeWorker {
           context,
           note,
           request,
-          judgement,
+          judgement && { prepared: judgement },
         );
         if (held !== undefined) {
           if (held.status === 503 && residentOnly) note.dropped = true;
@@ -1880,7 +1880,7 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     request: Request,
-    prepared?: PreparedJudgement,
+    options?: { prepared?: PreparedJudgement; audience?: "open" },
   ): Promise<Response | undefined> {
     const answer = await personalDetailsDoor({
       port: this.bindings.personalDetails,
@@ -1888,7 +1888,7 @@ export class RuntimeWorker {
       scope,
       context,
       ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
-      ...(prepared === undefined ? {} : { prepared }),
+      ...options,
     });
     if (answer === undefined) return undefined;
     note.outcome = answer.status === 503 ? "unavailable" : "refused";

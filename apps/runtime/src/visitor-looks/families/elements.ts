@@ -6,10 +6,10 @@ import {
   playerCondition,
   sensedElements,
   visitorBodySenses,
-  visitorDark,
   visitorHandle,
   visitorInventory,
   visitorItemById,
+  visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { installedPerceptionPolicy } from "../../scene-perceptions.js";
@@ -61,9 +61,9 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             : {};
 
         if (!state.elements && !facts) return self;
-        const dark = visitorDark(policy, view.spaceId, state, observer.senses);
+        const { dark, visible } = visitorRoomSight(policy, view.spaceId, state, observer.senses);
 
-        const available = senses.filter((sense) => sense !== "sight" || !dark);
+        const available = senses.filter((sense) => sense !== "sight" || visible);
         const elementFacts = placeElementFacts(
           facts ? { ...policy, facts } : policy,
           state,
@@ -88,7 +88,6 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           ...(impression?.cues.length && { elementCues: impression.cues }),
           ...(impression?.waterLevels.length && { waterLevels: impression.waterLevels }),
         };
-        const visible = !dark && senses.includes("sight");
         const held = new Set<string>(visitorInventory(possessions, observer.personaId));
         const elements: Reading[] = [];
         const fuels = new Map(state.elements.fuels?.map((fuel) => [fuel.id, fuel]));

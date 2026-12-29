@@ -5,14 +5,14 @@ import type { VisitedPlace, VisitorIdentity, WorldEntity, WorldState } from "@cl
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
-import { canCount } from "./body-senses.js";
+import { canCount, isSightless } from "./body-senses.js";
 import { commonsVisitorMap } from "./commons-map.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
-import { litFrom, visitorDark } from "./light.js";
+import { litFrom, visitorRoomSight } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 import { type HolderLookup, visitorInView } from "./reach.js";
@@ -57,20 +57,17 @@ type Look =
 /** What stands for a description in the look of a visitor whose body has no sight. */
 export const UNSEEN = "You cannot see it.";
 
-/** Whether a map's visitors' bodies have no sight. */
-export const isSightless = ({ bodySenses }: Pick<VisitorMap, "bodySenses">): boolean =>
-  bodySenses !== undefined && !bodySenses.includes("sight");
-
 /** Only ways marked by light or learned by crossing can be found without seeing the room. */
-function darkWays(
+export function knownWays(
   policy: VisitorMap,
   room: VisitorMap["spaces"][number],
-  visitor?: VisitorObserver,
+  visitor: VisitorObserver | undefined,
+  visible: boolean,
 ) {
+  if (visible) return room.exits;
+  const sight = !isSightless(policy);
   return room.exits.filter(
-    (exit) =>
-      (!isSightless(policy) && exit.lit) ||
-      (visitor && remembersVisitorExit(policy, visitor, room, exit)),
+    (exit) => (sight && exit.lit) || (visitor && remembersVisitorExit(policy, visitor, room, exit)),
   );
 }
 
@@ -83,7 +80,7 @@ export function waysToTry(
 ) {
   if (visible || (!isSightless(policy) && visitor.senses.places)) return view.exits;
   const room = visitorSpace(policy, view.spaceId);
-  return room ? darkWays(policy, room, visitor).map(({ name }) => ({ name })) : [];
+  return room ? knownWays(policy, room, visitor, visible).map(({ name }) => ({ name })) : [];
 }
 
 /** Record each end against the light and the visitor's own ways at that instant. */
@@ -117,17 +114,18 @@ export function observedPlace(
 ): VisitedPlace | undefined {
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
-  const dark = isSightless(policy) || visitorDark(policy, spaceId, state, visitor.senses);
+  const { visible, unseenName } = visitorRoomSight(policy, spaceId, state, visitor.senses);
+  const dark = !visible;
   const prior = dark
     ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
     : undefined;
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
-  for (const { name, to } of dark ? darkWays(policy, room, visitor) : room.exits)
+  for (const { name, to } of knownWays(policy, room, visitor, visible))
     exits.set(name, { name, to });
   const title = dark ? prior : room;
   return {
     spaceId,
-    name: title?.name ?? (isSightless(policy) ? "Somewhere" : "Darkness"),
+    name: title?.name ?? unseenName,
     ...(title?.proper && { proper: title.proper }),
     ...(title?.article !== undefined && { article: title.article }),
     light: dark ? "dark" : room.dark ? "lantern" : "daylight",
@@ -159,17 +157,21 @@ function look(
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
-  const sightless = isSightless(policy);
+  const {
+    sightless,
+    visible: sees,
+    unseenName,
+  } = visitorRoomSight(policy, anchor, state, visitor?.senses);
   const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
-  if (!sightless && visitorDark(policy, anchor, state, visitor?.senses))
+  if (!sightless && !sees)
     return {
       ok: true,
       spaceId: anchor,
-      name: "Darkness",
+      name: unseenName,
       description: "It is too dark to see.",
       exits: !visitor?.senses.places
         ? []
-        : darkWays(policy, current, visitor).map((exit) => {
+        : knownWays(policy, current, visitor, sees).map((exit) => {
             const destination = memory.get(exit.to);
             if (!destination || !remembersVisitorExit(policy, visitor, current, exit))
               return { name: exit.name };
@@ -228,7 +230,7 @@ function look(
   return {
     ok: true,
     spaceId: anchor,
-    name: sightless ? "Somewhere" : current.name,
+    name: sees ? current.name : unseenName,
     ...(!sightless && nameReading(current)),
     description: sightless
       ? "You cannot see."

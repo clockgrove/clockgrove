@@ -3,7 +3,7 @@ import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { type Possession, visitorInventory } from "./possessions.js";
@@ -65,12 +65,15 @@ export function livingLook(read: Read): LivingScene {
     view: base,
     sight: { policy, possessions, observer },
   } = read;
-  const dark = visitorDark(policy, base.spaceId, state, observer.senses);
+  const { visible, sightless } = visitorRoomSight(policy, base.spaceId, state, observer.senses);
   const senses = visitorBodySenses(policy);
-  const sight = senses.includes("sight");
-  const light =
-    !sight || dark ? "dark" : visitorSpace(policy, base.spaceId)?.dark ? "lantern" : "daylight";
-  const visible = light !== "dark";
+  const sight = !sightless;
+  const light = !visible
+    ? "dark"
+    : visitorSpace(policy, base.spaceId)?.dark
+      ? "lantern"
+      : "daylight";
+
   const burning = new Set<string>(observer.senses.burning);
   const inView = visitorInView(policy, { state, possessions }, observer, base.spaceId)!;
   const loose = new Map(base.entities.map((item) => [item.id, item]));
@@ -99,7 +102,7 @@ export function livingLook(read: Read): LivingScene {
     const status = visitorCondition(policy, state, seen.entity, burning.has(id));
     const lamp =
       sight &&
-      dark &&
+      !visible &&
       parent &&
       !status.ash &&
       item.light &&
@@ -107,7 +110,7 @@ export function livingLook(read: Read): LivingScene {
       !policy.secretElements?.has(id);
     if (parent && !lamp && (!visible || !shown.has(parent))) continue;
     const felt = seen.loose && !seen.held && touched?.has(seen.entity.objectId);
-    if (sight && dark && !seen.held && !lamp && !felt) continue;
+    if (sight && !visible && !seen.held && !lamp && !felt) continue;
     const view = visitorItem(policy, observer, item, visible, seen.entity);
     if (!view || (!felt && seen.loose && !seen.held && !loose.has(view.id))) continue;
     const individual = view.id === visitorHandle(policy, item);
@@ -152,7 +155,7 @@ export function livingLook(read: Read): LivingScene {
         carriedLight = seen.held;
       }
       if (lamp || (visible && (item.light || status.burning))) thing.lit = status.burning;
-      else if (sight && dark && seen.held && item.light && !status.burning) {
+      else if (sight && !visible && seen.held && item.light && !status.burning) {
         thing.lit = false;
       }
     }

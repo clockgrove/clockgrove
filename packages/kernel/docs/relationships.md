@@ -72,17 +72,18 @@ Default values:
 
 ## Evidence
 
-`relationshipEvidence(perception, seekingFood)` reads one of the owner's own `PerceptionRecorded`
-bodies. `seekingFood` is null when the owner seeks no food. Only `full` detail with a perceived
-actor other than the owner counts:
+`relationshipEvidence(perception, seekingFood)` requires a `full` perception of another actor:
 
-- `presence`: the perceived event is `movement.completed` (the other actor arrived in view).
-- `harm`: the perceived event is `resource.consumed` of the holder in `seekingFood`, the target of
-  the owner's `seek-food` action in the state after the event (the other actor ate the owner's
-  meal).
+- `presence` follows `movement.completed` in view.
+- `harm` follows `resource.consumed` at `seekingFood`, the observer's post-event
+  `seek-food` target (null when seeking no food).
 
-The evidence names the other actor (`toActorId`), cites the perception and its event at the
-perception's source revision, and takes the perceived time.
+When two residents seeking the same food arrive together, both still perceive
+each other's arrival and eating at that instant, but neither event counts as
+presence or harm between them for any relationship type.
+
+Evidence names the other actor (`toActorId`), cites the perception and event at
+the source revision, and takes the perceived time.
 
 `SALIENCE_POLICY` forms no episode for witnessed movement (weight 0) or another's meal
 (weight 3, below threshold 4). Raising these weights changes routine decisions through memory.

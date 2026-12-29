@@ -1,8 +1,10 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
+import { assistsOff } from "../player-assists.js";
 import type { GuestCommonsAction } from "./family.js";
 import { guestFamilies, inOrder } from "./listed-families.js";
 import { refuse } from "./play.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
+import { requestReplies } from "./request-reply.js";
 import { type Fields, kind, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
@@ -52,8 +54,8 @@ defineSharedTool<Args>({
     ticket,
   },
   optional: [...fields, "ticket"],
-  run: async ({ scopeOf, perform }, args) => {
-    const { token, kind, ...given } = args;
+  run: async ({ scopeOf, perform, lookAt, observe }, args) => {
+    const { token: player, kind, ...given } = args;
     const taken = actions.get(kind!);
     if (!taken) throw refuse("Unknown act.");
     for (const field of Object.keys(given))
@@ -61,8 +63,45 @@ defineSharedTool<Args>({
     for (const field of taken.fields)
       if (given[field] === undefined) throw refuse(`${kind} needs ${field}.`);
     const { confirm, ...fields } = given;
-    const result: Fields = await perform(token!, await scopeOf(token!), "commons", {
-      action: { kind, ...fields },
+    const token = player!;
+    const action: Fields = { kind, ...fields };
+    const scope = await scopeOf(token);
+    if (action.kind === "game-hint") {
+      const { assists } = await observe(
+        "/v1/runtime/visitors/context",
+        token,
+        scope,
+        { revision: false },
+        { assists: "read" },
+      );
+      if (!assists) return { outcome: { status: "refused", ...assistsOff } };
+    }
+    if (
+      (action.kind === "accept" || action.kind === "decline") &&
+      (!action.personId ||
+        !action.help ||
+        !(action.help === "lift" ? action.objectId : action.exit))
+    ) {
+      const look = await lookAt(token, scope);
+      const matches = requestReplies(look, action);
+      if (matches.length !== 1)
+        return {
+          outcome: {
+            status: "refused",
+            code: "request-unclear",
+            reason: "Choose one request from lifts, wayHelp, gifts or holdsFor in your look.",
+          },
+        };
+      const match = matches[0]!;
+      if (match.command === "mobility")
+        return perform(token, scope, "mobility", { action: match.action });
+      return perform(token, scope, "commons", {
+        action: match.action,
+        ...(confirm !== undefined && { confirmCommandId: confirm }),
+      });
+    }
+    const result: Fields = await perform(token, scope, "commons", {
+      action,
       ...(confirm !== undefined && { confirmCommandId: confirm }),
     });
     const outcome = message(result.outcome);
