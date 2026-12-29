@@ -38,7 +38,7 @@ it("settles a sealed discard before the other player draws it", async () => {
               id: "trade",
               rule: "sealed",
               from: "everyone",
-              orders: { most: 2, kinds: acts },
+              orders: { most: 3, kinds: acts },
               conflicts: "none",
               missing: "hold",
               lengthMs: 200000,
@@ -74,12 +74,13 @@ it("settles a sealed discard before the other player draws it", async () => {
     0n,
   );
   const clock = { ...paused, running: true };
-  const give = async (who: Player, action: object) => {
+  const give = async (who: Player, action: object, ...extra: object[]) => {
     const orders = [
       {
         type: "visitor.commons",
         payload: { action: { gameId, holdingId: "cards", pileId: "discard", ...action } },
       },
+      ...extra,
     ];
     expect(
       (
@@ -100,10 +101,25 @@ it("settles a sealed discard before the other player draws it", async () => {
     ["7C", "7D", "7H", "4C"],
     ["7S", "3S", "5H", "2C"],
   ]);
-  await give("ada", { kind: "lay", pieceIds: ["7C"] });
+  await give(
+    "ada",
+    { kind: "lay", pieceIds: ["7C"] },
+    {
+      type: "visitor.mobility",
+      payload: { action: { kind: "pickup", objectId: "beacon.hammer" } },
+    },
+    {
+      type: "visitor.use",
+      payload: { use: "strike", toolId: "beacon.hammer", targetId: "beacon.glass" },
+    },
+  );
   await world.alarm(clock, 1000n);
   expect(world.state().games!.open[0]!.told?.map((t) => t.outcomes)).toEqual([
-    [{ kind: "lay", result: "done" }],
+    [
+      { kind: "lay", result: "done" },
+      { kind: "take", result: "done" },
+      { kind: "strike", result: "done" },
+    ],
     [{ kind: "draw-card", result: "done" }],
   ]);
   expect(hands()).toEqual([

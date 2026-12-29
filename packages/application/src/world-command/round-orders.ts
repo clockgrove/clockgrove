@@ -1,5 +1,5 @@
 import {
-  gameActNames,
+  GAME_ACT_ALIASES,
   roundRefusal,
   type SealedOrder,
   samePerson,
@@ -39,8 +39,8 @@ export function orderKind(
 ): string | undefined {
   const kind = visitorActKind(type, payload);
   const use = isRecord(payload) ? payload.use : undefined;
-  const names = gameActNames(kind, use);
-  return kinds.find((one) => names.includes(one));
+  const alias = GAME_ACT_ALIASES.get(kind);
+  return kinds.find((one) => one === kind || one === use || one === alias);
 }
 
 export const orderAct = ({ type, payload }: SealedOrder) => ({

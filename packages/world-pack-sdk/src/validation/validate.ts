@@ -23,7 +23,7 @@ import {
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
-  gameActNames,
+  GAME_ACT_ALIASES,
   isBuiltInKind,
   ownershipDisagreement,
   regionContains,
@@ -1614,7 +1614,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (phase.rule === "sealed" && catalog) {
         const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
         // Waiting spends a step and has no entry in the length catalog.
-        const known = new Set(["wait", ...catalog.flatMap((kind) => gameActNames(kind)), ...uses]);
+        const known = new Set(["wait", ...catalog, ...GAME_ACT_ALIASES.values(), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
           if (!known.has(kind))
             conflicts.report(
