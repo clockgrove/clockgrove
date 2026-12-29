@@ -37,7 +37,8 @@ BEGIN
   END IF;
   IF invited.kind = 'play' OR (words IS NULL AND kept.entry = 'anyone') THEN
     -- Keep prior watcher, overseer or departure rights for a rejected join.
-    SELECT jsonb_object_agg(m.space_id,to_jsonb(m)),
+    SELECT jsonb_object_agg(m.space_id,to_jsonb(m) - 'pending_entry')
+             FILTER (WHERE m.banned_at IS NOT NULL OR NOT ('runtime:world-command'=ANY(m.grants))),
            NOT coalesce(bool_or(clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants)),false)
       INTO prior, provisional
       FROM clockgrove.world_memberships m JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
@@ -125,34 +126,33 @@ DECLARE
   pending jsonb;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN; END IF;
-  FOR pending IN
-    SELECT m.pending_entry FROM clockgrove.world_memberships m
-      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
-        AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL FOR UPDATE
-  LOOP
-    IF accepted THEN
-      DELETE FROM clockgrove_birth.world_invitations i
-        WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
-    ELSE
-      UPDATE clockgrove_birth.world_invitations i SET reserved_by=NULL
-        WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
-    END IF;
-  END LOOP;
-  IF pending IS NULL THEN RETURN; END IF;
+  SELECT m.pending_entry INTO pending FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+      AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL LIMIT 1 FOR UPDATE;
+  IF NOT FOUND THEN RETURN; END IF;
   IF accepted THEN
+    DELETE FROM clockgrove_birth.world_invitations i
+      WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
     UPDATE clockgrove.world_memberships m SET pending_entry=NULL
       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
         AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL;
   ELSE
-    WITH undone AS (
-      DELETE FROM clockgrove.world_memberships m
-       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
-         AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL
-       RETURNING m.pending_entry->'previous' AS previous
-    )
-    INSERT INTO clockgrove.world_memberships
-      SELECT (jsonb_populate_record(NULL::clockgrove.world_memberships,previous)).*
-      FROM undone WHERE jsonb_typeof(previous)='object';
+    UPDATE clockgrove_birth.world_invitations i SET reserved_by=NULL
+      WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
+    DELETE FROM clockgrove.world_memberships m
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+        AND clockgrove.membership_in_force(m) AND m.pending_entry->'previous'='null'::jsonb;
+    UPDATE clockgrove.world_memberships m SET pending_entry=NULL,
+      membership_id=m.pending_entry#>>'{previous,membership_id}',
+      persona_id=m.pending_entry#>>'{previous,persona_id}',
+      roles=ARRAY(SELECT jsonb_array_elements_text(m.pending_entry#>'{previous,roles}')),
+      grants=ARRAY(SELECT jsonb_array_elements_text(m.pending_entry#>'{previous,grants}')),
+      privacy_ceiling=m.pending_entry#>'{previous,privacy_ceiling}',
+      committed_at=(m.pending_entry#>>'{previous,committed_at}')::timestamptz,
+      revoked_at=(m.pending_entry#>>'{previous,revoked_at}')::timestamptz,
+      banned_at=(m.pending_entry#>>'{previous,banned_at}')::timestamptz
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+        AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL;
   END IF;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.settle_entry(text,text,text,boolean) FROM PUBLIC;

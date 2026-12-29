@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 24
 // test-claim: Living invitations expire, admit only their recipients and leave no rights on refusal. Full and stopped worlds explain their limits.
 // test-reason: The real MCP guest binding, command receipt and PostgreSQL membership must agree.
 import { expect, it } from "vitest";
@@ -74,6 +74,18 @@ it("checks open invitations and settles membership only for a successful join", 
     { invitation: targeted.invitation },
   ])
     expect((await call("play_join", way)).error).toBe(true);
+  // A refusal while attempting reinstatement must leave the removal in force.
+  const replacement = await ok("play_join", { invitation: general.invitation, name: "Eve" });
+  expect(
+    (await call("play_join", { token: ben.token, invitation: targeted.invitation })).value.error,
+  ).toBe("world-full");
+  await ok("play_leave", { token: replacement.token });
+  expect((await call("play_join", { token: ben.token, worldId: id })).value.error).toBe(
+    "player-removed",
+  );
+  expect(
+    (await call("play_join", { token: ben.token, invitation: general.invitation })).value.error,
+  ).toBe("not-invited");
   expect(
     (await ok("play_join", { token: ben.token, invitation: targeted.invitation })).personaId,
   ).toBe(ben.personaId);
