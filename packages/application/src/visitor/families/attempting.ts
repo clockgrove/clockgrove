@@ -417,8 +417,8 @@ export function settleVisitorReferee(
   const { request } = prepared;
   const { state } = current;
   let { pair } = prepared;
-  let operands: (Offer & VisitorRefereePair) | undefined;
-  const evidence: RefereeEvidence = {
+  let operands: VisitorRefereePair | undefined;
+  let evidence: RefereeEvidence = {
     ...askedOf(prepared, reply),
     ...(pair && { pair }),
   };
@@ -547,8 +547,8 @@ export function settleVisitorReferee(
       return notOffered();
     }
     pair = { toolId: tool.objectId, targetId: target.objectId };
-    operands = { ...selected, toolId: tool.id, targetId: target.id };
-    evidence.pair = pair;
+    operands = { toolId: tool.id, targetId: target.id };
+    evidence = { ...evidence, pair, interpreted: { ...selected, ...operands } };
     proposal = effect;
   }
   const result = decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
@@ -575,7 +575,7 @@ export function settleVisitorReferee(
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
-    evidence: operands ? interpretedAs({ ...operands }) : evidence,
+    evidence,
     ...(operands && { publicTargetId: operands.targetId, publicToolId: operands.toolId }),
     outcome: {
       changed: true,
