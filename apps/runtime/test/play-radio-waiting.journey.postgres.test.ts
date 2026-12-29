@@ -27,6 +27,9 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const { call, world, fixture } = await start("waiting", true, undefined, {
     ...factory,
     time: "either",
+    // Keep weather and resident decisions out of the two one-minute advances.
+    steadyWeather: true,
+    decisionAndTideIntervalMs: 60n * BigInt(minute),
     policy: ({ spaces }) => ({
       livingOnly: true,
       allowedMedia: ["picture", "voice", "ambient_sound"],
