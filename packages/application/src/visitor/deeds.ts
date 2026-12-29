@@ -180,7 +180,9 @@ export function forcedEntry(act: SettledAct, latchId: string) {
   const on = act.policy.fastenings?.find((item) => item.id === latchId)?.on;
   if (!on) return;
   if ("exit" in on) {
-    const ownerId = act.policy.entities.find((item) => item.manner?.home === on.spaceId)?.id;
+    const owners = act.state.commons?.owners.find(({ spaceId }) => spaceId === on.spaceId)?.personaIds;
+    if (owners?.includes(act.personaId)) return;
+    const ownerId = owners?.[0] ?? act.policy.entities.find((item) => item.manner?.home === on.spaceId)?.id;
     if (!ownerId || ownerId === act.personaId) return;
     return {
       spaceId: act.spaceId,
