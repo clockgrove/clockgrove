@@ -312,31 +312,32 @@ GRANT EXECUTE ON FUNCTION clockgrove.invited_players(text,text,text,text) TO clo
 -- body here. The owner checks standing visitors separately under the action lock.
 CREATE FUNCTION clockgrove.watched_entry(t text, w text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH bodies AS (
-    SELECT CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END AS identity, b.value
+  WITH members AS (
+    SELECT m.principal_id, m.membership_id, m.persona_id, m.roles, m.grants, m.privacy_ceiling
+    FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id) = (t, w, tl, s)
+      AND clockgrove.membership_in_force(m)
+  ), bodies AS (
+    SELECT CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END AS identity,
+           field#>>'{1,1}' AS room
     FROM clockgrove.timeline_partitions p
     JOIN clockgrove.partition_state_rows b USING (tenant_id, timeline_id, partition_id)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN b.collection='visitor' THEN b.value->1 END) field
     WHERE (p.tenant_id, p.world_id, p.timeline_id, p.space_id) = (t, w, tl, s)
-      AND b.collection = 'visitor'
+      AND b.collection = 'visitor' AND field->>0='spaceId' AND field->1->>0='string'
   ), speaker AS (
-    SELECT field#>>'{1,1}' AS room
-    FROM clockgrove.world_memberships m
+    SELECT b.room FROM members m
     LEFT JOIN bodies b ON b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id)
-    LEFT JOIN LATERAL jsonb_array_elements(b.value->1) field ON field->>0 = 'spaceId'
-    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
-        = (t, w, tl, s, clockgrove.runtime_principal_id())
-      AND 'runtime:world-command' = ANY (m.grants) AND clockgrove.membership_in_force(m)
+    WHERE m.principal_id = clockgrove.runtime_principal_id()
+      AND 'runtime:world-command' = ANY (m.grants)
   )
   SELECT clockgrove.has_runtime_context(t) AND EXISTS (
-    SELECT FROM speaker, clockgrove.world_memberships m
-    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id) = (t, w, tl, s)
-      AND m.principal_id <> clockgrove.runtime_principal_id()
-      AND 'runtime:world-observe' = ANY (m.grants) AND clockgrove.membership_in_force(m)
+    SELECT FROM speaker, members m
+    WHERE m.principal_id <> clockgrove.runtime_principal_id()
+      AND 'runtime:world-observe' = ANY (m.grants)
       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
       AND NOT EXISTS (SELECT FROM bodies b
-        WHERE b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id)
-          AND EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
-                      WHERE field->>0='spaceId' AND field->1->>0='string'))
+        WHERE b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id))
       AND (speaker.room IS NULL OR speaker.room = CASE WHEN 'world-watcher' = ANY (m.roles) THEN (
         SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId'
         FROM clockgrove_birth.pack_installations i
