@@ -435,19 +435,20 @@ export function withCommandOwner<T>(
   utility?: UtilityDriver,
   historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
-  return withHyperdrivePostgreSqlClient(connectionString, (client) =>
-    operation(
+  return withHyperdrivePostgreSqlClient(connectionString, (client) => {
+    const scoped = activation?.counted(client) ?? client;
+    return operation(
       new PostgreSqlCommandOwner(
-        activation?.counted(client) ?? client,
+        scoped,
         metrics,
         notifier,
-        undefined,
+        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped)),
         model,
         utility,
         historyArtifacts,
       ),
-    ),
-  );
+    );
+  });
 }
 
 /** The trusted world owner resolves a lazy route before handing it to the space owner. */
@@ -1337,7 +1338,11 @@ export function composeWorldOwnerReader(
   env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
   client: PostgreSqlClient,
 ) {
-  return new PostgreSqlWorldOwnerReader(client, composeBranchTimelines(env, client));
+  return new PostgreSqlWorldOwnerReader(
+    client,
+    composeBranchTimelines(env, client),
+    composeArtifactStore(env, client),
+  );
 }
 
 function composeCanonicalState(

@@ -41,6 +41,7 @@ import {
 } from "@clockgrove/application";
 import type {
   JournaledSource,
+  PartitionId,
   PrincipalId,
   SceneConnectionAttachment,
   SceneCueKind,
@@ -870,12 +871,23 @@ export async function readScenePerceptions(
       placed(event: StoredEvent, act: "drop" | "recalled", id: string, name?: string): void;
     };
     readonly guestEvidence?: {
+      /** The player look has already loaded the policies for this cut. */
+      readonly lookResources?: InstalledWorldResources;
+      /** A kept look supplies a committed cut, but only a subset of its world. */
+      readonly glance?: {
+        readonly partitionId: PartitionId;
+        readonly packContentHash: string;
+        readonly coveredHeadSequence: bigint;
+        readonly document: { readonly state: WorldState };
+      };
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
       transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
+      /** A player met in the light or named in a direct exchange. */
+      introduced?(id: string): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
         frame: ScenePerception,
@@ -896,7 +908,10 @@ export async function readScenePerceptions(
   const acting =
     (request.notebook !== undefined || request.mediaHistory !== undefined) &&
     audience.timelineId.startsWith("branch:");
-  assertWorldCommandContext(context, audience, acting ? undefined : OBSERVE_GRANT);
+  // Only the player look folds introductions. The socket and ordinary guest feed
+  // still require observation, even when they supply other evidence callbacks.
+  const recognising = request.guestEvidence?.introduced !== undefined && !isWorldWatcher(context);
+  assertWorldCommandContext(context, audience, acting || recognising ? undefined : OBSERVE_GRANT);
   if (
     principalId !== attachment.principalId ||
     !context.privacyCeiling.allowedCategories.includes("public_scene")
@@ -908,11 +923,13 @@ export async function readScenePerceptions(
     principalId,
     privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
   };
-  const installed = await reader.installedResources(
-    authorization,
-    audience,
-    request.describe ? ["policies", "archetypes"] : "policies",
-  );
+  const installed =
+    (recognising ? request.guestEvidence?.lookResources : undefined) ??
+    (await reader.installedResources(
+      authorization,
+      audience,
+      request.describe ? ["policies", "archetypes"] : "policies",
+    ));
   const resources = installed.resources
     .filter((r) => r.kind === "policies")
     .map(({ id, version, content, path }) => ({
@@ -930,7 +947,8 @@ export async function readScenePerceptions(
   );
   const visitors = declared ? parseVisitorPolicy(declared.value) : undefined;
   if (!policy && !visitors && !request.describe) return { disabled: true, frames: [] };
-  const stored = request.stored ?? (await reader.hydrate(authorization, audience));
+  const glance = request.guestEvidence?.glance;
+  const stored = request.stored ?? glance ?? (await reader.hydrate(authorization, audience));
   if (stored.packContentHash !== installed.contentHash)
     throw new AuthorizationRefusedError("scene pack changed");
   const head = stored.coveredHeadSequence;
@@ -1180,7 +1198,13 @@ export async function readScenePerceptions(
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
-  const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
+  // A glance omits distant bodies and things. Resume only from a complete world image.
+  let resumeState = glance ? undefined : state;
+  const finish = () => ({
+    cursor,
+    ...(resumeState && { start: { cursor, state: resumeState, sequence: head } }),
+    frames,
+  });
   if (
     request.after === undefined
       ? !request.cursor || request.cursor === cursor
@@ -1212,11 +1236,14 @@ export async function readScenePerceptions(
     description: string;
     spaceId: SpaceId;
   }[] = [];
-  const heard = request.absent
-    ? sensing && (await mayVisit())
-      ? []
-      : undefined
-    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
+  // Private hearing captions carry no speaker or participants. Recognition still needs
+  // the same visitor admission for the named events in the scene history.
+  const heard =
+    request.absent || recognising
+      ? sensing && (await mayVisit())
+        ? []
+        : undefined
+      : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
   for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
@@ -1304,7 +1331,11 @@ export async function readScenePerceptions(
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
-    undefined,
+    glance
+      ? (complete) => {
+          resumeState = complete;
+        }
+      : undefined,
     request.guestEvidence?.replayed,
   )) {
     if (page?.complete()) return finish();
@@ -1738,10 +1769,25 @@ export async function readScenePerceptions(
           detailLevel: "full",
           description: clipped(description),
         });
+        request.guestEvidence?.introduced?.(hold.asker.personaId);
+        if (hold.helper.kind === "persona")
+          request.guestEvidence?.introduced?.(hold.helper.personaId);
       }
     }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
+    const saw = request.guestEvidence?.introduced;
+    if (
+      saw &&
+      !dark &&
+      placeIn(at) &&
+      (await sees()) &&
+      (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+    ) {
+      for (const body of at.visitors ?? [])
+        if (body.spaceId === spaceId && !screenedByCover(at, spaceId, body.coverId))
+          saw(body.personaId);
+    }
     const doer: WorldPersonaId | undefined = actingPersona;
     if ((handled || media) && visitors && doer) {
       const own =
@@ -1913,6 +1959,10 @@ export async function readScenePerceptions(
           },
           { personId: from.personaId, placeId: gift.spaceId },
         );
+        if (involved) {
+          request.guestEvidence?.introduced?.(from.personaId);
+          request.guestEvidence?.introduced?.(to.personaId);
+        }
       }
     }
     const tellChange = (

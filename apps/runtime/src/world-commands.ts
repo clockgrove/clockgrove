@@ -1177,6 +1177,7 @@ export class PostgreSqlCommandOwner {
               scope,
               context,
               head: state.coveredHeadSequence,
+              stored: state,
               state: stored,
               sight: await this.visitorSight(read),
               person: (id) => publicVisitor(stored, id),
@@ -1363,6 +1364,7 @@ export class PostgreSqlCommandOwner {
     return {
       read: {
         authorization,
+        reader: this.reader,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
@@ -1412,16 +1414,18 @@ export class PostgreSqlCommandOwner {
   private async projectLook(
     read: Pick<
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
-      "authorization" | "resources" | "visitor" | "watching"
+      "reader" | "authorization" | "resources" | "visitor" | "watching"
     > & {
       readonly playerNames?: ReadonlyMap<string, string> | undefined;
-      readonly state: {
-        readonly document: { readonly state: WorldState };
-        readonly coveredHeadSequence: bigint;
-        readonly clockPolicy?:
-          | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]["clockPolicy"]
-          | undefined;
-      };
+      readonly state:
+        | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]
+        | {
+            readonly document: { readonly state: WorldState };
+            readonly coveredHeadSequence: bigint;
+            readonly clockPolicy?:
+              | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]["clockPolicy"]
+              | undefined;
+          };
     },
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
@@ -1450,7 +1454,10 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      ...(!watching && { roles: context.roles }),
+      ...(!watching && {
+        roles: context.roles,
+        history: { reader: read.reader, context, ...("partitionId" in state && { stored: state }) },
+      }),
       watching,
       clockPolicy: state.clockPolicy,
     });

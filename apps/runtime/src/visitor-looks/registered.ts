@@ -15,6 +15,7 @@ import type {
   SightedRead,
   Standing,
 } from "./family.js";
+import { recognisedLook } from "./people.js";
 
 // Every file in families/, as scripts/source-lists.mjs lists them.
 const listed: {
@@ -42,15 +43,16 @@ export const glancedThings = (standing: Standing): readonly string[] =>
 
 /** Everything the families add to a look, in the order clients see it. */
 export async function lookFields(
-  look: Look & { readonly play: boolean },
-): Promise<Partial<LookFields>> {
+  input: Look & { readonly play: boolean; readonly history?: Parameters<typeof recognisedLook>[1] },
+): Promise<Partial<LookFields> & { readonly introductions?: readonly string[] }> {
+  const look = await recognisedLook(input, input.history);
   const fields: Partial<LookFields> = {};
   const { watching, play } = look;
   for (const part of lookParts) {
     if ((!play && part.playOnly) || (watching && part.playerOnly)) continue;
     Object.assign(fields, await part.show(look));
   }
-  return fields;
+  return look.introductions ? { ...fields, introductions: [...look.introductions] } : fields;
 }
 
 /** The acts this world has for one visitor beside those a look lists. */
