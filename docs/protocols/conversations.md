@@ -98,8 +98,9 @@ Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions r
 readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
 
 - The message ID is the turn key. Talk accepts up to 1,018 UTF-8 bytes so the answer's ID
-  fits the 1,024-byte read limit after appending `:reply`. A message ID ending in `:reply` is a bad request. So is one that starts with `guest-talk:`, which names a turn the
-  server began for a guest's own words.
+  fits the 1,024-byte read limit after appending `:reply`. A message ID ending in `:reply` is a bad
+  request. So is one that starts with `guest-talk:`, which names a turn the server began for a
+  guest's own words.
 - A retry of the same message joins, resumes or answers its turn and adds no message. Other
   text under the same ID answers `409 message_id_reused`.
 - While another turn of the session runs, a new message answers `409 conversation_busy`. A turn

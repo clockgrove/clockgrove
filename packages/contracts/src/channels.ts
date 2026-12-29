@@ -1,7 +1,4 @@
-import { boundedId as decodeChannelId } from "./bounded-id.js";
-
-export { decodeChannelId };
-
+import { boundedId } from "./bounded-id.js";
 import type { BrowserScope } from "./browser-protocol.js";
 import type { ConversationSessionParticipant } from "./conversations.js";
 import type { PrincipalId } from "./ids.js";
@@ -50,6 +47,10 @@ export interface InboundEnvelope {
   readonly replyMetadata: { readonly messageId: string } | null;
   readonly authorityMode: "member";
   readonly idempotencyKey: string;
+}
+
+export function decodeChannelId(value: unknown, path: string): string {
+  return boundedId(value, path);
 }
 
 export function decodeConversationChannel(value: unknown, path: string): ConversationChannel {

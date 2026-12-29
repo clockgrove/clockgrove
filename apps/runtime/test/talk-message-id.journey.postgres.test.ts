@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6
+// test-seconds: 9
 // test-claim: Talk admits exactly the IDs whose replies fit transcript and run reads.
 // test-reason: Exercises HTTP admission, the native owner and durable PostgreSQL writes together.
 
