@@ -206,6 +206,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
         act.personaId,
         visitorDark(policy, spaceId, state, act.senses),
         act.perception?.policy,
+        policy,
       ),
     };
 

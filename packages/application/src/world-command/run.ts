@@ -208,7 +208,17 @@ export async function runWorldCommand(
       : undefined;
   // Any act may set off another player's standing one, which residents may perceive.
   const perceives = behavior !== undefined || games !== undefined;
-  const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
+  const declared = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
+  // Recovery may be catching up a joint carry even when this command did not lift anything.
+  const liftMap = declared?.liftMap ?? installed;
+  const liftFacts =
+    declared && liftMap
+      ? (ports.visitors?.facts ?? facts ?? (await ports.behavior.visitorFactsFor?.()))
+      : undefined;
+  const perception =
+    declared && liftMap
+      ? { ...declared, liftMap: { ...liftMap, ...(liftFacts && { facts: liftFacts }) } }
+      : declared;
   const advances = games?.games?.some((game) =>
     game.turns?.phases.some((phase) => "advance" in phase && phase.advance),
   );
