@@ -360,6 +360,7 @@ it("rejects unused needs at the offending field", async () => {
       (use) => [{ kind: "use", use, targetId }, "use"] as const,
     ),
     [{ kind: "use", use: "hit", targetId: containerId }, "use"],
+    [{ kind: "use", use: "lead", targetId: "beacon.master" }, "use"],
   ] as const)
     await expect(living((policy) => declare(policy, false, [need(when, "No.")]))).rejects.toThrow(
       `needs[0].when.${field}`,

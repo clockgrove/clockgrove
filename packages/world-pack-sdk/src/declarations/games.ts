@@ -46,11 +46,18 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
               sense === "light" || sense === "extinguish"
                 ? policy.entities.some((item) => item.light)
                 : (sense === "listen" && policy.standingSounds?.length) ||
-                  policy.entities.some((item) => item.discoverBy === sense) ||
-                  policy.stateConditions?.some(
-                    (rule) =>
-                      rule.state === "found" && rule.actions?.some((action) => action === sense),
-                  );
+                  policy.entities.some((item) => {
+                    if (!item.discoverBy) return false;
+                    const actions = policy.stateConditions?.find(
+                      (rule) => rule.entityId === item.id && rule.state === "found",
+                    )?.actions;
+                    return actions
+                      ? actions.some(
+                          (action) =>
+                            action === sense || (action === "referee" && item.discoverBy === sense),
+                        )
+                      : item.discoverBy === sense;
+                  });
             if (!available)
               report(
                 "INVALID_POLICY",

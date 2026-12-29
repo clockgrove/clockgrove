@@ -962,7 +962,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
-    const discovery = settled.discovery;
+    const discovery = "discovery" in settled ? settled.discovery : undefined;
     const sense =
       discovery && act.policy.entities.find((item) => item.id === discovery.objectId)?.discoverBy;
     const denial = missingPiece(

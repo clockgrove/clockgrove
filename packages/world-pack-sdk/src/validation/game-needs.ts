@@ -14,8 +14,8 @@ export function checkGameNeeds(
   behavior: WorldBehaviorPolicy | null,
 ) {
   if (!policy.games?.some((game) => game.needs?.length)) return;
-  const values = new Map(facts.map((row) => [JSON.stringify([row.subject, row.fact]), row.value]));
-  const fact = (id: string, name: string) => values.get(JSON.stringify([id, name]));
+  const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
+  const fact = (id: string, name: PlainFactRecord["fact"]) => values.get(`${id}\n${name}`)?.value;
   const material = (id: string) => {
     const actor = actors.get(id);
     const value = fact(id, "material") ?? actor?.material;
@@ -42,11 +42,17 @@ export function checkGameNeeds(
           return (
             use === "hit" && !!policy.playerNeeds?.harmSteps?.blow && tool((id) => !!material(id))
           );
+        if (values.get(`${target}\ncondition`)?.status === "sealed") return false;
         const kind = material(target);
         if (!kind || !tool((id) => !!material(id))) return false;
         if (use === "hit") return !policy.entities.find((item) => item.id === target)?.protected;
         const knows = fact(VISITOR_BODY, "mends");
-        return kind !== "loose" && Array.isArray(knows) && knows.includes(kind);
+        return (
+          values.get(`${target}\nmass`)?.status !== "sealed" &&
+          kind !== "loose" &&
+          Array.isArray(knows) &&
+          knows.includes(kind)
+        );
       }
       case "lead":
         return (
