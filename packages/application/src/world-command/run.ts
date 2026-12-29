@@ -289,7 +289,12 @@ export async function runWorldCommand(
     : undefined;
   // A command can also settle a sealed choice, standing work or a resident round.
   const guards =
-    (family?.checksGuards || sealed || installed?.workActs?.length || timedMap && placementPolicy?.residentRounds?.length) && beliefs && perception?.deeds?.encounters?.includes("guard")
+    (family?.checksGuards ||
+      sealed ||
+      installed?.workActs?.length ||
+      (timedMap && placementPolicy?.residentRounds?.length)) &&
+    beliefs &&
+    perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
   const personaId = command.attribution.personaId;

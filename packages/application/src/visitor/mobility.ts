@@ -32,7 +32,8 @@ import {
   carriedLoad,
   decideVisitorMobility,
   feltOnLift,
-  guardedTaking, guardingOwners,
+  guardedTaking,
+  guardingOwners,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
@@ -511,14 +512,24 @@ export function refusedMovement(
 /** Only a present owner who knows of harm to their property can intervene. */
 export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
   if (!act.locked.guardEvidence?.length) return;
-  if (guardedTaking(
-    act.state, act.policy, act.behavior.policy.ownership,
-    guardingOwners(act.locked.guardEvidence, act.perception?.relationships),
-    act.perception?.policy, act.spaceId, act.senses, objectId, act, taking,
-  )) return {
-    ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
-    visitorDenial: "policy-denied",
-  };
+  if (
+    guardedTaking(
+      act.state,
+      act.policy,
+      act.behavior.policy.ownership,
+      guardingOwners(act.locked.guardEvidence, act.perception?.relationships),
+      act.perception?.policy,
+      act.spaceId,
+      act.senses,
+      objectId,
+      act,
+      taking,
+    )
+  )
+    return {
+      ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
+      visitorDenial: "policy-denied",
+    };
 }
 
 /** Moves one thing within the visitor's room and records it. */

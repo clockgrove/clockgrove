@@ -355,10 +355,22 @@ function attempt(
   )
     return;
   const search = context.input.search;
-  if (step.kind !== "drop" && guardedTaking(
-    state, map, context.input.pack.pack.policy.ownership, search?.guards, search?.perception,
-    visitor.spaceId, senses, objectId, undefined, actorId,
-  )) return;
+  if (
+    step.kind !== "drop" &&
+    guardedTaking(
+      state,
+      map,
+      context.input.pack.pack.policy.ownership,
+      search?.guards,
+      search?.perception,
+      visitor.spaceId,
+      senses,
+      objectId,
+      undefined,
+      actorId,
+    )
+  )
+    return;
   const payload = { actorId, spaceId, objectId };
   if (step.kind === "drop" || step.kind === "swap") {
     const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;

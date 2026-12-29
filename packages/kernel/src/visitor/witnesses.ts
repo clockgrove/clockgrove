@@ -9,15 +9,14 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  type Holder,
   isCharacter,
   type OwnershipPolicy,
-  type Holder,
   type VisitorIdentity,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { ownerToDoers, thingsInside } from "../cognition/deeds.js";
-import { containerOpen } from "./possessions.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
   type DetailLevel,
@@ -32,6 +31,7 @@ import { sensesOf, visitorsOf } from "./bodies.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
+import { containerOpen } from "./possessions.js";
 
 /** The living characters who see a visitor look closely at something or make a failed attempt. */
 export function examiningWitnesses(
@@ -195,13 +195,27 @@ export function guardedTaking(
   if (residentId) doers.push({ kind: "character", objectId: residentId });
   const doer = residentId ?? visitor!.personaId;
   const { seen, reduced } = handlingAudience(
-    state, spaceId, map, senses, perception, objectId, residentId ? undefined : visitor, residentId,
+    state,
+    spaceId,
+    map,
+    senses,
+    perception,
+    objectId,
+    residentId ? undefined : visitor,
+    residentId,
   );
-  const inside = thingsInside(state, objectId, container => containerOpen(map.mobility, container));
-  return [objectId,...inside].some(id => {
-    const {ownerId, allowed} = ownerToDoers(state,ownership,id,doer,doers);
-    return ownerId !== undefined && ownerId !== doer && !allowed && guards.has(ownerId) &&
-      (seen.some(actor => actor === ownerId) || reduced.some(actor => actor === ownerId));
+  const inside = thingsInside(state, objectId, (container) =>
+    containerOpen(map.mobility, container),
+  );
+  return [objectId, ...inside].some((id) => {
+    const { ownerId, allowed } = ownerToDoers(state, ownership, id, doer, doers);
+    return (
+      ownerId !== undefined &&
+      ownerId !== doer &&
+      !allowed &&
+      guards.has(ownerId) &&
+      (seen.some((actor) => actor === ownerId) || reduced.some((actor) => actor === ownerId))
+    );
   });
 }
 
