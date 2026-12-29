@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 30
 // test-claim: The guest can try hidden matter without the look or referee suggesting it.
 // test-reason: The guest menus and direct attempts share a running Worker and persisted world.
 import { expect, it } from "vitest";

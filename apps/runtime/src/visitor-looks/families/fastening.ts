@@ -1,6 +1,7 @@
 import { personaHolder } from "@clockgrove/domain";
 import {
   barRoles,
+  canOfferMatter,
   consentDenial,
   containerOpen,
   decideFastening,
@@ -59,9 +60,9 @@ async function available(look: Look) {
     if (state.elements?.things[objectId]?.ash || !item || thing.id !== visitorHandle(policy, item))
       continue;
     const seen = inView.get(objectId)!;
-    visible.push({ id: objectId, thing, seen });
-    if (seen.held && !policy.secretElements?.has(objectId))
-      heldTools.push({ objectId, id: thing.id });
+    const publicMatter = canOfferMatter(map, seen.entity);
+    visible.push({ id: objectId, thing, seen, publicMatter });
+    if (seen.held && publicMatter) heldTools.push({ objectId, id: thing.id });
   }
   function offer(
     target: string,
@@ -85,7 +86,7 @@ async function available(look: Look) {
   const boards = new Set<string>();
   const targets = new Set<string>();
   const matterThings: InView[] = [];
-  for (const { id, thing, seen } of visible) {
+  for (const { id, thing, seen, publicMatter } of visible) {
     const { entity, held, loose } = seen;
     if (policy.carrying && visitorFact(map, id, "propulsion")) {
       if (loose || held) {
@@ -106,17 +107,13 @@ async function available(look: Look) {
         thing.id,
         thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state),
       );
-      if (
-        loose &&
-        !policy.secretElements?.has(id) &&
-        !consentDenial(map, state, { ...observer, spaceId }, [id])
-      ) {
+      if (loose && publicMatter && !consentDenial(map, state, { ...observer, spaceId }, [id])) {
         const roles = barRoles(map, state, entity, held);
         if (roles?.board) boards.add(id);
         if (roles?.target) targets.add(id);
       }
     }
-    if (policy.secretElements?.has(id)) continue;
+    if (!publicMatter) continue;
     const matter = substance(map, entity);
     if (!matter) continue;
     matterThings.push(seen);

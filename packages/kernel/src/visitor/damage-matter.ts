@@ -100,6 +100,18 @@ function injuryStep(thing: WorldEntity, initial: unknown) {
   return physical === "whole" && thing.useCondition?.mark ? "marked" : physical;
 }
 
+/** Suggestions must not disclose a hidden property by what a thing can do.
+ * Direct attempts still use the full substance, even after a private lift reading. */
+// package-export
+export function canOfferMatter(policy: CarryingMap, thing: WorldEntity) {
+  const { objectId, partOf } = thing;
+  return (
+    !policy.secretElements?.has(objectId) &&
+    !facts.some((fact) => visitorFactRecord(policy, objectId, fact)?.secret) &&
+    !(partOf && visitorFactRecord(policy, partOf, "material")?.secret)
+  );
+}
+
 /** A thing's matter: one unit's, or with `all` that of every unit together. */
 // package-export
 export function substance(policy: CarryingMap, thing: WorldEntity, all = false) {

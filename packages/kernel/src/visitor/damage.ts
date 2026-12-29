@@ -64,7 +64,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -128,6 +128,7 @@ export function* mendingMaterials<T extends { entity: WorldEntity }>(
   cause: EventId = decodeOpaqueId("mend-preview", "EventId"),
 ) {
   if (tool.objectId === target.objectId) return;
+  if (visitorFactRecord(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends")?.secret) return;
   const struck = substance(policy, target);
   // Only reassembly can mend a whole piece. Let the command decide which pieces fit.
   if (!struck || (struck.step === "whole" && !rejoinable(target))) return;
