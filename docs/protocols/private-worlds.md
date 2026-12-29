@@ -37,7 +37,7 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   Repeating a start key replaces the start invitation. Other invitations coexist. Set `singleUse: true` for one admission.
   Withdrawal ends all of that kind. Existing members stay. A full world refuses new play invitations
   (`world-full`). A stopped game refuses both kinds (`world-over`). Earlier invitations still work and
-  joining players see `over` and `gameOver`. A taken name or full world cancels a newcomer's membership.
+  joining players see `over` and `gameOver`. A refused join, including a name rejected before recording the command, cancels a newcomer's membership and releases any single-use reservation.
   Retry with the invitation and town token.
 - A player can send `permanent: true` on `visitor.leave` to give up return rights across all places. Another player must remain to lead.
   Even with `anyone`, only a play invitation issued after departure admits that person again.

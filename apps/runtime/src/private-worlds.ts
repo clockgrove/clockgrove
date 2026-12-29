@@ -107,6 +107,7 @@ export interface PrivateWorldsPort {
     text: string,
     operation?: string,
   ): Promise<boolean>;
+  cancelEntry(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | "removed" | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
@@ -286,6 +287,16 @@ export function privateWorldsPort(
       if (!("status" in entered)) await attended(town.tenantId, entered);
       return entered;
     },
+    cancelEntry: (scope, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          await client.query("SELECT clockgrove.settle_entry($1,$2,$3,false)", [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]);
+        }),
+      ),
     enter: async (context, way) => {
       const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
       if (entered === "removed") return entered;

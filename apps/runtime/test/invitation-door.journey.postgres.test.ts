@@ -49,6 +49,8 @@ it("checks open invitations and settles membership only for a successful join", 
       "not-invited",
     );
   };
+  await refused(once.invitation, "4111 1111 1111 1111", "sensitive-text");
+  expect(await members()).toBe(initial);
   await refused(once.invitation, "Ada", "name-taken");
   expect(await members()).toBe(initial);
   const ben = await ok("play_join", { invitation: once.invitation, name: "Ben" });

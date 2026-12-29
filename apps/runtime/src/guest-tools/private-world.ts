@@ -140,11 +140,7 @@ export async function enterWorld(
             }
           : {}),
         ...(await join(shared, bound, allowSkip, name, context.member).catch((error: unknown) => {
-          if (
-            error instanceof SharedRefusal &&
-            (error.body.error === "name-taken" || error.body.error === "world-full")
-          )
-            throw new SharedRefusal({ ...error.body, token });
+          if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
           throw error;
         })),
       };
