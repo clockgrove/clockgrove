@@ -514,10 +514,16 @@ export function draftOf(
   firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
   /** The event of another place the whole command answers. */
   answered?: EventId,
+  response?: "choice" | "trust" | "doubt" | "rule",
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
   const { payload, hash } = sealKernelPayload(event, {
+    ...(response &&
+      (event.type === "character.called" ||
+        event.type === "character.left" ||
+        event.type === "character.arrived" ||
+        event.type === "exchange.ended") && { response }),
     ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
   });

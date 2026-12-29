@@ -37,6 +37,19 @@ definePlayTool({
         throw refuse("Pass damage alone.");
       return history({ damage: true });
     }
+    if (
+      day !== undefined &&
+      (eventIds === undefined ||
+        thing !== undefined ||
+        before !== undefined ||
+        gameId !== undefined)
+    )
+      throw refuse("Pass day with eventIds alone.");
+    if (
+      before !== undefined &&
+      (thing === undefined || eventIds !== undefined || gameId !== undefined)
+    )
+      throw refuse("Pass before with thing alone.");
     if (gameId !== undefined) {
       if (
         eventIds !== undefined ||

@@ -225,6 +225,7 @@ export function residentResponse(
   payload: object,
   cause: string,
   answeredCall?: ObjectId,
+  response: "choice" | "trust" | "doubt" | "rule" = "rule",
 ) {
   const { command } = request;
   const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
@@ -255,7 +256,7 @@ export function residentResponse(
       schedules: state.schedules,
       holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
     },
-    { offset, map: installed, answeredCall },
+    { offset, map: installed, answeredCall, response },
     undefined,
     perception,
   );

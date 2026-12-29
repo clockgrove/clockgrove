@@ -1,0 +1,107 @@
+// test-tier: 1
+// test-seconds: 15
+// test-claim: Guest why distinguishes resident acts, protects cues and identifies the player's causes.
+// test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
+import { expect, it } from "vitest";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
+import { hall, keeper } from "./living-play.js";
+
+it("explains only the acts and reasons this player could notice", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const world = await start("why", true, undefined, {
+    time: "play",
+    steadyWeather: true,
+    modelsOff: true,
+    tellDeeds: true,
+    decisionAndTideIntervalMs: 60000n,
+    policy: {
+      livingOnly: true,
+      carrying: true,
+      residentRounds: [
+        {
+          actorId: keeper,
+          startSpaceId: hall,
+          intervalMs: 10000,
+          steps: [{ kind: "go", exit: "north" }],
+        },
+      ],
+      residentDecisions: ["trust", "doubt"].map((cue, i) => ({
+        id: "response" + i,
+        actorId: keeper,
+        spaceId: hall,
+        when: { kind: "act", label: "Ask " + i },
+        choices: [
+          { id: "answer", label: "Private reason", cue, effect: { kind: "say", line: "Listen." } },
+          { id: "quiet", label: "Secret place", effect: { kind: "quiet" } },
+        ],
+        fallback: "answer",
+      })),
+    },
+  });
+  const { call } = world;
+  const run = async (name: string, args: object = {}) => {
+    const result = await call(name, { ...args });
+    expect(result.error, result.text).toBe(false);
+    return result.value;
+  };
+  const { token } = await run("play_join", { name: "Ada" });
+  const other = (await run("play_join", { name: "Bob" })).token;
+  const act = async (action: object) => {
+    const result = await run("play_act", { token, action });
+    expect(result.outcome).toMatchObject({ status: "committed" });
+  };
+  for (const args of [
+    { day: 1 },
+    { thing: keeper, day: 1 },
+    { eventIds: ["x"], before: "x" },
+    { before: "x" },
+  ]) {
+    const result = await call("play_why", { token, ...args });
+    expect(result.value).toMatchObject({
+      error: "invalid_tool_input",
+      reason: "day" in args ? "Pass day with eventIds alone." : "Pass before with thing alone.",
+    });
+  }
+  const { read } = journalOf(world);
+  const last = async (type: string) =>
+    (
+      await read(
+        "SELECT event_id FROM clockgrove.events WHERE event_type=$1 ORDER BY journal_position DESC LIMIT 1",
+        [type],
+      )
+    )[0]!.event_id;
+  const open = async (token: string, id: string) =>
+    (await run("play_why", { token, eventIds: [id] })).events;
+  for (const [i, reason] of [
+    "They trust you.",
+    "They are not ready to confide in you.",
+  ].entries()) {
+    await act({ kind: "encounter", label: "Ask " + i });
+    await run("play_look", { token: other });
+    const id = await last("character.called");
+    const mine = await open(token, id);
+    expect(mine).toMatchObject([
+      {
+        text: expect.stringContaining("Listen."),
+        why: {
+          private: true,
+          explanation: "It was their choice. " + reason,
+          causes: [
+            { eventId: await last("VisitorSpeech"), you: true, text: "You made this gesture." },
+          ],
+        },
+      },
+    ]);
+    const theirs = await open(other, id);
+    expect(theirs).toMatchObject([{ why: { explanation: "It was their choice." } }]);
+    expect(JSON.stringify(theirs)).not.toMatch(
+      /trust|confide|"you":true|Private reason|Secret place/,
+    );
+    expect(await open(token, await last("visitor.decision"))).toEqual([]);
+  }
+  await act({ kind: "wait", minutes: 1 });
+  expect(await open(token, await last("character.left"))).toMatchObject([
+    { why: { explanation: "They were making their rounds." } },
+  ]);
+  expect(await open(token, await last("character.arrived"))).toEqual([]);
+});

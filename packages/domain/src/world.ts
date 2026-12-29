@@ -274,6 +274,7 @@ export interface DecisionTrace {
 }
 
 export interface WorldEventScope {
+  readonly onRound?: true;
   readonly waterHarm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly playerVitals?: readonly PlayerVitals[];
   readonly tenantId: TenantId;

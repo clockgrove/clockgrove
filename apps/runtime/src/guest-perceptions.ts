@@ -23,6 +23,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
+import { explanation, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import {
   DANGER,
@@ -72,28 +73,45 @@ type PerceivedEvent = Perception & { eventId: string };
 
 interface Evidence {
   injury: boolean;
+  origin?: ReturnType<typeof residentOrigin>;
   visible: PerceivedEvent;
   reasonCode: string;
   modality: string;
   cause: string | undefined;
 }
 
-function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
+function openEvents(
+  evidence: Map<string, Evidence>,
+  own: Map<string, string>,
+  ids: readonly string[],
+) {
   // Resolve every hop against the listener's projection. Hidden and unknown ids are indistinguishable.
   const events = [];
   for (const id of new Set(ids)) {
     const event = evidence.get(id);
     if (!event) continue;
     const { cause, reasonCode, modality, visible } = event;
-    const causes: PerceivedEvent[] = [];
+    const causes: (PerceivedEvent & { you?: true })[] = [];
     const seen = new Set([id]);
-    let parent = cause && evidence.get(cause);
-    while (parent && !seen.has(parent.visible.eventId)) {
-      seen.add(parent.visible.eventId);
-      causes.push(parent.visible);
-      parent = parent.cause && evidence.get(parent.cause);
+    let next = cause;
+    while (next && !seen.has(next)) {
+      seen.add(next);
+      const parent = evidence.get(next);
+      const mine = own.get(next);
+      if (parent) causes.push({ ...parent.visible, ...(mine && { you: true as const }) });
+      else if (mine)
+        causes.push({ eventId: next, category: "act", private: true, you: true, text: mine });
+      next = parent?.cause;
     }
-    events.push({ ...visible, why: { reasonCode, modality, causes } });
+    events.push({
+      ...visible,
+      why: {
+        reasonCode,
+        modality,
+        ...explanation(event.origin, !!cause && own.has(cause)),
+        causes,
+      },
+    });
   }
   return events;
 }
@@ -177,6 +195,7 @@ export async function readGuestPerceptions(
   let count = 0;
   const full = () => pageable && page?.before !== undefined && count >= page.before;
   const evidence = new Map<string, Evidence>();
+  const own = new Map<string, string>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   const through = page?.at === "last" ? head : consumed;
@@ -203,6 +222,7 @@ export async function readGuestPerceptions(
       : undefined;
     const complete = () => history?.complete() ?? full();
     let admitted = inStay || !!changedThings || !again || watchedFrom !== null;
+    let current: { id: string; origin: ReturnType<typeof residentOrigin> } | undefined;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -226,6 +246,15 @@ export async function readGuestPerceptions(
             page: {
               through: follow ? head : through,
               complete,
+            },
+          }),
+          ...(eventIds && {
+            transition(_before, _at, event, onRound) {
+              if (event.partitionSequence > through) return;
+              const mine = ownAct(event, context);
+              if (mine && (admitted || event.type === "VisitorTransition"))
+                own.set(event.eventId, mine);
+              current = { id: event.eventId, origin: residentOrigin(event, onRound) };
             },
           }),
           joined(sequence) {
@@ -296,7 +325,11 @@ export async function readGuestPerceptions(
                 evidence.set(eventId, {
                   injury: frame.resolverVersion === HARM_RESOLVER,
                   visible: { ...item, eventId },
-                  cause: causationId,
+                  cause: causationId ?? source.attribution?.immediateCauseId,
+                  origin:
+                    frame.detailLevel === "full" && current?.id === eventId
+                      ? current.origin
+                      : undefined,
                   reasonCode: frame.reasonCode,
                   modality: frame.modality,
                 });
@@ -416,7 +449,7 @@ export async function readGuestPerceptions(
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
     ...(change && { change }),
-    ...(eventIds && { events: openEvents(evidence, eventIds) }),
+    ...(eventIds && { events: openEvents(evidence, own, eventIds) }),
   };
 }
 

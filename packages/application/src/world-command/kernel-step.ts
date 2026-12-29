@@ -172,6 +172,7 @@ export function runKernel(
   kernel: WorldKernel,
   locked: LockedPartitionState,
   resident?: {
+    readonly response: "choice" | "trust" | "doubt" | "rule";
     readonly answeredCall?: WorldKernelInput["answeredCall"];
     readonly offset: number;
     readonly map: InstalledVisitorPolicy | undefined;
@@ -771,6 +772,7 @@ export function runKernel(
       recorded,
       firing,
       message?.eventId,
+      resident?.response,
     ),
   );
   const dispatches = worldReactionDispatches(request, events);

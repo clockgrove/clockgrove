@@ -18,6 +18,7 @@ interface ResidentDecision {
   readonly choices: readonly {
     readonly id: string;
     readonly label: string;
+    readonly cue?: "trust" | "doubt";
     readonly effect:
       | { readonly kind: "say"; readonly line: string }
       | { readonly kind: "quiet" }
@@ -112,9 +113,17 @@ function readDecisions(
     const names = new Set<string>();
     const choices = list(raw.choices, at + ".choices").map((item, j) => {
       const here = at + ".choices[" + j + "]";
-      const choice = exact(item, ["id", "label", "effect"], [], here, "INVALID_POLICY");
+      const choice = exact(item, ["id", "label", "effect"], ["cue"], here, "INVALID_POLICY");
+      const cue = choice.cue;
+      if (cue !== undefined && cue !== "trust" && cue !== "doubt")
+        fail("INVALID_POLICY", here + ".cue", "expected trust or doubt");
       return {
         id: unique(choice.id, here + ".id", names),
+        ...(cue === "trust"
+          ? { cue: "trust" as const }
+          : cue === "doubt"
+            ? { cue: "doubt" as const }
+            : {}),
         label: spokenLine(choice.label, here + ".label"),
         effect: effect(choice.effect, here + ".effect", exits),
       };

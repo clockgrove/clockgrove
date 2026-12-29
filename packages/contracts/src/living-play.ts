@@ -300,7 +300,15 @@ const game = fields({
 const perceivedEvent = fields({
   eventId: string,
   text: maybe(string),
-  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+  why: maybe(
+    fields({
+      reasonCode: string,
+      modality: maybe(string),
+      explanation: maybe(string),
+      private: maybe(flag),
+      causes: list(record),
+    }),
+  ),
 });
 const published = { eventId: string, category: string, text: string };
 const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });

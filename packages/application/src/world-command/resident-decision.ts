@@ -118,7 +118,7 @@ export function decideEncounter(
     resident.containment?.containerId
   )
     return step;
-  const apply = ({ effect }: Point["choices"][number]) => {
+  const apply = ({ effect, cue }: Point["choices"][number]) => {
     const respond = (type: "character.go" | "character.call", payload: object) =>
       residentResponse(
         acting,
@@ -129,6 +129,8 @@ export function decideEncounter(
         type,
         { schemaVersion: 1, ...payload },
         cause.eventId,
+        undefined,
+        cue ?? "choice",
       );
     if (effect.kind === "quiet") return;
     if (effect.kind === "say") return respond("character.call", { text: effect.line });
