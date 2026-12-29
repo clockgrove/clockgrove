@@ -599,6 +599,7 @@ export function visitorDiscoveryCandidates(
   policy: VisitorMap,
   current: MobilityState,
   visitor: Here,
+  known?: (item: Item, rule: Condition | undefined) => void,
 ) {
   const local = reachable(policy, current, visitor);
   if (!local) return;
@@ -606,7 +607,11 @@ export function visitorDiscoveryCandidates(
   const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
     [];
   for (const item of visitorItemsOf(policy, local.keys())) {
-    if (!item.discoverBy || (visible && item.group) || discovered(visitor, item.id)) continue;
+    if (!item.discoverBy || (visible && item.group)) continue;
+    if (discovered(visitor, item.id)) {
+      known?.(item, foundCondition(policy, item.id));
+      continue;
+    }
     const entity = local.get(item.id)!;
     const rule = foundCondition(policy, item.id);
     const fact: Discovery = {

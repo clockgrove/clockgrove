@@ -121,7 +121,7 @@ const unseenProperty = {
     "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
 } as const;
 
-function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
+export function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
   return (
     !!visitorItemById(policy, id) &&
     visitorRoomSight(policy, taker.spaceId, state, taker.senses).visible &&
@@ -151,6 +151,22 @@ export function damageDenial(
   return { ...denied, reason: `That would bring down ${names.join(", ")}. ${denied.reason}` };
 }
 
+export function burningSupports(state: WorldState) {
+  if (!state.structure?.length || !state.elements) return [];
+  const parts = new Set(state.structure.map((p) => p.id));
+  const { fuels, things } = state.elements;
+  return fuels
+    .filter(
+      ({ id, sealed, unburnable }) =>
+        parts.has(id) &&
+        things[id]?.heat === "burning" &&
+        !things[id]?.ash &&
+        !unburnable &&
+        !sealed.includes("heat"),
+    )
+    .map(({ id }) => id);
+}
+
 /** Check every fire, but explain only losses predictable from visible flames.
  * An unseen second support must not disclose the fate of a visible load. */
 export function fireDenial(
@@ -161,18 +177,7 @@ export function fireDenial(
   igniting = false,
 ) {
   if (!policy.consent || !state.structure?.length || !state.elements) return;
-  const parts = new Set(state.structure.map((p) => p.id));
-  const { fuels, things } = state.elements;
-  const burning = fuels
-    .filter(
-      ({ id, sealed, unburnable }) =>
-        parts.has(id) &&
-        things[id]?.heat === "burning" &&
-        !things[id]?.ash &&
-        !unburnable &&
-        !sealed.includes("heat"),
-    )
-    .map(({ id }) => id);
+  const burning = burningSupports(state);
   if (!igniting && !burning.length) return;
   const { affected, falling } = project(burning);
   const check = (ids: readonly string[], falls: readonly string[] | undefined) =>

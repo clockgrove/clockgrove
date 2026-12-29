@@ -10,6 +10,8 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  type BringingItem,
+  type BroughtThing,
   canonicalSerialize,
   createDeterministicIdSource,
   createScheduleQueue,
@@ -154,6 +156,7 @@ export async function living(
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = { ...born, ...(trading && { trades: [] }) };
   let acts = 0;
+  let brought: readonly BroughtThing[] = [];
   /** The remain-in-region schedules of whatever `dwell` named. */
   let dwelling: ReturnType<typeof createWorldSchedules> = [];
 
@@ -164,6 +167,7 @@ export async function living(
     payload: object,
     clockPolicy?: TimelineClockPolicy,
     wallTime = 1000n,
+    bringing?: BringingItem,
   ) {
     const byCharacter = who === "beacon.pilot" || who === "beacon.master";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
@@ -297,6 +301,8 @@ export async function living(
               bodies.find(({ personaId }) => personaId === persona),
             ),
             visitorListeners: bodies,
+            bringing,
+            brought,
             players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
             visitorRoles: Object.fromEntries(
               [...led, ...standing, ...roundPlayers(command, state)].map((body) => [
@@ -334,6 +340,7 @@ export async function living(
     // The journal alone gives the state the act left.
     const told: WorldEvent[] = [];
     const replayed = append.events.reduce((at, event) => {
+      if (event.type === "visitor.brought") brought = [...brought, event.payload as BroughtThing];
       if (changesWorld(event.type)) return replayVisitorEvent(at, event);
       const { kernelEvent } = (event.payload ?? {}) as { kernelEvent?: never };
       if (!kernelEvent) return at;

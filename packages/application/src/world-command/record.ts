@@ -14,6 +14,7 @@ import type {
   WorldEntity,
   WorldState,
 } from "@clockgrove/domain";
+import { personOf } from "@clockgrove/domain";
 import {
   type SoundHearing,
   type ThingLookup,
@@ -329,6 +330,22 @@ export function appendControl(
   return {
     outcome: "committed",
     ...(privateResponses.length && { privateResponses }),
+    ...(settlement &&
+      sensory &&
+      (sensory.stopped.length || sensory.recognized.length) && {
+        gameEvidence: [
+          ...sensory.stopped.map((sound) => ({
+            ...personOf(settlement),
+            is: "sound-stopped" as const,
+            sound,
+          })),
+          ...sensory.recognized.map((thing) => ({
+            ...personOf(settlement),
+            is: "sensed" as const,
+            thing,
+          })),
+        ],
+      }),
     ...(jointPersonas.size && { jointPersonas: [...jointPersonas] }),
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),

@@ -47,6 +47,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
+import { driftingSupports } from "../world/waters.js";
 import { canCarry } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
@@ -696,7 +697,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (denied) return denied;
     }
   } else if (act.kind === "exposure") {
-    if (act.loss === "water") {
+    if (act.loss === "water" && !act.absent.has(act.root.objectId)) {
       const matter = substance(policy, act.root);
       if (matter && !sealed(policy, act.root.objectId, "condition")) {
         const denied = wear(act.root, matter);
@@ -741,6 +742,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const loose = new Set(state.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id));
+  if (visitor) for (const id of driftingSupports(state, policy)) loose.add(id);
   const standing = (id: string) => {
     if (loose.has(id) || isAsh(state, id) || (act.kind === "exposure" && act.absent.has(id)))
       return false;

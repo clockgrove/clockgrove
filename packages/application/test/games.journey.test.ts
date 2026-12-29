@@ -156,12 +156,16 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
       return append;
     },
     // Supply a private hearing alongside the kernel event in this weather-only scenario.
-    hearBeforeResume(payload: object) {
-      const hearing = { ...append.events[0]!, type: "visitor.hearing", payload };
+    hearBeforeResume(...changes: object[]) {
+      const hearings = changes.map((payload) => ({
+        ...append.events[0]!,
+        type: "visitor.hearing",
+        payload,
+      }));
       const open = withGames(
         request,
         { coveredHeadSequence: 0n } as LockedPartitionState,
-        { ...append, events: [...append.events, hearing] },
+        { ...append, events: [...append.events, ...hearings] },
         policy as never,
         true,
         undefined,
@@ -419,16 +423,25 @@ it("settles a listener's earlier hearing when an advance finishes", async () => 
     game(
       { type: "routine.selected" },
       {
-        score: { name: "Sounds", points: [{ id: "quiet", worth: 1, when }] },
+        score: {
+          name: "Sounds",
+          points: [
+            { id: "quiet", worth: 1, when },
+            { id: "back", worth: 1, when: { ...when, is: "sound-returned" } },
+          ],
+        },
       },
     ),
     true,
   );
   await act("world.advance", hours(1n, 1));
-  hearBeforeResume({ ...ada, kind: when.is, soundId: when.sound });
+  hearBeforeResume(
+    { ...ada, kind: when.is, soundId: when.sound },
+    { ...ada, kind: "sound-returned", soundId: when.sound },
+  );
   expect(games()).toBeUndefined();
   await finish();
   expect(games()!.open[0]!.players).toMatchObject([
-    { personaId: "ada", awarded: ["quiet"], score: 1 },
+    { personaId: "ada", awarded: ["back"], score: 1 },
   ]);
 });

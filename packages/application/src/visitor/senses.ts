@@ -172,6 +172,8 @@ function settle(input: Settlement | PhysicalSettlement) {
   let senses = input.senses;
   const events: Draft[] = [];
   const hearings: Evidence[] = [];
+  const stopped: string[] = [];
+  const recognized: string[] = [];
   function append(type: Draft["type"], payload: Draft["payload"]) {
     const eventId = decodeOpaqueId(
       `${commandId}:event:${input.firstEventIndex + events.length}`,
@@ -231,7 +233,13 @@ function settle(input: Settlement | PhysicalSettlement) {
   } else {
     if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
     const { personaId, spaceId, current } = input;
-    const result = decideLivingSense(policy, current, { personaId, spaceId, senses }, action);
+    const result = decideLivingSense(
+      policy,
+      current,
+      { personaId, spaceId, senses },
+      action,
+      policy.games?.length ? (id) => recognized.push(id) : undefined,
+    );
     if (!result.ok) return result;
     found.push(...result.found);
     for (const sensed of result.facts) {
@@ -358,6 +366,8 @@ function settle(input: Settlement | PhysicalSettlement) {
         before,
         after,
         trackSource: true,
+        ...(policy.games?.length &&
+          "current" in input && { stopped: (id: string) => stopped.push(id) }),
         ...(mover && { crossing: mover }),
         ...residentListeners(input, before, after, resident),
       },
@@ -385,6 +395,8 @@ function settle(input: Settlement | PhysicalSettlement) {
     senses,
     found,
     lightOutcome,
+    stopped,
+    recognized,
     ownHearings: hearings.filter((hearing) => hearing.own),
     changes: visitorSoundChanges({ hearings }, input),
   } as const;

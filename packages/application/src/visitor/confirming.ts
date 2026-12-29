@@ -14,6 +14,8 @@ import { refused, type VisitorAct } from "./act.js";
 import type { DamageNotice } from "./damage.js";
 import type { VisitorPayload } from "./family.js";
 
+type FallNotice = { readonly change: Pick<DamageNotice["change"], "objectId" | "by" | "to"> };
+
 /** The warned command an act confirms, when its payload names one. */
 export function confirmationOf(payload: VisitorPayload) {
   return "confirmCommandId" in payload
@@ -78,7 +80,7 @@ export function confirming(
   }
   // A strike can warn about both its target and the load. Read the same pre-strike look once.
   let scene: LivingScene | undefined;
-  function beforeFall(notices: readonly DamageNotice[]) {
+  function beforeFall(notices: readonly FallNotice[]) {
     if (!notices.some(({ change }) => change.to === "fallen")) return;
     if (scene) return scene;
     const {
@@ -98,7 +100,7 @@ export function confirming(
   }
   return {
     warn,
-    falls(notices: readonly DamageNotice[], loss?: string): WorldCommandAppend | undefined {
+    falls(notices: readonly FallNotice[], loss?: string): WorldCommandAppend | undefined {
       const matches = this.matches();
       if (confirmed && matches) return;
       const names = foreseeableFalls(act, beforeFall(notices), notices);
@@ -155,7 +157,7 @@ export function confirming(
 function foreseeableFalls(
   act: VisitorAct,
   scene: LivingScene | undefined,
-  notices: readonly DamageNotice[],
+  notices: readonly FallNotice[],
 ) {
   if (!scene || scene.lighting.light === "dark") return [];
   const name = (id: string) => {

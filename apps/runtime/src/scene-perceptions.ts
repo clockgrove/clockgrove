@@ -3219,21 +3219,24 @@ export async function readScenePerceptions(
         >((modality) => {
           if (modality === "sight" ? !(sight && lit && room === spaceId) : !hearing) return [];
           if (!policy) {
-            if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
             const local = room === spaceId;
-            if (
-              !local &&
-              !hearsBeyond(
-                state,
-                visitors,
-                policy,
-                anchor,
-                room,
-                actingPersona,
-                VISITOR_SOUNDS.noise.carries,
+            // A local damage notice needs no acting visitor. Only visitor sounds carry farther.
+            if (!notice || !local) {
+              if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
+              if (
+                !local &&
+                !hearsBeyond(
+                  state,
+                  visitors,
+                  policy,
+                  anchor,
+                  room,
+                  actingPersona,
+                  VISITOR_SOUNDS.noise.carries,
+                )
               )
-            )
-              return [];
+                return [];
+            }
             return [
               {
                 room,
