@@ -63,9 +63,12 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     expect(mixed.detail).toBe(`Intermittent on ${sha} — 1/3 failed.`);
     const issues = [],
       comments = [];
+    const references = [],
+      fixes = new Map();
     const github = {
+      timeline: () => references,
       alert: () => issues[0],
-      read: (id) => issues[id - 1],
+      read: (id) => fixes.get(id) ?? issues[id - 1],
       context: (id) =>
         id === 39
           ? {
@@ -86,9 +89,10 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     reconcile(scheduled, github);
     expect(issues.map((issue) => issue.labels)).toEqual([
       ["P0", "tier1-red"],
-      ["P0", "pendulum:objective"],
-      ["P0", "pendulum:objective"],
+      ["P0", "tier1-repair"],
+      ["P0", "tier1-repair"],
     ]);
+    expect(issues.map((issue) => issue.type)).toEqual(["Bug", "Bug", "Bug"]);
     expect(issues[1].body).toContain(`Merge #41 ${merge}`);
     expect(issues[1].body).toContain(
       "Likely intentional behaviour change. Check acceptance #39 — 2. Turn off the lantern light.",
@@ -100,17 +104,37 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     expect(issues).toHaveLength(3);
     expect(comments).toContainEqual([1, `Tier 1 failure on ${sha} — runs/52 (attempt 1)`]);
     const completed = { state: "closed", state_reason: "completed" };
-    github.update(2, completed);
-    expect(ready(issues[0], github.read)).toBe(false);
-    github.update(3, completed);
-    expect(ready(issues[0], github.read)).toBe(true);
+    // Recorded Pendulum references. A later comment about #3 does not cover it.
+    function recordFix(number, alerts) {
+      fixes.set(number, {
+        labels: [{ name: "pendulum:objective" }],
+        body: `<!-- pendulum:red-fix {"alerts":[${alerts}]} -->\n## Goal`,
+        ...completed,
+      });
+      references.push({
+        event: "cross-referenced",
+        source: {
+          issue: {
+            number,
+            url: `https://api.github.com/repos/clockgrove/clockgrove/issues/${number}`,
+          },
+        },
+      });
+    }
+    recordFix(40, "20,30");
+    expect(ready(issues[0], github)).toBe(false);
+    recordFix(41, "2,3");
+    expect(ready(issues[0], github)).toBe(true);
     const verification = issues[0].body;
     reconcile({ ...dispatched, url: "runs/53", verification }, github);
     expect(issues).toHaveLength(4);
+    expect(issues.slice(1, 3).map((issue) => issue.state)).toEqual(["closed", "closed"]);
+    expect(issues[3].labels).toEqual(["P0", "tier1-repair"]);
     expect(issues[3].body).toContain("clock");
     expect(issues[3].body).not.toContain("lantern light");
-    github.update(4, completed);
-    const repaired = commit("Repair (#43)\n\nCloses #4", true);
+    expect(ready(issues[0], github)).toBe(false);
+    recordFix(42, "4");
+    const repaired = commit("Repair (#43)\n\nCloses #42", true);
     expect(replay(root, { file, name })).toBe("passed");
     const passed = {
       sha: repaired,
@@ -122,6 +146,7 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     reconcile(passed, github);
     expect(issues[0].state).toBe("open");
     reconcile({ ...passed, verification: issues[0].body }, github);
+    expect(issues[3].state).toBe("closed");
     expect(issues[0].state).toBe("closed");
   } finally {
     rmSync(root, { recursive: true, force: true });

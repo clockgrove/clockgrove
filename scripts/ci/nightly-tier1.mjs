@@ -140,6 +140,13 @@ function write(method, suffix, body) {
 const github = {
   alert: () => api("issues?labels=tier1-red&state=open", "map(select(.pull_request == null))")[0],
   read: (number) => api(`issues/${number}`),
+  *timeline(number) {
+    for (let page = 1; ; page++) {
+      const events = api(`issues/${number}/timeline?per_page=100&page=${page}`);
+      yield* events;
+      if (events.length < 100) return;
+    }
+  },
   context(number) {
     try {
       return github.read(number);
@@ -148,11 +155,11 @@ const github = {
     }
   },
   create(body) {
-    if (body.labels.includes("tier1-red"))
+    for (const label of body.labels.filter((name) => name.startsWith("tier1-")))
       gh([
         "label",
         "create",
-        "tier1-red",
+        label,
         "--repo",
         CLOCKGROVE_REPOSITORY,
         "--color",
@@ -181,7 +188,7 @@ function main(mode) {
   if (mode === "pending") {
     const alert = github.alert();
     // A queued schedule may predate the last repair. Let the next tick take it.
-    if (ready(alert, github.read) && api("branches/main", "{sha:.commit.sha}").sha === GITHUB_SHA)
+    if (ready(alert, github) && api("branches/main", "{sha:.commit.sha}").sha === GITHUB_SHA)
       console.log(Buffer.from(alert.body).toString("base64"));
     return;
   }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { publicationBodies } from "./red-tier-report.mjs";
+import { CLOCKGROVE_REPOSITORY } from "./world-release.mjs";
 
 const line = (value) => String(value).replaceAll(/\s+/gu, " ").trim();
 const words = (value) =>
@@ -78,15 +79,37 @@ function repairs(alert) {
   return new Map(Array.from(rows, ([, number, key]) => [key, Number(number)]));
 }
 
-export function ready(alert, read) {
+const completed = (issue) => issue.state === "closed" && issue.state_reason === "completed";
+
+// Pendulum groups alerts in the first line of its fix Objective. A cross-reference
+// alone can also be a comment about a later alert, which still needs its own fix.
+function covered(number, github) {
+  const bug = github.read(number);
+  if (bug.state === "closed") return completed(bug);
+  for (const event of github.timeline(number)) {
+    const source = event.source?.issue;
+    if (
+      event.event !== "cross-referenced" ||
+      !Number.isSafeInteger(source?.number) ||
+      source.url !== `https://api.github.com/repos/${CLOCKGROVE_REPOSITORY}/issues/${source.number}`
+    )
+      continue;
+    const issue = github.read(source.number);
+    if (
+      issue.pull_request ||
+      !issue.labels?.some((label) => label.name === "pendulum:objective") ||
+      !completed(issue)
+    )
+      continue;
+    const ids = issue.body?.match(/^<!-- pendulum:red-fix \{"alerts":\[([0-9,]+)\]\} -->/u)?.[1];
+    if (ids?.split(",").includes(String(number))) return true;
+  }
+  return false;
+}
+
+export function ready(alert, github) {
   const ids = [...repairs(alert).values()];
-  return (
-    ids.length > 0 &&
-    ids.every((number) => {
-      const issue = read(number);
-      return issue.state === "closed" && issue.state_reason === "completed";
-    })
-  );
+  return ids.length > 0 && ids.every((number) => covered(number, github));
 }
 
 function publish(issue, text, github) {
@@ -98,8 +121,16 @@ function publish(issue, text, github) {
 export function reconcile(run, github) {
   const alert = github.alert();
   const summary = `Tier 1 ${run.result} on ${run.sha} — ${run.url} (attempt ${run.attempt})`;
+  const active = repairs(alert);
+  const verifiedSet = alert && run.verification === alert.body && ready(alert, github);
+  if (verifiedSet) {
+    for (const id of active.values()) {
+      github.update(id, { state: "closed", state_reason: "completed" });
+    }
+    active.clear();
+  }
   if (run.result === "success") {
-    if (alert && run.verification === alert.body && ready(alert, github.read)) {
+    if (verifiedSet) {
       publish(alert.number, summary, github);
       github.update(alert.number, { state: "closed", state_reason: "completed" });
     }
@@ -110,7 +141,6 @@ export function reconcile(run, github) {
     alert?.number ??
     github.create({ title, type: "Bug", labels: ["P0", "tier1-red"], body: summary });
   publish(number, summary, github);
-  const active = repairs(alert);
   for (const [key, id] of active) if (github.read(id).state === "closed") active.delete(key);
   const tests = run.tests.length
     ? run.tests
@@ -123,8 +153,8 @@ export function reconcile(run, github) {
         `## Goal\nRepair this cause of tier 1 alert #${number}. Other causes have independent repairs.\n\n## Acceptance\n1. The listed failures pass on main. Preserve intended behaviour and update outdated claims.\n\n## Evidence\n${summary}\n${body}`,
       );
       id = github.create({
-        type: "Feature",
-        labels: ["P0", "pendulum:objective"],
+        type: "Bug",
+        labels: ["P0", "tier1-repair"],
         title: `Repair tier 1 failure ${key.slice(0, 12)} for alert #${number}`,
         body: parts.shift(),
       });

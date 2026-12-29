@@ -151,7 +151,7 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 - Candidates allow only `test:runtime` in `extensions.missingCommands`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
 - Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
-- Nightly runs even on unchanged main. P0 alerts use `tier1-red` for journey failures, otherwise `qualification-red`.
+- Nightly runs even on unchanged main. Journey failures use `tier1-red` and per-cause `tier1-repair` Bugs, others `qualification-red`.
 - Release cuts build wave manifests from a dispatched run's retained receipts.
 
 [word-budget]: # (273)
