@@ -28,6 +28,10 @@ import {
   type VisitorTradeDecision,
   worldPerceptions,
 } from "../src/index.js";
+import { possessionOf } from "../src/visitor/bodies.js";
+import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
+import { decideVisitorMobility } from "../src/visitor/mobility.js";
+import type { InstalledMap } from "../src/visitor/possessions.js";
 import { executeWorldKernel } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { advanceInput } from "./environment.scenario.js";
@@ -599,3 +603,77 @@ it("teaches only the member who traded with a resident and records both recipien
     ]);
   }
 });
+
+it.each(["steady", "lift", "free"])(
+  "counts committed hands for pickup, division and trade (%s)",
+  async (help) => {
+    const room = await roomOf(ADA, BEN);
+    const map = {
+      ...CARRYING,
+      carrying: true,
+      facts: [{ subject: "beam", fact: "size", value: "armful" }],
+    } as unknown as InstalledMap;
+    const visitor = {
+      personaId: "ada" as WorldPersonaId,
+      spaceId: body.spaceId,
+      roles: [],
+      presentPersonas: [],
+    };
+    const loose = (objectId: string) => ({
+      ...near,
+      objectId,
+      containment: { kind: "object", capacity: 1 },
+    });
+    // Ada holds two small things. Steadying the gate or sharing the beam takes the other hand.
+    const state = having(room.state, [loose("beam"), loose("cup")], {
+      visitors: [
+        {
+          principalId: "first",
+          worldMembershipId: "member",
+          personaId: "ada",
+          spaceId: body.spaceId,
+          placedBy: "join",
+          turn: 1,
+          discoveries: [],
+          crossings: [],
+        },
+      ],
+      ...(help === "steady" && {
+        waySupport: [
+          { spaceId: body.spaceId, exit: "gate", by: "ben", helper: ADA, help, agreed: true },
+        ],
+      }),
+      ...(help === "lift" && {
+        lifts: [{ objectId: "beam", people: 2, bearers: [ADA, ANN], asked: [], up: true }],
+      }),
+    });
+    const current = { state, possessions: state.entities.flatMap(possessionOf) };
+    const pickup = decideVisitorMobility(map, current, visitor, {
+      kind: "pickup",
+      objectId: "cup" as ObjectId,
+    });
+    const ask = { kind: "amount-divide", objectId: "logs" } as const;
+    const divide = decideVisitorAmount(policy, map, current, visitor, { ...ask, quantity: 1 });
+    const made = offered({ ...room, state }, ADA, BEN, LOGS, HAT);
+    const trade = decideVisitorTrade(
+      policy,
+      made.state!,
+      { personaId: "ben", spaceId: body.spaceId, policy: map },
+      { kind: "trade-accept", tradeId: made.state!.trades![0]!.tradeId },
+    );
+    const result = (decision: { ok: true } | { ok: false; code: string }) =>
+      decision.ok ? "ok" : decision.code;
+    const expected = help === "free" ? "ok" : "too-much";
+    expect({
+      pickup: result(pickup),
+      divide: result(divide),
+      trade: result(trade),
+      limit: mostVisitorAmount(policy, map, current, visitor, ask),
+    }).toEqual({
+      pickup: expected,
+      divide: expected,
+      trade: expected,
+      limit: help === "free" ? 19 : 0,
+    });
+  },
+);
