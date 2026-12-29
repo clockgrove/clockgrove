@@ -224,7 +224,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
     act?.kind === "move"
       ? radio.ways.get(act.target)
       : act && radio.acts.get(act.kind)?.get(act.target);
-  if (effect !== undefined) {
+  if (effect !== undefined && effect !== null) {
     wants.push({
       key: effect,
       kind: "sound-effect",
@@ -233,7 +233,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       role: "effect",
       from: 0,
     });
-  } else if (turn.moved) {
+  } else if (turn.moved && effect === undefined) {
     const surface = turn.fromDark ? undefined : floor;
     const key =
       turn.dark || turn.fromDark
@@ -261,6 +261,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
     });
   if (floor !== undefined) {
     for (const thing of turn.dropped) {
+      if (act?.kind === "drop" && act.target === thing.id && effect !== undefined) continue;
       const material = radio.things.get(thing.id);
       if (material === undefined) continue;
       wants.push({

@@ -45,8 +45,7 @@ const checks = {
     inputMicrousdPerToken: 1,
     outputMicrousdPerToken: 5,
   }),
-  OPENAI_API_KEY: fake("OPENAI_API_KEY"),
-  MEDIA_DESK_TRANSCRIBE_MODEL: "whisper-1",
+  MEDIA_DESK_TRANSCRIBE_MODEL: "deepgram/nova-3",
   MEDIA_DESK_TRANSCRIBE_BILLING: JSON.stringify({ kind: "duration", microusdPerMinute: 6000 }),
   MEDIA_DESK_JUDGE_MODEL: "anthropic/claude-haiku-5.5",
   MEDIA_DESK_JUDGE_PRICE_USD_PER_MTOK: JSON.stringify({ input: 1, output: 5 }),
@@ -97,7 +96,7 @@ describe("each part of the desk is turned on separately and asks only for what i
     );
     // A secret that is set but not the part's is not read, so it can't stop a part that is on.
     const message = refusal({ ...desk, ...checks, MEDIA_DESK_PARTS: "making", ...making });
-    expect(message).not.toMatch(/AWS|ANTHROPIC|OPENAI|fake-/u);
+    expect(message).not.toMatch(/AWS|ANTHROPIC|fake-/u);
   });
 
   it("makes pictures and sound with the gateway key, the kept store and a budget, no upload check", () => {
@@ -180,14 +179,14 @@ async function startDesk(env: Record<string, string>) {
 const PROVIDERS = [
   "@aws-sdk/client-rekognition",
   "@anthropic-ai/sdk",
-  "/openai/",
+  "@ai-sdk/gateway",
   "@clockgrove/assetgrove-make",
   "@clockgrove/model-gateway",
   "/src/checks.ts",
   "/src/adapters/anthropic.ts",
   "/src/adapters/assetgrove.ts",
   "/src/adapters/judge.ts",
-  "/src/adapters/openai.ts",
+  "/src/adapters/transcription.ts",
   "/src/adapters/rekognition.ts",
 ];
 

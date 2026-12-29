@@ -45,13 +45,15 @@ A clip needs the style's sounds. A play or `ambience` needs its radio settings. 
 
 In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
 
+Use JSON `null` for a silent act. For example, `"ways": {"north": null}` in `radio` silences footsteps going north. `"acts": {"unfasten": {"east": null}, "drop": {"beacon.lamp": null}}` silences that latch and the lamp’s impact. A sound key in `drop` replaces the floor sound, including when bracing with a carried object. Omit a mapping to keep the usual sound. Speech and background sounds continue.
+
 ## Uploads and filter report
 
-Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and `OPENAI_API_KEY` for recordings. Duration pricing bounds the transcription before dispatch.
+Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and recordings. Set the [Nova-3 rate](https://vercel.com/ai-gateway/models/deepgram/nova-3) in micro-USD per minute. The gateway rounds each recording up to whole seconds.
 
 ```bash
 policy='{"limitMicrousd":50000,"mode":"open","keep":"file","filters":{"violence":true,"hate":true,"words":null},"judge":{"model":"openai/gpt-4.1-mini","input":0.4,"output":1.6}}'
-{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"whisper-1",billing:{kind:"duration",microusdPerMinute:6000}}'; cat recording.m4a; } | "$media" check > clean
+{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"deepgram/nova-3",billing:{kind:"duration",microusdPerMinute:(260000/60)}}'; cat recording.m4a; } | "$media" check > clean
 jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
 ```
 

@@ -554,7 +554,7 @@
         }
       ]
     },
-    "perceived": ["The stone sings in the hut."],
+    "perceived": [],
     "time": {
       "moves": "play",
       "running": true

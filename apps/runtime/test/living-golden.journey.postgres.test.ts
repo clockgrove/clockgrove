@@ -184,7 +184,7 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
       const notice = expect.objectContaining({
         category: "game",
         private: true,
-        text: `${gameId} ended. You did it. You neither won nor lost.`,
+        text: "You did it. You neither won nor lost.",
       });
       expect(back.items).toContainEqual(notice);
       expect((await run(2, "play_look")).items).not.toContainEqual(notice);

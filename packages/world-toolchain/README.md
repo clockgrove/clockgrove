@@ -39,7 +39,7 @@ npx clockgrove world dev --pack pack --port 0
 ```
 
 For local turn pictures and sound, install the CLI's optional media peers alongside Wrangler.
-Run this once in the world directory before setting `WORLD_MEDIA`.
+Run this once in the world directory before using `WORLD_MEDIA` or [loading a picture style with `--media-file`](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
 
 ```sh
 npm install --save-dev $(node -p "Object.entries(require('clockgrove/package.json').peerDependencies).map(([name,v]) => name+'@'+v).join(' ')")

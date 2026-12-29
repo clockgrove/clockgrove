@@ -427,7 +427,7 @@ function changed(
   entities: readonly WorldEntity[],
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
-  use = false,
+  cause?: "use" | "pour",
 ): readonly WorldEntity[] {
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
@@ -438,15 +438,26 @@ function changed(
     quantity > (entity.resource.capacity ?? Number.MAX_SAFE_INTEGER)
   )
     bad("quantity", "impossible amount");
+  const resource = withResourceQuantity(
+    entity.resource,
+    quantity,
+    cause === "use" && !!entity.burning,
+  );
   return withEntities(entities, [
-    [
-      objectId,
-      {
-        ...entity,
-        resource: withResourceQuantity(entity.resource, quantity, use && !!entity.burning),
-      },
-    ],
+    [objectId, cause === "pour" ? afterPour(entity, resource) : { ...entity, resource }],
   ]);
+}
+
+/** A pour spends the flame in the same journal step as its last fuel. */
+export function afterPour(
+  entity: WorldEntity,
+  resource: NonNullable<WorldEntity["resource"]>,
+): WorldEntity {
+  if (entity.burning && resource.quantity === 0) {
+    const { burning: _, ...empty } = entity;
+    return { ...empty, resource };
+  }
+  return { ...entity, resource };
 }
 
 /** A net refill rearms the warning even if the new level is still low. */
@@ -589,7 +600,7 @@ function changedThings(
         if (!source || Math.min(source.quantity, room) !== quantity)
           bad("quantity", "expected as much as fits");
       }
-      const left = changed(entities, { objectId: fromObjectId, kind }, -quantity);
+      const left = changed(entities, { objectId: fromObjectId, kind }, -quantity, "pour");
       return {
         entities: changed(left, { objectId: toObjectId, kind }, quantity),
         spent: [fromObjectId],
@@ -619,7 +630,7 @@ function changedThings(
         entities,
         payload,
         change === "make" ? quantity : -quantity,
-        change === "use",
+        change === "use" ? "use" : undefined,
       );
       if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
       const { burning, ...empty } = findEntity(next, payload.objectId)!;

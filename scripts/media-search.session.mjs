@@ -78,11 +78,14 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       await sweep();
       const id = broughtObjectId(memo);
       expect((await client.list({})).documents.map((d) => d.id)).toEqual([id]);
+      expect(
+        (await index.rank({ words: "lantern", filter: { ids: [id] }, limit: 10 })).hits,
+      ).toEqual([{ objectId: id, time: { startMs: 800, endMs: 1760 } }]);
       await submit("bring-photo", "visitor.bring", { item: photo });
       await sweep();
       const image = broughtObjectId(photo);
       expect((await index.rank({ words: "cat", filter: { ids: [id] }, limit: 10 })).hits).toEqual([
-        { objectId: id, time: { startMs: 6100, endMs: 8100 } },
+        { objectId: id, time: { startMs: 7920, endMs: 8400 } },
       ]);
       const room = (await client.get({ id: image })).fields.room
         .find((r) => r.startsWith("room:"))

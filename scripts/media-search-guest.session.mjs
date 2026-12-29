@@ -57,7 +57,7 @@ for (const search of ["room", "world"]) {
               kind: "recording",
               objectId: thingId,
               spaceId: "beacon.hall",
-              time: { startMs: 6100, endMs: 8100 },
+              time: { startMs: 7920, endMs: 8400 },
             },
           ],
         };
