@@ -421,7 +421,8 @@ function withSeekingFood(
   return {
     ...entry,
     seekingFood,
-    ...(seekingFood !== null && sharedArrival(state, observer, seekingFood, event) && { sharedArrival: true }),
+    ...(seekingFood !== null &&
+      sharedArrival(state, observer, seekingFood, event) && { sharedArrival: true }),
   };
 }
 
@@ -433,14 +434,20 @@ function sharedArrival(
   food: string,
   event: PerceptionSourceEvent["kernelEvent"] | undefined,
 ): boolean {
-  const other = event?.type === "movement.completed" ? event.payload.objectId
-    : event?.type === "resource.consumed" && event.payload.objectId === food ? event.payload.consumerId
-    : undefined;
-  if (other === undefined || other === observer || seekingFoodOf(state, other) !== food) return false;
+  const other =
+    event?.type === "movement.completed"
+      ? event.payload.objectId
+      : event?.type === "resource.consumed" && event.payload.objectId === food
+        ? event.payload.consumerId
+        : undefined;
+  if (other === undefined || other === observer || seekingFoodOf(state, other) !== food)
+    return false;
   const arriving = (id: string) => {
     const movement = findEntity(state.entities, id)?.movement;
-    return movement?.status === "completed" ? movement.endedAt === state.simulationTime
-      : movement?.status === "active" && movementCompletionTime(movement.segment) === state.simulationTime;
+    return movement?.status === "completed"
+      ? movement.endedAt === state.simulationTime
+      : movement?.status === "active" &&
+          movementCompletionTime(movement.segment) === state.simulationTime;
   };
   return arriving(observer) && arriving(other);
 }
