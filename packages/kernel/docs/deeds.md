@@ -115,11 +115,12 @@ An actor that keeps no relationships welcomes everyone.
 - An `ask` or in-page `talk` naming who speaks (`from`) is met by `response`, and the character
   says what it believes they did, with [its source](../../../docs/protocols/answer-grounding.md#how-a-speaker-knows), less what its disclosure policy withholds.
 - Hosted talk gives the model recalled beliefs, and says who is speaking when one is about them.
+  Aloud, the resident [answers by its regard](../../../docs/protocols/guest-talk.md), models on or off.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
   hungry character looks elsewhere, until it sees the thing returned or meets it. Being told
   its use does not undo it.
 
-[word-budget]: # (91)
+[word-budget]: # (106)
 
 ## The policy resource
 
@@ -229,20 +230,29 @@ limit per learner. A frightened resident calls for help. A trusted neighbor
 who recognizes the call can come through an open exit by `character.go`.
 
 Residents together then use `social.tell` for reports and warnings. Ordinary
-range and perception checks apply. A listener who already knows that deed
-gets no repeat. New testimony can travel further on a later step.
+range and perception checks apply. A listener is told only what would change
+its belief, such as who did a deed it merely heard. New testimony can travel
+further on a later step.
 
-[word-budget]: # (89)
+With Warn, a resident who sees a visitor other than the culprit also says one
+line aloud by `character.call`, such as "Ada took the hammer. Watch them."
+Everyone in earshot hears it. It uses the name the visitor chose, says "I was
+told that" when someone else named the culprit, and calls a thing nobody can
+name "something". The resident's `warned` entry holds the latest such wrong of
+each culprit, so none is repeated. An older wrong learned later stays unsaid.
+
+[word-budget]: # (170)
 
 ## Reading force marks
 
 With a deed policy, a resident arriving by `character.go` can notice a broken
-fastening in full sight. It suspects force at two thirds of sight confidence.
+fastening in full sight. So does one already in a dark room when a lamp lights
+it, whether lit there or carried in. It suspects force at two thirds of sight confidence.
 The belief dates from discovery and refers to the original event. A visible
 fresh trail suggests height, even as the resident's own steps replace it.
 Neither clue identifies a person.
 
-[word-budget]: # (65)
+[word-budget]: # (85)
 
 ## Forced doors
 

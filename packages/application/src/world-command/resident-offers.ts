@@ -11,7 +11,7 @@ import type { VisitorAct } from "../visitor/act.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../visitor/offers.js";
 import { type VisitorOperands, withOperands } from "../visitor/operands.js";
 
-export function peopleHere(act: VisitorAct) {
+export function peopleHere(act: VisitorAct, label: (personaId: string) => string) {
   const { state, spaceId, personaId, perception } = act;
   const senses = visitorBodySenses(act.policy);
   const dark = visitorDark(act.policy, spaceId, state, act.senses);
@@ -38,7 +38,7 @@ export function peopleHere(act: VisitorAct) {
       screenedByCover(state, spaceId, body.coverId)
     )
       return [];
-    return [{ id: body.personaId, name: body.personaId }];
+    return [{ id: body.personaId, name: label(body.personaId) }];
   });
 }
 

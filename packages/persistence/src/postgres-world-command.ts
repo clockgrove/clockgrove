@@ -80,6 +80,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
+import { playerMentions } from "./postgres-actor-documents.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -1289,10 +1290,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               )
             )
               throw error;
-            if (error instanceof CharactersPrepared && !physicalBranch && error.remember?.length) {
+            if (error instanceof CharactersPrepared) {
               // Resolve outside the transaction with the same private snapshot as the menu.
-              const memory = await readCharacterMemory(this.client, place, error.remember);
-              return new CharactersPrepared(error.recorded, () => error.resolve(memory));
+              const memory =
+                !physicalBranch && error.remember?.length
+                  ? await readCharacterMemory(this.client, place, error.remember)
+                  : undefined;
+              // A memory can name a player who is now in another place of the world.
+              const players = await playerMentions(this.client, place);
+              return new CharactersPrepared(error.recorded, () => error.resolve(memory, players));
             }
             return error;
           }
@@ -1883,6 +1889,27 @@ async function readDeedEvidence(
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
   }
+}
+
+/**
+ * The deeds and ties one resident holds now, for its own answer to who speaks to it. Read as the
+ * world owner: the caller tells the visitor only what the resident says.
+ */
+export async function readResidentDeeds(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorId: string,
+) {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+    const branch = await client.query(
+      "SELECT 1 FROM clockgrove.fork_manifests WHERE tenant_id = $1 AND world_id = $2 AND branch_timeline_id = $3",
+      [key.tenantId, key.worldId, key.timelineId],
+    );
+    return asWorldOwner(client, authorization, key, () =>
+      readDeedEvidence(client, key, [actorId], branch.rows.length > 0),
+    );
+  });
 }
 
 async function learnedVersions(

@@ -50,22 +50,36 @@ const QUESTIONS: Record<DeedKind, string> = {
   returned: "Were you the one who brought something back?",
 };
 
+/** What a character says to someone it holds a wrong against: it turns them away, or asks. */
+export interface DeedAnswer {
+  readonly kind: "refuse" | "question";
+  readonly line: string;
+}
+
+interface Appearance {
+  readonly recognized: boolean;
+  readonly height: DeedHeight | undefined;
+}
+
+export const deedReply = (input: RegardInput, appearance: Appearance): string | undefined =>
+  deedAnswer(input, appearance)?.line;
+
 /** A matching build can prompt a question, never a change in regard or a claim of identity. */
-export function deedReply(
-  input: RegardInput,
-  appearance: { readonly recognized: boolean; readonly height: DeedHeight | undefined },
-): string | undefined {
+export function deedAnswer(input: RegardInput, appearance: Appearance): DeedAnswer | undefined {
   const { holderId, deeds, policy, at } = input;
   if (!relationshipsOn(policy, holderId)) return;
   const beliefs = Array.from(input.beliefs).filter((b) => holdsDeed(b, holderId));
   if (appearance.recognized) {
     const regard = regardFor({ ...input, beliefs });
     if (regard.distrust >= deeds.responses.refuseAtDistrust)
-      return deeds.lines?.refuse ?? "No. I don't trust you enough to do that.";
-    if (regard.response === "avoid") return "No. I'm afraid of you.";
+      return {
+        kind: "refuse",
+        line: deeds.lines?.refuse ?? "No. I don't trust you enough to do that.",
+      };
+    if (regard.response === "avoid") return { kind: "refuse", line: "No. I'm afraid of you." };
     const wrong = regard.wrongs[0]?.proposition.relation;
     if (regard.response === "question" && wrong && isDeedKind(wrong))
-      return deeds.lines?.question ?? QUESTIONS[wrong];
+      return { kind: "question", line: deeds.lines?.question ?? QUESTIONS[wrong] };
   }
   if (!appearance.height) return;
   for (const {
@@ -87,7 +101,7 @@ export function deedReply(
     if (
       weightOf(harm, Math.min(confidence, doer.confidence), at - doer.since, rule.fadesOverMs) > 0
     )
-      return deeds.lines?.question ?? QUESTIONS[relation];
+      return { kind: "question", line: deeds.lines?.question ?? QUESTIONS[relation] };
   }
   return undefined;
 }
@@ -124,8 +138,10 @@ function weightOf(weight: number, sure: number, held: number, fades: DeedRegard[
   );
 }
 
+type DeedTime = Pick<BelievedDeed, "at" | "atRevision">;
+
 /** An absent revision cannot establish the order of two deeds in the same instant. */
-function follows(later: BelievedDeed, earlier: BelievedDeed): boolean {
+export function follows(later: DeedTime, earlier: DeedTime): boolean {
   if (later.at !== earlier.at) return later.at > earlier.at;
   return (
     later.atRevision !== undefined &&

@@ -1,5 +1,5 @@
 // Bump whenever the painting request or its acceptance rules change.
-export const PAINTING_RECIPE = 1;
+export const PAINTING_RECIPE = 2;
 
 interface Named {
   readonly id: string;
@@ -33,6 +33,7 @@ export interface PaintingScene {
   readonly light: "daylight" | "lantern";
   readonly ways: readonly string[];
   readonly things: readonly SceneThing[];
+  /** A visitor is named by a neutral label: a player's name never reaches a model. */
   readonly people: readonly { name: string; kind: "visitor" | "inhabitant" }[];
 }
 
@@ -41,6 +42,16 @@ function compare(a: unknown, b: unknown) {
   const x = JSON.stringify(a),
     y = JSON.stringify(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** Labels for `count` visitors, none of them a name the author has `taken`. */
+export function visitorLabels(count: number, taken: Iterable<string>): string[] {
+  const used = new Set([...taken].map((name) => clean(name).toLowerCase()));
+  if (count === 1 && !used.has("visitor")) return ["visitor"];
+  const labels: string[] = [];
+  for (let n = 1; labels.length < count; n++)
+    if (!used.has(`visitor ${n}`)) labels.push(`visitor ${n}`);
+  return labels;
 }
 
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
@@ -62,15 +73,26 @@ export function paintingScene(
     const prior = groups.get(key);
     groups.set(key, prior ? { ...thing, count: (prior.count ?? 1) + 1 } : thing);
   }
+  const place = clean(look.name);
+  const ways = look.exits.map((exit) => clean(exit.destination ?? exit.name)).sort();
+  const things = [...groups.values()].sort(compare);
+  const others = people.filter((p) => p.id !== guestId && p.id !== look.selfId);
+  const residents = others.filter((p) => p.kind === "inhabitant").map((p) => clean(p.name));
+  const labels = visitorLabels(others.length - residents.length, [
+    place,
+    ...ways,
+    ...things.flatMap(({ name, holder }) => [name, holder ?? name]),
+    ...residents,
+  ]);
   return {
-    place: clean(look.name),
+    place,
     light,
-    ways: look.exits.map((exit) => clean(exit.destination ?? exit.name)).sort(),
-    things: [...groups.values()].sort(compare),
-    people: people
-      .filter((p) => p.id !== guestId && p.id !== look.selfId)
-      .map(({ name, kind }) => ({ name: clean(name), kind }))
-      .sort(compare),
+    ways,
+    things,
+    people: [
+      ...residents.map((name) => ({ name, kind: "inhabitant" as const })),
+      ...labels.map((name) => ({ name, kind: "visitor" as const })),
+    ].sort(compare),
   };
 }
 

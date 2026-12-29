@@ -10,6 +10,10 @@ An agreed lift, way or temporary hold pauses the helper’s round. Release
 runs an overdue step once at the next opportunity, even within the same advance,
 then normal spacing resumes.
 
+A free resident in another room at a due step, after help or an errand, walks one
+exit of the shortest open way back instead and keeps the step for later. With no
+way open a walk waits and a handling step is missed.
+
 The kernel checks character passage and visitor mobility using the resident's
 body, inventory and sight. Both swap actions must pass in order and fit the
 advance budget before either commits.
@@ -26,7 +30,7 @@ episode. With models off, guests can ask a question ending in `?` naming a thing
 The resident can describe admitted personal episodes and directly seen gifts
 using visitor names. Missed steps and other people's memories supply no answers.
 
-[word-budget]: # (190)
+[word-budget]: # (230)
 
 A strike checks the same reach, matter, agreement and wear as a visitor blow.
 The private step carries the result or refusal. Only the cursor survives in

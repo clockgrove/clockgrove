@@ -15,6 +15,8 @@ interface DescribedThing {
   readonly id: string;
   readonly name: string;
   readonly description?: string;
+  readonly proper?: true;
+  readonly article?: string;
 }
 
 /** The parts of a world's visitor policy that a perception description reads. */
@@ -60,9 +62,34 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "order.tried": "{actor} takes {target}.",
 };
 
+/** What a player reads of an event the policy has no phrase for: never the engine's word for it. */
+const playerPhrases: Readonly<Record<string, string>> = {
+  "movement.started": "{actor} sets off.",
+  "movement.completed": "{actor} stops.",
+  "movement.interrupted": "{actor} stops short.",
+  "movement.region-entered": "{actor} moves about.",
+  "movement.region-exited": "{actor} moves about.",
+  "resource.consumed": "{actor} uses some of {target}.",
+};
+const plainly = ({ actorId, targetId }: PerceptionDescriptionInput) =>
+  actorId
+    ? targetId
+      ? "{actor} does something with {target}."
+      : "{actor} does something."
+    : targetId
+      ? "Something happens to {target}."
+      : "Something changes here.";
+
+/** A name as its author has it read in a sentence. */
+const reading = ({ name, article }: DescribedThing) =>
+  article === undefined ? name : `${article} ${name}`;
+
 /** Several people by name, each visitor the policy does not name as a visitor: "Ada, Jo and a visitor". */
 function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly string[]): string {
-  const names = ids.flatMap((one) => policy?.entities.find(({ id }) => id === one)?.name ?? []);
+  const names = ids.flatMap((one) => {
+    const person = policy?.entities.find(({ id }) => id === one);
+    return person ? [reading(person)] : [];
+  });
   const visitors = ids.length - names.length;
   if (visitors > 0) names.push(visitors === 1 ? "a visitor" : `${visitors} visitors`);
   const last = names.pop()!;
@@ -74,19 +101,36 @@ function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly
 export function describePerception(
   policy: PerceptionDescriptionPolicy | undefined,
   event: PerceptionDescriptionInput,
+  /** Whether a player reads it, rather than an owner or a resident's memory. */
+  forPlayer = false,
 ): string {
   if (event.detailLevel !== "full") return reduced[event.modality];
   const several = event.actorIds && together(policy, event.actorIds);
   const actor = policy?.entities.find(({ id }) => id === event.actorId);
   const target = policy?.entities.find(({ id }) => id === event.targetId);
   const space = policy?.spaces.find(({ id }) => id === event.spaceId);
+  // An authored phrase writes its own articles; the world's own sentences read the names' own.
+  const authored = policy?.eventPhrasing?.find(({ type }) => type === event.type)?.text;
   const phrase =
-    policy?.eventPhrasing?.find(({ type }) => type === event.type)?.text ??
-    (Object.hasOwn(characterPhrases, event.type) ? characterPhrases[event.type] : undefined);
+    authored ??
+    (Object.hasOwn(characterPhrases, event.type) ? characterPhrases[event.type] : undefined) ??
+    (forPlayer
+      ? Object.hasOwn(playerPhrases, event.type)
+        ? playerPhrases[event.type]
+        : plainly(event)
+      : undefined);
+  const named = (thing: DescribedThing) => (authored === undefined ? reading(thing) : thing.name);
+  const subject = actor && named(actor);
   const fields: Record<string, string> = {
-    actor: several ?? actor?.name ?? "Someone",
-    target: target?.name ?? "something",
-    space: space?.name ?? "somewhere",
+    actor:
+      several ??
+      (subject === undefined
+        ? "Someone"
+        : authored === undefined && actor?.article !== undefined
+          ? subject.charAt(0).toUpperCase() + subject.slice(1)
+          : subject),
+    target: target ? named(target) : "something",
+    space: space ? named(space) : "somewhere",
     actorDescription: actor?.description ?? "Someone",
     targetDescription: target?.description ?? "something",
     spaceDescription: space?.description ?? "somewhere",

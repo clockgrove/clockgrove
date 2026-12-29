@@ -161,6 +161,18 @@ const look = fields({
   speech: maybe(list(speech)),
   things: list(named),
   people: list(named),
+  residents: maybe(
+    list(
+      fields({
+        id: string,
+        name: string,
+        kind: choice("inhabitant"),
+        proper: maybe(flag),
+        article: maybe(string),
+        silent: maybe(flag),
+      }),
+    ),
+  ),
   exits: list(named),
   inventory: maybe(list(string)),
 });

@@ -16,6 +16,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes, characterSeat, holdingView, sha256Hex } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
+import { VISITOR_DECISION } from "../visitor/events.js";
 import {
   TRIED,
   VISITOR_TRY,
@@ -26,12 +27,19 @@ import {
 import { type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
-import { type CharacterChoice, type CharacterModel, characterChoices } from "./game-character.js";
+import {
+  type CharacterChoice,
+  type CharacterModel,
+  type CharacterReply,
+  characterChoices,
+} from "./game-character.js";
 import type { GameResponse } from "./games.js";
+import { followingEvent } from "./record.js";
 import { type CharacterMemory, residentMemory } from "./resident-memory.js";
 import { bound, numbers, peopleHere, selectOperands, tableOffers } from "./resident-offers.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
+import { visitorLabels } from "./visitor-labels.js";
 
 type Turns = NonNullable<GameDeclaration["turns"]>;
 type Seat = NonNullable<Turns["characters"]>[number];
@@ -160,7 +168,8 @@ function choicesFor(
   const turns = game.turns!;
   const offers = new Map<Move, VisitorOffer>();
   const writings = new Map<Move, { id: string; words: string }>();
-  const candidates: { move: Move; kind: string; says: string }[] = [];
+  // An authored move has no words of its own until the scene offers the same one.
+  const candidates: { move: Move; kind: string; says?: string }[] = [];
   const add = (move: Move, says?: string) => {
     const kind =
       move.type === VISITOR_TRY && typeof move.payload.type === "string"
@@ -180,7 +189,7 @@ function choicesFor(
       if (named.some((id) => !hand?.pieces.some((piece) => piece.id === id))) return;
     }
     if (kind && kind !== "game-pass")
-      candidates.push({ move, kind, says: says ?? JSON.stringify(move.payload) });
+      candidates.push({ move, kind, ...(says !== undefined && { says }) });
   };
   const submissions: typeof candidates = [];
   for (const { type, payload } of seat.moves ?? []) {
@@ -210,11 +219,13 @@ function choicesFor(
     }
     add(move);
   }
+  const visitors = state.visitors ?? [];
+  const { label: visitorLabel, mask } = visitorLabels(visitors);
   let people: ReturnType<typeof peopleHere> = [];
   let seen: unknown;
   const phrases = new Set([game.name, game.about]);
   const passed = attempt(pass, (act) => {
-    people = peopleHere(act);
+    people = peopleHere(act, visitorLabel);
     const scene = visitorScene(act, "", { people, residents: [], passed: [] });
     if (!scene) return;
     seen = scene.things.map(({ name, description }) => ({ name, description }));
@@ -260,7 +271,7 @@ function choicesFor(
       for (const result of TRY_RESULTS)
         candidates.push({
           kind,
-          says: `Try ${says} (${result})`,
+          ...(says !== undefined && { says: `Try ${says} (${result})` }),
           move: {
             type: VISITOR_TRY,
             payload: { schemaVersion: 1, gameId, result, type, action },
@@ -270,9 +281,9 @@ function choicesFor(
   }
   for (const { id: pieceId, name } of hand?.pieces ?? []) {
     add(commons("play", { pieceId }), "Play " + name);
-    for (const { id: personId } of people)
+    for (const { id: personId, name: person } of people)
       for (const kind of ["pass", "show"])
-        add(commons(kind, { pieceId, personId }), kind + " " + name + " to " + personId);
+        add(commons(kind, { pieceId, personId }), kind + " " + name + " to " + person);
   }
   for (const { holdingId, piles } of hand?.tables ?? [])
     for (const { id: pileId } of piles) {
@@ -319,17 +330,23 @@ function choicesFor(
           candidates.push({
             move: commons("game-orders", { gameId, round, orders: [move] }),
             kind,
-            says,
+            ...(says !== undefined && { says }),
           });
   }
   // Keep descriptions, never a world's worth of changed state per option.
   const legal = new Map<string, { move: Move; kind: string; says: string }>();
 
+  // Stable across revalidation even if an earlier resident changed the other options.
+  const labelled = candidates.map(
+    (one) => [sha256Hex(canonicalBytes(one.move)).slice(0, 32), one] as const,
+  );
+  const worded = new Map<string, string>();
+  for (const [label, { says }] of labelled)
+    if (says !== undefined && !worded.has(label)) worded.set(label, says);
   const checked = new Set<string>();
-  for (const { move, kind, says } of candidates) {
+  for (const [hash, { move, kind }] of labelled) {
     if (communicated && communication.has(move.type)) continue;
-    // Stable across revalidation even if an earlier resident changed the other options.
-    const label = "act_" + sha256Hex(canonicalBytes(move)).slice(0, 32);
+    const label = "act_" + hash;
     if (checked.has(label)) continue;
     checked.add(label);
     let admitted;
@@ -344,12 +361,14 @@ function choicesFor(
       done.outcome === "committed" &&
       done.after &&
       (sealed || communication.has(move.type) || done.gameMoves?.some((m) => m.gameId === gameId))
-    )
+    ) {
+      const says = worded.get(hash) ?? JSON.stringify(move.payload);
       legal.set(label, {
         move,
         kind,
-        says: "warning" in done ? `${says} ${done.warning}` : says,
+        says: mask("warning" in done ? `${says} ${done.warning}` : says),
       });
+    }
   }
   if (!legal.size && passed.outcome === "committed" && passed.after)
     legal.set("game-pass", { move: pass, kind: "game-pass", says: "Pass this turn" });
@@ -379,6 +398,8 @@ function choicesFor(
   return {
     options,
     context,
+    visitors,
+    mask,
     memory,
     legal,
     attempt,
@@ -426,9 +447,10 @@ function* residentTurns(
   acting: Acting,
   step: WorldCommandAppend,
   settle: (step: WorldCommandAppend, response: GameResponse) => WorldCommandAppend,
-): Generator<CharacterChoice, WorldCommandAppend, string | undefined> {
+): Generator<CharacterChoice, WorldCommandAppend, CharacterReply> {
   const { installed } = acting;
   let current = step;
+  const decided: object[] = [];
   for (const start of step.after?.state.games?.open ?? []) {
     const game = installed.policy.games?.find((g) => g.id === start.game);
     const seats = game?.turns?.characters;
@@ -460,22 +482,25 @@ function* residentTurns(
           if (!menu?.fallback) break;
           const explore = acting.locked.exploreOutcome;
           const replies = Object.keys(menu.options).filter((key) => key !== menu.fallback);
+          const asked = {
+            seat,
+            gameId: now.gameId,
+            phase: phase.id,
+            index: n,
+            visitors: menu.visitors,
+            memory: menu.memory,
+          };
+          const reply =
+            seat.model && !explore && Object.keys(menu.options).length
+              ? yield { ...asked, state: menu.context, options: menu.options }
+              : undefined;
           const picked =
             seat.model && explore
               ? replies[explore("resident", replies.length + 1) - 1]
-              : seat.model && Object.keys(menu.options).length
-                ? yield {
-                    seat,
-                    gameId: now.gameId,
-                    phase: phase.id,
-                    index: n,
-                    state: menu.context,
-                    memory: menu.memory,
-                    options: menu.options,
-                  }
-                : undefined;
+              : reply?.action;
           const label = picked && Object.hasOwn(menu.options, picked) ? picked : menu.fallback;
-          const { move, kind } = menu.legal.get(label)!;
+          const { move, kind, says } = menu.legal.get(label)!;
+          const details: { offered: string[]; choice?: string; modelStatus: string }[] = [];
           let done = menu.attempt(move);
           const order = move.payload.action;
           const inner =
@@ -490,19 +515,25 @@ function* residentTurns(
             let field = 0;
             while (!next.done) {
               const options = next.value;
-              const answer = explore
-                ? Object.keys(options)[explore("resident", Object.keys(options).length)]
-                : yield {
-                    seat,
-                    gameId: now.gameId,
-                    phase: phase.id,
-                    index: n,
-                    operand: label + "_" + field++,
-                    state: { ...menu.context, act: offered.says },
-                    memory: menu.memory,
-                    options,
-                  };
-              next = fields.next(answer);
+              if (explore) {
+                const keys = Object.keys(options);
+                next = fields.next(keys[explore("resident", keys.length)]);
+                continue;
+              }
+              const { action, modelStatus } = yield {
+                ...asked,
+                operand: label + "_" + field++,
+                state: { ...menu.context, act: offered.says },
+                options,
+              };
+              const words = menu.mask(options);
+              const choice = action === undefined ? undefined : words[action];
+              details.push({
+                offered: Object.values(words),
+                ...(choice !== undefined && { choice }),
+                modelStatus,
+              });
+              next = fields.next(action);
             }
             if (next.value !== original.payload) {
               const chosen = { ...original, payload: next.value };
@@ -515,8 +546,28 @@ function* residentTurns(
                 (inner || result.gameMoves?.some((m) => m.gameId === now.gameId))
               )
                 done = result;
+              // The act goes ahead without the answers that would have made it illegal.
+              else
+                for (const detail of details)
+                  if (detail.modelStatus === "picked") detail.modelStatus = "invalid";
             }
           }
+          decided.push({
+            actorId: seat.actorId,
+            game: game.id,
+            gameId: now.gameId,
+            phase: phase.id,
+            offered: reply
+              ? Object.values(menu.options)
+              : [...menu.legal.values()].map((one) => one.says),
+            choice: says,
+            modelStatus: !reply
+              ? "rule"
+              : reply.modelStatus === "picked" && picked !== label
+                ? "invalid"
+                : reply.modelStatus,
+            ...(details.length && { details }),
+          });
           communicated ||= communication.has(move.type);
           const writing = menu.writings.get(move);
           if (writing) {
@@ -566,5 +617,22 @@ function* residentTurns(
       }
     }
   }
-  return current;
+  if (!decided.length) return current;
+  // Private evidence goes last, so no act is caused by it.
+  const events = [...current.events];
+  for (const payload of decided)
+    events.push(
+      followingEvent(acting.request, events, VISITOR_DECISION, payload, {
+        simulationTime: current.after!.state.simulationTime,
+        privacyClass: "operator_evidence",
+      }),
+    );
+  return {
+    ...current,
+    events,
+    privateResponses: [
+      ...(current.privateResponses ?? []),
+      ...events.slice(current.events.length).map((event) => event.eventId),
+    ],
+  };
 }

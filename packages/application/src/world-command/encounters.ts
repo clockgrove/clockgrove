@@ -1,6 +1,7 @@
-import { decodePerceptionRecorded, type ObjectId } from "@clockgrove/contracts";
+import { decodePerceptionRecorded, isDeedKind, type ObjectId } from "@clockgrove/contracts";
 import {
   findEntity,
+  guestLabel,
   helpingResidents,
   isCharacter,
   openExchanges,
@@ -10,12 +11,26 @@ import {
 import {
   attendingCalls,
   characterRooms,
+  DEFAULT_BELIEF_POLICY,
   DEFAULT_RELATIONSHIP_POLICY,
   deedChoices,
+  dueWarning,
   encounterResponses,
   executeWorldKernel,
-  holdsDeed,
+  type HeldDeed,
+  handlingAudience,
+  hearDeed,
+  knownVisitorItem,
+  learnDeed,
+  relationshipMagnitude,
+  sensesOf,
+  startingTrust,
+  type TellPayload,
+  thingName,
+  visitorItemById,
   visitorsOf,
+  type WorldKernelInput,
+  warningWords,
 } from "@clockgrove/kernel";
 import { type Acting, withActs } from "./acting.js";
 import { runKernel } from "./kernel-step.js";
@@ -54,8 +69,11 @@ export function meetResidents(
   const known = new Map(
     actors.map((id) => [
       id,
-      new Set(
-        (beliefs.get(id) ?? []).filter((b) => holdsDeed(b, id)).map((b) => b.proposition.subject),
+      new Map(
+        (beliefs.get(id) ?? []).flatMap(
+          ({ proposition, confidence, deed }): [string, HeldDeed][] =>
+            deed && proposition.object === id ? [[proposition.subject, { confidence, deed }]] : [],
+        ),
       ),
     ]),
   );
@@ -65,6 +83,7 @@ export function meetResidents(
     payload: object,
     cause = step.events[0]!.eventId,
     answeredCall?: ObjectId,
+    warned?: WorldKernelInput["warned"],
   ) => {
     const act = residentResponse(
       acting,
@@ -76,6 +95,8 @@ export function meetResidents(
       payload,
       cause,
       answeredCall,
+      "rule",
+      warned,
     );
     if (!act.after || !act.state || act.continuation || !act.events.length) return;
     after = act.after;
@@ -86,18 +107,40 @@ export function meetResidents(
   };
   const policy = perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
   const nobody = new Set<string>();
-  const choices = (holderId: string, listenerId: string) =>
-    deedChoices({
-      beliefs: beliefs.get(holderId) ?? [],
-      relationships: ties.get(holderId) ?? [],
-      holderId,
-      deeds,
-      policy,
-      at: Number(after.state.simulationTime),
-      away: nobody,
-      quiet: new Set(resident(holderId)?.quietFor),
-      listenerId,
-    });
+  const meeting = (holderId: string, listenerId: string) => ({
+    beliefs: beliefs.get(holderId) ?? [],
+    relationships: ties.get(holderId) ?? [],
+    holderId,
+    deeds,
+    policy,
+    at: Number(after.state.simulationTime),
+    away: nobody,
+    quiet: new Set<string>(resident(holderId)?.quietFor),
+    listenerId,
+  });
+  const testimony = (perception.beliefs ?? DEFAULT_BELIEF_POLICY).testimonyConfidence;
+  /** What `listener` would believe once told, or undefined when the telling would add nothing. */
+  const learned = (
+    holderId: string,
+    listenerId: string,
+    { subjectId, relation, deed }: TellPayload,
+  ) => {
+    if (!deed || !isDeedKind(relation)) return undefined;
+    const at = Number(after.state.simulationTime);
+    // The same trust the belief fold gives a speaker.
+    const tie = ties
+      .get(listenerId)
+      ?.find((edge) => edge.type === "trust" && edge.toActorId === holderId);
+    const trust = tie
+      ? relationshipMagnitude(tie, at, policy)
+      : startingTrust(policy, listenerId, holderId);
+    const told = { speakerId: holderId, deedId: subjectId, kind: relation, claim: deed };
+    const own = beliefs.get(holderId)?.find((b) => b.proposition.subject === subjectId);
+    return learnDeed(
+      known.get(listenerId)!.get(subjectId),
+      hearDeed(told, at, trust, testimony, own),
+    );
+  };
   // A helper must recognize the caller through ordinary perception before choosing to move.
   if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch")) {
     const called = attendingCalls(after.state, actors, { ...evidence, policy, deeds });
@@ -181,11 +224,51 @@ export function meetResidents(
     for (const listener of actors) {
       if (holder === listener || resident(holder)?.spaceId !== resident(listener)?.spaceId)
         continue;
-      const heard = known.get(listener)!;
-      for (const { payload } of choices(holder, listener).words) {
-        if (!heard.has(payload.subjectId) && respond(holder, "social.tell", payload))
-          heard.add(payload.subjectId);
+      for (const { payload } of deedChoices(meeting(holder, listener)).words) {
+        const held = learned(holder, listener, payload);
+        if (held && respond(holder, "social.tell", payload))
+          known.get(listener)!.set(payload.subjectId, held);
       }
+    }
+  }
+  const map = perception.policy.liftMap;
+  for (const holder of map && deeds.encounters?.includes("warn") ? actors : []) {
+    const speaker = resident(holder)!;
+    if (!map || !known.get(holder)?.size) continue;
+    const visitors = visitorsOf(after.state);
+    // One line a step. What is left waits for the next, oldest first.
+    for (const body of visitors.standing(speaker.spaceId)) {
+      const due = dueWarning(
+        meeting(holder, body.personaId),
+        speaker.warned,
+        (id) => !resident(id),
+      );
+      if (!due || due.warned.personaId === body.personaId) continue;
+      const { seen, reduced } = handlingAudience(
+        after.state,
+        speaker.spaceId,
+        map,
+        sensesOf(visitors, body),
+        perception.policy,
+        undefined,
+        body,
+      );
+      if (![...seen, ...reduced].includes(speaker.objectId)) continue;
+      const { personaId } = due.warned;
+      const name = visitors.using(personaId)[0]?.playerName ?? guestLabel(personaId);
+      const text = warningWords(due.belief, name ?? "a visitor", (id) => {
+        const item = visitorItemById(map, id);
+        return item && knownVisitorItem(map, undefined, item) ? thingName(map, id) : "something";
+      });
+      respond(
+        holder,
+        "character.call",
+        { schemaVersion: 1, text },
+        undefined,
+        undefined,
+        due.warned,
+      );
+      break;
     }
   }
   if (!acts.length) return step;
@@ -227,6 +310,7 @@ export function residentResponse(
   cause: string,
   answeredCall?: ObjectId,
   response: ResidentResponse = "rule",
+  warned?: WorldKernelInput["warned"],
 ) {
   const { command } = request;
   const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
@@ -257,7 +341,7 @@ export function residentResponse(
       schedules: state.schedules,
       holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
     },
-    { offset, map: installed, answeredCall, response },
+    { offset, map: installed, answeredCall, response, ...(warned && { warned }) },
     undefined,
     perception,
   );

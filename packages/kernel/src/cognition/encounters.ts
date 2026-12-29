@@ -5,10 +5,11 @@ import type {
   ObjectId,
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
-import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
+import { findEntity, isCharacter, type WarnedOf, type WorldState } from "@clockgrove/domain";
+import { capital } from "../visitor/loads.js";
 import type { TellPayload } from "../world/input.js";
 import { tellOfDeed } from "./deeds.js";
-import { holdsDeed, type RegardInput, regardFor } from "./regard.js";
+import { follows, holdsDeed, type RegardInput, regardFor } from "./regard.js";
 import { DEFAULT_RELATIONSHIP_POLICY, relationshipsOn, startingTrust } from "./relationships.js";
 
 // The trust floor for telling and fetching in the reference game (docs/deeds.md).
@@ -185,6 +186,51 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
     ...(fetch && { respondents: willing(input, incoming, accounts) }),
     words,
   };
+}
+
+/** The oldest wrong by a player that the holder has not yet warned the listener's room of. */
+export function dueWarning(
+  input: DeedEncounterInput & { readonly beliefs: readonly BeliefRevisedPayload[] },
+  warned: readonly WarnedOf[] | undefined,
+  isPlayer: (personId: string) => boolean,
+) {
+  let due: { belief: BeliefRevisedPayload; warned: WarnedOf } | undefined;
+  for (const { kind, payload } of deedChoices(input).words) {
+    const { at, atRevision, doer } = payload.deed ?? {};
+    const personaId = doer?.personId;
+    if (kind !== "warn" || at === undefined || !personaId || !isPlayer(personaId)) continue;
+    const wrong = { personaId, at, ...(atRevision !== undefined && { atRevision }) };
+    const last = warned?.find((one) => one.personaId === personaId);
+    if ((last && !follows(wrong, last)) || (due && !follows(due.warned, wrong))) continue;
+    const belief = input.beliefs.find(
+      (one) => one.proposition.subject === payload.subjectId && holdsDeed(one, input.holderId),
+    );
+    if (belief) due = { belief, warned: wrong };
+  }
+  return due;
+}
+
+/** What the holder says aloud of a wrong, no surer than how it came to know who did it. */
+export function warningWords(
+  { deed, proposition }: BeliefRevisedPayload,
+  who: string,
+  nameOf: (id: string) => string,
+): string {
+  const { thingId, part, ownerId, doer } = deed!;
+  const what = `${part ? "some of " : ""}${thingId ? nameOf(thingId) : "something"}`;
+  const whom =
+    ownerId === proposition.object ? "me" : ownerId === undefined ? "someone" : nameOf(ownerId);
+  const kind = proposition.relation;
+  const did =
+    kind === "forced"
+      ? `forced ${what} open`
+      : kind === "shoved"
+        ? `shoved ${whom}`
+        : kind === "gave"
+          ? `gave away ${what}`
+          : `${kind} ${what}`;
+  const said = `${who} ${did}`;
+  return `${doer?.source === "told" ? `I was told that ${said}` : capital(said)}. Watch them.`;
 }
 
 /** An arrival is physical history. Whether the caller still needs help depends on current evidence. */

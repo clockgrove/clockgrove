@@ -181,6 +181,7 @@ export function runKernel(
   resident?: {
     readonly response: ResidentResponse;
     readonly answeredCall?: WorldKernelInput["answeredCall"];
+    readonly warned?: WorldKernelInput["warned"];
     readonly offset: number;
     readonly map: InstalledVisitorPolicy | undefined;
   },
@@ -362,6 +363,7 @@ export function runKernel(
       },
       randomState: restoreNamedRandomState(randomState),
       ...(resident?.answeredCall && { answeredCall: resident.answeredCall }),
+      ...(resident?.warned && { warned: resident.warned }),
       ...(locked.encounters?.beliefs.length &&
         perception?.policy.deeds?.encounters?.includes("fetch") && {
           attending: attendingCalls(state, locked.encounterActors ?? [], {

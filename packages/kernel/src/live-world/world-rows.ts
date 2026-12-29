@@ -983,12 +983,13 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 ]);
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
-const asksOnly = (type: string): boolean =>
+const asksOnly = ({ type, payload }: WorldEvent): boolean =>
   type.startsWith("social.") ||
   type === "way.released" ||
   type.startsWith("lift.") ||
   type.startsWith("exchange.") ||
-  HEADER_ONLY.has(type);
+  // A warning is kept on whoever gave it.
+  (HEADER_ONLY.has(type) && !("warned" in payload));
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
@@ -1109,7 +1110,7 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
       ? { personas: [person.personaId] }
       : { named: [person.objectId] };
   }
-  return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
+  return asksOnly(event) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 
 /**

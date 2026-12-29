@@ -59,7 +59,7 @@ import {
   perceivedOfDeed,
 } from "./deeds.js";
 import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
-import { readMarks } from "./traces.js";
+import { marksInNewLight, readMarks } from "./traces.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -545,6 +545,15 @@ export function perceiveWorldEvent(
   const observed = eventObservations(state, source, policy, declared, done, before);
   if (before && before.waySupport !== state.waySupport && "kernelEvent" in source)
     addWayNotices(
+      before,
+      state,
+      { ...source, type: source.kernelEvent.type },
+      policy,
+      observed.perceptions,
+      observed.episodes,
+    );
+  if (before && "kernelEvent" in source)
+    addMarksInNewLight(
       before,
       state,
       { ...source, type: source.kernelEvent.type },
@@ -1214,6 +1223,48 @@ export function addWayNotices(
       compareText(a.draft.actorId, b.draft.actorId);
     perceptions.sort(order);
     episodes.sort(order);
+  }
+}
+
+/** What new light shows joins whatever the same event already told each observer. */
+export function addMarksInNewLight(
+  before: WorldState,
+  state: WorldState,
+  source: { eventId: string; commandId: string; type: string },
+  policy: WorldPerceptionPolicy,
+  perceptions: RecordedPerception[],
+  episodes: PerceivedEpisode[],
+) {
+  const declared = declaredActors(policy);
+  const { commandId } = source;
+  for (const { observerId, spaceId, deeds } of marksInNewLight(
+    before,
+    state,
+    policy,
+    cognitionTime(state.simulationTime),
+  )) {
+    if (!declared.has(observerId)) continue;
+    const mine = (one: RecordedPerception) => one.draft.actorId === observerId;
+    let draft = perceptions.find(mine)?.draft;
+    if (!draft) {
+      draft = perceptionDraft({
+        source: { ...source, simulationTime: state.simulationTime },
+        reason: { observerId, code: "space-contents", detailLevel: "full" },
+        modality: "sight",
+        resolverVersion: "force-marks@1",
+        revision: state.revision,
+        policyVersion: policy.policyVersion,
+        perceived: { spaceId, regionIds: [], actorId: null, targetId: null },
+      });
+      perceptions.push({ commandId, draft });
+    }
+    const index = episodes.findIndex(mine);
+    const prior = episodes[index];
+    if (prior) episodes[index] = { ...prior, deeds: [...(prior.deeds ?? []), ...deeds] };
+    else {
+      const episode = formDeedEpisode(draft);
+      if (episode) episodes.push({ commandId, draft: episode, deeds });
+    }
   }
 }
 
