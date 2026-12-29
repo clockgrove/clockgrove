@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { psql, psqlQuery, withDisposableDatabase } from "../database/lib.mjs";
 import { tier1Share } from "../test-tiers.mjs";
-import { editedTierFiles, tier1Commands } from "./change-checks.mjs";
+import { editedTierFiles, isRuntimePostgres, tier1Commands } from "./change-checks.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 // runtime.yml's evidence of every tier 0 runtime file after merge (issue 1142).
@@ -96,9 +96,7 @@ export async function runTier1(share) {
     });
     if (result.status !== 0) failed = true;
   }
-  if (
-    files.some((file) => file.startsWith("apps/runtime/") && file.endsWith(".postgres.test.ts"))
-  ) {
+  if (files.some(isRuntimePostgres)) {
     const result = spawnSync(
       "pnpm",
       [

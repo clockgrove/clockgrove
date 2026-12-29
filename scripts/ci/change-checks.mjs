@@ -161,12 +161,15 @@ export function runtimeCommand(files, shard = []) {
   return files ? [name + "-edited", [...argv, ...files]] : [name, [...argv, ...shard]];
 }
 
+export function isRuntimePostgres(file) {
+  return /^apps\/runtime\/test\/.*\.postgres\.test\.ts$/u.test(file);
+}
+
 // Non-Postgres contracts run in the runtime package's test share.
 export function runtimeFiles(changed, directory = root) {
   return changed?.filter(
     (file) =>
-      file.startsWith("apps/runtime/test/") &&
-      file.endsWith(".postgres.test.ts") &&
+      isRuntimePostgres(file) &&
       existsSync(path.join(directory, file)) &&
       tierEntry(path.join(directory, file))?.tier === 0,
   );
@@ -215,7 +218,7 @@ export function tier1Commands(share, tier1) {
   for (const [list, files] of Object.entries(tier1)) {
     if (list === RUNTIME && RUNTIME_SHARES.includes(share)) {
       const selected = files
-        .filter((file) => file.endsWith(".postgres.test.ts"))
+        .filter(isRuntimePostgres)
         .filter((_, i) => i % RUNTIME_SHARES.length === RUNTIME_SHARES.indexOf(share));
       if (selected.length) add("runtime", ["run", "test:runtime", ...selected]);
     }
@@ -232,7 +235,7 @@ export function tier1Commands(share, tier1) {
       continue;
     }
     const named = files
-      .filter((file) => list !== RUNTIME || !file.endsWith(".postgres.test.ts"))
+      .filter((file) => !isRuntimePostgres(file))
       .map((file) => file.slice(list.length + 1));
     if (named.length) add(list, ["--filter", "./" + list, "run", "test", ...named]);
   }
