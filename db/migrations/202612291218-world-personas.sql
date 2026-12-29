@@ -212,16 +212,18 @@ BEGIN
     -- Removal clears invitations. Someone who left for good needs a later invitation,
     -- even though others may still use the outstanding one. Other bans stay in force.
     -- Replace rights, but keep the persona that keys the player's recorded body.
-    WITH replaced AS (
-      DELETE FROM clockgrove.world_memberships m
-       WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
-         AND ((clockgrove.membership_in_force(m, true) AND m.banned_at IS NOT NULL
-               AND ('player-removed' = ANY (m.roles)
-                 OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at)))
-           OR (clockgrove.membership_in_force(m) AND NOT ('runtime:world-command' = ANY (m.grants))))
-      RETURNING m.persona_id, m.space_id
-    )
-    SELECT persona_id INTO recorded FROM replaced ORDER BY space_id COLLATE "C" LIMIT 1;
+    SELECT m.persona_id INTO recorded FROM clockgrove.world_memberships m
+      JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+     WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
+       AND clockgrove.membership_in_force(m, true) AND l.kind = 'live' AND l.state = 'active'
+     ORDER BY m.space_id COLLATE "C" LIMIT 1;
+    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
+      AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
+      AND m.banned_at IS NOT NULL AND ('player-removed' = ANY (m.roles)
+        OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at));
+    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
+      AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
+      AND clockgrove.membership_in_force(m);
   ELSIF invited.kind = 'watch' THEN
     UPDATE clockgrove.world_memberships m SET roles = array_append(m.roles, 'world-watcher')
      WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
