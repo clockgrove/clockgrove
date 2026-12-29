@@ -3,12 +3,11 @@ import { amountKind, isBuiltInKind, isCharacter } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   lookAsVisitor,
-  visitorBodySenses,
-  visitorDark,
   visitorItemById,
   visitorMatches,
   visitorNames,
   visitorQuestion,
+  visitorRoomSight,
   visitorSpace,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
@@ -150,11 +149,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       return matches[0]?.id ?? word;
     }
     if (family === "commons" && part.kind === "name" && field === "objectId") {
-      if (
-        !visitorBodySenses(policy).includes("sight") ||
-        visitorDark(policy, spaceId, state, act.senses)
-      )
-        return word;
+      if (!visitorRoomSight(policy, spaceId, state, act.senses).visible) return word;
       const matches = visitorMatches(
         (state.commons?.objects ?? [])
           .filter((item) => item.spaceId === spaceId)
@@ -200,11 +195,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     const matches: Choice[] = [...found];
     if (family === "examine") {
       const room = visitorSpace(policy, spaceId);
-      if (
-        room &&
-        visitorBodySenses(policy).includes("sight") &&
-        !visitorDark(policy, spaceId, state, act.senses)
-      )
+      if (room && visitorRoomSight(policy, spaceId, state, act.senses).visible)
         matches.push(...visitorMatches([{ id: spaceId, name: room.name }], word));
     }
     if (matches.length > 1) question = visitorQuestion(matches);

@@ -27,14 +27,13 @@ import {
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
-  visitorBodySenses,
-  visitorDark,
   visitorHandle,
   visitorInventory,
   visitorItem,
   visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  visitorRoomSight,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -86,8 +85,7 @@ export interface VisitorRefereePair {
 function candidates({ policy, current, visitor }: Context) {
   const lit =
     visitor.spaceId &&
-    visitorBodySenses(policy).includes("sight") &&
-    !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+    visitorRoomSight(policy, visitor.spaceId, current.state, visitor.senses).visible;
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];

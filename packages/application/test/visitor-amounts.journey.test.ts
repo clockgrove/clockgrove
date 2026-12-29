@@ -45,7 +45,7 @@ import {
   type WorldCommandAppend,
 } from "../src/index.js";
 import type { VisitorOffer } from "../src/visitor/offers.js";
-import { operandQuestions } from "../src/visitor/operands.js";
+import { operandQuestions, operandsOf } from "../src/visitor/operands.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const yard = "yard" as SpaceId;
@@ -882,12 +882,14 @@ it("remembers a hidden trade receipt and can divide it", async () => {
 
 it("limits counting in darkness to a body with touch", async () => {
   for (const touch of [true, false]) {
-    const map = {
+    const map: VisitorMap = {
       ...policy,
       spaces: policy.spaces.map((room) => ({ ...room, dark: true })),
       bodySenses: touch ? ["touch"] : ["sight"],
     };
     const world = theYard({ map });
+    const examined = await world.act("ada", "visitor.examine", { target: "logs" });
+    expect(JSON.stringify(examined).includes('"value":20')).toBe(touch);
     const action = { kind: "amount-divide", objectId: "logs", quantity: 21 };
     await world.change("ada", action);
     expect(world.refusal()).toMatchObject({
@@ -900,6 +902,15 @@ it("limits counting in darkness to a body with touch", async () => {
     );
     const questions = operandQuestions(divide, "divide all");
     expect(Object.keys(questions)).toHaveLength(touch ? 2 : 16);
+    const tooMany = Object.fromEntries(
+      Object.entries(questions).map(([key, question]) => [
+        key,
+        "longer" in question.options ? "longer" : "0",
+      ]),
+    );
+    expect(operandsOf(divide, "divide 10000000000000000", tooMany)).toEqual({
+      over: [`how many they divide off, ${touch ? 19 : Number.MAX_SAFE_INTEGER} at most`],
+    });
     expect(JSON.stringify(questions).includes("19 when they mean all")).toBe(touch);
     for (const [kind, field, limit] of [
       ["amount-divide", "quantity", 19],
