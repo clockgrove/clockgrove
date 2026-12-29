@@ -78,13 +78,11 @@ BEGIN
           (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
       AND clockgrove.membership_in_force(m)
     ORDER BY m.space_id COLLATE "C" LIMIT 1;
-  persona := coalesce(persona, clockgrove.world_player_persona(guest_tenant_id, guest_world_id, guest, true));
-  -- A private world is entered from its town (28_world_entry.sql): only a guest already in it comes back.
-  IF kept AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
-      WHERE inside.tenant_id = guest_tenant_id AND inside.world_id = guest_world_id
-        AND inside.principal_id = guest AND clockgrove.membership_in_force(inside)) THEN
+  -- Only a guest already admitted from town may return to a kept world.
+  IF kept AND NOT FOUND THEN
     RAISE EXCEPTION 'a private world is entered by invitation' USING ERRCODE = '42501';
   END IF;
+  persona := coalesce(persona, clockgrove.world_player_persona(guest_tenant_id, guest_world_id, guest, true));
   -- Ordinary authorized activity may renew a place, never create a link or membership.
   IF NOT playing THEN
     INSERT INTO clockgrove_management.principals (principal_id, revoked_at) VALUES (guest, NULL)

@@ -6,8 +6,10 @@ import { expect, it } from "vitest";
 import { member } from "./account-tools.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
+import { truthOf } from "./world-fixture.js";
+
 it("keeps a player's public id within one world across visits", async ({ onTestFinished }) => {
-  const { call, world } = await (await guestWorlds(onTestFinished))("town", true);
+  const { call, world, fixture } = await (await guestWorlds(onTestFinished))("town", true);
   const account = await member(world.origin, world.player.credential);
   const guest = async (tool: string, args: Record<string, unknown>) => {
     const { error, text, value } = await call(tool, args);
@@ -28,6 +30,12 @@ it("keeps a player's public id within one world across visits", async ({ onTestF
     expect(seen.look.people).toEqual([{ kind: "visitor", id: ben.personaId, name: "Ben" }]);
     expect((await guest("play_join", { token: ada.token })).personaId).toBe(ada.personaId);
   }
+  // A different guest would also give two different ids.
+  const sql = truthOf(fixture as never);
+  expect(
+    await sql(`SELECT count(DISTINCT principal_id), count(DISTINCT world_id)
+    FROM clockgrove.world_memberships WHERE persona_id IN ('${town.personaId}', '${home.personaId}')`),
+  ).toBe("1|2");
   expect(home.personaId).not.toBe(town.personaId);
   expect(invited.personaId).not.toBe(friend.personaId);
 });
