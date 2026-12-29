@@ -154,9 +154,19 @@ function ceilingByKind({ archetypes }: VisitorMobility) {
 /** Pack limits take precedence over portable engine kinds and the caller's unlisted default. */
 // package-export
 export function ceilingOf(
+  policy: Pick<InstalledMap, "mobility">,
+  archetypeId: string,
+  unlisted?: "anchored" | "world",
+): Ceiling;
+export function ceilingOf(
+  policy: Pick<InstalledMap, "mobility">,
+  archetypeId: string,
+  unlisted: null,
+): Ceiling | null;
+export function ceilingOf(
   { mobility }: Pick<InstalledMap, "mobility">,
   archetypeId: string,
-  unlisted: "anchored" | "world" = "anchored",
+  unlisted: "anchored" | "world" | null = "anchored",
 ) {
   const id = archetypeId.split("@")[0]!;
   return (
