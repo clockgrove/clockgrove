@@ -14,7 +14,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { openPrivateGames } from "../local/private-games.js";
 import { privateGameDefinition } from "../local/world-pack.js";
 import { guestTools } from "../src/guest-tools/registry.js";
-import { speechAudience } from "../src/scene-perceptions.js";
+import { checkSpeechAudience } from "@clockgrove/application";
 import { AuthorizationRefusedError, type ShadowDecider } from "@clockgrove/application";
 import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -119,8 +119,8 @@ function runtime(
   return { send, say, fixture, worker };
 }
 
-function visitorDoor(submit: unknown, port: Parameters<typeof runtime>[1] = {}, speechAudience?: unknown) {
-  const door = runtime("observer",port,{worldCommands:{prepare:async()=>({ready:true,tenantMember:true}),submit,speechAudience} as never});
+function visitorDoor(submit: unknown, port: Parameters<typeof runtime>[1] = {}, submitUnheard?: unknown) {
+  const door = runtime("observer",port,{worldCommands:{prepare:async()=>({ready:true,tenantMember:true}),submit,submitUnheard} as never});
   vi.spyOn(door.fixture.authenticator,"authorize").mockResolvedValue({
     ...trustedTestContext(),worldMembershipId:"membership-1",personaId:"persona-1",
   } as never);
@@ -874,13 +874,14 @@ describe("personal details at the runtime's doors", () => {
     const {definition} = (await privateGameDefinition(source as never))!;
     const speaker = {principalId:"one",worldMembershipId:"membership-1",personaId:"persona-1",spaceId:SCOPE.spaceId};
     const visitors = [speaker];
-    const audience = ({command}:{command: Parameters<typeof speechAudience>[1]}) =>
-      speechAudience({state:{...definition.state,visitors}, policy:definition.policy, speaker, resources:{resources:[]}} as never,command);
     const retained:Promise<unknown>[]=[];
     const {promise,resolve} = Promise.withResolvers<void>();
     const pick = vi.fn<ShadowDecider["pick"]>(async request => {await promise; return scripted(request);});
     const submit = vi.fn(async ({command}) => ({commandId:command.commandId,outcome:"committed",value:{status:"committed"},events:[]}));
-    const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},audience);
+    const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},async (input:unknown) => {
+      checkSpeechAudience({...speaker, state:{...definition.state,visitors},policy:definition.policy,request:input} as never);
+      return submit(input as never);
+    });
     const say = {kind:"say",text:PHONE} as const;
     const whisper = {kind:"whisper",recipient:{kind:"persona",personaId:"other"},text:PHONE} as const;
     const send = (action:typeof say|typeof whisper) => door.send("/v1/runtime/commands",visitorCommand(action),undefined,true);

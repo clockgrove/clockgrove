@@ -71,7 +71,8 @@ plain refusal, so unjudged text is never kept. A retry of a Talk message its ses
 accepted is not judged again: it joins or resumes its turn.
 
 Speech and emotes with no audience, including whispers with no listener, are checked after the
-response. The owner checks that the audience's revision still holds before committing. A whisper's
+response. The owner checks the audience under the action lock. With a listener it rolls back
+before the judge runs. A whisper's
 gesture does not give a bystander its words. If the judge cannot answer during [guest talk](guest-talk.md)
 and no other player would hear, the resident gives the authored line and the guest's words are dropped.
 

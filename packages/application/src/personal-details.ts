@@ -1,3 +1,5 @@
+import { visitorAudience, visitorsOf, hasFullDetail, senseSubject, visitorDark, usesVisitorSenses, sensesOf } from "@clockgrove/kernel";
+import type { VisitorAct } from "./visitor/act.js";
 import {
   SHADOW_NO_CALL,
   SHADOW_USAGE_UNKNOWN,
@@ -5,6 +7,35 @@ import {
   type ShadowUsage,
 } from "./decision-shadow.js";
 import { MODERATION_DECISION_QUESTION, type ModerationShadowPolicy } from "./moderation-shadow.js";
+
+/** No receipt was written. The worker can judge the words outside the transaction. */
+export class SpeechNeedsCheck extends Error {
+  constructor(readonly player: boolean) {
+    super("Speech has a listener");
+  }
+}
+
+/** Inspect the same locked scene the speech family will use. A whisper's gesture carries no words. */
+export function checkSpeechAudience(act: VisitorAct) {
+  const {state, spaceId, policy, request:{command}, perception, eventId} = act;
+  const whisper = command.type === "visitor.whisper";
+  const emote = command.type === "visitor.emote";
+  const { recipient } = command.payload as {recipient?:{personaId?:string;characterId?:string}};
+  const visitors = visitorsOf(state);
+  const player = visitors.standing(spaceId).some(other => {
+    if (other.personaId === act.personaId) return false;
+    if (whisper) return recipient?.personaId === other.personaId;
+    if (emote && usesVisitorSenses(policy) && visitorDark(policy, spaceId, state, sensesOf(visitors,other))) return false;
+    if (!perception) return true;
+    const observerId = `scene:${other.personaId}`;
+    return hasFullDetail(senseSubject(state, perception.policy, {spaceId,observerId,ceiling:"full"},
+      undefined,eventId,emote?"sight":"sound"),observerId);
+  });
+  if (player) throw new SpeechNeedsCheck(true);
+  const {seen,heard} = visitorAudience(state,spaceId,act,perception?.policy);
+  if (whisper ? heard.some(id=>id===recipient?.characterId) : (emote ? seen : heard).length)
+    throw new SpeechNeedsCheck(false);
+}
 
 /** The personal details a world's history must not keep (issue 1889). */
 export const PERSONAL_DETAIL_KINDS = [

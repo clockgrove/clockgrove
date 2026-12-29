@@ -205,7 +205,6 @@ import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
-import { speechAudience } from "./scene-perceptions.js";
 import { heldWordsId } from "./held-words.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
@@ -5038,14 +5037,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
+        submitUnheard: (input, context, placed) =>
+          submitOwnedWorldCommand(env, { ...input, unheardOnly: true }, context, placed ? { placed } : {}),
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
-        speechAudience: async (input, context, placed) => {
-          const { scope } = input;
-          const home = placed ? { scope, context } : await atHome(env, scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
-            speechAudience(await owner.speechScene(home.scope, home.context), input.command));
-        },
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),

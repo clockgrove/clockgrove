@@ -27,8 +27,9 @@ import { isTrustedId } from "../authority-decision.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
 import { HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
 import { READ_HOLDINGS } from "../holdings-read.js";
-import { type JournalExecuteRequest, JournalRevisionConflictError } from "../journal.js";
+import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
+import { checkSpeechAudience } from "../personal-details.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
@@ -426,8 +427,6 @@ export async function runWorldCommand(
         if (unread && locked.declaresGames !== false && !locked.physicalBranch)
           throw new GamesUnreadError();
         const { simulationTime: began, revision } = headOf(locked);
-        if (request.unheardRevision !== undefined && request.unheardRevision !== revision)
-          throw new JournalRevisionConflictError("partition", request.unheardRevision, revision);
         // A pending visitor decision can resume on a changed scene. Keep the caller's fence.
         if (
           locked.characterAnswers &&
@@ -630,6 +629,7 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
+                  ...(request.unheardOnly && { inspect: checkSpeechAudience }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,

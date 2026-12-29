@@ -59,6 +59,7 @@ import {
   type VisitorUsePayload,
   validSpeechText,
   validWriting,
+  SpeechNeedsCheck,
   type WorldCommandResult,
   WorldContinuationPendingError,
   WRITING_LENGTH,
@@ -402,9 +403,8 @@ export interface RuntimeOwnerBindings extends RouteBindings {
    */
   readonly journal?: Journal;
   readonly worldCommands?: VisitorReads & {
-    speechAudience?(
-      input: WorldCommandInput, context: TrustedContext, placed?: boolean,
-    ): Promise<ReturnType<typeof import("./scene-perceptions.js").speechAudience>>;
+    /** Owner checks the audience under lock and rolls back with SpeechNeedsCheck for a listener. */
+    submitUnheard?(input: WorldCommandInput, context: TrustedContext, placed?: boolean): Promise<WorldCommandResult>;
     previewVisitor?(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -802,6 +802,7 @@ export class RuntimeWorker {
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
         let seen: readonly string[] | undefined;
+        let publicIds = false;
         if (isVisitorCommand(input.command.type)) {
           visitor = input.command;
           // The caller's own metadata is screened too: it reaches the request log and receipts,
@@ -830,6 +831,7 @@ export class RuntimeWorker {
             input.command.commandId,
             ...causes,
           ].filter((id) => !generatedId(id));
+          publicIds = metadata.length > 0;
           if (senderOnlyVisitorCommand(input.command.type)) {
             seen = leaves;
             if (metadata.length > 0) heard = metadata;
@@ -860,7 +862,7 @@ export class RuntimeWorker {
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
-          ...(preview || heard === undefined ? {} : { heard }),
+          ...(preview || heard === undefined ? {} : { heard, publicIds }),
           ...(preview || seen === undefined ? {} : { seen }),
           ...(writing === undefined ? {} : { writing }),
           ...(attempt === undefined ? {} : { attempt }),
@@ -1008,6 +1010,7 @@ export class RuntimeWorker {
           readonly sensitive?: readonly string[];
           /** A visitor's texts others will hear; judged for personal details once authorized. */
           readonly heard?: readonly string[];
+          readonly publicIds?: boolean;
           /** A visitor's texts only its sender sees; judged in the background, never held. */
           readonly seen?: readonly string[];
           /** Words others will read on a thing, kept apart from the command that names their id. */
@@ -1234,19 +1237,20 @@ export class RuntimeWorker {
         if (unsafe !== undefined) return unsafe;
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
-      let heard = decoded.heard;
-      let unheardRevision: bigint | undefined;
+      const heard = decoded.heard;
       let residentOnly = false;
-      if (heard && personalDetailsJudged(personalDetails, input.scope, heard) &&
-          ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type)) {
-        const audience = await bindings.speechAudience?.(input, context, prepared.placed);
-        residentOnly = audience?.player === false;
-        if (audience && !audience.player && !audience.resident) {
-          unheardRevision = audience.revision;
+      if (heard && bindings.submitUnheard && !decoded.publicIds &&
+          ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
+          personalDetailsJudged(personalDetails, input.scope, heard)) {
+        try {
+          const result = await bindings.submitUnheard(input, context, prepared.placed);
           const seen = { texts: heard, scope: input.scope, context, ...(judgement && { prepared: judgement }) };
-          // Take the prepared grant before the unused-grant cleanup runs.
+          // Take the prepared grant before unused-grant cleanup.
           afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
-          heard = undefined;
+          return answer(result, undefined, context.personaId, context);
+        } catch (error) {
+          if (!(error instanceof SpeechNeedsCheck)) throw error;
+          residentOnly = !error.player;
         }
       }
       if (heard !== undefined) {
@@ -1265,7 +1269,6 @@ export class RuntimeWorker {
           return held;
         }
       }
-      if (unheardRevision !== undefined) input = { ...input, unheardRevision };
       if (decoded.seen !== undefined) {
         const seen = { texts: decoded.seen, scope: input.scope, context };
         afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));

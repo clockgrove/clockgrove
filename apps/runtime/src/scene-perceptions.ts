@@ -128,8 +128,6 @@ import {
   visitorSoundComesBy,
   visitorSoundReach,
   visitorsOf,
-  visitorAudience,
-  standingIn,
   type WorldPerceptionPolicy,
   withAmounts,
 } from "@clockgrove/kernel";
@@ -188,8 +186,6 @@ import {
   assertWorldCommandContext,
   isWorldWatcher,
   publicVisitor,
-  type PostgreSqlCommandOwner,
-  type WorldCommandInput,
   watcherPlace,
 } from "./world-commands.js";
 
@@ -680,28 +676,6 @@ export function recognisesVisitorsAt(
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
   return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, modality);
-}
-
-/** A whisper's gesture can be seen without its words being heard. */
-export function speechAudience(
-  { state, policy, speaker, resources }: Awaited<ReturnType<PostgreSqlCommandOwner["speechScene"]>>,
-  { type, payload }: WorldCommandInput["command"],
-) {
-  const visitors = visitorsOf(state);
-  const here = standingIn(visitors.body(speaker));
-  if (!here) return undefined;
-  const whisper = type === "visitor.whisper";
-  const emote = type === "visitor.emote";
-  const { recipient } = payload as { recipient?: { personaId?: string; characterId?: string } };
-  const player = visitors.standing(here).some((other) =>
-    other.personaId !== speaker.personaId &&
-    (whisper ? recipient?.personaId === other.personaId :
-      recognisesVisitorsAt(state, resources, here, other.personaId, emote ? "sight" : "sound")));
-  if (player) return { player, resident: false, revision: state.revision };
-  const { heard, seen } = visitorAudience(state, here, { ...speaker, policy }, installedPerceptionPolicy(resources));
-  const resident = whisper ? heard.some(id => id === recipient?.characterId) :
-    (emote ? seen : heard).length > 0;
-  return { player, resident, revision: state.revision };
 }
 
 /** The visitor and place a join or movement perception is about. */

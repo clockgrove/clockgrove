@@ -1,14 +1,14 @@
 // test-tier: 0
 // test-seconds: 5
-// test-claim: A guest's talk speaks for no resident moderation silenced and conveys a warning; words a
-//  spent budget left unjudged get the author's line and are kept nowhere; a caller's own correlation
+// test-claim: A guest's talk speaks for no resident moderation silenced and conveys a warning; words the
+//  judge left unjudged get the author's line and are kept nowhere; a caller's own correlation
 //  ID reaches no log or command; a talk that was answered is answered the same once its resident is
 //  dead; an act chosen from a guest's words is bound to the room they were said in, and to the
 //  invitations it rewrites; a guest who comes back into play with their words is answered, and never
 //  told who went after them; a sound made at a resident who could not answer is made once, however
 //  often it is asked for.
 
-import type { ConversationRefusalCode } from "@clockgrove/application";
+import { type ConversationRefusalCode, SpeechNeedsCheck } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { expect, it, vi } from "vitest";
@@ -122,7 +122,7 @@ function guest({
         },
       } as never,
       worldCommands: {
-        speechAudience: async () => ({ player, resident: true, revision: 1n }),
+        submitUnheard: async () => {throw new SpeechNeedsCheck(player);},
         plainLine: async () => PLAIN,
         prepare: async () => ({ tenantMember: true, ready: true }),
         prepareBuilt: async (

@@ -67,6 +67,7 @@ import {
   restoreWorldCommandValue,
   runtimeLogRecord,
   SET_PLACE_SPEED,
+  SpeechNeedsCheck,
   type StanceAsked,
   type TimelineClockPolicy,
   VISITOR_ANSWER,
@@ -251,8 +252,8 @@ export interface WorldCommandInput {
    * it: the owner refuses the act, under its lock, once they stand in another.
    */
   readonly visitorSpaceId?: SpaceId;
-  /** Only this revision had no listener for the words. Never accepted from the wire. */
-  readonly unheardRevision?: bigint;
+  /** Roll back before anyone hears unchecked words. Only set by the worker. */
+  readonly unheardOnly?: true;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /**
@@ -1057,13 +1058,6 @@ export class PostgreSqlCommandOwner {
       },
       watching,
     };
-  }
-
-  /** Actual standing and perception for screening speech, including people hidden from a look. */
-  async speechScene(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { state, installed, visitor, resources } = await this.visitorRead(scope, context);
-    return { state: state.document.state, policy: installed.policy, resources,
-      speaker: { ...visitor, principalId: context.principalId } };
   }
 
   /** The installed pack's decoded policies, read once for a Settings read. */
@@ -2576,7 +2570,7 @@ export class PostgreSqlCommandOwner {
         ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
         ...(input.room && { authorizedSpaceId: input.room }),
-        ...(input.unheardRevision !== undefined && { unheardRevision: input.unheardRevision }),
+        ...(input.unheardOnly && { unheardOnly: true }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
@@ -4523,6 +4517,7 @@ export class WorldCatchingUpError extends Error {
 }
 
 export type WorldCommandRpcFailure =
+  | Readonly<{ code: "speech_needs_check"; player: boolean }>
   | Readonly<{ code: "branch_refused"; reason: BranchRefusalCode }>
   | Readonly<{ code: "world_catching_up" }>
   | Readonly<{
@@ -4715,6 +4710,8 @@ export async function worldCommandRpc<T>(
   } catch (error) {
     // Not an answer: whoever called is told where the route's owner is now, and asks there.
     if (error instanceof OwnerMovedError) throw error;
+    if (error instanceof SpeechNeedsCheck)
+      return {ok:false, failure:{code:"speech_needs_check", player:error.player}};
     if (error instanceof JournalRevisionConflictError)
       return {
         ok: false,
@@ -4790,6 +4787,8 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
     switch (failure.code) {
       case "branch_refused":
         throw new BranchRefusedError(failure.reason);
+      case "speech_needs_check":
+        throw new SpeechNeedsCheck(failure.player);
       case "world_command_conflict":
         throw new JournalRevisionConflictError(failure.kind, failure.expected, failure.actual);
       case "durable_state_corrupt":
