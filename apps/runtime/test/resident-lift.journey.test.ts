@@ -4,10 +4,10 @@
 import { sensesOf, visitorsOf } from "@clockgrove/kernel";
 import {expect,it} from "vitest";
 import {living, PLAYERS} from "../../../packages/application/test/living-lighthouse.js";
-import {liftingLookFamily} from "../src/visitor-looks/families/lifting.js";
 import {publicVisitor} from "../src/world-commands.js";
 
 it("answers an unseen resident by the invitation to this player", async () => {
+  const { liftingLookFamily } = await import("../src/visitor-looks/families/lifting.js");
   const world = await living((policy) => ({
     ...policy,
     carrying: true,

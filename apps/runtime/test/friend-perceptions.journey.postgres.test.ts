@@ -27,8 +27,7 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   });
   const a = (await call("start_world", { entry: "invited" })).value;
   const join = async () => (await call("enter_world", { invitation: a.invitation })).value;
-  const b = await join(),
-    c = await join();
+  const b = await join();
   type Player = { token: string; personaId: string };
   const name = (p: Player) =>
     "Guest " + p.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
@@ -38,6 +37,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
     const answer = await run(p, tool, args);
     expect(answer.outcome, tool).toMatchObject({ status: "committed" });
   };
+  // A can address B by voice. C arrives too late to have heard it.
+  await doAct(b, "shared_say", { text: "Here." });
+  const c = await join();
   const look = () => run(c, "shared_look");
   const notebook = async () =>
     (await run(c, "shared_notebook")).entries.map(({ text }: { text: string }) => text);
