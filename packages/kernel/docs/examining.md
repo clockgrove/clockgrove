@@ -7,7 +7,7 @@ thing, the place or another player and learn plain facts ([vocabulary](../../wor
 ## Places and players
 
 Name the current place by `here` or its id, or another player here by their persona id. Existing
-thing matches take precedence. A body with sight in the light sees another player's declared hands,
+thing matches take precedence. Cover screens a player even from someone who knows their name or id. A body with sight in the light sees another player's declared hands,
 reach, strength and height, and their directly held things by the names the observer sees. Contents
 and hidden identities stay out of sight.
 

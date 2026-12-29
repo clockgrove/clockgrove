@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { guestLabel, type WorldState } from "@clockgrove/domain";
 import { audibleStandingSounds } from "../../standing-sounds.js";
+import { screenedByCover } from "../../world/pursuit.js";
 import { sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
@@ -204,7 +205,7 @@ function surroundings(
   const body = current.state.visitors?.find(
     (b) => b.personaId === target && b.spaceId === spaceId && b.steppedOut?.mode !== "out",
   );
-  if (!body) return unknown;
+  if (!body || screenedByCover(current.state, spaceId, body.coverId)) return unknown;
   const facts = declaredFacts(
     policy,
     VISITOR_BODY_KIND,
