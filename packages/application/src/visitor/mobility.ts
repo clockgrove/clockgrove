@@ -530,6 +530,7 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
       ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
       visitorDenial: "policy-denied",
     };
+  return undefined;
 }
 
 /** Moves one thing within the visitor's room and records it. */
