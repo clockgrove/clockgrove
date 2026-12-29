@@ -4,13 +4,13 @@
 import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";
 import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
-import { validateWorldPack } from "@clockgrove/world-pack-sdk";
+import { decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { visitorFixture } from "./visitor-fixture.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("refuses impossible work and runs a timed reading lesson", async () => {
@@ -21,11 +21,12 @@ it("refuses impossible work and runs a timed reading lesson", async () => {
       undefined,
       false,
       async (source) => {
-        await editVisitorPolicy(source, (policy) => ({
-          ...policy,
+        const path = "policies/visitors.json";
+        await putResource(source, "policies", path, {
+          ...(decodeResource(source.resources[path]!, path) as object),
           workActs: ["keep", "tear", "join", "say", "read", "unknown"],
           actLengths: { join: 1000, read: 0 },
-        }));
+        });
         const pack = await validateWorldPack(
           source,
           createSimulatorPackPorts({ sha256: sha256Hex }),

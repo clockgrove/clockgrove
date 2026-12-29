@@ -116,7 +116,7 @@ it("offers whole and divided gifts repeatedly while the recipient is here", asyn
       });
     }
     await stand("away", "visitor.mobility", gift);
-    await submit("go", "north", null, bo);
+    expect((await submit("go", "north", await revision(), bo)).outcome).toBe("committed");
     const after = await advance();
     expect(after.gifts).toBeUndefined();
     expect(

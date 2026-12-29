@@ -47,7 +47,15 @@ it("finishes work on the same carried logs upstairs", async () => {
       const { deliver } = placeOwners(client, provisioned, sql);
       for (const worker of [identity, bo]) {
         const act = async (key: string, input?: string | object, type?: string) => {
-          const answer = await submit(worker.principalId + key, input, null, worker, type);
+          const revision =
+            input === undefined
+              ? null
+              : BigInt(
+                  await sql(
+                    "SELECT revision FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'",
+                  ),
+                );
+          const answer = await submit(worker.principalId + key, input, revision, worker, type);
           expect(answer.value, key).not.toHaveProperty("refusal");
           expect(answer.outcome).toBe("committed");
         };
