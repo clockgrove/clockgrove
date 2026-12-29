@@ -633,7 +633,7 @@ BEGIN
          SET character_answer = jsonb_build_object(
            'revision', p_request#>>'{expected,partitionRevision}', 'gameCharacters', '[]'::jsonb)
        WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
-       RETURNING receipt.character_answer INTO STRICT stored_receipt.character_answer;
+       RETURNING receipt.* INTO STRICT stored_receipt;
     END IF;
   END IF;
   IF stored_receipt.status = 'failed' THEN
