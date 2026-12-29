@@ -105,12 +105,14 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         "correction",
       );
       await clear("shared_order", { characterId: "beacon.pilot", ...errand }, "confirmation");
-      expect(
-        await town.sql(`SELECT payload->>'objectId' FROM clockgrove.events
-        WHERE world_id='${scope.worldId}' AND event_type='order.given'
-          AND payload #>> '{order,task,kind}'='tell' AND payload #>> '{order,task,text}'='${phone}'
-        ORDER BY 1`),
-      ).toBe("beacon.master\nbeacon.pilot");
+      const orders = await town.sql(`SELECT json_agg(payload ORDER BY payload->>'objectId')
+          FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='order.given'`);
+      expect(JSON.parse(orders || "[]")).toMatchObject(
+        ["beacon.master", "beacon.pilot"].map((objectId) => ({
+          objectId,
+          order: { task: { kind: "tell", text: phone } },
+        })),
+      );
       for (const kind of ["say", "emote"]) {
         await clear("play_act", { action: { kind, text: phone } }, "confirmation");
         await clear("shared_" + kind, { text: phone }, "correction");
