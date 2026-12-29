@@ -29,7 +29,7 @@ BEGIN
     ORDER BY expired_at LIMIT greatest(p_limit, 0) FOR UPDATE SKIP LOCKED
   LOOP
     DELETE FROM clockgrove_birth.expired_play WHERE digest = retired;
-    RETURN NEXT retired;
+    RETURN QUERY SELECT retired;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.take_expired_play(integer) FROM PUBLIC;
