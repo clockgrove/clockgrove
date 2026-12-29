@@ -16,7 +16,7 @@ import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
-import { consentDenial, fireDenial, visible } from "../owning.js";
+import { burningSupports, consentDenial, fireDenial, visible } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -72,9 +72,10 @@ export function decideVisitorElement(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
-    (id, _, alight) => {
+    (id) => {
       const collapse = policy.playerNeeds?.harmSteps?.collapse;
-      if (!state.structure) return false;
+      if (!state.structure?.some((part) => part.id === id)) return false;
+      const alight = burningSupports(state);
       const map = { ...policy, spaceDefinitions: [] };
       const criticalHealth = collapse ? behavior.wellbeing?.criticalHealth : undefined;
       // Body safety applies even in worlds without property consent.
@@ -87,7 +88,14 @@ export function decideVisitorElement(
         // A visible load may have another support burning out of sight.
         const known = alight.filter((key) => visible(policy, state, visitor, key));
         const seen = known.length === alight.length ? plan : endangered(map, current, id, known);
-        if (seen?.ok) forecast = seen.changes.map((change) => ({ change }));
+        if (seen?.ok) {
+          const actual = new Set(
+            plan.changes.filter((c) => c.to === "fallen").map((c) => c.objectId),
+          );
+          forecast = seen.changes
+            .filter((c) => c.to !== "fallen" || actual.has(c.objectId))
+            .map((change) => ({ change }));
+        }
       }
       if (!policy.consent) return false;
       protectedLoad = fireDenial(
@@ -95,8 +103,11 @@ export function decideVisitorElement(
         state,
         visitor,
         (burning) => {
-          const plan = endangered(map, current, id, burning, criticalHealth);
-          return { affected: plan?.ok ? [...plan.affected] : [] };
+          const projected =
+            burning.length === alight.length
+              ? plan
+              : endangered(map, current, id, burning, criticalHealth);
+          return { affected: projected?.ok ? [...projected.affected] : [] };
         },
         true,
       );

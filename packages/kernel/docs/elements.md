@@ -133,8 +133,9 @@ until the water recedes.
 
 Ash cannot hold a load or complete a building. At each exposure, settle burned
 supports in fuel order. A soaked standing part under deep water takes one use
-of material wear per interval until it breaks. Floating loads are exempt from wear. Even in shallow moving water, a part
-afloat or displaced from its standing place no longer supports a load.
+of material wear per interval until it breaks. Floating loads are exempt
+from wear. Even in shallow moving water, a part afloat or displaced from its
+standing place no longer supports a load.
 The load lands at the structure, without breaking the drifting support.
 Both losses use the same landing, impact and fragment rules as a blow.
 
