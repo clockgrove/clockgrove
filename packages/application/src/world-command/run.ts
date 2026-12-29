@@ -663,11 +663,23 @@ export async function runWorldCommand(
         ) {
           const payload = command.payload;
           const { live: _live, ...snapshot } = locked;
-          return previewStakes(games?.games, (result) => {
-            const action = { ...command, payload: { ...payload, result } };
+          return previewStakes(games?.games, (result, warningActHash) => {
+            // Only the detached branch can use this simulated confirmation.
+            const action = {
+              ...command,
+              payload: {
+                ...payload,
+                result,
+                ...(warningActHash && { confirmCommandId: command.commandId }),
+              },
+            };
             const branch = { ...journalRequest, command: action };
             const admitted = admitVisitorAct({ ...request, command: action }, ports.visitors);
-            const step = perform(branch, snapshot, admitted);
+            const step = perform(
+              branch,
+              warningActHash ? { ...snapshot, warningActHash } : snapshot,
+              admitted,
+            );
             const settled = withGames(
               branch,
               snapshot,
