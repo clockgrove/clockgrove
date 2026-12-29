@@ -75,6 +75,11 @@ type Perception = { category: string; private?: true } & (
 );
 type PerceivedEvent = Perception & { eventId: string };
 
+interface OwnCause {
+  text: string;
+  cause: string | undefined;
+}
+
 interface Evidence {
   injury: boolean;
   origin?: ReturnType<typeof residentOrigin>;
@@ -86,7 +91,7 @@ interface Evidence {
 
 function openEvents(
   evidence: Map<string, Evidence>,
-  own: Map<string, string>,
+  own: Map<string, OwnCause>,
   ids: readonly string[],
 ) {
   // Resolve every hop against the listener's projection. Hidden and unknown ids are indistinguishable.
@@ -104,8 +109,8 @@ function openEvents(
       const mine = own.get(next);
       if (parent) causes.push({ ...parent.visible, ...(mine && { you: true as const }) });
       else if (mine)
-        causes.push({ eventId: next, category: "act", private: true, you: true, text: mine });
-      next = parent?.cause;
+        causes.push({ eventId: next, category: "act", private: true, you: true, text: mine.text });
+      next = parent?.cause ?? mine?.cause;
     }
     events.push({
       ...visible,
@@ -199,7 +204,7 @@ export async function readGuestPerceptions(
   let count = 0;
   const full = () => pageable && page?.before !== undefined && count >= page.before;
   const evidence = new Map<string, Evidence>();
-  const own = new Map<string, string>();
+  const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   const through = page?.at === "last" ? head : consumed;
@@ -257,7 +262,7 @@ export async function readGuestPerceptions(
               if (event.partitionSequence > through) return;
               const mine = ownAct(event, context);
               if (mine && (admitted || event.type === VISITOR_TRANSITION))
-                own.set(event.eventId, mine);
+                own.set(event.eventId, { text: mine, cause: event.causationId });
             },
             transition(_before, _at, event, onRound) {
               current = { id: event.eventId, origin: residentOrigin(event, onRound) };

@@ -500,13 +500,14 @@ export function worldReactionDispatches(
   ];
 }
 
+/** What the resident shows through the effect. The decision record stays private. */
+export type ResidentResponse = "choice" | "trust" | "doubt" | "rule";
+
 /**
  * One kernel event as a journal draft on the command's route. The complete kernel event is the
  * payload (typed-node encoded, so bigints survive storage); its journal event ID derives from the
  * journal command ID and the event's position in the result.
  */
-export type ResidentResponse = "choice" | "trust" | "doubt" | "rule";
-
 export function draftOf(
   request: JournalExecuteRequest,
   attribution: AttributionEnvelope,

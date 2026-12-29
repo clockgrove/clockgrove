@@ -37,19 +37,6 @@ definePlayTool({
         throw refuse("Pass damage alone.");
       return history({ damage: true });
     }
-    if (
-      day !== undefined &&
-      (eventIds === undefined ||
-        thing !== undefined ||
-        before !== undefined ||
-        gameId !== undefined)
-    )
-      throw refuse("Pass day with eventIds alone.");
-    if (
-      before !== undefined &&
-      (thing === undefined || eventIds !== undefined || gameId !== undefined)
-    )
-      throw refuse("Pass before with thing alone.");
     if (gameId !== undefined) {
       if (
         eventIds !== undefined ||
@@ -62,6 +49,13 @@ definePlayTool({
       const game = [...list(games.playing), ...list(games.ended)].find((one) => one.id === gameId);
       return { score: game?.score ?? null };
     }
+    if (
+      day !== undefined &&
+      (eventIds === undefined || thing !== undefined || before !== undefined)
+    )
+      throw refuse("Pass day with eventIds alone.");
+    if (before !== undefined && (thing === undefined || eventIds !== undefined))
+      throw refuse("Pass before with thing alone.");
     if (thing !== undefined) {
       if (eventIds !== undefined) throw refuse("Pass eventIds or thing, not both.");
       try {

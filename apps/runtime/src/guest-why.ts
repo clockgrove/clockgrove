@@ -1,5 +1,6 @@
 import {
   decodeVisitorSpeech,
+  decodeVisitorTransition,
   type StoredEvent,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
@@ -45,14 +46,22 @@ export function ownAct(event: StoredEvent, context: TrustedExecutionContext) {
     if (speech.speakerActorId) return;
     return speech.kind === "emote" ? "You made this gesture." : "You spoke.";
   }
-  if (event.type === VISITOR_TRANSITION) return "You arrived.";
+  if (event.type === VISITOR_TRANSITION)
+    return decodeVisitorTransition(event).kind === "left" ? "You left." : "You arrived.";
   return "You did this.";
 }
 
 export function residentOrigin(event: StoredEvent, onRound?: boolean) {
   if (onRound) return "round";
-  if (event.type === VISITOR_SPEECH && decodeVisitorSpeech(event).speakerActorId) return "choice";
-  if (!event.type.startsWith("character.") && event.type !== "exchange.ended") return;
+  if (event.type === VISITOR_SPEECH && decodeVisitorSpeech(event).speakerActorId)
+    return event.ruleFiringId ? "rule" : "choice";
+  if (event.type === "routine.selected") return "choice";
+  if (
+    !event.type.startsWith("character.") &&
+    !event.type.startsWith("resident.") &&
+    event.type !== "exchange.ended"
+  )
+    return;
   if (event.ruleFiringId) return "rule";
   const { response } = event.payload as { response?: unknown };
   if (response === "trust" || response === "doubt" || response === "choice" || response === "rule")
