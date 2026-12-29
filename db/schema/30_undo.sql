@@ -11,7 +11,8 @@ CREATE TABLE clockgrove.undo_lines (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   line bigint DEFAULT 0 NOT NULL CHECK (line >= 0),
-  out_of_play tstzmultirange DEFAULT '{}' NOT NULL,
+  -- Ordered pairs of inclusive start and exclusive end for receipts without events.
+  out_of_play timestamptz[] DEFAULT '{}' NOT NULL,
   PRIMARY KEY (tenant_id, timeline_id),
   UNIQUE (tenant_id, world_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
@@ -890,7 +891,23 @@ DECLARE
   firing clockgrove.rule_firings;
   was jsonb;
   anew text;
+  bounds timestamptz[];
+  n integer;
+  rewind_from timestamptz := since;
 BEGIN
+  -- Eventless decisions follow waiting acts. A deeper rewind subsumes any later intervals.
+  SELECT l.out_of_play INTO bounds FROM clockgrove.undo_lines l
+    WHERE (l.tenant_id, l.timeline_id) = (t, tl);
+  n := cardinality(bounds);
+  WHILE n > 0 AND bounds[n] >= rewind_from LOOP
+    rewind_from := least(rewind_from, bounds[n - 1]);
+    n := n - 2;
+  END LOOP;
+  UPDATE clockgrove.undo_lines l
+    SET out_of_play = ARRAY(SELECT bounds[i] FROM generate_series(1, n) AS kept(i) ORDER BY i)
+                      || ARRAY[rewind_from, statement_timestamp()]
+    WHERE (l.tenant_id, l.timeline_id) = (t, tl);
+
   FOR firing IN SELECT f.* FROM clockgrove.rule_firings f JOIN clockgrove.command_receipts r ON (r.tenant_id, r.command_id) = (f.tenant_id, f.command_id)
      WHERE (f.tenant_id, f.timeline_id, f.disposition) = (t, tl, 'pending')
        AND CASE WHEN r.status = 'committed' AND r.canonical_event_ids <> '{}' THEN EXISTS (
@@ -1227,10 +1244,7 @@ BEGIN
   DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND (p.point_id > point.point_id OR (NOT point.saved AND p.point_id = point.point_id));
   DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
     AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen));
-  -- Eventless decisions follow the same boundary as waiting acts. Rewinding further merges intervals.
-  UPDATE clockgrove.undo_lines l SET line = l.line + 1,
-    out_of_play = l.out_of_play + tstzmultirange(tstzrange(point.acted_at, statement_timestamp(), '[)'))
-    WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
+  UPDATE clockgrove.undo_lines l SET line = l.line + 1 WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
   PERFORM clockgrove.renew_firings(t, tl, point.acted_at, went);
   PERFORM set_config('app.taking_back', '', true);
 

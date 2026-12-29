@@ -39,8 +39,11 @@ export function visitorAttempts(
        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
          AND evidence IS NOT NULL
          AND (u.line IS NULL OR u.line=0 OR (
-           NOT (u.out_of_play @> r.committed_at)
-           AND NOT coalesce(u.out_of_play @> child.committed_at, false)
+           NOT EXISTS (
+             SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)
+             WHERE tstzrange(u.out_of_play[i], u.out_of_play[i+1], '[)') @> r.committed_at
+                OR tstzrange(u.out_of_play[i], u.out_of_play[i+1], '[)') @> child.committed_at
+           )
            AND NOT EXISTS (
              SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back g USING (tenant_id,timeline_id,partition_id)
              WHERE e.tenant_id=$1 AND e.timeline_id=$3 AND e.command_id IN (r.command_id,child.command_id)
