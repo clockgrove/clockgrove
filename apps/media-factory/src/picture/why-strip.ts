@@ -95,15 +95,15 @@ function factsOf(panels: readonly WhyPanel[]): readonly Panel[] {
 function prompt(panels: readonly Panel[]): string {
   return [
     `Paint one comic strip of ${panels.length} panels, read left to right and then down.`,
-    "Under each panel letter its caption exactly as written between « and », spelling and capitals included.",
-    "In each panel show every piece listed and letter its words on or beside it exactly as written. Show no other thing, person, sign, word or number. «You» in a caption is the player, who is never lettered.",
+    "Under each panel letter its caption, spelling and capitals exactly as written. The quotation marks in this list only show where the words start and end. Never paint them.",
+    "In each panel show every piece listed and letter its words on or beside it exactly as written. Show no other thing, person, sign, word or number. The word You in a caption is the player, who is never lettered.",
     "A mystery panel shows only a large question mark on an empty ground, and its caption.",
     "Keep the panels of the layout reference, and draw each piece as its piece reference shows it.",
     ...panels.flatMap(({ caption, mystery, pieces }, index) => [
       `Panel ${index + 1}${mystery ? ", a mystery panel" : ""}:`,
-      `- caption «${caption}»`,
+      `- caption "${caption}"`,
       ...pieces.map(({ kind, words }) =>
-        kind === "person" ? `- a person, named «${words}»` : `- a thing, labelled «${words}»`,
+        kind === "person" ? `- a person, named "${words}"` : `- a thing, labelled "${words}"`,
       ),
     ]),
   ].join("\n");

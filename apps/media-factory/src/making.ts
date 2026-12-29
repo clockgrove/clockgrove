@@ -92,7 +92,11 @@ export function makingJobs(
           return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
         },
       );
-      if (!signal.aborted) return answer;
+      // The library's own forecast passed the route's most: no call went out.
+      if (!signal.aborted)
+        return !answer.ok && answer.error === "cap"
+          ? { ok: false, error: "budget", costMicrousd: 0 }
+          : answer;
       if (answer.ok) drop(answer.value);
       return { ok: false, error: "cancelled", costMicrousd: answer.costMicrousd };
     } catch (error) {

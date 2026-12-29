@@ -14,13 +14,13 @@ import wavefile from "wavefile";
 import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
 
 const making = {
-  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
-  reader: { maxMicrousd: 20000 },
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 300000 },
+  reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
   check: { maxMicrousd: 544 },
 };
-const paid = { making, limitMicrousd: 100000 };
+const paid = { making, limitMicrousd: 360000 };
 const policy = {
   mode: "open",
   keep: "file",
@@ -155,7 +155,7 @@ const cases = [
       assert.equal(skip.meta.painted, true);
       const strip = await invoke(
         "paint",
-        { ...paid, limitMicrousd: 150000, panels: [answer, { ...answer, turn: answer.turn + 1 }] },
+        { ...paid, limitMicrousd: 720000, panels: [answer, { ...answer, turn: answer.turn + 1 }] },
         undefined,
         "clear",
       );
@@ -175,7 +175,7 @@ const cases = [
     async () => {
       const low = await invoke(
         "paint",
-        { answer, ...paid, limitMicrousd: 61999 },
+        { answer, ...paid, limitMicrousd: 301999 },
         undefined,
         "clear",
       );
