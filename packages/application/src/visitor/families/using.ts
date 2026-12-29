@@ -161,11 +161,15 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
-  offers: ({ act, things }) => [
+  offers: ({ act, things, words }) => [
     ...things.flatMap(({ id, name, entity, loose, held }) => {
       if (entity.spaceId !== act.spaceId) return [];
-      if ((!loose || held || entity.heldBy) && !isCharacter(entity)) return [];
+      const available = loose && !held && !entity.heldBy;
       const resident = isCharacter(entity);
+      // Keep the bounded referee menu from growing by every prop in the room.
+      // A typed look (no words) lists them all.
+      if (!resident && (!available || (words && !words.toLowerCase().includes(name.toLowerCase()))))
+        return [];
       const target = resident ? { characterId: id } : { objectId: id };
       return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
     }),
