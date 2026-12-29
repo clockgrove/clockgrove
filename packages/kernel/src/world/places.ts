@@ -251,7 +251,7 @@ export function departTo(
         player: { as: player.as, memberSpaceId: player.memberSpaceId, exit: player.exit },
       }),
       ...(along.length > 0 && { along }),
-      ...(input.residentExit && { residentExit: input.residentExit }),
+      ...(input.ground && input.residentExit && { residentExit: input.residentExit }),
       ...(isCharacter(traveller) &&
         residentTracks(input.ground, state, traveller, room.spaceId, along, {
           crossing: "departs",
