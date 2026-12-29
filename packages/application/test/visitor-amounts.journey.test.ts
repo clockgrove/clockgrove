@@ -3,7 +3,8 @@
 // test-claim: Visitors divide, join, give, trade and make what comes in amounts with their own
 //   hands, single one out, strike a group for a loss that is told, and see amounts in words, with
 //   exact numbers only of what they hold, within what the pack lets move and the world has room for;
-//   their own words can become just the acts on amounts that are open to them
+//   their own words can become just the acts on amounts that are open to them, and the
+//   referee sees only descriptions available to the player
 
 import type {
   EventId,
@@ -39,6 +40,7 @@ import {
   LivePartition,
   prepareVisitorReferee,
   publicVisitorRefereePayload,
+  RefereePrepared,
   replayRecordedReferee,
   replayVisitorEvent,
   settleVisitorReferee,
@@ -687,6 +689,53 @@ it("takes nothing out of what is fixed in place", async () => {
   await change("ada", { kind: "amount-divide", objectId: "logs", quantity: 8 });
   await change("ada", { kind: "amount-join", objectId: "logs", withObjectId: "stock" });
   expect(hands("ada")).toEqual(["8 logs", "0 logs"]);
+});
+
+it("limits referee descriptions to what Ada can see however she names the strike", async () => {
+  const toolId = "visitor-object-6";
+  const targetId = "visitor-object-2";
+  for (const dark of [true, false]) {
+    const map: VisitorMap = {
+      ...policy,
+      spaces: policy.spaces.map((space) => ({ ...space, dark })),
+      entities: [
+        ...policy.entities.map((item) =>
+          item.id === "flock" ? { ...item, discoverBy: "touch" as const, description: "White wool." } : item,
+        ),
+        thing("club", { toolUses: USES, discoverBy: "touch", description: "Red paint." }),
+      ],
+    };
+    const { act } = theYard({ map, more: [heap("club", "log", 1)] });
+    await act("ada", "visitor.sense", { action: { kind: "touch" } });
+    const ask = async (names: object) => {
+      try {
+        const result = await act("ada", "visitor.referee", { action: "Drive them off", ...names });
+        throw new Error(JSON.stringify(result));
+      } catch (error) {
+        if (!(error instanceof RefereePrepared)) throw error;
+        return error.prepared.request;
+      }
+    };
+    const club = dark ? "You cannot see it." : "Red paint.";
+    const flock = dark ? "You cannot see it." : "White wool.";
+    const tool = `club: ${club}`;
+    const target = `flock: ${flock}`;
+    expect(await ask({ toolId, targetId })).toMatchObject({ tool, target });
+    for (const names of [{ toolId }, { targetId }, {}]) {
+      const request = await ask(names);
+      expect(request.objects).toEqual(expect.arrayContaining([
+        { id: toolId, description: tool },
+        { id: targetId, description: target },
+      ]));
+      if (!Object.keys(names).length) {
+        expect(request.menu?.things).toEqual(expect.arrayContaining([
+          { id: toolId, name: "club", description: club },
+          { id: targetId, name: "flock", description: flock },
+        ]));
+      }
+      if (dark) expect(JSON.stringify(request)).not.toMatch(/White wool|Red paint/u);
+    }
+  }
 });
 
 it("replays from the public journal how many a referee's blow took", () => {
