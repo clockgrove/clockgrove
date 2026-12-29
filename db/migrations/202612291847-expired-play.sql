@@ -21,11 +21,16 @@ CREATE TRIGGER retire_world_play AFTER DELETE ON clockgrove_birth.kept_worlds
 
 -- The caller holds the transaction until the games store has deleted the batch.
 CREATE FUNCTION clockgrove.take_expired_play(p_limit integer) RETURNS SETOF text
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  DELETE FROM clockgrove_birth.expired_play WHERE digest IN (
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE retired text;
+BEGIN
+  FOR retired IN
     SELECT digest FROM clockgrove_birth.expired_play
     ORDER BY expired_at LIMIT greatest(p_limit, 0) FOR UPDATE SKIP LOCKED
-  ) RETURNING digest
-$$;
+  LOOP
+    DELETE FROM clockgrove_birth.expired_play WHERE digest = retired;
+    RETURN NEXT retired;
+  END LOOP;
+END $$;
 REVOKE ALL ON FUNCTION clockgrove.take_expired_play(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.take_expired_play(integer) TO clockgrove_runtime;

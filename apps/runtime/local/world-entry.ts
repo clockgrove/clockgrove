@@ -37,6 +37,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  expireKeptWorlds,
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
@@ -350,10 +351,11 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for media recovery and news. */
+  /** Nothing fires a cron here: `world.ts` runs this for expiry, media recovery and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
+      expireKeptWorlds(env),
       recoverPlayerMedia(env),
       syncMediaDesk(env),
       signalNews(env),
