@@ -3,6 +3,7 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "./live-world/world-rows.js";
+import { lightTargets } from "./visitor/light.js";
 import type { VisitorMap } from "./visitor/map.js";
 import { openRooms, type Rooms, routes } from "./visitor/routes.js";
 import { openings } from "./visitor/spans.js";
@@ -66,7 +67,7 @@ export function reachesLight(
 ) {
   return (
     sources.has(spaceId) ||
-    policy.spaces.some((s) => sources.has(s.id) && s.lights?.includes(spaceId))
+    policy.spaces.some((s) => sources.has(s.id) && lightTargets(s).includes(spaceId))
   );
 }
 

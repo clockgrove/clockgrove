@@ -148,6 +148,8 @@ function runTogether(
   const { ownership } = input.pack.pack.policy;
   const policy = withOwners(input.people.policy, ownership, sharedWorld(state));
   const person = characterHolder(objectId);
+  const canShow = () =>
+    !visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined));
   const payload = context.payload as Record<string, string>;
   const { type } = context.command as { readonly type: string };
   let decided:
@@ -156,7 +158,7 @@ function runTogether(
   if (type === "character.let-go") {
     const exits = heldWays(state, objectId, spaceId).map((one) => one.exit);
     if (exits.length) {
-      const lit = !visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined));
+      const lit = canShow();
       const withoutSight = state.entities
         .filter(
           (one) =>
@@ -186,13 +188,7 @@ function runTogether(
     if (other === undefined) return refuse(`payload.${path}`);
     decided =
       type === "character.teach"
-        ? decideTeaching(
-            policy,
-            state,
-            { person, spaceId, canShow: () => !visitorDark(policy, spaceId, state) },
-            payload.knowHow!,
-            other,
-          )
+        ? decideTeaching(policy, state, { person, spaceId, canShow }, payload.knowHow!, other)
         : decideLiftAsk(
             policy,
             { state, possessions },

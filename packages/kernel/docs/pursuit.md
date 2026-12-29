@@ -22,7 +22,8 @@ move or the cover is gone. Hiding takes the same ten seconds of play as lighting
 unless the pack sets `actLengths.hide`. Hiding leaves the visitor in the room.
 
 A character uses the senses of its body. It can see a burning light in the visitor's
-hands, even through cover, in the room and where the room's `lights` reaches. Otherwise
+hands even when the visitor hides. It sees the light in that room and wherever the
+room's `lights` reaches through uncovered passages. Otherwise
 it can see an exposed visitor in the same lit room. It can follow an audible
 `visitor.sound` or hear speech and a laden arrival. It can smell something marked
 `smell` in the visitor's hands in its own room. The first applicable cue wins. A

@@ -349,6 +349,40 @@ it("takes a new bearing on a call, keeping the pending stride", async () => {
   expect(play.trail).toMatchObject({ spaceId: "road", status: "found" });
 });
 
+it("shared light stops at a covered hatch before reaching a pursuer", () => {
+  const map = {
+    ...policy,
+    spaces: [
+      label("hall", {
+        lights: ["road"],
+        exits: [{ name: "out", to: "road", way: { covers: ["crate"] } }],
+      }),
+      ...policy.spaces.slice(1),
+    ],
+  };
+  const nearby = opening("road");
+  const signal = { cause: "act", visitorKey: "ada", spaceId: "hall", personaId: "ada" };
+  const track = (covered: boolean) => {
+    const state = createWorldState({
+      ...nearby,
+      entities: nearby.entities.map((item) =>
+        item.objectId === "lamp"
+          ? { ...item, burning: true, heldBy: { kind: "persona", personaId: "ada" } }
+          : item,
+      ),
+      fastenings: {
+        latches: {},
+        braces: covered ? [{ objectId: "crate", spaceId: "hall", exit: "out" }] : [],
+      },
+    } as never);
+    return pursuitSignals(state, map as never, signal as never);
+  };
+  expect(track(false)).toMatchObject([
+    { type: "pursuit.tracked", payload: { sense: "light", sourceId: "lamp" } },
+  ]);
+  expect(track(true)).toEqual([]);
+});
+
 it("shows a carried light to whoever the perception policy lets see, lamp or element fire", () => {
   const nearby = opening("road");
   const lit = (burning: boolean, more: object = {}) =>
