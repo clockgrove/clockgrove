@@ -222,9 +222,11 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
   for (const [line, { doorSound }] of script.entries()) {
     if (!doorSound) continue;
     const effect =
-      doorSound.target === undefined
-        ? undefined
-        : radio.acts.get(doorSound.kind)?.get(doorSound.target);
+      doorSound.lookup !== undefined
+        ? radio.heardDoors.get(doorSound.lookup)
+        : doorSound.target === undefined
+          ? undefined
+          : radio.acts.get(doorSound.kind)?.get(doorSound.target);
     if (effect === null) continue;
     wants.push({
       key: effect ?? "door",

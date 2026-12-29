@@ -12,6 +12,7 @@ import {
   decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
+  doorSoundKey,
   gameEndingOf,
   installedWorldBehaviorPack,
   type MobilityPayload,
@@ -49,7 +50,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import { doorResolvers } from "@clockgrove/contracts/client";
+import { anonymousDoorResolver, doorResolvers } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   assignedStartOf,
@@ -171,6 +172,7 @@ import {
   holdChanges,
   placedThing,
   thingAct,
+  unseenDoorTarget,
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
@@ -2313,12 +2315,13 @@ export async function readScenePerceptions(
       };
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
-      if (audible && !described && !change && door !== "force")
+      if (audible && !described && !change && door && door !== "force") {
+        const target = visitors && unseenDoorTarget(event, visitors, spaceId);
         await emit(event.partitionSequence, event, "sound", {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
-          resolverVersion: doorResolvers.door,
+          resolverVersion: anonymousDoorResolver(target && doorSoundKey(door, target)),
           reasonCode: "space-contents",
           modality: "sound",
           simulationTime: event.simulationTime,
@@ -2326,6 +2329,7 @@ export async function readScenePerceptions(
           detailLevel: "full",
           description: "You hear a latch move.",
         });
+      }
       if (described && event.type === VISITOR_USE) continue;
       if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
@@ -2654,7 +2658,7 @@ export async function readScenePerceptions(
           // says nothing about the target or whether it gave way.
           resolverVersion:
             sound.forcing && makerId !== personaId && (far || !(await seesChange(undefined)))
-              ? doorResolvers.door
+              ? anonymousDoorResolver(sound.doorKey)
               : "visitor-sound@1",
           reasonCode: far ? "nearby-peer" : "space-contents",
           modality: "sound",

@@ -41,7 +41,7 @@ const decodePerformed = fields({
 });
 const doorSound = fields(
   { kind: choice("fasten", "unfasten", "bar", "force", "door") },
-  { target: string },
+  { target: string, lookup: string },
 );
 const soundChange = choice("sound-stopped", "sound-returned");
 

@@ -1,6 +1,8 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the desk.
+
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import { doorSoundKey } from "@clockgrove/application";
 import {
   isVoiceStyle,
   MAX_DELIVERY_CHARS,
@@ -64,6 +66,7 @@ export interface LookRadio {
   readonly sounds: ReadonlyMap<string, string>;
   /** A null entry silences the act or way, including its usual fallback. */
   readonly acts: ReadonlyMap<string, ReadonlyMap<string, string | null>>;
+  readonly heardDoors: ReadonlyMap<string, string | null>;
   readonly ways: ReadonlyMap<string, string | null>;
 }
 
@@ -406,6 +409,11 @@ function parseRadio(value: unknown): LookRadio {
       "unfasten",
       "force",
     ]);
+  const acts = entries(radio.acts, "radio.acts", (value, path) => entries(value, path, effectKey));
+  const heardDoors = new Map<string, string | null>();
+  for (const kind of ["fasten", "unfasten", "force", "bar"])
+    for (const [target, effect] of acts.get(kind) ?? [])
+      heardDoors.set(doorSoundKey(kind, target), effect);
   return {
     narrator: voice(radio.narrator, "radio.narrator"),
     voices: entries(radio.voices, "radio.voices", voice),
@@ -422,7 +430,8 @@ function parseRadio(value: unknown): LookRadio {
       };
     }),
     things: entries(radio.things, "radio.things", key),
-    acts: entries(radio.acts, "radio.acts", (value, path) => entries(value, path, effectKey)),
+    acts,
+    heardDoors,
     ways: entries(radio.ways, "radio.ways", effectKey),
     sounds: entries(radio.sounds, "radio.sounds", key),
   };

@@ -31,6 +31,11 @@ import { offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
+/** The radio style can match a sound without putting a target handle in a hearing. */
+export function doorSoundKey(kind: string, target: string) {
+  return computePayloadHash([kind, target]);
+}
+
 export const VISITOR_FASTENING = "visitor.fastening";
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -268,6 +273,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           sound: {
             kind: "noise" as const,
             forcing: true,
+            // A crash can reach a listener on a different feed page from the handling.
+            doorKey: doorSoundKey("force", fastening.target),
             spaceId,
             carries: FORCING_RANGE,
             lengthMs: VISITOR_SOUNDS.noise.lengthMs,

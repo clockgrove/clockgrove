@@ -48,6 +48,7 @@ interface Sound {
 /** A sound as the journal holds it: who heard it was settled when it was made. */
 export interface VisitorSound extends Sound, HeardVisitorSound {
   readonly forcing?: true;
+  readonly doorKey?: string;
   readonly spaceId: SpaceId;
   /** How many ways out it carried. */
   readonly carries: number;
@@ -86,13 +87,15 @@ function decodeSound(value: unknown): Sound | undefined {
 export function decodeVisitorSound(event: unknown): VisitorSound {
   const { payload, payloadHash } = (event ?? {}) as { payload?: unknown; payloadHash?: unknown };
   if (isRecord(payload) && computePayloadHash(payload) === payloadHash) {
-    const { spaceId, carries, lengthMs, witnesses, saw, faint, forcing, ...rest } = payload;
+    const { spaceId, carries, lengthMs, witnesses, saw, faint, forcing, doorKey, ...rest } =
+      payload;
     const sound = decodeSound(rest);
     if (sound && Number.isSafeInteger(carries) && Number.isSafeInteger(lengthMs))
       if (Array.isArray(faint) && faint.every(isRecord))
         return {
           ...sound,
           ...(forcing === true && { forcing }),
+          ...(forcing === true && typeof doorKey === "string" && { doorKey }),
           spaceId: decodeOpaqueId(spaceId, "SpaceId"),
           carries: carries as number,
           lengthMs: lengthMs as number,
