@@ -79,14 +79,14 @@ export function checkGameNeeds(
           actor.character &&
           Array.isArray(eats) &&
           (tool((id) => eats.includes(fact(id, "food"))) ||
-            behavior?.amounts?.kinds.some((kind) => kind.food && eats.includes(kind.food)))
+            !!behavior?.amounts?.kinds.some((kind) => kind.food && eats.includes(kind.food)))
         );
       }
       case "bind":
         return (
           actor.character &&
           (tool((id) => fact(id, "serves") === "bandage") ||
-            behavior?.amounts?.kinds.some((kind) => kind.serves === "bandage"))
+            !!behavior?.amounts?.kinds.some((kind) => kind.serves === "bandage"))
         );
       default:
         return true; // Authored tool uses were checked with the declaration.

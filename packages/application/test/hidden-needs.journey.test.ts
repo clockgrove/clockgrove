@@ -328,7 +328,7 @@ it("checks additional uses on a physical-only strike target", async () => {
 });
 
 it("checks unused needs after proposed physical facts are available", async () => {
-  const targetId = "beacon.chair";
+  const targetId = containerId;
   const source = await editVisitorPolicy(await chairSource({}), (policy) =>
     declare(policy, false, [need({ kind: "use", use: "hit", targetId }, "Bring the key.")]),
   );
@@ -340,7 +340,7 @@ it("checks unused needs after proposed physical facts are available", async () =
     buildWorldPack(source, {
       ...createSimulatorPackPorts({ sha256: sha256Hex }),
       factProposal: {
-        budget: 100,
+        budget: source.manifest.actors.length,
         propose: async ({ subject }) =>
           subject === targetId
             ? { kind: "proposed", values }
