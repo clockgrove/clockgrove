@@ -76,8 +76,8 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
       "leg-up": { fields: ["personId", "exit"] },
       steady: { fields: ["personId", "exit"] },
       "hold-open": { fields: ["personId", "exit"] },
-      accept: { fields: ["personId", "help"], optional: ["objectId", "exit", "confirm"] },
-      decline: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
+      accept: { fields: [], optional: ["personId", "help", "objectId", "exit", "confirm"] },
+      decline: { fields: [], optional: ["personId", "help", "objectId", "exit"] },
       "let-go": { fields: [], optional: ["confirm"] },
       "ask-hold": { fields: ["objectId", "personId"] },
       "accept-hold": { fields: ["holdId"] },
@@ -86,6 +86,6 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
     },
     schemas: { help: kind("lift", "leg-up", "steady", "hold-open") },
     description:
-      "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. Use hold-for with objectId and personId to ask a resident to hold a carried item for you. See wayHelp for your part at a way. Use let-go to end help and take back held items when possible. Moving with a shared lift takes all bearers. Use ask-hold with objectId and personId to free your hands. Use holdId to accept-hold, decline-hold or end-hold",
+      "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, help kind and objectId or exit. Omit any of these when only one visible request matches. Use hold-for with objectId and personId to ask a resident to hold a carried item for you. See wayHelp for your part at a way. Use let-go to end help and take back held items when possible. Moving with a shared lift takes all bearers. Use ask-hold with objectId and personId to free your hands. Use holdId to accept-hold, decline-hold or end-hold",
   },
 };

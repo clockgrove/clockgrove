@@ -31,6 +31,7 @@ import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { hintKnowledge } from "../../hint-knowledge.js";
 import { recordedHint } from "../../living-hints.js";
+import { assistsOff, playerAssists } from "../../player-assists.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
 import { walkthroughHint } from "../../walkthrough-hints.js";
@@ -231,6 +232,12 @@ export const gamesLookFamily: LookFamily<"games"> = {
   ],
   reads: {
     async visitorHint(read, requested, gameId, backTo, model, preview) {
+      const enabled = await withClientTransaction(
+        read.client,
+        { authorization: read.authorization },
+        () => playerAssists(read.client, read.scope),
+      );
+      if (!enabled) return { ok: false as const, ...assistsOff };
       if (backTo !== undefined) {
         const reply = await wayBack(read, backTo);
         await recordHint(read, {
