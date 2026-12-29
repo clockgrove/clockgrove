@@ -191,17 +191,16 @@ export function outOfReach(
     // What several bear is in nobody's own hands, and no more at anyone else's.
     ...lifts.filter(({ up }) => up),
   ].map(({ objectId }) => objectId);
-  const fixed =
-    !policy?.mobility
-      ? []
-      : [...new Set(wants.map(({ thingId }) => thingId))].filter((id) => {
-          const entity = thing(id);
-          return (
-            entity !== undefined &&
-            visitorItemById(policy, id) !== undefined &&
-            placementCeiling(policy, entity) === "anchored"
-          );
-        });
+  const fixed = !policy?.mobility
+    ? []
+    : [...new Set(wants.map(({ thingId }) => thingId))].filter((id) => {
+        const entity = thing(id);
+        return (
+          entity !== undefined &&
+          visitorItemById(policy, id) !== undefined &&
+          placementCeiling(policy, entity) === "anchored"
+        );
+      });
   return carried.length + fixed.length === 0 ? {} : { outOfReach: { carried, fixed } };
 }
 

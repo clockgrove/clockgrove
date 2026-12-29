@@ -209,9 +209,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const map = { ...installedMap(act.installed), spaces: policy.spaces };
     const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
     const loose = things.filter((thing) => thing.loose && !thing.held);
-    const lying = loose.filter(
-      ({ entity }) => movable(policy, entity) && !isCharacter(entity),
-    );
+    const lying = loose.filter(({ entity }) => movable(policy, entity) && !isCharacter(entity));
     // One who heeds no asking of a kind answers all of it alike, so only what they heed is listed.
     return things.flatMap((character) => {
       const heeds = character.item.manner?.heeds;

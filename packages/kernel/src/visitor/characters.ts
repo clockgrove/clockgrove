@@ -12,7 +12,13 @@ import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import { ceilingOf, type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityState,
+  resolve,
+  type Visitor,
+} from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
@@ -198,7 +204,8 @@ function mayTake(
   if (!policy.mobility || things.length === 0) return true;
   // Only objects the pack shows visitors default to fixed. Unlisted hidden contents go along.
   const held = things.some(({ objectId, containment, archetypeId }) => {
-    const visible = containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
+    const visible =
+      containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
     return ceilingOf(policy, archetypeId, visible ? "anchored" : "world") !== "world";
   });
   if (held) return false;

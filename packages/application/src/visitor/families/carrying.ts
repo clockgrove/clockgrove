@@ -94,9 +94,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
               ),
             ),
           ];
-        return loose && movable(policy, entity)
-          ? [carry("pickup", "pick up")]
-          : [];
+        return loose && movable(policy, entity) ? [carry("pickup", "pick up")] : [];
       }),
     ];
   },

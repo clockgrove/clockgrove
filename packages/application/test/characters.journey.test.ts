@@ -4,6 +4,7 @@
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
 //   only what may cross, is settled under the shelter they leave, and replays to the same place;
+//   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together
 
@@ -33,6 +34,7 @@ import {
   recordDiscovery,
   sensesOf,
   serializeNamedRandomState,
+  type VisitorMap,
   visitorsOf,
   withDamage,
 } from "@clockgrove/kernel";
@@ -844,7 +846,7 @@ const cargoMap = (fixed?: string) =>
           ...(fixed ? [{ id: fixed, mobility: "anchored" }] : []),
         ],
       },
-    } as never,
+    } as unknown as VisitorMap,
     cargo,
   );
 
@@ -860,12 +862,17 @@ it.each([photo, shard])("cargo mobility lets the keeper leave with %s", async (i
 
 it("cargo mobility keeps a fixed piece in place and offers the loose photo for pickup", async () => {
   const map = cargoMap("clockgrove.piece");
-  const stayed = await live("character.go", { toSpaceId: "yard", reason: "The bell." }, cargo, [], {
-    by: "keeper",
-    holds: { [photo]: "keeper", [shard]: "keeper" },
-    map,
-  });
+  const together = (map: VisitorMap) =>
+    live("character.go", { toSpaceId: "yard", reason: "The bell." }, cargo, [], {
+      by: "keeper",
+      holds: { [photo]: "keeper", [shard]: "keeper" },
+      map,
+    });
+  expect((await together(cargoMap())).of(shard)?.spaceId).toBe("yard");
+  const stayed = await together(map);
   expect(stayed.refusal?.[0]).toBe("precondition-failed");
+  expect(stayed.state.entities.find(({ objectId }) => objectId === shard)?.spaceId).toBe("hall");
+
   const request = fixtureRequest(
     { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
     "choices",
