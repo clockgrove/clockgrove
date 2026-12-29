@@ -5,7 +5,7 @@ import { guestFamilies, inOrder } from "./listed-families.js";
 import { refuse } from "./play.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
 import { requestReplies } from "./request-reply.js";
-import { type Fields, kind, message, text, ticket } from "./schema.js";
+import { FILE_WORDS, type Fields, kind, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 const families = inOrder(
@@ -46,7 +46,7 @@ export const COMMONS = toldOf(played);
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `${toldOf(families)}${after}`,
+  description: `${toldOf(families)}${after}${FILE_WORDS}`,
   properties: {
     token: text,
     kind: kind(...actions.keys()),

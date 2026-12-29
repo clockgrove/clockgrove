@@ -43,6 +43,7 @@ import { namedPersona } from "./recipient.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
+  FILE_WORDS,
   type Fields,
   KEY_REUSED,
   KEYED,
@@ -974,8 +975,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     opens = false,
     turns = false,
   } = spec;
-  const description = keyed ? `${spec.description}${KEYED}` : spec.description;
   const played = spec.act ?? (keyed && name.startsWith("shared_"));
+  const description =
+    spec.description + (keyed ? KEYED : "") + (played && !opens ? FILE_WORDS : "");
   const extra = {
     ...(played && { ticket }),
     ...((opens || turns) && { presents }),

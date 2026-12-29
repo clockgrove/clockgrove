@@ -136,13 +136,6 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const agree = { version: 1, ...scope, agree: version };
     expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
     expect(await opened()).toEqual(openable);
-    // The previous notice also allowed finders. Changing its words still requires a new yes.
-    await sql("UPDATE clockgrove.media_consents SET notice=repeat('0',64) WHERE finders_open");
-    expect(await opened()).toEqual(unshared);
-    expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
-    expect(await get(ada.token, mineToo)).toEqual(FILE);
-    expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
-    expect(await get(bo.token)).toEqual(FILE);
     // Ada takes her yes back over the same route: nobody else opens the file, and she still does.
     const taken = { ...agree, agree: false };
     expect((await post("/v1/runtime/media/consent", taken, ada.token)).status).toBe(200);
@@ -335,3 +328,38 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(said).not.toMatch(/\/file\b|media-file/u);
   });
 }, 60_000);
+
+it("requires the bringer's current notice even when the previous one allowed finders", async () => {
+  await lighthouseWorld(DOOR, async ({ tool, move, post, live, sql }) => {
+    const ada = await tool("shared_join", {});
+    const bo = await tool("shared_join", {});
+    const { version } = (await tool("shared_media", { token: ada.token })).notice;
+    const { upload } = await tool("shared_media_send", {
+      token: ada.token,
+      agree: version,
+      kind: "photo",
+      upload: btoa("a photo"),
+    });
+    const { thingId } = (await tool("shared_bring", { token: ada.token, item: upload.item }))
+      .outcome;
+    expect(await move(ada.token, "drop", thingId)).toBe(200);
+    const { outcome } = await tool("shared_play", { token: bo.token, target: thingId });
+    const scope = { version: 1, ...live.scope };
+    const request = { ...scope, event: outcome.eventId, presents: "pictures" };
+    const file = () => post("/v1/runtime/media/file", request, bo.token);
+    const open = async () => (await post("/v1/runtime/media/open", request, bo.token)).json();
+    expect(await (await file()).text()).toBe("a photo");
+    await sql("UPDATE clockgrove.media_consents SET notice=repeat('0',64) WHERE finders_open");
+    expect(await open()).toEqual({
+      kind: "picture",
+      words: DOOR,
+      reason: expect.stringContaining("no file"),
+    });
+    expect((await file()).status).toBe(403);
+    expect(
+      (await post("/v1/runtime/media/consent", { ...scope, agree: version }, ada.token)).status,
+    ).toBe(200);
+    expect(await open()).toEqual({ kind: "picture", words: DOOR, file: true });
+    expect(await (await file()).text()).toBe("a photo");
+  });
+});

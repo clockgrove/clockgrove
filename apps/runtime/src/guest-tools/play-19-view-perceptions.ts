@@ -1,6 +1,6 @@
 import { nowDate } from "../clock.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
-import { list, text } from "./schema.js";
+import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
 defineSharedTool<{ token: string; after: number; waitMs?: number }>({
@@ -8,7 +8,8 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
   appOnly: true,
   readOnly: true,
   description:
-    "Read this player's items after a personal position (initially 0). Resume from next. Wait at most waitMs milliseconds, default 0.",
+    "Read this player's items after a personal position (initially 0). Resume from next. Wait at most waitMs milliseconds, default 0." +
+    FILE_WORDS,
   properties: {
     token: text,
     after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
