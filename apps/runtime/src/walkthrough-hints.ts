@@ -55,6 +55,11 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     visit(when);
   const exits = policy.spaces.flatMap((s) => s.exits);
   for (const e of exits) if (e.requires) things.add(e.requires.entityId);
+  for (const lock of policy.fastenings ?? []) {
+    if (lock.keyId) things.add(lock.keyId);
+    for (const id of lock.alternateKeys ?? []) things.add(id);
+    if ("entityId" in lock.on) things.add(lock.on.entityId);
+  }
   const fasten = !!policy.fastenings?.length;
   const help = fasten || exits.some((e) => e.way?.high || e.way?.steady);
   const all =
@@ -67,7 +72,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     conditions.has("acted");
   const dark = policy.spaces.some((s) => s.dark);
   for (const item of policy.entities)
-    if (all || fasten || item.toolUses || (dark && item.light)) things.add(item.id);
+    if (all || item.toolUses || (dark && item.light)) things.add(item.id);
   for (const entity of read.state.entities)
     if (entity.containment?.containerId && things.has(entity.containment.containerId))
       things.add(entity.objectId);
@@ -115,7 +120,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
       case "use":
       case "tear":
       case "shove":
-        return all || fasten || exits.some((e) => e.requires?.state === "opened");
+        return all || exits.some((e) => e.requires?.state === "opened");
       case "pickup":
       case "take-out":
       case "put":
@@ -328,6 +333,20 @@ export async function walkthroughHint(
   const actor = { ...visitor, principalId: read.authorization.principalId };
   const scope = scopeOf(game, read);
   const start = open.from ?? open.since;
+  // Even opening every door and accepting every offer cannot create a missing path.
+  if (
+    !config.route &&
+    !open.sides &&
+    !game.turns &&
+    game.endings.every((e) => e.others !== "win" && e.when.is === "player-in")
+  ) {
+    const reachable = new Set<string>([sight.anchor]);
+    for (const id of reachable)
+      for (const exit of sight.policy.spaces.find((s) => s.id === id)?.exits ?? [])
+        reachable.add(exit.to);
+    if (game.endings.every((e) => e.when.is === "player-in" && !reachable.has(e.when.space)))
+      return config.unwinnable ?? "You can no longer win from here.";
+  }
   return withVisitorSnapshot(
     read,
     "here",

@@ -90,8 +90,13 @@ it("opens a latch and distinguishes a dead end from help outside the game", asyn
                 { name: "east", to: "beacon.gallery" },
               ]
             : room.id === "beacon.gallery"
-              ? [{ name: "rope", to: tower, way: { steady: true } }]
-              : [],
+              ? [
+                  { name: "rope", to: tower, way: { steady: true } },
+                  { name: "down", to: "beacon.store" },
+                ]
+              : room.id === tower
+                ? [{ name: "back", to: "beacon.gallery" }]
+                : [],
       })),
     }),
   });

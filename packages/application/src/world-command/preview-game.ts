@@ -21,7 +21,8 @@ export function previewGame(
   name: (id: string) => Named,
 ) {
   const { state } = document;
-  const {personaId,principalId,worldMembershipId}=body; const identity={personaId,principalId,worldMembershipId};
+  const { personaId, principalId, worldMembershipId } = body;
+  const identity = { personaId, principalId, worldMembershipId };
   const visitors = visitorsOf(state);
   const players = visitors.all().filter((v) => !v.needs?.diedBy);
   const bodies = players.filter(isPlaced);
@@ -62,7 +63,12 @@ export function previewGame(
     effectiveActorId: personaId,
     causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
   };
-  const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
+  const judge = (
+    type: string,
+    payload: object,
+    inspect?: Visit["inspect"],
+    warningActHash?: string,
+  ) => {
     const asked = {
       ...request,
       authorization: { ...request.authorization, principalId },
@@ -84,7 +90,7 @@ export function previewGame(
       const result = runVisit(
         { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
         asked,
-        snapshot,
+        warningActHash ? { ...snapshot, warningActHash } : snapshot,
         decodeAttributionEnvelope({
           ...attribution,
           authorityDecisionId: asked.authorityDecision.authorityDecisionId,
@@ -113,7 +119,18 @@ export function previewGame(
   return {
     offers,
     advance({ type, payload }: VisitorOffer) {
-      const preview = judge(type, payload);
+      let preview = judge(type, payload);
+      // A route can include the player's confirmation. Never issue it outside the projection.
+      const refusal = (
+        preview?.result.stableResult as { refusal?: { code: string; actHash?: string } } | undefined
+      )?.refusal;
+      if (refusal?.code === "confirmation-required" && refusal.actHash)
+        preview = judge(
+          type,
+          { ...payload, confirmCommandId: commandId },
+          undefined,
+          refusal.actHash,
+        );
       if (!preview) return;
       const { asked, result } = preview;
       if (result.outcome !== "committed" || !result.after) return;
