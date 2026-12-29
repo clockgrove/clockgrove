@@ -1,11 +1,12 @@
 // test-tier: 0
 // test-seconds: 2
 // test-claim: A request or shared load cannot lend another walker the leader's help or item.
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { living, PLAYERS } from "./living-lighthouse.js";
 
 const keeper = "beacon.master";
-const chest = "beacon.chest";
+const chest = decodeOpaqueId("beacon.chest", "ObjectId");
 const hammer = "beacon.hammer";
 const to = "beacon.gallery";
 
@@ -108,6 +109,7 @@ it("names the bearer missing the piece and moves both with help on the rope", as
   expect(raised.types).toContain("lift.raised");
   const go = (exit: string) => world.act("ada", "visitor.move", { exit });
   expect((await go("forge")).refusal).toMatchObject({ code: "state-condition", reason });
+  expect((await go("rope")).code).toBe("unsteady");
   for (const id of [keeper, chest, hammer]) expect(world.thing(id)?.spaceId).toBe("beacon.hall");
   expect(world.body("ada")?.spaceId).toBe("beacon.hall");
   await steady();
