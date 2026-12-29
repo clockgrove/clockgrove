@@ -12,6 +12,7 @@ import {
   type StallFact,
   sameOwner,
   type WorldBehaviorPolicy,
+  type WorldEntity,
   type WorldState,
   withheldFrom,
 } from "@clockgrove/domain";
@@ -20,7 +21,7 @@ import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
 import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopPrice } from "../../world/prices.js";
-import { active, samePose } from "../../world/things.js";
+import { active, availableForExchange, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { canCarry } from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
@@ -49,7 +50,7 @@ type Stall = NonNullable<WorldState["stalls"]>[number];
 function pile(state: WorldState, id: string, space: string) {
   const thing = findEntity(state.entities, id);
   return thing &&
-    active(thing) &&
+    availableForExchange(thing) &&
     !hasCharacter(thing) &&
     thing.spaceId === space &&
     !thing.containment?.containerId &&
@@ -219,6 +220,30 @@ export const shopStockTag = (
     ]),
   );
 
+/** Players pay and receive in hand. A resident may also use a pile at their feet. */
+function usablePile(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  spaceId: SpaceId,
+  id: string,
+  user: WorldPersonaId | WorldEntity,
+) {
+  const thing = pile(state, id, spaceId);
+  if (!thing || thing.movement?.status === "active") return;
+  const holder =
+    typeof user === "string"
+      ? { kind: "persona" as const, personaId: user }
+      : characterHolder(user.objectId);
+  if (withheldFrom(state, policy.ownership, id, holder)) return;
+  if (thing.heldBy) return sameOwner(thing.heldBy, holder) ? thing.resource : undefined;
+  if (
+    typeof user !== "string" &&
+    thing.locationId === user.locationId &&
+    (user.locationId || samePose(thing, user))
+  )
+    return thing.resource;
+}
+
 function residentPayment(
   policy: WorldBehaviorPolicy,
   { state }: MobilityState,
@@ -245,23 +270,8 @@ function residentPayment(
   )
     return missing;
   const { purseId, unitPrice } = action;
-  const usable = (id: string, player: boolean) => {
-    const thing = pile(state, id, spaceId);
-    if (!thing || thing.useCondition?.consumed || thing.movement?.status === "active") return;
-    const holder = player
-      ? { kind: "persona" as const, personaId }
-      : { kind: "character" as const, objectId: resident.objectId };
-    if (withheldFrom(state, policy.ownership, id, holder)) return;
-    if (
-      thing.heldBy
-        ? !sameOwner(thing.heldBy, holder)
-        : player ||
-          thing.locationId !== resident.locationId ||
-          (!resident.locationId && !samePose(thing, resident))
-    )
-      return;
-    return thing.resource;
-  };
+  const playerPile = (id: string) => usablePile(policy, state, spaceId, id, personaId);
+  const residentPile = (id: string) => usablePile(policy, state, spaceId, id, resident);
   if ("stockId" in terms) {
     if (action.kind !== "shop-buy" || !shopQuoteSalt) return missing;
     const quote = shopPrice(policy, state, terms.stockId);
@@ -286,20 +296,20 @@ function residentPayment(
     if (terms.amount !== unitPrice)
       return `The posted amount is now ${terms.amount} ${shops.money}.`;
   }
-  if (usable(purseId, true)?.kind !== shops.money) return "Use a held purse and an available till.";
+  if (playerPile(purseId)?.kind !== shops.money) return "Use a held purse and an available till.";
   // Permission to use someone else's pile does not make it the seller's account.
   const tillId =
     terms.tillId ??
     policy.ownership?.belongings?.find(({ objectId, owner }) => {
       if (owner?.kind !== "character" || owner.objectId !== actorId) return false;
-      const money = usable(objectId, false);
+      const money = residentPile(objectId);
       return (
         money?.kind === shops.money &&
         sameOwner(ownerOf(state, policy.ownership, objectId)?.owner ?? null, owner) &&
         canTransfer(policy, state, move(purseId, objectId, shops.money, unitPrice))
       );
     })?.objectId;
-  if (!tillId || usable(tillId, false)?.kind !== shops.money)
+  if (!tillId || residentPile(tillId)?.kind !== shops.money)
     return "Use a held purse and an available till.";
   const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
   if (action.kind === "shop-service")
@@ -308,8 +318,8 @@ function residentPayment(
   const residentGoodsId =
     "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;
   if (!residentGoodsId) return missing;
-  const kind = usable(residentGoodsId, false)?.kind;
-  if (!kind || kind === shops.money || usable(action.goodsId, true)?.kind !== kind)
+  const kind = residentPile(residentGoodsId)?.kind;
+  if (!kind || kind === shops.money || playerPile(action.goodsId)?.kind !== kind)
     return "Use a matching pile in your hands.";
   const goods = { ...base, kind, residentGoodsId, goodsId: action.goodsId };
   return action.kind === "shop-buy"
@@ -437,12 +447,7 @@ export function decideStall(
     return refuse("Those terms are no longer available.");
   const { purseId, receiveId } = action;
   for (const id of [purseId, receiveId]) {
-    const held = pile(state, id, spaceId)?.heldBy;
-    if (
-      held?.kind !== "persona" ||
-      held.personaId !== personaId ||
-      withheldFrom(state, policy.ownership, id, held)
-    )
+    if (!usablePile(policy, state, spaceId, id, personaId))
       return refuse("Use a purse and receiving pile in your hands that you may use.");
   }
   const fact = { action: action.kind, stall, buyerId: personaId, purseId, receiveId } as const;

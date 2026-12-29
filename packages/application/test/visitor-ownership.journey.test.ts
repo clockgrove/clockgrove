@@ -668,16 +668,29 @@ it("settles an away stall at the posted price after its owner leaves", async () 
         }),
       ],
     } as never),
-    { ...policy, entities: [...policy.entities, item(receiveId), item("empty", {targetUses: ["consume"], visitorUses: ["consume"]}), item("knife", {toolUses: ["consume"]})] },
+    {
+      ...policy,
+      entities: [
+        ...policy.entities,
+        item(receiveId),
+        item("empty", { targetUses: ["consume"], visitorUses: ["consume"] }),
+        item("knife", { toolUses: ["consume"] }),
+      ],
+    },
   );
   Object.assign(world.behavior.policy, {
     shops: { schemaVersion: 1, money: "coin", listings: [] },
   });
   for (const one of [ada, bob]) expect(await world.act(one, "visitor.join", {})).toBe("");
-  const eat = {toolId: "knife", targetId: "empty", use: "consume"};
+  const eat = { toolId: "knife", targetId: "empty", use: "consume" };
   expect(await world.act(bob, "visitor.use", eat)).toContain("confirmation-required");
-  expect(await world.act(bob, "visitor.use", {...eat, confirmCommandId: world.warningId})).toBe("");
-  expect(world.thing("empty")).toMatchObject({resource: {quantity: 0}, useCondition: {consumed: true}});
+  expect(await world.act(bob, "visitor.use", { ...eat, confirmCommandId: world.warningId })).toBe(
+    "",
+  );
+  expect(world.thing("empty")).toMatchObject({
+    resource: { quantity: 0 },
+    useCondition: { consumed: true },
+  });
   expect(await world.hand(bob, "pickup", "empty")).toBe("");
   expect(await world.hand(bob, "pickup", receiveId)).toBe("");
   const consent = (allowed: boolean) =>
@@ -715,7 +728,9 @@ it("settles an away stall at the posted price after its owner leaves", async () 
   expect(await consent(false)).toBe("");
   expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
   expect(await consent(true)).toBe("");
-  expect(await world.say(bob, "stall-buy", {...buy, receiveId: "empty"})).toContain("stall-unavailable");
+  expect(await world.say(bob, "stall-buy", { ...buy, receiveId: "empty" })).toContain(
+    "stall-unavailable",
+  );
   expect(world.thing("empty").resource?.quantity).toBe(0);
   expect(balances()).toEqual([2, 7, 9, 5]);
   const before = world.journal.length;
