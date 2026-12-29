@@ -165,6 +165,7 @@ import {
   claimedThing,
   contactOf,
   describeHandling,
+  doorChange,
   giftChanges,
   holdChanges,
   placedThing,
@@ -172,6 +173,7 @@ import {
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
+import { doorResolvers } from "@clockgrove/contracts/client";
 import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -2211,6 +2213,12 @@ export async function readScenePerceptions(
       event.type === VISITOR_FASTENING ||
       event.type === VISITOR_USE
     ) {
+      // Sight can identify the latch. Hearing is a separate decision at the event cut.
+      const door = doorChange(event);
+      const audible = door && !media && actingPersona && actingPersona !== personaId &&
+        before.visitors?.some(v => v.personaId === actingPersona && v.spaceId === spaceId) &&
+        (await bodySensesOf()).includes("hearing") &&
+        (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
       const projectHandling = async () => {
         const actor = actingPersona;
         if (!visitors || !actor || !(await sees())) return;
@@ -2285,7 +2293,7 @@ export async function readScenePerceptions(
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-handling@1",
+            resolverVersion: audible && act && door ? doorResolvers[door] : "visitor-handling@1",
             reasonCode: "space-contents",
             modality: "sight",
             simulationTime: event.simulationTime,
@@ -2293,6 +2301,7 @@ export async function readScenePerceptions(
             detailLevel: "full",
             description,
             ...(act && act.targetId && { targetId: act.targetId }),
+            ...(audible && act && act.exit && { targetId: act.exit }),
           },
           act ? { personId: act.resident ?? actor, placeId: spaceId } : undefined,
         );
@@ -2300,6 +2309,19 @@ export async function readScenePerceptions(
       };
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
+      if (audible && !described && !change && door !== "force")
+        await emit(event.partitionSequence, event, "sound", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: doorResolvers.door,
+          reasonCode: "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: "You hear a latch move.",
+        });
       if (described && event.type === VISITOR_USE) continue;
       if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
@@ -2624,7 +2646,10 @@ export async function readScenePerceptions(
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
-          resolverVersion: "visitor-sound@1",
+          // A visible local force already sounded with the handling. A crash alone
+          // says nothing about the target or whether it gave way.
+          resolverVersion: sound.forcing && makerId !== personaId &&
+            (far || !(await seesChange(undefined))) ? doorResolvers.door : "visitor-sound@1",
           reasonCode: far ? "nearby-peer" : "space-contents",
           modality: "sound",
           simulationTime: event.simulationTime,

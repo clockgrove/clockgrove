@@ -2,6 +2,7 @@
 // them: their look after the turn, and what they perceived since the one before.
 import {
   ContractDecodeError,
+  heardDoor,
   integer,
   record,
   type ScenePerception,
@@ -38,6 +39,7 @@ const decodePerformed = fields({
   ),
   target: string,
 });
+const doorSound = fields({ kind: choice("fasten", "unfasten", "bar", "force", "door") }, { target: string });
 const soundChange = choice("sound-stopped", "sound-returned");
 
 /** Decodes the named fields and leaves out any other: a look carries more than a client needs. */
@@ -185,7 +187,7 @@ const speech = lenient(
 );
 const perception = lenient(
   { category: string },
-  { text: string, speech, eventIds: list(string), private: yes },
+  { text: string, speech, eventIds: list(string), private: yes, doorSound },
 );
 /** One thing the visitor perceived: speech with who spoke, or the words that tell it. */
 export type WorldPerception = ReturnType<typeof perception>;
@@ -223,7 +225,7 @@ export function worldPerceptions(
         text: frame.description,
       };
     const said = frame.detailLevel === "full" ? frame.speech : undefined;
-    if (said === undefined) return { category: frame.modality, text: frame.description };
+    if (said === undefined) return { category: frame.modality, text: frame.description, ...heardDoor(frame) };
     const { kind, text, speakerPersonaId: id } = said;
     const mark = kind === "whisper" ? { private: true as const } : {};
     return {
@@ -275,6 +277,7 @@ export const decodeWorldTurnRecord = fields(
         { text: string },
         {
           speaker: fields({ name: string, kind: choice("visitor", "inhabitant") }),
+          doorSound,
           change: fields(
             { kind: soundChange },
             { sound: string, exit: string, distanceM: decodeMixDistance },
@@ -366,7 +369,7 @@ export function worldTurnRecord(
   const lines: Line[] = [];
   const outcome = told && spoken(told);
   if (outcome) lines.push({ text: outcome });
-  for (const { category, text, speech, eventIds = [] } of perceived) {
+  for (const { category, text, speech, doorSound, eventIds = [] } of perceived) {
     const id =
       eventIds.find((eventId) => changes.has(eventId)) ??
       (category === HEARING && text !== undefined
@@ -389,7 +392,7 @@ export function worldTurnRecord(
         );
     } else if (text !== undefined && category !== HEARING) {
       const words = spoken(text);
-      if (words) lines.push({ text: words });
+      if (words) lines.push({ text: words, ...(doorSound && !look.withoutHearing && {doorSound}) });
     }
   }
   if (before !== undefined)

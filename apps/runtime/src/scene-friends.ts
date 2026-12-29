@@ -188,7 +188,21 @@ export function contactOf(payload: unknown) {
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
+/** Only successful changes have a door effect. Barring with a carried object is a drop. */
+export function doorChange(event: StoredEvent) {
+  if (event.type === VISITOR_MOBILITY)
+    return (event.payload as MobilityPayload).barTarget ? "bar" : undefined;
+  if (event.type !== VISITOR_FASTENING) return;
+  switch ((event.payload as FasteningPayload).outcome) {
+    case "open": return "unfasten";
+    case "fastened": return "fasten";
+    case "forced": return "force";
+    case "barred": return "bar";
+  }
+}
+
 interface Handling {
+  exit?: string | undefined;
   text: string;
   targetId?: string | undefined;
   related?: string | undefined;
@@ -277,7 +291,7 @@ export async function describeHandling(
         text += ` ${handlingName(await shown(displaced), "Something")} shifts aside.`;
       }
     }
-    return { text, targetId: target?.id, related: exit ?? tool?.id };
+    return { text, exit, targetId: target?.id, related: exit ?? tool?.id };
   }
   if (claim) {
     const thing = await shown(claim);

@@ -53,6 +53,12 @@ advancing their checkpoint. The guest perceptions read with `changedThings` (pub
 item handles) returns that description as `change` when present. These descriptions
 replay from the journal still in play.
 
+When local handling is also heard, the resolver is `visitor-heard-fasten@1`,
+`visitor-heard-unfasten@1`, `visitor-heard-force@1` or `visitor-heard-bar@1`.
+Only an identified target supplies its public handle or exit name as `targetId`.
+A latch heard alone or a distant forcing crash uses `visitor-heard-door@1`
+without a target. The next radio turn plays the cue with its caption.
+
 A visitor's recorded use of a thing is heard from its event, live or replayed. A shared guest's
 read omits their own.
 

@@ -101,7 +101,7 @@ export function radioRecord(look: Fields, result: Fields = {}) {
       const note = item.category === "hearing" && !listener ? item.text.lastIndexOf(" Why? ") : -1;
       const text = spoken(note < 0 ? item.text : item.text.slice(0, note));
       if (text || item.change)
-        lines.push({ text: text || "The sound changes.", change: item.change });
+        lines.push({ text: text || "The sound changes.", change: item.change, ...(item.doorSound && !look.withoutHearing ? { doorSound: item.doorSound } : {}) });
     }
   }
   const completed = list(look.acts).flatMap(({ performed }) => (performed ? [performed] : []));

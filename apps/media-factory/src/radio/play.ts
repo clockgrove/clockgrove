@@ -218,6 +218,21 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: span.from === undefined ? 0 : { line: span.from },
       ...(span.until === undefined ? {} : { until: { line: span.until } }),
     });
+  // Put each listener effect at its caption, even if several arrived together.
+  for (const [line, { doorSound }] of script.entries()) {
+    if (!doorSound) continue;
+    const effect = doorSound.target === undefined ? undefined :
+      radio.acts.get(doorSound.kind)?.get(doorSound.target);
+    if (effect === null) continue;
+    wants.push({
+      key: effect ?? "door",
+      kind: "sound-effect",
+      prompt: effect === undefined ? "a door" : keyWords(effect),
+      name: effect === undefined ? "A door." : `${keyWords(effect)}.`,
+      role: "effect",
+      from: { line },
+    });
+  }
   const floor = turn.dark && turn.placeId ? radio.places.get(turn.placeId)?.floor : place?.floor;
   for (const action of [...(turn.completed ?? []), turn]) {
     const act = action.performed;

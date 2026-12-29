@@ -20,3 +20,22 @@ export function turnAct(
     return { kind, target: act.target } as const;
   return undefined;
 }
+
+/** A listener can match a radio override only when the handling identified the target. */
+export const doorResolvers = {
+  fasten: "visitor-heard-fasten@1",
+  unfasten: "visitor-heard-unfasten@1",
+  bar: "visitor-heard-bar@1",
+  force: "visitor-heard-force@1",
+  door: "visitor-heard-door@1",
+} as const;
+
+export function heardDoor(frame: import("./scene-connection.js").ScenePerception) {
+  for (const kind of Object.keys(doorResolvers) as (keyof typeof doorResolvers)[]) {
+    if (frame.resolverVersion !== doorResolvers[kind]) continue;
+    if (frame.detailLevel === "full" && kind !== "door" && frame.targetId)
+      return { doorSound: { kind, target: frame.targetId } };
+    return { doorSound: { kind: "door" as const } };
+  }
+  return {};
+}

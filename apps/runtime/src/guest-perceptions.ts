@@ -3,6 +3,7 @@
 // partition's head. The server stores the last consumed sequence, including private hearings.
 
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
+import { heardDoor } from "@clockgrove/contracts/client";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
@@ -279,6 +280,7 @@ export async function readGuestPerceptions(
                           : category,
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
+                    ...heardDoor(frame),
                     ...subject,
                   };
             const { eventId, causationId } = source;
