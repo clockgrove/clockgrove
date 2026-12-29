@@ -92,8 +92,7 @@ export async function runTier1(share) {
   // about one CPU (0.8–1.2 CPU-seconds a second), so its two lanes leave CI's four CPUs room, and
   // tier 1 takes the runtime suite's time, not the sum (issue 1191).
   // `--only` runs the test tasks without the `check` (tsc --noEmit) and `transit` (no script) they
-  // depend on: neither writes a file a test reads, and the merge queue's Quality checks share ran
-  // `pnpm check` on this very commit, so repeating 14 type-checks here only slows the journeys.
+  // depend on. Neither writes a file a test reads. Quality runs the type checks.
   // Force execution: a replayed result is no run of this commit. Continue independent suites on red.
   const packageSuites = [
     "exec",

@@ -33,7 +33,7 @@ const diagnostic = (messages) => {
   return line.length > DIAGNOSTIC_LIMIT ? `${line.slice(0, DIAGNOSTIC_LIMIT)}… [truncated]` : line;
 };
 
-function publicationBodies(body) {
+export function publicationBodies(body) {
   const bodies = [];
   let current = "";
   let bytes = 0;
