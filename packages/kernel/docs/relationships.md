@@ -81,6 +81,11 @@ actor other than the owner counts:
   the owner's `seek-food` action in the state after the event (the other actor ate the owner's
   meal).
 
+When two actors seeking the same food arrive at the same simulation time, each still
+perceives the other. Their arrivals and consumption at that holder at that instant
+supply neither presence nor harm evidence. This keeps the order of simultaneous
+arrivals from deciding how much the diners trust each other.
+
 The evidence names the other actor (`toActorId`), cites the perception and its event at the
 perception's source revision, and takes the perceived time.
 

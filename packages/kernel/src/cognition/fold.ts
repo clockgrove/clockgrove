@@ -17,6 +17,7 @@ import {
   findEntity,
   type LearnedCognition,
   type LearnedEntry,
+  movementCompletionTime,
   replayWorldEvents,
   validateLearnedCognition,
   type WorldState,
@@ -119,6 +120,8 @@ export interface PerceivedCognition extends RecordedPerception {
   readonly holder?: EvidenceHolder;
   readonly observedShelter?: string;
   readonly seekingFood?: string | null;
+  /** The observer and the other diner reached the same food together. */
+  readonly sharedArrival?: true;
 }
 
 /** How `perceiveWorldCognition` perceives: `seekingFood` attaches what relationships need. */
@@ -228,7 +231,7 @@ function perceive(
       });
     const perceived = perceiveWorldEvent(state, source, perception, declared, done, before);
     for (const entry of perceived.perceptions) {
-      perceptions.push(withSeekingFood(state, entry, seeking));
+      perceptions.push(withSeekingFood(state, entry, seeking, source.kernelEvent));
     }
     for (const entry of perceived.episodes) {
       const event = source.kernelEvent;
@@ -410,10 +413,36 @@ function withSeekingFood(
   state: WorldState,
   entry: RecordedPerception,
   seeking: boolean,
+  event?: PerceptionSourceEvent["kernelEvent"],
 ): PerceivedCognition {
-  return seeking && entry.draft.type === "PerceptionRecorded"
-    ? { ...entry, seekingFood: seekingFoodOf(state, entry.draft.actorId) ?? null }
-    : entry;
+  if (!seeking || entry.draft.type !== "PerceptionRecorded") return entry;
+  const observer = entry.draft.actorId;
+  const seekingFood = seekingFoodOf(state, observer) ?? null;
+  return {
+    ...entry,
+    seekingFood,
+    ...(seekingFood !== null && sharedArrival(state, observer, seekingFood, event) && { sharedArrival: true }),
+  };
+}
+
+// The kernel emits simultaneous arrivals one diner at a time. Neither has visited
+// the other or taken the other's meal merely by being processed first.
+function sharedArrival(
+  state: WorldState,
+  observer: string,
+  food: string,
+  event: PerceptionSourceEvent["kernelEvent"] | undefined,
+): boolean {
+  const other = event?.type === "movement.completed" ? event.payload.objectId
+    : event?.type === "resource.consumed" && event.payload.objectId === food ? event.payload.consumerId
+    : undefined;
+  if (other === undefined || other === observer || seekingFoodOf(state, other) !== food) return false;
+  const arriving = (id: string) => {
+    const movement = findEntity(state.entities, id)?.movement;
+    return movement?.status === "completed" ? movement.endedAt === state.simulationTime
+      : movement?.status === "active" && movementCompletionTime(movement.segment) === state.simulationTime;
+  };
+  return arriving(observer) && arriving(other);
 }
 
 function seekingFoodOf(state: WorldState, actorId: string): string | undefined {
@@ -458,7 +487,8 @@ export function reviseWorldRelationships(
     }
     if (history.length > 0) histories.set(relationshipId, history);
   };
-  for (const { commandId, draft, seekingFood } of perceived) {
+  for (const { commandId, draft, seekingFood, sharedArrival } of perceived) {
+    if (sharedArrival) continue;
     if (draft.type !== "PerceptionRecorded") continue;
     if (seekingFood === undefined)
       throw new RangeError(
