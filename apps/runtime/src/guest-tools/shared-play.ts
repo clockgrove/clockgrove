@@ -952,8 +952,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   // fields so a new act inherits it even when its words are nested or renamed.
   const run: Run = (shared, { ticket: share, ...args }, context) => {
     if (typeof share !== "string") return spec.run(shared, args as Args, context);
-    const send: SharedPlay["send"] = (serve, path, token, body, original, turn) =>
-      shared.send(serve, path, token, body, serve === "runtime" ? share : original, turn);
+    type RouteArgs = Parameters<SharedPlay["send"]>;
+    const bindRoute =
+      <T>(route: (...args: RouteArgs) => T): typeof route =>
+      (serve, path, token, body, original, turn) =>
+        route(serve, path, token, body, serve === "runtime" ? share : original, turn);
     const play: SharedPlay = {
       ...shared,
       act: (token, kind, payload, _ticket, claim) => shared.act(token, kind, payload, share, claim),
@@ -964,8 +967,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       submit: (token, bytes, listener, _ticket, mayHaveCommitted) =>
         shared.submit(token, bytes, listener, share, mayHaveCommitted),
       ask: (path, token, body) => shared.ask(path, token, body, share),
-      send,
-      required: async (...args) => accepted(await send(...args)),
+      send: bindRoute(shared.send),
+      required: bindRoute(shared.required),
     };
     return spec.run(play, args as Args, { ...context, shared: play });
   };
