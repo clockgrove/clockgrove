@@ -19,6 +19,7 @@ import {
 
 export const lamp = "beacon.hammer",
   chest = "beacon.chest",
+  jug = "beacon.axe-01",
   desk = "beacon.desk";
 export const lid = {
   id: "lid",
@@ -27,9 +28,20 @@ export const lid = {
   withstands: 10,
   fastened: false,
 };
+type VisitorSource = Awaited<ReturnType<typeof buildVisitorWorldSource>>;
+export async function fireSetup({ manifest }: VisitorSource) {
+  manifest.elementClasses = [{ material: "oak", class: "wood", status: "confirmed" }];
+  manifest.facts = [
+    [jug, "amount", 1],
+    [jug, "capacity", 1],
+    [jug, "holds", "water"],
+    [desk, "material", "oak"],
+  ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
+  return { game: { fire: true }, fastenings: [lid] };
+}
 export async function witness(
   { onTestFinished }: TestContext,
-  configure: (source: Awaited<ReturnType<typeof buildVisitorWorldSource>>) => Promise<object>,
+  configure: (source: VisitorSource) => Promise<object>,
   play: (w: ReturnType<typeof commands>) => Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "witness-"));
