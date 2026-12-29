@@ -3,7 +3,8 @@
 // test-claim: Witnesses name the actor and thing for shoves, breakage and fire. The player recalls their own and requested acts.
 // test-reason: Guest play and notebook reads replay the same PostgreSQL journal.
 import { expect, it } from "vitest";
-import { guestWorlds, visitor } from "./guest-shared-world.js";
+import { decodeVisitorCommandResult, visitorRequest } from "../../../packages/client/src/index.js";
+import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";
 
 it("names who acted in sight and in thing history", async ({ onTestFinished }) => {
   const hammer = "beacon.hammer",
@@ -13,37 +14,44 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
     keeper = "beacon.master",
     glass = "beacon.glass";
   const words = "Smash the glass with my hammer.";
-  const { call } = await (await guestWorlds(onTestFinished))("attribution", true, undefined, {
-    time: "play",
-    steadyWeather: true,
-    decisionAndTideIntervalMs: 60000n,
-    refereeScript: { [words]: { kind: "destroy", toolId: hammer, targetId: glass } },
-    policy: ({ entities }) => ({
-      livingOnly: true,
-      notebook: true,
-      game: { fire: true },
-      actLengths: { pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
-      entities: entities.map((item) =>
-        item.id === hammer
-          ? { ...item, light: true }
-          : item.id === keeper
-            ? { ...item, manner: { heeds: ["take", "drop", "light", "extinguish"] } }
-            : item,
-      ),
-    }),
-    elementClasses: [{ material: "wood", class: "wood", status: "confirmed" }],
-    facts: [
-      { subject: jug, fact: "amount", value: 1 },
-      { subject: jug, fact: "capacity", value: 1 },
-      { subject: jug, fact: "holds", value: "water" },
-      { subject: jug, fact: "mass", value: 300 },
-      { subject: jug, fact: "material", value: "glass" },
-      { subject: desk, fact: "material", value: "wood" },
-      { subject: desk, fact: "mass", value: 5000 },
-      { subject: hammer, fact: "material", value: "iron" },
-      { subject: hammer, fact: "mass", value: 1000 },
-    ],
-  });
+  const { call, world } = await (await guestWorlds(onTestFinished))(
+    "attribution",
+    true,
+    undefined,
+    {
+      time: "play",
+      steadyWeather: true,
+      decisionAndTideIntervalMs: 60000n,
+      refereeScript: {
+        [words]: { kind: "act", act: { kind: "destroy", toolId: hammer, targetId: glass } },
+      },
+      policy: ({ entities }) => ({
+        livingOnly: true,
+        notebook: true,
+        game: { fire: true },
+        actLengths: { pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
+        entities: entities.map((item) =>
+          item.id === hammer
+            ? { ...item, light: true }
+            : item.id === keeper
+              ? { ...item, manner: { heeds: ["take", "drop", "light", "extinguish"] } }
+              : item,
+        ),
+      }),
+      elementClasses: [{ material: "wood", class: "wood", status: "confirmed" }],
+      facts: [
+        { subject: jug, fact: "amount", value: 1 },
+        { subject: jug, fact: "capacity", value: 1 },
+        { subject: jug, fact: "holds", value: "water" },
+        { subject: jug, fact: "mass", value: 300 },
+        { subject: jug, fact: "material", value: "glass" },
+        { subject: desk, fact: "mass", value: 5000 },
+        { subject: desk, fact: "material", value: "wood" },
+        { subject: hammer, fact: "mass", value: 1000 },
+        { subject: hammer, fact: "material", value: "iron" },
+      ],
+    },
+  );
   const join = async () => (await call("shared_join")).value;
   const actor = await join(),
     witness = await join(),
@@ -68,7 +76,28 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   await play({ kind: "hold", objectId: hammer, targetId: desk });
   await play({ kind: "pour", objectId: jug, into: desk });
   await play({ kind: "carry", act: "drop", thingId: jug });
-  await play({ kind: "attempt", text: words, toolId: hammer, targetId: glass });
+  const post = poster(world.origin);
+  const scope = await guestScope(world.origin, actor.token);
+  const smash = async (confirmCommandId?: string) => {
+    const context = await post(
+      "/v1/runtime/visitors/context",
+      { version: 1, ...scope },
+      actor.token,
+    );
+    const { body, commandId } = visitorRequest(scope as never, await context.json(), {
+      kind: "referee",
+      action: words,
+      ...(confirmCommandId && { confirmCommandId }),
+    });
+    const response = await post("/v1/runtime/commands", body, actor.token);
+    return { commandId, result: decodeVisitorCommandResult(await response.json(), commandId) };
+  };
+  const warning = await smash();
+  expect(warning.result).toMatchObject({
+    status: "refused",
+    refusal: { code: "confirmation-required" },
+  });
+  expect((await smash(warning.commandId)).result).toMatchObject({ status: "committed" });
   const look = async (token: string) => (await call("play_look", { token })).value.perceived;
   const seen = await look(witness.token);
   const acts = [
