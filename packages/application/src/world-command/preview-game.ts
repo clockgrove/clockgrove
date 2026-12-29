@@ -39,6 +39,7 @@ export function previewGame(
     coveredHeadSequence: locked.coveredHeadSequence,
     packContentHash: installed.contentHash,
     schedules: locked.schedules,
+    ...(locked.gameTables && { gameTables: locked.gameTables }),
     ...(locked.clockPolicy && { clockPolicy: locked.clockPolicy }),
     ...(locked.visitorRoles && { visitorRoles: locked.visitorRoles }),
     visitorAnchor: body.spaceId,

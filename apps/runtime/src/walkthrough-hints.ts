@@ -89,7 +89,6 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
       return item ? visitorHandle(policy, item) : id;
     }),
   );
-  if (acts.has("wait")) thresholds.add(60000);
   const discover =
     conditions.has("sensed") ||
     policy.entities.some((item) => things.has(item.id) && item.discoverBy);
@@ -99,6 +98,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     !!game.question ||
     !!policy.holdings ||
     !!game.score?.shared ||
+    game.endings.some((ending) => ending.others === "win") ||
     conditions.has("thing-in") ||
     conditions.has("thing-state") ||
     conditions.has("amount") ||
@@ -157,6 +157,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
   return {
     relevant,
     thresholds,
+    wait: acts.has("wait"),
     plays,
     joint,
     things,
@@ -183,10 +184,14 @@ function* candidates(
       (!o.act.gameId || o.act.gameId === open.gameId),
   );
   for (const offer of available) if (offer.act.kind === "move") yield offer;
+  const waits = new Set<number>();
+  if (scope.wait) waits.add(1);
   for (const ms of scope.thresholds) {
     const remaining = (open.from ?? open.since!) + BigInt(ms) - state.simulationTime;
     if (remaining <= 0n) continue;
-    const minutes = Math.ceil(Math.min(Number(remaining), MAXIMUM_WAIT_MS) / 60000);
+    waits.add(Math.ceil(Math.min(Number(remaining), MAXIMUM_WAIT_MS) / 60000));
+  }
+  for (const minutes of waits) {
     yield {
       act: { kind: "wait", minutes },
       type: "visitor.wait",
@@ -415,6 +420,7 @@ export async function walkthroughHint(
       const visited = new Set<string>();
       let remaining = config.maxAttempts;
       let uncertain =
+        state.visitors?.some((v) => v.steppedOut && !v.needs?.diedBy) ||
         (!!game.question && !open.accountHeld && (!answer || open.players.length > 1)) ||
         !!game.turns?.characters?.length ||
         !!sight.policy.fastenings?.some((f) => f.word);
@@ -465,6 +471,7 @@ export async function walkthroughHint(
           (v) =>
             v !== caller &&
             (scope.joint ||
+              playing.sides ||
               current.lifts?.length ||
               current.waySupport?.length ||
               current.gifts?.length ||
