@@ -58,7 +58,12 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           // Replay the exact bytes the runtime held on the first attempt.
           if (via === "submit") return { outcome: await play.submit(sender, commandBytes) };
           if (via === "required") {
-            const receipt = await play.required("runtime", "/v1/runtime/commands", sender, commandBytes);
+            const receipt = await play.required(
+              "runtime",
+              "/v1/runtime/commands",
+              sender,
+              commandBytes,
+            );
             const { value } = decodeCanonicalNode(receipt) as { value: unknown };
             return { outcome: value };
           }
@@ -140,8 +145,10 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         const action = { kind: "announce", notice: phone };
         const held = await play("play_act", { action });
         expect(held).toMatchObject({ code: "personal-details", confirmation: expect.any(String) });
-        expect(await play("play_act", { action: { ...action, via } }, held.confirmation), via)
-          .toMatchObject({ status: "committed" });
+        expect(
+          await play("play_act", { action: { ...action, via } }, held.confirmation),
+          via,
+        ).toMatchObject({ status: "committed" });
         expect(submitted, via).toEqual([422, 200]);
       }
       for (const [kind, act] of playedActs)

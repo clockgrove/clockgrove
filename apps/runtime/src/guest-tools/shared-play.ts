@@ -951,19 +951,23 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   // Any string in a visitor payload can be held. Bind the ticket outside the act's
   // fields so a new act inherits it even when its words are nested or renamed.
   const run: Run = (shared, { ticket: share, ...args }, context) => {
-    const play: SharedPlay =
-      typeof share !== "string"
-        ? shared
-        : {
-            ...shared,
-            act: (token, kind, payload) => shared.act(token, kind, payload, share),
-            perform: (token, scope, kind, payload, listener) =>
-              shared.perform(token, scope, kind, payload, listener, share),
-            ask: (path, token, body) => shared.ask(path, token, body, share),
-            send: (serve, path, token, body, original, turn) =>
-              shared.send(serve, path, token, body, serve === "runtime" ? share : original, turn),
-          };
-    return spec.run(play, args as Args, play === shared ? context : { ...context, shared: play });
+    if (typeof share !== "string") return spec.run(shared, args as Args, context);
+    const send: SharedPlay["send"] = (serve, path, token, body, original, turn) =>
+      shared.send(serve, path, token, body, serve === "runtime" ? share : original, turn);
+    const play: SharedPlay = {
+      ...shared,
+      act: (token, kind, payload, _ticket, claim) => shared.act(token, kind, payload, share, claim),
+      perform: (token, scope, kind, payload, listener, _ticket, claim) =>
+        shared.perform(token, scope, kind, payload, listener, share, claim),
+      command: (token, scope, kind, payload, listener, _ticket, ...rest) =>
+        shared.command(token, scope, kind, payload, listener, share, ...rest),
+      submit: (token, bytes, listener, _ticket, mayHaveCommitted) =>
+        shared.submit(token, bytes, listener, share, mayHaveCommitted),
+      ask: (path, token, body) => shared.ask(path, token, body, share),
+      send,
+      required: async (...args) => accepted(await send(...args)),
+    };
+    return spec.run(play, args as Args, { ...context, shared: play });
   };
   keepRun(name, run);
   if (played)
