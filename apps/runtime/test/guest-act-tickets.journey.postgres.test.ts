@@ -4,6 +4,7 @@
 // test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
+import { GUEST_TALK_ROUTE } from "../src/guest-shared.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
@@ -57,16 +58,16 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
             return { outcome: await play.command(sender, { ...scope }, "say", { text: notice }) };
           // Replay the exact bytes the runtime held on the first attempt.
           if (via === "submit") return { outcome: await play.submit(sender, commandBytes) };
-          if (via === "required") {
-            const receipt = await play.required(
-              "runtime",
-              "/v1/runtime/commands",
-              sender,
-              commandBytes,
-            );
-            const { value } = decodeCanonicalNode(receipt) as { value: unknown };
-            return { outcome: value };
-          }
+          if (via === "required")
+            return {
+              outcome: await play.required("runtime", GUEST_TALK_ROUTE, sender, {
+                version: 1,
+                ...scope,
+                actorId: "beacon.master",
+                messageId: crypto.randomUUID(),
+                text: notice,
+              }),
+            };
           return play.act(sender, "say", { text: notice });
         },
       });
@@ -140,9 +141,21 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         await clear("shared_" + kind, { text: phone }, "correction");
       }
       await clear("play_act", { action: { kind: "announce", notice: phone } }, "correction");
-      for (const via of ["required", "command", "submit"]) {
+      const announcement = { kind: "announce", notice: phone };
+      const withheld = await play("play_act", talk);
+      expect(withheld).toMatchObject({
+        code: "personal-details",
+        confirmation: expect.any(String),
+      });
+      await play(
+        "play_act",
+        { action: { ...announcement, via: "required" } },
+        withheld.confirmation,
+      );
+      expect(await lines()).toBe("5");
+      for (const via of ["command", "submit"]) {
         submitted.length = 0;
-        const action = { kind: "announce", notice: phone };
+        const action = announcement;
         const held = await play("play_act", { action });
         expect(held).toMatchObject({ code: "personal-details", confirmation: expect.any(String) });
         expect(
