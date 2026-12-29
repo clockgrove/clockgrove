@@ -2,7 +2,7 @@
 // test-seconds: 25
 // test-claim: Whoever holds a brought photo or recording writes on it, tears it up for good or answers it with their
 //  own, over /mcp and HTTP, in the shared world and a private one, and the world tells each finder so.
-// Issue 1932. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
+// Issue 1932. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; recorded check slot and bucket.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
@@ -117,7 +117,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await marks(ada, photo.thing)).toEqual(["brought", "left", written, written, answered]);
     expect(await marks(bo, sound.thing)).toEqual(["brought", ["answers", photo.thing]]);
 
-    // Torn while the desk is away, it is closed to everyone at once, and erased once the desk is back.
+    // Torn while the bucket is away, it is closed to everyone at once, and erased once the bucket is back.
     expect(await move(ada.token, "pickup", photo.thing)).toBe(200);
     // The first ask only warns, and a warning of one thing confirms no other.
     const warned = await tool("shared_tear", { token: ada.token, target: photo.thing });
@@ -143,7 +143,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect((await play(ada, photo.thing)).outcome.code).toBe("unplayable");
     desk.state.down = false;
     expect(desk.files.has(photo.item)).toBe(true);
-    // Not even its sender gets the words by its upload, or the file the desk still has by its item.
+    // Not even its sender gets the words by its upload, or the file the bucket still has by its item.
     expect(Object.keys(await collect())).toEqual(["upload"]);
     const own = { version: 1, ...live.scope, item: photo.item };
     expect((await post("/v1/runtime/media/file", own, ada.token)).status).toBe(404);
@@ -151,16 +151,17 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(desk.files.has(photo.item)).toBe(false);
     const kept = `SELECT state||coalesce(words,'') FROM clockgrove.media_desk_items WHERE item_id='${photo.item}'`;
     expect([await sql(kept), await sql(writings)]).toEqual(["erased", "0"]);
-    expect(await sql("SELECT count(*) FROM clockgrove.media_desk_gone")).toBe("0");
+    expect(await sql("SELECT count(*) FROM clockgrove.player_media_removals")).toBe("0");
     const { causes } = await tool("shared_who_left", { token: ada.token, target: photo.thing });
     expect(causes.at(-1)).toMatchObject({
       category: "torn",
       by: { id: ada.personaId, name: "You" },
     });
-    // With the desk there, tearing has erased the file before it answers.
+    // With the bucket there, tearing has erased the file before it answers.
     const once = { token: ada.token, target: other.thing };
     const { outcome } = await tool("shared_tear", once);
     const torn = await tool("shared_tear", { ...once, confirm: outcome.confirm });
+    await catchUp();
     expect([torn.outcome.status, desk.files.has(other.item)]).toEqual(["committed", false]);
 
     // Deleting the photo leaves its answer whole, which names it no more.
@@ -170,7 +171,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await marks(ada, sound.thing)).toEqual(["brought", "left"]);
 
     // A world of one's own has the same acts, over the same tools and HTTP.
-    const cy = await tool("start_world", { key: "mine" });
+    const cy = await tool("start_world", {});
     const di = await tool("enter_world", { invitation: cy.invitation });
     const mine = { ...live.scope, ...cy.world };
     const [door, reel] = [await bring(cy, "photo"), await bring(di, "sound")];
@@ -198,6 +199,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await move(di.token, "pickup", door.thing, mine)).toBe(200);
     expect(await tear(di, door.thing, mine)).toBe(200);
     expect((await play(di, door.thing)).outcome.code).toBe("unplayable");
+    await catchUp();
     expect(desk.files.has(door.item)).toBe(false);
     const linked = ["answered", reel.thing];
     expect(await marks(di, door.thing)).toEqual(["brought", "left", "written", linked, "torn"]);

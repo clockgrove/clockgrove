@@ -120,13 +120,15 @@ defineCare();
 registerPlayerActs();
 
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
-  const { token: _token, ticket: _ticket, ...fields } = properties;
+  const { token: _token, ...fields } = properties;
   return {
     ...(object({ kind: kind(name), ...fields }, optional) as object),
     ...(description !== undefined && { description: inPlay(description) }),
   } as JsonSchemaType;
 });
 
+// The two shove targets are mutually exclusive, with one dispatch by kind.
+actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
   commands: [
@@ -155,22 +157,17 @@ definePlayTool({
     ticket,
   },
   optional: ["words", "action", "toolId", "targetId", "retry", "ticket"],
-  async run(shared, { token, words, action, toolId, targetId, retry, ticket: share }, context) {
+  async run(shared, { token, words, action, toolId, targetId, retry }, context) {
     if ([words, action, retry].filter((given) => given !== undefined).length !== 1)
       throw refuse("Pass words, an action or a retry: one of them.");
     if (toolId !== undefined || targetId !== undefined) {
       if (words === undefined) throw refuse("Pass toolId or targetId only with words.");
-      return shared.act(
-        token,
-        "referee",
-        {
-          action: words,
-          onlyNamed: true,
-          ...(toolId !== undefined && { toolId }),
-          ...(targetId !== undefined && { targetId }),
-        },
-        share,
-      );
+      return shared.act(token, "referee", {
+        action: words,
+        onlyNamed: true,
+        ...(toolId !== undefined && { toolId }),
+        ...(targetId !== undefined && { targetId }),
+      });
     }
     if (retry !== undefined) return sharedRetry(shared, token, retry, context.member?.subject);
     const unavailable = action && (await unavailableCare(shared, token, action));
@@ -186,7 +183,6 @@ definePlayTool({
     if (typeof name !== "string") throw refuse("Unknown act.");
     const act = playedActs.get(name);
     if (act === undefined) throw refuse("That is not an act this world knows.");
-    const shared_ = "ticket" in act.properties && share !== undefined ? { ticket: share } : {};
-    return act.run(shared, { ...fields, ...shared_, token }, context);
+    return act.run(shared, { ...fields, token }, context);
   },
 });

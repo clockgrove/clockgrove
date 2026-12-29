@@ -12,7 +12,7 @@ import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
-import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
+import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
 import {
@@ -49,6 +49,7 @@ import {
   object,
   orderedJson,
   presents,
+  ticket,
   turnMedia,
 } from "./schema.js";
 import { visitorTurn } from "./turn-content.js";
@@ -279,9 +280,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
   const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
   /** One read of the world, asked again while it lives through the time since anyone was last there. */
-  async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
+  async function observe(
+    path: string,
+    token: string,
+    scope: Fields,
+    extra: Fields = {},
+    held?: Claim["held"],
+  ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
-    for (;;)
+    for (;;) {
+      // A look, report or catch-up delay can outlive the claim.
+      if (held) await held();
       try {
         return await required("runtime", path, token, { version: 1, ...scope, ...extra });
       } catch (error) {
@@ -293,6 +302,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           throw error;
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
+    }
   }
 
   async function perceptions(
@@ -300,8 +310,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     scope: Fields,
     look?: SharedLook,
     entry?: { entering: true },
+    held?: Claim["held"],
   ) {
-    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry);
+    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, held);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
@@ -583,6 +594,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     type?: unknown,
     payload?: Fields,
     listener?: string,
+    held?: Claim["held"],
   ) {
     const command = guestCommands.get(String(type));
     const words = outcome.status === "committed" ? command : undefined;
@@ -607,12 +619,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
-        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
+        const { opening, ...unread } = await perceptions(
+          token,
+          scope,
+          look,
+          { entering: true },
+          held,
+        );
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
       if (!consumes) return { outcome, look };
       const report = await words?.report?.(observe, token, scope, payload);
-      const unread = await perceptions(token, scope, look);
+      const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
@@ -627,6 +645,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...unread,
       };
     } catch (error) {
+      if (error instanceof Superseded || error instanceof ClaimCheckFailed) throw error;
       return {
         outcome,
         unobserved:
@@ -671,8 +690,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const outcome =
       guestCommands.get(type)?.refuse?.(payload) ??
       (await command(token, scope, kind, payload, listener, ticket, claim));
-    await claim?.held();
-    return observed(token, scope, outcome, type, payload, listener);
+    return observed(token, scope, outcome, type, payload, listener, claim?.held);
   }
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */
@@ -754,7 +772,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
     // Nothing is read for this call unless it still holds its claim just before observing.
     const held = async () => {
-      const row = await step({ step: "check", holder });
+      const row = await step({ step: "check", holder }).catch((cause: unknown) => {
+        throw new ClaimCheckFailed("Cannot verify action holder", { cause });
+      });
       if (row.state !== "run") throw new Superseded(row);
     };
     let result: Fields;
@@ -769,7 +789,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
-        await held();
         result = await observed(
           token,
           scope,
@@ -777,6 +796,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           sent?.type,
           message(sent?.payload),
           listener,
+          held,
         );
       } else
         result = await run({
@@ -800,14 +820,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           },
           held,
         });
-    } catch (error) {
+    } catch (failure) {
       // Another call took the claim over (this one was lost) or answered: answer as it did.
-      if (error instanceof Superseded) return settled(error.state);
+      if (failure instanceof Superseded) return settled(failure.state);
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
       // rate and outage refusals decided nothing, so the key is released.
-      if (requestRefused(error)) return keep({ refusal: error.body });
+      if (requestRefused(failure)) return keep({ refusal: failure.body });
       await step({ step: "release", holder }).catch(() => undefined);
-      throw error;
+      throw failure instanceof ClaimCheckFailed ? failure.cause : failure;
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
     const status = message(result.outcome)?.status;
@@ -930,7 +950,6 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
 }): GuestTool {
   const {
     name,
-    run,
     readOnly = false,
     commands = [],
     keyed = false,
@@ -938,7 +957,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     turns = false,
   } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
+  const played = spec.act ?? (keyed && name.startsWith("shared_"));
   const extra = {
+    ...(played && { ticket }),
     ...((opens || turns) && { presents }),
     ...(turns && { turnMedia }),
     ...(keyed && { key }),
@@ -946,20 +967,44 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
-  keepRun(name, run as Run);
-  if (spec.act ?? (keyed && name.startsWith("shared_")))
+  // Any string in a visitor payload can be held. Bind the ticket outside the act's
+  // fields so a new act inherits it even when its words are nested or renamed.
+  const run: Run = (shared, { ticket: share, ...args }, context) => {
+    if (typeof share !== "string") return spec.run(shared, args as Args, context);
+    type RouteArgs = Parameters<SharedPlay["send"]>;
+    const bindRoute =
+      <T>(route: (...args: RouteArgs) => T): typeof route =>
+      (serve, path, token, body, original, turn) =>
+        route(serve, path, token, body, serve === "runtime" ? share : original, turn);
+    const play: SharedPlay = {
+      ...shared,
+      act: (token, kind, payload, _ticket, claim) => shared.act(token, kind, payload, share, claim),
+      perform: (token, scope, kind, payload, listener, _ticket, claim) =>
+        shared.perform(token, scope, kind, payload, listener, share, claim),
+      command: (token, scope, kind, payload, listener, _ticket, ...rest) =>
+        shared.command(token, scope, kind, payload, listener, share, ...rest),
+      submit: (token, bytes, listener, _ticket, mayHaveCommitted) =>
+        shared.submit(token, bytes, listener, share, mayHaveCommitted),
+      ask: (path, token, body) => shared.ask(path, token, body, share),
+      send: bindRoute(shared.send),
+      required: bindRoute(shared.required),
+    };
+    return spec.run(play, args as Args, { ...context, shared: play });
+  };
+  keepRun(name, run);
+  if (played)
     definePlayedAct(name.slice("shared_".length), {
       description: spec.description.replace(after, ""),
       properties: spec.properties,
       optional: spec.optional ?? [],
-      run: run as Run,
+      run,
     });
   /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
-      return { answered: await run(context.shared, given as Args, context), fresh: true };
+      return { answered: await run(context.shared, given, context), fresh: true };
     let made: Fields | undefined;
     const answered = await context.shared.keyed(
       String(rest.token),
@@ -969,12 +1014,16 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         made = await run(
           {
             ...context.shared,
+            perceptions: (token, scope, look, entry) =>
+              context.shared.perceptions(token, scope, look, entry, claim.held),
+            observed: (token, scope, outcome, type, payload, listener) =>
+              context.shared.observed(token, scope, outcome, type, payload, listener, claim.held),
             act: (token, kind, payload, ticket) =>
               context.shared.act(token, kind, payload, ticket, claim),
             perform: (token, scope, kind, payload, listener, ticket) =>
               context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
           },
-          rest as Args,
+          rest,
           { ...context, key: chosen, claim },
         );
         return made;

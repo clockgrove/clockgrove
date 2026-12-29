@@ -4,8 +4,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
 import recorded from "../apps/media-desk/test/fixtures/recorded-http.json" with { type: "json" };
-import { startDesk } from "../apps/media-desk/test/recorded.ts";
 import { gatewayTranscriber } from "../apps/media-factory/src/adapters/transcription.ts";
+import { standInDesk } from "../apps/runtime/test/media-desk-stand-in.ts";
 
 const bin = process.env.PATH.split(path.delimiter)
   .map((p) => path.join(p, "gidx"))
@@ -42,17 +42,13 @@ export async function services() {
     rmSync(dir, { recursive: true, force: true });
   });
   const client = new GroveIndexClient({ url: server.url, key: secret });
-  const free = { maxCostMicrousd: () => 0 };
-  const desk = await startDesk("clear", {
-    describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    transcriber: gatewayTranscriber({
-      apiKey: "recorded",
-      model: "deepgram/nova-3",
-      billing: { kind: "duration", microusdPerMinute: 0 },
-      fetch: async () => Response.json(recorded.deepgram),
-    }),
-    tellWorld: async () => false,
-  });
-  onTestFinished(() => desk.close());
+  const track = await gatewayTranscriber({
+    apiKey: "recorded",
+    model: "deepgram/nova-3",
+    billing: { kind: "duration", microusdPerMinute: 0 },
+    fetch: async () => Response.json(recorded.deepgram),
+  }).transcribe(new Uint8Array([1]), { signal: new AbortController().signal });
+  const desk = standInDesk((kind) => (kind === "sound" ? track.text : "A harbour wall."));
+  desk.state.times = track.times;
   return { desk, server, secret, client, stop, requests };
 }

@@ -112,6 +112,8 @@ export function notebookPlace(earlier: string): NotebookPlace | undefined {
 }
 
 interface Written {
+  /** A direct target may itself be a person (for example, a shove). */
+  readonly handledId?: string;
   readonly sequence: bigint;
   /**
    * Of an entry told by the player's own act: how many such stand before it at the same event, whatever was
@@ -469,6 +471,7 @@ export async function readNotebook(
             ) {
               written.push({
                 sequence: event.partitionSequence,
+                handledId: item.id,
                 entry: {
                   kind: "perceived",
                   eventId: event.eventId,
@@ -550,7 +553,7 @@ export async function readNotebook(
                   ? `${known.player(spoken.speakerPersonaId).name} gestures: ${spoken.text}`
                   : frame.description,
                 about: subjects(
-                  doer === undefined ? undefined : known.player(doer),
+                  doer === undefined ? undefined : (known.item(doer) ?? known.player(doer)),
                   ...others,
                   known.item(full?.actorId),
                   known.item(full?.targetId),
@@ -612,7 +615,7 @@ export async function readNotebook(
     return written.map((one): Written => {
       const { sequence, entry, given } = one;
       const whole = given?.filter(({ saidIn = [] }) => saidIn.every((id) => all.has(id)));
-      if (entry.kind !== "told" || !whole?.length) return { sequence, entry };
+      if (entry.kind !== "told" || !whole?.length) return one;
       const sources = whole.map((source) => known.source(source));
       const [by, ...rest] = entry.about;
       const from = sources.map((source) => source.from);
@@ -675,11 +678,12 @@ export async function readNotebook(
     // A thing history cannot use the broader notebook's text search or secondhand reports.
     const concerns =
       thing !== undefined
-        ? (entry: NotebookEntry) =>
+        ? (entry: NotebookEntry, handledId?: string) =>
             entry.kind === "perceived" &&
             entry.about.some(
               (subject) =>
-                subject.kind === "thing" && (subject.id === thing || subject.name === thing),
+                (subject.kind === "thing" || subject.id === handledId) &&
+                (subject.id === thing || subject.name === thing),
             )
         : about === undefined
           ? () => true
@@ -689,12 +693,12 @@ export async function readNotebook(
       written: [...written]
         .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
         .filter(
-          ({ sequence, nth, entry }) =>
+          ({ sequence, nth, entry, handledId }) =>
             (before?.answers === undefined ||
               sequence !== before.sequence - 1n ||
               nth === undefined ||
               nth < before.answers) &&
-            concerns(entry),
+            concerns(entry, handledId),
         ),
     };
   };

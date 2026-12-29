@@ -171,7 +171,7 @@ export async function readGuestPerceptions(
   const changedThings =
     again && "changedThings" in again ? new Set(again.changedThings) : undefined;
   let change: string | undefined;
-  const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
+  const after = again ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
@@ -202,7 +202,7 @@ export async function readGuestPerceptions(
         )
       : undefined;
     const complete = () => history?.complete() ?? full();
-    let admitted = inStay || !!changedThings || !again || watchedFrom !== null;
+    let admitted = inStay || !again || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -222,17 +222,18 @@ export async function readGuestPerceptions(
         worldMedia,
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
-          ...((page || inStay || follow) && {
+          ...((page || inStay || follow || changedThings) && {
             page: {
-              through: follow ? head : through,
+              through: follow || changedThings ? head : through,
               complete,
             },
           }),
           joined(sequence) {
-            if (sequence <= through) admitted = true;
+            if (changedThings || sequence <= through) admitted = true;
           },
           changed(text, ids) {
-            if (changedThings && ids.some((id) => id && changedThings.has(id))) change = text;
+            if (admitted && changedThings && ids.some((id) => id && changedThings.has(id)))
+              change = text;
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;

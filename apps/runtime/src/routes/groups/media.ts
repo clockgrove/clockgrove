@@ -76,8 +76,8 @@ async function media(
     note.outcome = "unavailable";
     return jsonResponse(
       {
-        error: "media_desk_off",
-        reason: "This world has no media desk, so it can't take files.",
+        error: "media_uploads_off",
+        reason: "This world does not take files.",
       },
       503,
     );
