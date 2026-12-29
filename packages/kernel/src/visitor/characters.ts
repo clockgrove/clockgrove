@@ -12,7 +12,7 @@ import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
+import { ceilingOf, type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
@@ -139,8 +139,7 @@ export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
         (scopeType === "archetype" && scopeId === bodyKind(body))),
   );
   if (denied) return true;
-  const profile = mobility?.archetypes.find(({ id }) => id === bodyKind(body));
-  return profile !== undefined && profile.mobility !== "world";
+  return ceilingOf({ mobility }, body.archetypeId, "world") !== "world";
 }
 
 /** Why a body cannot climb `exit`, from the hands its kind has; undefined when it can take it. */
@@ -197,13 +196,10 @@ function mayTake(
   resident: boolean,
 ) {
   if (!policy.mobility || things.length === 0) return true;
-  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
-  // With no ceiling of its own, a contained thing the pack shows visitors is fixed in place.
-  const fixed = ({ objectId, containment }: WorldEntity) =>
-    containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
-  const held = things.some((thing) => {
-    const ceiling = ceilings.get(bodyKind(thing));
-    return ceiling === undefined ? fixed(thing) : ceiling !== "world";
+  // Only objects the pack shows visitors default to fixed. Unlisted hidden contents go along.
+  const held = things.some(({ objectId, containment, archetypeId }) => {
+    const visible = containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
+    return ceilingOf(policy, archetypeId, visible ? "anchored" : "world") !== "world";
   });
   if (held) return false;
   const { objectId, spaceId } = character;
