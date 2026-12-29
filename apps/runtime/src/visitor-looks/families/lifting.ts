@@ -8,13 +8,12 @@ import {
 } from "@clockgrove/domain";
 import {
   identifiableItem,
+  knownWays,
   pendingLift,
-  remembersVisitorExit,
   sensesOf,
-  visitorBodySenses,
-  visitorDark,
   visitorItem,
   visitorItemById,
+  visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { recognisesVisitorsAt } from "../../scene-perceptions.js";
@@ -100,16 +99,15 @@ export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
         (one) => one.spaceId === here || one.by === personaId || one.agreed,
       ) ?? [];
     const room = here ? policy.spaces.find((room) => room.id === here) : undefined;
-    const ways =
-      room?.exits.filter((exit) => {
-        if (!here || !(exit.way?.high || exit.way?.steady)) return false;
-        const senses = sensesOf(visitors, body);
-        return (
-          exit.lit ||
-          !visitorDark(policy, here, state, senses) ||
-          remembersVisitorExit(policy, { personaId, senses }, room, exit)
-        );
-      }) ?? [];
+    const senses = sensesOf(visitors, body);
+    const ways = room
+      ? knownWays(
+          policy,
+          room,
+          { personaId, senses },
+          visitorRoomSight(policy, room.id, state, senses).visible,
+        )
+      : [];
     const held =
       state.entities.some((item) => item.heldFor === personaId) ||
       support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
@@ -148,9 +146,7 @@ export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
         const { personaId } = visitor;
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
-        const lit =
-          visitorBodySenses(policy).includes("sight") &&
-          !visitorDark(policy, view.spaceId, state, observer.senses);
+        const { visible: lit } = visitorRoomSight(policy, view.spaceId, state, observer.senses);
         const recognise =
           lit && recognisesVisitorsAt(state, resources, view.spaceId, personaId, "sight");
         const seen = (id: string) => {
@@ -231,20 +227,16 @@ export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
           ];
         });
         const room = policy.spaces.find((one) => one.id === view.spaceId);
+        const ways = room ? knownWays(policy, room, observer, lit) : [];
         const wayHelp = (state.waySupport ?? []).flatMap(
           ({ spaceId, by, helper, help, exit: name, reply, agreed }) => {
             if (by !== personaId && !(isSelf(helper) && (agreed || spaceId === view.spaceId)))
               return [];
             const other = isSelf(helper) ? personaHolder(by) : helper;
             const who = participant(other);
-            const way = spaceId === view.spaceId && room?.exits.find((one) => one.name === name);
             const known =
               by === personaId ||
-              (room &&
-                way &&
-                (lit ||
-                  (way.lit && visitorBodySenses(policy).includes("sight")) ||
-                  remembersVisitorExit(policy, observer, room, way)));
+              (spaceId === view.spaceId && ways.some((way) => way.name === name));
             const exit = known ? name : (reply ?? "a way");
             return [
               {

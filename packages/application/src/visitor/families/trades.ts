@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import {
   applyVisitorTradeFact,
+  countedHandle,
   decideVisitorTrade,
   heldAmounts,
   resolveVisitorParty,
@@ -126,10 +127,15 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         ),
       ]),
     ];
+    const map = handsMap(act.installed);
+    const limit = (thing: ReturnType<typeof heldAmounts>[number]) =>
+      countedHandle(map, state, act, thing) ? thing.resource!.quantity : undefined;
     const held = (kind: string) => {
       const plot = visitorTradeHolder(behavior, state, personaId, kind);
       const store = plot && state.entities.find(({ objectId }) => objectId === plot.objectId);
-      return (store ?? heldAmounts(act.current, personaId, kind)[0])?.resource?.quantity;
+      if (store) return { most: store.resource?.quantity };
+      const thing = heldAmounts(act.current, personaId, kind)[0];
+      return { most: thing && limit(thing), quantity: thing?.resource?.quantity };
     };
     const given = (kind: string, most: number) =>
       ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
@@ -161,20 +167,22 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           : [];
       });
     // Without being named, food or water comes from the plot, so what they carry of it is named.
-    const carried = heldAmounts(act.current, personaId).flatMap(({ objectId, resource }) => {
-      const { kind, quantity } = resource!;
+    const carried = heldAmounts(act.current, personaId).flatMap((thing) => {
+      const { objectId, resource } = thing;
+      const { kind } = resource!;
       const name = nameOf(objectId);
       return name !== undefined && visitorTradeHolder(behavior, state, personaId, kind)
-        ? [{ objectId, name, kind, quantity }]
+        ? [{ objectId, name, kind, quantity: limit(thing) ?? Number.MAX_SAFE_INTEGER }]
         : [];
     });
     const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
         goodsOf(personaId).flatMap((give) => {
-          const most = held(give) ?? 1;
+          const { most, quantity } = held(give);
           // What cannot be split is offered all together, so its quantity is not theirs to say.
           const whole = declared(give)?.splits === false;
+
           return goodsOf(id)
             .filter((want) => want !== give)
             .flatMap((want) => {
@@ -183,19 +191,22 @@ export const tradesFamily: VisitorFamily<"trades"> = {
                 to: id,
                 give,
                 want,
-                ...(whole && { giveQuantity: most }),
+                ...(whole && most !== undefined && { giveQuantity: most }),
               } as const;
+              // A whole bundle needs its quantity to settle, even when the public choice must omit it.
+              const action =
+                whole && quantity !== undefined ? { ...some, giveQuantity: quantity } : some;
               // Who may trade with whom does not turn on the amounts, except what one has to give.
-              if (!decideTrade(act, { giveQuantity: 1, ...some, wantQuantity: 1 }).ok) return [];
+              if (!decideTrade(act, { giveQuantity: 1, ...action, wantQuantity: 1 }).ok) return [];
               return [
                 offer(
                   some,
                   `offer ${name} ${whole ? "all" : "some"} of your ${unitsOf(give)} for some ${unitsOf(want)}`,
                   VISITOR_COMMONS,
-                  { action: some },
+                  { action },
                   {
                     ...(!whole && {
-                      giveQuantity: given(give, most),
+                      giveQuantity: given(give, most ?? Number.MAX_SAFE_INTEGER),
                     }),
                     wantQuantity: asked(want),
                   },
@@ -228,7 +239,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         const bought = theirs.flatMap((want) =>
           goodsOf(personaId).map((give) => ({
             some: { kind: "trade-offer", to: id, give, want: want.objectId } as const,
-            asks: { giveQuantity: given(give, held(give) ?? 1) },
+            asks: { giveQuantity: given(give, held(give).most ?? Number.MAX_SAFE_INTEGER) },
             says: says(`some of your ${unitsOf(give)}`, want.name),
           })),
         );

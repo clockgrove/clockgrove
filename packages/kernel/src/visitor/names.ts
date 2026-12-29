@@ -1,8 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import { visitorNameKey } from "@clockgrove/domain";
-import { visitorBodySenses } from "./body-senses.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
@@ -49,9 +48,11 @@ export function visitorNames(
   spaceId: SpaceId,
 ) {
   const local = visitorInView(policy, current, visitor, spaceId);
-  const sight = visitorBodySenses(policy).includes("sight");
-  const dark = visitorDark(policy, spaceId, current.state, visitor.senses);
-  const lit = sight && !dark;
+  const {
+    sightless,
+    dark,
+    visible: lit,
+  } = visitorRoomSight(policy, spaceId, current.state, visitor.senses);
   const names = new Map<string, Set<string>>();
   const remember = (word: string, id: string) => {
     const ids = names.get(word) ?? new Set<string>();
@@ -62,12 +63,17 @@ export function visitorNames(
     const { entity, held, loose } = local!.get(item.id)!;
     const parent = entity.containment?.containerId;
     const lamp =
-      sight && dark && parent && item.light && !item.group && !policy.secretElements?.has(item.id);
+      !sightless &&
+      dark &&
+      parent &&
+      item.light &&
+      !item.group &&
+      !policy.secretElements?.has(item.id);
     if (
       !lamp &&
       ((!lit && parent) ||
-        (sight && dark && !held) ||
-        (!sight && loose && !held && !discovered(visitor, item.id)))
+        (!sightless && dark && !held) ||
+        (sightless && loose && !held && !discovered(visitor, item.id)))
     )
       return [];
     const view = visitorItem(policy, visitor, item, lit, entity);

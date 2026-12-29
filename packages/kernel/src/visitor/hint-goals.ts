@@ -1,8 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { GameCondition, GameDeclaration, GamePlayer } from "@clockgrove/domain";
-import { visitorBodySenses } from "./body-senses.js";
 import { discoveries, type VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
@@ -34,12 +33,11 @@ export function perceivedGoal(
       places.add(crossing.spaceId);
   }
   const known = new Set(discoveries(observer));
-  const sees = visitorBodySenses(policy).includes("sight");
-  const lit = sees && !visitorDark(policy, anchor, current.state, senses);
+  const { sightless, visible: lit } = visitorRoomSight(policy, anchor, current.state, senses);
   // Going somewhere builds on the way there, not on having been there.
   const reachable = new Set(places);
   for (const exit of visitorSpace(policy, anchor)?.exits ?? [])
-    if (sees && (lit || exit.lit)) reachable.add(exit.to);
+    if (lit || (!sightless && exit.lit)) reachable.add(exit.to);
   const shown = new Set<string>();
   for (const [id, { held, entity }] of visitorInView(policy, current, observer, anchor) ?? []) {
     if (!lit && !held) continue;

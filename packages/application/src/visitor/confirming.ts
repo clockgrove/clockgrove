@@ -1,11 +1,12 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   canonicalBytes,
-  knownVisitorItem,
+  type LivingScene,
+  livingLook,
+  lookAsVisitor,
   sha256Hex,
   type VisitorUseTransition,
-  visitorDark,
-  visitorInView,
+  visitorHandle,
   visitorItemById,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
@@ -75,12 +76,32 @@ export function confirming(
       },
     };
   }
+  // A strike can warn about both its target and the load. Read the same pre-strike look once.
+  let scene: LivingScene | undefined;
+  function beforeFall(notices: readonly DamageNotice[]) {
+    if (!notices.some(({ change }) => change.to === "fallen")) return;
+    if (scene) return scene;
+    const {
+      state,
+      spaceId,
+      policy,
+      current: { possessions },
+    } = act;
+    const view = lookAsVisitor(policy, spaceId, state, possessions, act);
+    if (view.ok)
+      scene = livingLook({
+        state,
+        view,
+        sight: { policy, observer: act, possessions, anchor: spaceId },
+      });
+    return scene;
+  }
   return {
     warn,
     falls(notices: readonly DamageNotice[], loss?: string): WorldCommandAppend | undefined {
       const matches = this.matches();
       if (confirmed && matches) return;
-      const names = foreseeableFalls(act, notices);
+      const names = foreseeableFalls(act, beforeFall(notices), notices);
       if (names.length)
         return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
       if (!matches) return this.mismatch();
@@ -110,7 +131,11 @@ export function confirming(
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return this.falls(notices);
-      const name = target.article ? `${target.article} ${target.name}` : target.name;
+      const prior = beforeFall(notices);
+      const namedTarget = prior ? prior.shown.get(targetId) : target;
+      const name = namedTarget?.article
+        ? `${namedTarget.article} ${namedTarget.name}`
+        : (namedTarget?.name ?? (killed ? "the target" : "it"));
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${name}’s life.`
@@ -126,16 +151,18 @@ export function confirming(
   };
 }
 
-/** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
-function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
-  if (!notices.some(({ change }) => change.to === "fallen")) return [];
-  const { policy, state, spaceId, senses } = act;
-  if (visitorDark(policy, spaceId, state, senses)) return [];
-  const visible = visitorInView(policy, act.current, act, spaceId);
+/** A visible landing does not identify a load upstairs or an indistinguishable group member. */
+function foreseeableFalls(
+  act: VisitorAct,
+  scene: LivingScene | undefined,
+  notices: readonly DamageNotice[],
+) {
+  if (!scene || scene.lighting.light === "dark") return [];
   const name = (id: string) => {
-    const item = visible?.has(id) && visitorItemById(policy, id);
-    const known = item && knownVisitorItem(policy, act, item);
-    return known && ("article" in known ? `${known.article} ${known.name}` : known.name);
+    const known = scene.shown.get(id);
+    const item = known && visitorItemById(act.policy, id);
+    if (!known || !item || known.id !== visitorHandle(act.policy, item)) return;
+    return known.article ? `${known.article} ${known.name}` : known.name;
   };
   const names: string[] = [];
   const unforeseen = new Set<string>();
