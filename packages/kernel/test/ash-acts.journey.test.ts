@@ -31,6 +31,7 @@ const body = (name: string) => ({
   spaceId,
   turn: 1,
   discoveries: [],
+  crossings: [],
 });
 const visitor = {
   ...body("ann"),
@@ -98,7 +99,7 @@ function burned(state: WorldState, name: string): WorldState {
       integratedAt: 0n,
       water: [],
       covered: [],
-      fuels: [],
+      fuels: [{ id: name, material: "wood", sealed: [], declared: true, unburnable: false }],
       spilled: [],
       things: { [name]: { heat: "charred", wetness: "dry", ash: true } },
     },
@@ -153,7 +154,13 @@ it("refuses watering with the plot's burned can for both holder and helper", asy
     thing("can", { resource: { kind: "water", quantity: 2 } }),
     thing("crop"),
     thing(actorId, {
-      needs: { hunger: 0, wetness: 0, integratedAt: 0n, hungerRemainder: 0n, wetnessRemainder: 0n },
+      needs: {
+        hunger: 0,
+        wetness: 0,
+        integratedAt: 0n as WorldState["simulationTime"],
+        hungerRemainder: 0n,
+        wetnessRemainder: 0n,
+      },
     }),
   ]);
   const world: WorldBehaviorPolicy = {
@@ -212,7 +219,7 @@ it("loads a box with only the chair's 100 grams of ash", async () => {
   });
   const { partition } = await spatialFixture([
     thing("chair", { physics: wood(10000) }),
-    thing("box", { physics: wood(100) }),
+    thing("box", { physics: wood(10) }),
   ]);
   const state = burned(partition.state, "chair");
   const put = decideDamage(
