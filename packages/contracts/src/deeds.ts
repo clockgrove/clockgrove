@@ -10,8 +10,8 @@ import {
 } from "./validation.js";
 
 /**
- * What a character can believe someone did (`packages/kernel/docs/deeds.md`): took a thing that is
- * another's, forced a thing open, broke it, laid hands on a person, gave a thing, or gave one back.
+ * A character can believe someone took another person's property, forced something open,
+ * broke it, shoved someone, gave something away or returned it.
  */
 export const DEED_KINDS = ["took", "forced", "broke", "shoved", "gave", "returned"] as const;
 export type DeedKind = (typeof DEED_KINDS)[number];

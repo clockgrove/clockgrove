@@ -11,6 +11,7 @@ import type {
 import {
   heldHere,
   isPlaced,
+  namedPersona,
   sensesOf,
   standingIn,
   VISITOR_BROUGHT,
@@ -23,6 +24,7 @@ import {
   type VisitorIdentity,
   visitorKey,
   visitorOf,
+  visitorRecipients,
   type WorldVisitors,
 } from "@clockgrove/application";
 import type { SpaceId } from "@clockgrove/contracts";
@@ -31,7 +33,6 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   authorizeVisitor,
   compareListeners,
-  namedPersona,
   readsEveryone,
   visitRights,
 } from "./postgres-visitors.js";
@@ -176,20 +177,12 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     const body = visitors.body(asked.caller);
     const visitorAnchor = body?.steppedOut?.returnTo ?? standingIn(body);
-    const named = namedPersona(payload);
-    let candidates = named ? visitors.using(named.personaId) : [];
-    // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
-    if (named?.gift) candidates = [...candidates].sort((a, b) => b.turn - a.turn).slice(0, 1);
-    const eligible = candidates.filter(
-      (body) => isPlaced(body) && this.#authorized.get(visitorKey(body)) === true,
+    const { candidates, holdings } = visitorRecipients(
+      visitors,
+      payload,
+      visitorAnchor,
+      (body) => this.#authorized.get(visitorKey(body)) === true,
     );
-    const local = eligible.filter((body) => body.spaceId === visitorAnchor);
-    const recipient = local.length === 1 ? local[0] : undefined;
-    const presentRecipient = recipient && {
-      recipientPersonaId: recipient.personaId,
-      recipientPrincipalId: recipient.principalId,
-      recipientWorldMembershipId: recipient.worldMembershipId,
-    };
     return {
       locked: {
         visitorAnchor,
@@ -203,12 +196,7 @@ export class PlaceVisitors {
           : {}),
         holdings: {
           possessions: this.possessions,
-          presentPersonas: named?.permission
-            ? eligible.map((body) => body.personaId)
-            : presentRecipient
-              ? [presentRecipient.recipientPersonaId]
-              : [],
-          ...(presentRecipient ? { presentRecipient } : {}),
+          ...holdings,
         },
       },
       reached: [...(asked.everyone ? this.#players() : []), ...candidates].map(this.#right),

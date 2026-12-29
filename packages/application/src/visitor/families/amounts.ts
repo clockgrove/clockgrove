@@ -5,6 +5,7 @@ import {
   countedAmounts,
   countedHandle,
   decideVisitorAmount,
+  heldAmounts,
   mostVisitorAmount,
   prepareClash,
   type VisitorAmountAction,
@@ -115,7 +116,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     // As in a look, only what is in the visitor's own hands, and they can count, is told by number.
     const counted = new Map<string, string>(
       countedAmounts(behavior, act.current, act.personaId, (thing) =>
-        countedHandle(handsMap(act.installed), act.state, act, thing),
+        countedHandle(judged[1], act.state, act, thing),
       ).map(({ id, count, unit }) => [id, `${count} ${unit}`]),
     );
     const told = ({ id, name }: SceneThing) =>
@@ -161,7 +162,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
                   kind: "amount",
                   says: amount,
                   // The most would tell how many there are to one who has not counted them.
-                  most: held ? most : Number.MAX_SAFE_INTEGER,
+                  most: counted.has(id) ? most : Number.MAX_SAFE_INTEGER,
                 },
               },
             ),
@@ -197,10 +198,18 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
           ),
         ];
       }),
-      ...(behavior.amounts.recipes ?? []).flatMap(({ id: recipeId, name, makes }) => {
+      ...(behavior.amounts.recipes ?? []).flatMap(({ id: recipeId, name, makes, uses }) => {
         const action = { kind: "amount-make", recipeId } as const;
         const most = mostOf(action);
         if (most === 0) return [];
+        // A batch limit can count both ingredients and the space left in a receiving vessel.
+        const known = heldAmounts(act.current, act.personaId).every((thing) => {
+          const kind = thing.resource!.kind;
+          return (
+            (!uses.some((need) => need.kind === kind) && kind !== makes.kind) ||
+            countedHandle(judged[1], act.state, act, thing) !== undefined
+          );
+        });
         const unit = amountKind(behavior, makes.kind);
         const made = unit ? (makes.quantity === 1 ? unit.one : unit.many) : makes.kind;
         return [
@@ -213,7 +222,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
               times: {
                 kind: "amount",
                 says: `how many times they make it, ${makes.quantity} ${made} each time`,
-                most,
+                most: known ? most : Number.MAX_SAFE_INTEGER,
               },
             },
           ),

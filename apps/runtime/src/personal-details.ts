@@ -139,6 +139,7 @@ interface Door<Caller extends PersonalDetailsCaller = TrustedContext> {
   readonly context: Caller;
   readonly ticket: string | null;
   readonly prepared?: PreparedJudgement;
+  readonly audience?: "open";
 }
 
 /** Whether this request's text is judged at all: a bound door, models on, some text. */
@@ -340,7 +341,10 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
   const { port } = door;
   if (!personalDetailsJudged(port, door.scope, door.texts)) return undefined;
   const message = door.texts.join("\n");
-  const subject = await subjectOf(door.scope, door.context.principalId, message);
+  const subject = {
+    ...(await subjectOf(door.scope, door.context.principalId, message)),
+    ...(door.audience && { audience: door.audience }),
+  };
   const ticket = await readTicket(port.secret, door.ticket, subject);
   if (ticket?.action === "confirm") return undefined;
   // A correction reverses the kinds it names. The other kinds the earlier judgement found stay
@@ -369,7 +373,7 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
   const verdict = personalDetailsVerdict({
     status: judgement?.status ?? "unjudged",
     kinds: found,
-    space: judgement?.open === true ? "open" : "invited",
+    space: door.audience === "open" || judgement?.open === true ? "open" : "invited",
     optOut: port.optOut,
     confirmed: false,
   });
@@ -447,6 +451,7 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
 }
 
 interface TicketSubject {
+  readonly audience?: "open";
   readonly tenantId: string;
   readonly worldId: string;
   readonly principalId: string;
@@ -476,6 +481,7 @@ function ticketKey(secret: string): Uint8Array {
 function signTicket(secret: string, ticket: Ticket): Promise<string> {
   return new SignJWT({
     action: ticket.action,
+    audience: ticket.audience,
     tenantId: ticket.tenantId,
     worldId: ticket.worldId,
     text: ticket.text,
@@ -508,6 +514,7 @@ async function readTicket(
       claims.tenantId !== subject.tenantId ||
       claims.worldId !== subject.worldId ||
       claims.text !== subject.text ||
+      claims.audience !== subject.audience ||
       !Array.isArray(claims.kinds)
     )
       return undefined;

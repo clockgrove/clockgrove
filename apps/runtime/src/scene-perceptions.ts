@@ -882,7 +882,12 @@ export async function readScenePerceptions(
       };
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
-      transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
+      transition?(
+        before: WorldState,
+        state: WorldState,
+        event: StoredEvent,
+        onRound?: boolean,
+      ): void;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
@@ -1345,7 +1350,7 @@ export async function readScenePerceptions(
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
-    request.guestEvidence?.transition?.(entry.before, at, event);
+    request.guestEvidence?.transition?.(entry.before, at, event, kernelEvent?.onRound);
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     const person = (id: string, state = at) =>
       (id === actingPersona ? residentPlayer(visitors, event.attribution) : undefined) ??
@@ -3214,21 +3219,24 @@ export async function readScenePerceptions(
         >((modality) => {
           if (modality === "sight" ? !(sight && lit && room === spaceId) : !hearing) return [];
           if (!policy) {
-            if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
             const local = room === spaceId;
-            if (
-              !local &&
-              !hearsBeyond(
-                state,
-                visitors,
-                policy,
-                anchor,
-                room,
-                actingPersona,
-                VISITOR_SOUNDS.noise.carries,
+            // A local damage notice needs no acting visitor. Only visitor sounds carry farther.
+            if (!notice || !local) {
+              if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
+              if (
+                !local &&
+                !hearsBeyond(
+                  state,
+                  visitors,
+                  policy,
+                  anchor,
+                  room,
+                  actingPersona,
+                  VISITOR_SOUNDS.noise.carries,
+                )
               )
-            )
-              return [];
+                return [];
+            }
             return [
               {
                 room,

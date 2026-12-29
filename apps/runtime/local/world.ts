@@ -1034,6 +1034,7 @@ export async function runLocalWorld(
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
+                ...(divided && !provided?.manualReactions && { LOCAL_PLACE_RECOVERY: "on" }),
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
                 COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
                 EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
@@ -1140,13 +1141,21 @@ export async function runLocalWorld(
             const recover = async () => {
               await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
             };
-            const catchUp = setInterval(() => {
+            const tick = () => {
               syncing ??= recover()
                 .catch(() => undefined)
                 .finally(() => {
                   syncing = undefined;
                 });
-            }, 60_000);
+            };
+            // A short session may end before the first minute, including in play-only time.
+            if (
+              divided &&
+              !provided?.manualReactions &&
+              (save?.resume || provided?.mode === "resume")
+            )
+              tick();
+            const catchUp = setInterval(tick, 60_000);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

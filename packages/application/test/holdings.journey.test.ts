@@ -4,7 +4,7 @@
 //  players, takes a leaver's back under the pile and puts an ended game's away, live or decoded; a
 //  game may score or end on a piece in the act that deals it; each move is one private event a replay
 //  folds to the same state and takes no time, whoever is busy; and an owner's read says
-//  every hand, is stored without one and settles nothing.
+//  every hand, is stored without one and settles nothing. Only residents who hear remember a play and its ending.
 import { createWorldState, type HoldingFact, type WorldState } from "@clockgrove/domain";
 import {
   holdingView,
@@ -26,6 +26,7 @@ import {
   type WorldCommandAppend,
   type WorldCommandStep,
 } from "../src/index.js";
+import { residentMemory } from "../src/world-command/resident-memory.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const base = await scenarioInput(scenarios.weather);
@@ -109,9 +110,9 @@ const games = [
   },
 ];
 
-function world(isLive: boolean, time?: "play") {
+function world(isLive: boolean, time?: "play", initial = start) {
   let live = new LivePartition({
-    state: start,
+    state: initial,
     schedules: base.schedules,
     randomState: serializeNamedRandomState(random),
   });
@@ -167,7 +168,7 @@ function world(isLive: boolean, time?: "play") {
   const request = fixtureRequest(scope, "act", []);
   let earlier = false;
   let acts = 0;
-  let replayed: WorldState = start;
+  let replayed: WorldState = initial;
   const act = async (who: Person, type: string, payload: object = {}) => {
     const visits = type.startsWith("visitor.");
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -374,4 +375,61 @@ it.each([
     expect(clock()).toBe(before);
     expect((answered() as { nextFreeAt?: string }).nextFreeAt).toBe(until);
   }
+});
+
+it("hears the last card and the game ending only with hearing", async () => {
+  const anchor = start.entities.find((one) => one.objectId === "den-mouth")!;
+  const actors = ["reader", "listener"];
+  const initial = createWorldState({
+    ...start,
+    entities: [
+      ...start.entities,
+      ...actors.map((objectId) => ({
+        ...anchor,
+        objectId,
+        archetypeId: `${objectId}@1`,
+        conversationMode: "cognitive",
+      })),
+    ],
+  } as never);
+  const { act, of, head } = world(false, undefined, initial);
+  await act(ada, "ResumeWorld");
+  await act(ada, "visitor.commons", { action: { kind: "game-start", game: "g" } });
+  const [pieceId] = of(ada, "seal")!;
+  const state = head();
+  const play = await act(ada, "visitor.commons", { action: { kind: "play", pieceId } });
+  const policy = {
+    actors,
+    policyVersion: "senses@1",
+    modality: "sound",
+    modalities: {},
+    liftMap: {
+      spaces: [{ id: spaceId, exits: [] }],
+      entities: [],
+      facts: [
+        { subject: "reader", fact: "senses", value: ["sight"] },
+        { subject: "listener", fact: "senses", value: ["hearing"] },
+      ],
+    },
+    policy: {
+      version: 3,
+      modalities: [{ modality: "sound", range: 1000 }],
+      viewers: [],
+      subscribers: [],
+      attention: [],
+      occlusions: [],
+      access: [],
+    },
+  };
+  const acting = {
+    locked: { document: { state } },
+    perception: { policy },
+    request: { command: { commandId: "act-3" } },
+  };
+  const words = actors.map((id) =>
+    residentMemory(acting as never, play, id).flatMap((entry) =>
+      "words" in entry ? [entry.words] : [],
+    ),
+  );
+  expect(words).toEqual([[], ["It is over.", `A visitor played the ${pieceId!.toUpperCase()}.`]]);
 });

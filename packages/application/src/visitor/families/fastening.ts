@@ -4,6 +4,7 @@ import {
   actingHolder,
   afterFastening,
   barRoles,
+  canOfferMatter,
   consentDenial,
   decideFastening,
   type FasteningAct,
@@ -15,6 +16,7 @@ import {
   livingDoor,
   thingFasteningHold,
   VISITOR_SOUNDS,
+  visitorActHidden,
   visitorDark,
   visitorFact,
   visitorSoundReach,
@@ -120,8 +122,10 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       : [];
     const lit = !visitorDark(policy, spaceId, state, act.senses);
     const sensing = fasteningSense(map, lit);
+    const visibleMatter = things.filter(({ entity }) => canOfferMatter(map, entity));
+    const tools = visibleMatter.filter((thing) => thing.held);
     if (sensing) {
-      const roles = things
+      const roles = visibleMatter
         .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
         .map((thing) => ({ thing, roles: barRoles(map, state, thing.entity, thing.held) }));
       const targets = roles.filter((r) => r.roles?.target);
@@ -148,7 +152,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         target,
         hold,
         lit,
-        held,
+        tools,
       )) {
         if (action.kind === "force" && tired) continue;
         add(action, tool ? `pry ${name} with ${tool.name}` : action.kind + " " + name);
@@ -279,7 +283,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
                 state,
                 spaceId,
                 personaId,
-                dark: visitorDark(policy, spaceId, state, act.senses),
+                dark: visitorActHidden(state, spaceId, act, policy, act.senses),
                 map: policy,
                 perceivers: act.perception?.policy,
               },

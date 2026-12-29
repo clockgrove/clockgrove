@@ -40,6 +40,7 @@ import { playerMediaStore } from "./player-media-store.js";
 import { everBrought, gameSender } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
+import { worldMediaStore } from "./world-media-store.js";
 
 export interface GameMediaSettings extends PlayerMediaEnvironment {
   readonly BRING_MEDIA?: string;
@@ -331,6 +332,11 @@ export async function answerGameMedia(
             return brought ? withdraw(journal, thing, deletesAs) : undefined;
           });
           if (!brought) return undefined;
+          await worldMediaStore(
+            uploads.intake.connect,
+            world,
+            uploads.intake.allowanceMicrousd,
+          ).eraseThing(thing);
           const sender = gameSender(gameId, target.viewer);
           return { item, thing, sender, held: false, here: false, elsewhere: false, deletesAs };
         },

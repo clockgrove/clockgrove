@@ -72,7 +72,8 @@ what they learned to another player.
 ## Who sees it
 
 `examiningWitnesses` gives the living characters who see the visitor look, those with needs alone included: by sight,
-in the same room, excluding bodies without sight. Neither a close look nor a failed gesture has a witness in darkness. The
+in the same room, excluding bodies without sight. Darkness or cover hides a close look or failed gesture.
+A knock or a forced lid can still be heard when the visitor is hidden. The
 [event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
 
 

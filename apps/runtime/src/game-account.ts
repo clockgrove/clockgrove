@@ -31,9 +31,28 @@ export async function readAccountEvidence(
 ): Promise<AccountEvidence | undefined> {
   if (!payload || typeof payload !== "object" || !("action" in payload)) return;
   const parsed = accountAction.safeParse(payload.action);
+  if (!parsed.success) return;
+  return accountEvidence(
+    client,
+    reader,
+    scope,
+    context,
+    parsed.data.gameId,
+    parsed.data.answers.map((a) => a.citation),
+  );
+}
+
+/** A hint can use only causes the caller has in their notebook. */
+export async function accountEvidence(
+  client: PostgreSqlClient,
+  reader: PostgreSqlWorldOwnerReader,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  gameId: string,
+  citations?: string[],
+): Promise<AccountEvidence | undefined> {
   const { personaId, worldMembershipId, principalId } = context;
-  if (!parsed.success || !personaId || !worldMembershipId) return;
-  const { gameId, answers } = parsed.data;
+  if (!personaId || !worldMembershipId) return;
   const authorization = worldAuthorization(context);
   const stored = await reader.hydrate(authorization, scope);
   const { state } = stored.document;
@@ -53,20 +72,6 @@ export async function readAccountEvidence(
   if (!claims) return;
   const head = stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
-  const ids = answers.map((one) => one.citation);
-  const positions = (await keepsNotebook(client, authorization, scope, policy?.notebook))
-    ? await eventPlaces(client, authorization, place, ids, 0n)
-    : new Map<string, bigint>();
-  const learned = new Set<string>();
-  for (const [id, sequence] of positions) {
-    if (learned.has(id) || sequence > head) continue;
-    const page = await readNotebook(client, reader, undefined, scope, context, {
-      before: { sequence: sequence + 1n },
-    });
-    if ("entries" in page)
-      for (const entry of page.entries)
-        if (positions.has(entry.eventId)) learned.add(entry.eventId);
-  }
   const record: AccountEvidence["record"][number][] = [];
   for (const { event, answer, role } of claims) {
     const type = role
@@ -96,6 +101,20 @@ export async function readAccountEvidence(
       }
     }
     record.push({ answer: value, causes: root?.causes ?? [] });
+  }
+  const ids = citations ?? record.flatMap((r) => r.causes);
+  const positions = (await keepsNotebook(client, authorization, scope, policy?.notebook))
+    ? await eventPlaces(client, authorization, place, ids, 0n)
+    : new Map<string, bigint>();
+  const learned = new Set<string>();
+  for (const [id, sequence] of positions) {
+    if (learned.has(id) || sequence > head) continue;
+    const page = await readNotebook(client, reader, undefined, scope, context, {
+      before: { sequence: sequence + 1n },
+    });
+    if ("entries" in page)
+      for (const entry of page.entries)
+        if (positions.has(entry.eventId)) learned.add(entry.eventId);
   }
   return { head, claims, learned: [...learned], record };
 }

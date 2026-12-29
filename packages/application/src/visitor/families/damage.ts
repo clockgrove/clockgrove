@@ -2,14 +2,14 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter } from "@clockgrove/domain";
 import {
   actingHolder,
+  canOfferMatter,
   type DamageAct,
   decideDamage,
   mendingMaterials,
   perceiveDamage,
   recordDiscovery,
   substance,
-  visitorBodySenses,
-  visitorDark,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
@@ -102,7 +102,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
-        !act.state.elements?.things[objectId]?.ash && substance(map, entity),
+        !act.state.elements?.things[objectId]?.ash &&
+        canOfferMatter(map, entity) &&
+        substance(map, entity),
     );
     const visitor = damageVisitor(act);
     const tired = tooTired(act, actingHolder(act));
@@ -112,9 +114,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         ? [...solid, ...things.filter((t) => isCharacter(t.entity) && !solid.includes(t))]
         : solid;
     const blows =
-      steps?.blow &&
-      visitorBodySenses(map).includes("sight") &&
-      !visitorDark(map, act.spaceId, act.state, act.senses)
+      steps?.blow && visitorRoomSight(map, act.spaceId, act.state, act.senses).visible
         ? solid
             .filter((t) => t.held)
             .flatMap((tool) =>

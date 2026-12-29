@@ -86,16 +86,32 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
       ask: async (level: string) => (await call("play_hint", { token, level })).value,
     };
   }
-  const { ask } = await begin("guided");
-  expect((await ask("nudge")).hint.text).toBe("Look again.");
-  expect((await ask("pointer")).hint.text).toBe("Think it over.");
-  expect((await ask("answer")).hint.text).toBe("Think it over.");
+  const { ask, token: guided } = await begin("guided");
+  const toggle = async (assists: boolean) =>
+    (await call("play_hint", { token: guided, assists })).value;
+  expect(await toggle(false)).toMatchObject({ assists: false, may: { act: [] } });
+  const off = { status: "refused", code: "hints-off", reason: "Assists are off." };
+  expect((await ask("nudge")).outcome).toEqual(off);
+  expect((await call("play_hint", { token: guided, backTo: "beacon.hall" })).value.outcome).toEqual(
+    off,
+  );
   const { ask: alone } = await begin("alone");
   expect((await alone("nudge")).outcome).toEqual({
     status: "refused",
     code: "no-hint",
     reason: "You are on your own.",
   });
+  expect((await call("play_look", { token: guided })).value).toMatchObject({
+    assists: false,
+    may: { act: [] },
+  });
+  expect(await toggle(true)).toMatchObject({
+    assists: true,
+    may: { act: expect.arrayContaining([{ kind: "wait" }]) },
+  });
+  expect((await ask("nudge")).hint.text).toBe("Look again.");
+  expect((await ask("pointer")).hint.text).toBe("Think it over.");
+  expect((await ask("answer")).hint.text).toBe("Think it over.");
   const { token, ask: secret } = await begin("secret");
   const recap = (await call("play_recap", { token })).value;
   expect(recap.games[0].endsWhen[0]).toEqual({

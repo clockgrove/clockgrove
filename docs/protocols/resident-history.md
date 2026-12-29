@@ -36,3 +36,15 @@ continuation. Each continuation is an explicit read against current canonical he
 use pinned history cuts. No read marks a session or journal item read, changes state, or follows
 pages automatically. Foreign tenant/world/timeline/space authority is refused. Existing observation
 refusals and inspector rate limiting apply.
+
+## Owner inspection
+
+`WorldClient.inspectResidentBeliefs` posts version 1, the four scope IDs and
+`actorId` to `/v1/runtime/residents/beliefs`. It requires an owner membership
+with `runtime:world-inspect` and `private_cognition`. Inspector admission and
+audit use `decision-cognition` with the JSON pair `["resident", actorId]`.
+
+Each belief includes its current revision, words and the perceptions behind
+its episode. Regard uses the installed policies at recorded simulation time.
+Wrongs and kindnesses cite belief IDs. Recognized personas have public visitor
+names. An anonymous deed supplies no identity.

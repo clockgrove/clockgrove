@@ -58,6 +58,10 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   const high = await ask("answer", id);
   expect(high.cost).toBe(2);
   expect((await playing())[0].players[0].score).toBe(2);
+  await call("play_hint", { token, assists: false });
+  expect(await act(quote.action)).toMatchObject({ status: "refused", code: "hints-off" });
+  expect((await playing())[0].players[0].score).toBe(2);
+  await call("play_hint", { token, assists: true });
   expect(await act(quote.action)).toMatchObject({
     status: "committed",
     scoreChanges: [{ gameId: id, act: "game-hint", worth: -1, says: "hint 1 pointer" }],

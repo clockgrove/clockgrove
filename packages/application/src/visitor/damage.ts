@@ -19,9 +19,9 @@ import {
   type VisitorMap,
   type VisitorSenses,
   visitorAudience,
-  visitorBodySenses,
   visitorDark,
   visitorItemById,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
@@ -114,7 +114,7 @@ export function damageNotices(
       (next.to === "marked" || next.to === "cracked")
         ? next.to
         : undefined;
-    const originLit = !visitorDark(map, origin, before, senses);
+    const originSight = visitorRoomSight(map, origin, before, senses);
     // Only direct contents now lying loose came into view. A nested box keeps its secrets.
     // The load that broke the container entered it during this same command.
     const contents = new Set(entitiesInside(before.entities, objectId));
@@ -130,7 +130,7 @@ export function damageNotices(
         : [];
     const items = spilled.filter((id) => visitorItemById(map, id)?.discoverBy);
     const witnesses: VisitorIdentity[] = [];
-    if (items.length && originLit && visitorBodySenses(map).includes("sight")) {
+    if (items.length && originSight.visible) {
       for (const {
         principalId,
         worldMembershipId,
@@ -173,7 +173,7 @@ export function damageNotices(
         }),
         origin,
         ...bodyLimits(map, before),
-        originLit,
+        originLit: !originSight.dark,
         lit: !visitorDark(map, change.spaceId, after, senses),
       },
     ];

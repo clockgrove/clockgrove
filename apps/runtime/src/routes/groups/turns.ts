@@ -131,7 +131,10 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const turn = await read(scope, context);
             if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
-            const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
+            // A saved act can predate a change in who or what is visible. Keep the
+            // painting and its privacy classification on the same world read.
+            const answer =
+              saved && asked !== "painting" ? { ...turn.answer, ...saved.view } : turn.answer;
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
@@ -163,6 +166,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   factory,
                   {
                     scope,
+                    shelfPrivacy: turn.shelfPrivacy,
                     holder: JSON.stringify([context.principalId, context.personaId]),
                     grant,
                     presents: shows,

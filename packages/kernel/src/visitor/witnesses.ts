@@ -38,16 +38,32 @@ import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
 import { containerOpen } from "./possessions.js";
 
+/** Cover belongs to the acting body. A deed may change the light it is seen by. */
+export function visitorActHidden(
+  state: WorldState,
+  spaceId: SpaceId,
+  visitor: VisitorIdentity | undefined,
+  map: CarryingMap,
+  senses: VisitorSenses,
+  lightState = state,
+) {
+  return (
+    visitorDark(map, spaceId, lightState, senses) ||
+    (visitor !== undefined &&
+      screenedByCover(state, spaceId, visitorsOf(state).body(visitor)?.coverId))
+  );
+}
+
 /** The living characters who see a visitor look closely at something or make a failed attempt. */
 export function examiningWitnesses(
   state: WorldState,
   spaceId: SpaceId,
   personaId: WorldPersonaId,
-  dark: boolean,
+  hidden: boolean,
   perceivers: WorldPerceptionPolicy | undefined,
   map?: CarryingMap,
 ): readonly string[] {
-  if (dark) return [];
+  if (hidden) return [];
   // Every living character there, those with needs alone included.
   const here = state.entities
     .filter(
@@ -126,10 +142,7 @@ export function handlingAudience(
   visitor?: VisitorIdentity,
   residentId?: ObjectId,
 ) {
-  const bodies = visitorsOf(state);
-  const visible =
-    !visitorDark(map, spaceId, state, senses) &&
-    (!visitor || !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId));
+  const visible = !visitorActHidden(state, spaceId, visitor, map, senses);
   const eyes =
     visible && visitor && perception
       ? visitorSight(state, spaceId, visitor.personaId, perception.policy)
@@ -303,9 +316,14 @@ export function witnessedSpeech(
     };
   }
   // Onlookers of a whisper to a character see it happen, as they would see an emote.
-  const local = visitorWitnesses(state, spaceId).arrivals.filter(
-    (id) => id !== recipientActorId && id !== speakerActorId,
-  );
+  // Card plays and game endings have no acting visitor during journal recovery.
+  const map = visitor?.policy ?? policy?.liftMap;
+  const local = visitorWitnesses(state, spaceId).arrivals.filter((id) => {
+    if (id === recipientActorId || id === speakerActorId) return false;
+    if (speech.kind !== "say" || !map?.facts?.length) return true;
+    const actor = findEntity(state.entities, id);
+    return actor && residentUses(map, actor, "hearing");
+  });
   if (!policy) return { ...speech, spaceId, witnesses: local };
   const audience =
     speakerActorId === undefined
@@ -318,11 +336,7 @@ export function witnessedSpeech(
         )
       : resolveResidentSpeechAudience(state, spaceId, speakerActorId, policy.policy);
   const declared = declaredActors(policy);
-  const deaf =
-    visitor && speakerActorId
-      ? new Set<string>(bodyLimits(visitor.policy, state).withoutHearing)
-      : undefined;
-  const witnesses = local.filter((id) => declared.has(id) && audience.has(id) && !deaf?.has(id));
+  const witnesses = local.filter((id) => declared.has(id) && audience.has(id));
   // A recipient the installed policy keeps from hearing in full (occluded, denied or reduced) catches no
   // words. The journal records that, and the recipient among the witnesses when it sees the whisper.
   if (

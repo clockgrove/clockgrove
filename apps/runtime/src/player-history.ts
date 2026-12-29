@@ -1,8 +1,10 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import { playerAssists } from "./player-assists.js";
 import type { RuntimeScope } from "./types.js";
 
 export type HistoryRequest =
+  | { assists: boolean | "read" }
   | { save: { id: string; kind: string; outcome: Record<string, unknown> } }
   | { refusalId: string }
   | { recent: number; beforeAct?: string }
@@ -19,6 +21,14 @@ export async function playerHistory(
   position: { partitionId: string; sequence: bigint },
 ) {
   return withClientTransaction(client, { authorization }, async () => {
+    if ("assists" in request)
+      return {
+        assists: await playerAssists(
+          client,
+          scope,
+          request.assists === "read" ? undefined : request.assists,
+        ),
+      };
     const destination = [scope.worldId, scope.timelineId];
     if ("save" in request) {
       const { id, kind, outcome } = request.save;

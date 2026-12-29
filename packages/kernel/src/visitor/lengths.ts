@@ -1,3 +1,4 @@
+import { ordinaryWorkKind } from "@clockgrove/domain";
 import type { VisitorFamily, VisitorFamilyId } from "./family.js";
 import type { VisitorMap } from "./map.js";
 import { visitorFamilies } from "./registered.js";
@@ -39,4 +40,12 @@ export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: s
   const length = own ?? defaults.get(kind);
   if (length === undefined) throw new TypeError(`no length for the visitor act ${kind}`);
   return length;
+}
+
+/** Work needs an ordinary act with a positive duration in this pack. */
+// package-export
+export function canRepeatAct(policy: Pick<VisitorMap, "actLengths">, kind: string): boolean {
+  return (
+    TIMED_ACT_KINDS.includes(kind) && ordinaryWorkKind(kind) && visitorActLength(policy, kind) > 0
+  );
 }

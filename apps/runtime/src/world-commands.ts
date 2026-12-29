@@ -196,6 +196,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   isPurchaseCommandId,
@@ -1154,13 +1155,14 @@ export class PostgreSqlCommandOwner {
             room,
           )
         : undefined;
-    const { policy, undo, restore } = await withClientTransaction(
+    const { policy, undo, restore, assists } = await withClientTransaction(
       this.client,
       { authorization },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
         return {
           policy,
+          assists: await playerAssists(this.client, scope),
           undo: await mayUndo(this.client, visitor, policy),
           restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
         };
@@ -1192,7 +1194,7 @@ export class PostgreSqlCommandOwner {
     };
     const acts = watching ? [] : await openActs(world);
     const judged =
-      watching || !present || steppedOut || body?.needs?.diedBy
+      !assists || watching || !present || steppedOut || body?.needs?.diedBy
         ? undefined
         : await choices(
             {
@@ -1213,6 +1215,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       ...(!watching && { gameScore: currentGameScore(installed.policy.games, stored.games, self) }),
+      ...(!assists && { assists }),
       ready: judged?.ready ?? [],
       ...(judged && { refused: judged.refused, withheld: judged.withheld }),
       ...(judged?.refusedSenses.length && { refusedSenses: judged.refusedSenses }),

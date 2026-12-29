@@ -9,7 +9,7 @@ import {
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { firstRousing, followBinding, standingResponse, visitorsOf } from "@clockgrove/kernel";
+import { firstRousing, standingResponse, visitorsOf } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
@@ -18,6 +18,7 @@ import type { ActPerception } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { followersOf } from "../visitor/party.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
@@ -77,7 +78,7 @@ function crossingsOf(
   });
 }
 
-/** Only events of the triggering act are inputs. Responses cannot start a chain of followers. */
+/** Only a follower’s successful move can trigger further responses, and only from their followers. */
 export function withStanding(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
@@ -111,7 +112,22 @@ export function withStanding(
     (latest, event) => (event.simulationTime > latest ? event.simulationTime : latest),
     step.state.simulationTime,
   );
-  for (const original of active) {
+  const followers = followersOf(active);
+  const moved = new Set(crossings.map(({ visitor }) => visitorKey(visitor)));
+  const leads = new Map<string, Crossing>();
+  const queue = [...active];
+  const waiting = new Set<string>();
+  const lead = (crossing: Crossing) => {
+    if (crossing.exit === undefined) return;
+    for (const follower of followers(crossing.visitor)) {
+      const key = visitorKey(follower);
+      if (moved.has(key) || follower.spaceId !== crossing.from) continue;
+      leads.set(key, crossing);
+      if (waiting.delete(key)) queue.push(follower);
+    }
+  };
+  for (const crossing of crossings) lead(crossing);
+  for (const original of queue) {
     const visitors = visitorsOf(after.state);
     const body = visitors.body(original);
     if (
@@ -126,12 +142,7 @@ export function withStanding(
     const key = visitorKey(body);
     const roles = locked.visitorRoles[key];
     const boundLeader = body.standing.leader;
-    const leader =
-      instruction.kind === "follow" &&
-      crossings.find(
-        ({ visitor, from, exit }) =>
-          exit !== undefined && from === spaceId && followBinding(visitor) === boundLeader,
-      );
+    const leader = instruction.kind === "follow" && leads.get(key);
     // Whoever was carried here themselves was not waiting here for the others.
     const arrival = crossings.find(
       ({ visitor, to }) =>
@@ -204,9 +215,14 @@ export function withStanding(
                   elapsed: time > from,
                   arrival: !!arrival,
                   sound: !!sound,
-                  ...(leader && leader.exit !== undefined && { exit: leader.exit }),
+                  ...(leader &&
+                    leader.from === spaceId &&
+                    leader.exit !== undefined && { exit: leader.exit }),
                 }));
-    if (!response) continue;
+    if (!response) {
+      if (instruction.kind === "follow") waiting.add(key);
+      continue;
+    }
     const by =
       endings.get(cause)?.by ??
       mark?.event.eventId ??
@@ -286,6 +302,11 @@ export function withStanding(
     };
     const result = act();
     collect(result);
+    if (completed && instruction.kind === "follow") {
+      moved.add(key);
+      for (const crossing of crossingsOf(result.events, []))
+        if (visitorKey(crossing.visitor) === key) lead(crossing);
+    }
     if (completed && instruction.kind === "work" && job) {
       const count = instruction.count;
       const stop = count === 1 ? "You finished the work you asked for." : spentSupply(result);

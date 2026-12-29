@@ -14,6 +14,17 @@ export function visitorBodySenses(
   return FACT_SENSES.filter((sense) => !Array.isArray(own) || own.includes(sense));
 }
 
+/** Whether a map's visitors' bodies have no sight. */
+// package-export
+export const isSightless = (policy: Pick<CarryingMap, "bodySenses" | "facts">): boolean =>
+  !visitorBodySenses(policy).includes("sight");
+
+/** Use the same sight rule when a caller already has the light at the target. */
+export function sightInLight(policy: Pick<CarryingMap, "bodySenses" | "facts">, lit: boolean) {
+  const sightless = isSightless(policy);
+  return { sightless, visible: !sightless && lit };
+}
+
 /** The senses of a visitor's body that reach a thing at hand, in the light or the dark. */
 export function sensesReaching(
   policy: Pick<CarryingMap, "bodySenses" | "facts">,

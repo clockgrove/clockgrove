@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/kernel";
 import { type Acting, withActs } from "./acting.js";
 import { runKernel } from "./kernel-step.js";
+import type { ResidentResponse } from "./record.js";
 import type { WorldCommandAppend } from "./types.js";
 
 /** One meeting, from the private evidence held before play. Nothing heard here can cascade. */
@@ -225,6 +226,7 @@ export function residentResponse(
   payload: object,
   cause: string,
   answeredCall?: ObjectId,
+  response: ResidentResponse = "rule",
 ) {
   const { command } = request;
   const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
@@ -255,7 +257,7 @@ export function residentResponse(
       schedules: state.schedules,
       holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
     },
-    { offset, map: installed, answeredCall },
+    { offset, map: installed, answeredCall, response },
     undefined,
     perception,
   );

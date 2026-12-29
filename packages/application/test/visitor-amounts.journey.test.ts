@@ -3,7 +3,8 @@
 // test-claim: Visitors divide, join, give, trade and make what comes in amounts with their own
 //   hands, single one out, strike a group for a loss that is told, and see amounts in words, with
 //   exact numbers only of what they hold, within what the pack lets move and the world has room for;
-//   their own words can become just the acts on amounts that are open to them
+//   their own words can become just the acts on amounts that are open to them, and the
+//   referee sees only descriptions available to the player
 
 import type {
   EventId,
@@ -20,6 +21,7 @@ import {
 } from "@clockgrove/domain";
 import {
   countedAmounts,
+  countedHandle,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   lookAsVisitor,
@@ -39,12 +41,14 @@ import {
   LivePartition,
   prepareVisitorReferee,
   publicVisitorRefereePayload,
+  RefereePrepared,
   replayRecordedReferee,
   replayVisitorEvent,
   settleVisitorReferee,
   type WorldCommandAppend,
 } from "../src/index.js";
 import type { VisitorOffer } from "../src/visitor/offers.js";
+import { operandQuestions, operandsOf } from "../src/visitor/operands.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const yard = "yard" as SpaceId;
@@ -209,6 +213,7 @@ function theYard({
   comes = amounts,
 }: Yard = {}) {
   const holders: Yard["held"] = { logs: "ada", stick: "ada", purse: "bob", ...besides };
+  let refusal: { code: string; reason: string } | undefined;
   let state: WorldState = createWorldState({
     ...start,
     visitors: ["ada", "bob"].map((personaId, index) => ({
@@ -312,11 +317,15 @@ function theYard({
     );
     warningId = request.command.commandId;
     warningActHash = (append.stableResult as { refusal?: { actHash?: string } }).refusal?.actHash;
-    if (append.outcome === "rejected")
-      return (append.stableResult as { refusal: { code: string } }).refusal.code;
+    if (append.outcome === "rejected") {
+      refusal = (append.stableResult as { refusal: { code: string; reason: string } }).refusal;
+      return refusal.code;
+    }
     // The journaled events alone leave the world and the hands the act did.
     state = append.events.reduce((at, event) => {
       if (changesWorld(event.type)) return replayVisitorEvent(at, event);
+      // Feeling around also records a gesture, which leaves the world unchanged.
+      if (event.type === "VisitorSpeech") return at;
       const { kernelEvent } = event.payload as { kernelEvent: never };
       return reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent);
     }, state);
@@ -324,7 +333,15 @@ function theYard({
     expect(state.revision.toString()).toBe((append.stableResult as { revision: string }).revision);
     return append.stableResult as { made: string; lost: object };
   };
+  const menu = (personaId: "ada" | "bob") =>
+    act(personaId, "visitor.referee", { action: "What now?" }).then(
+      () => expect.unreachable("nobody was asked"),
+      (asked: { prepared: { request: { menu: { acts: readonly VisitorOffer[] } } } }) =>
+        asked.prepared.request.menu.acts,
+    );
   return {
+    menu,
+    refusal: () => refusal,
     confirm: () => ({ confirmCommandId: warningId }),
     act: act as (
       personaId: "ada" | "bob",
@@ -335,14 +352,12 @@ function theYard({
       act(personaId, "visitor.commons", { action }) as Promise<{ made: string } & string>,
     /** What `personaId`'s own words can become on amounts and trades, with the most of each amount. */
     offers: (personaId: "ada" | "bob") =>
-      act(personaId, "visitor.referee", { action: "What now?" }).then(
-        () => expect.unreachable("nobody was asked"),
-        (asked: { prepared: { request: { menu: { acts: readonly VisitorOffer[] } } } }) =>
-          asked.prepared.request.menu.acts.flatMap(({ act: { kind }, says, asks = {} }) =>
-            /^(amount|trade)-/u.test(kind)
-              ? [[says, ...Object.values(asks).map((ask) => "most" in ask && ask.most)]]
-              : [],
-          ),
+      menu(personaId).then((acts) =>
+        acts.flatMap(({ act: { kind }, says, asks = {} }) =>
+          /^(amount|trade)-/u.test(kind)
+            ? [[says, ...Object.values(asks).map((ask) => "most" in ask && ask.most)]]
+            : [],
+        ),
       ),
     /** What `personaId` counts in their own hands. */
     hands(personaId: "ada" | "bob") {
@@ -361,6 +376,7 @@ function theYard({
       );
     },
     state: () => state,
+    possessions,
   };
 }
 
@@ -689,6 +705,58 @@ it("takes nothing out of what is fixed in place", async () => {
   expect(hands("ada")).toEqual(["8 logs", "0 logs"]);
 });
 
+it("limits referee descriptions to what Ada can see however she names the strike", async () => {
+  const toolId = "visitor-object-6";
+  const targetId = "visitor-object-2";
+  for (const dark of [true, false]) {
+    const map: VisitorMap = {
+      ...policy,
+      spaces: policy.spaces.map((space) => ({ ...space, dark })),
+      entities: [
+        ...policy.entities.map((item) =>
+          item.id === "flock"
+            ? { ...item, discoverBy: "touch" as const, description: "White wool." }
+            : item,
+        ),
+        thing("club", { toolUses: USES, discoverBy: "touch", description: "Red paint." }),
+      ],
+    };
+    const { act } = theYard({ map, more: [heap("club", "log", 1)] });
+    await act("ada", "visitor.sense", { action: { kind: "touch" } });
+    const ask = async (names: object) => {
+      try {
+        const result = await act("ada", "visitor.referee", { action: "Drive them off", ...names });
+        throw new Error(`Expected a referee request, got ${JSON.stringify(result)}`);
+      } catch (error) {
+        if (!(error instanceof RefereePrepared)) throw error;
+        const { request } = error.prepared;
+        if (dark) expect(JSON.stringify(request)).not.toMatch(/White wool|Red paint/u);
+        return request;
+      }
+    };
+    const club = dark ? "You cannot see it." : "Red paint.";
+    const flock = dark ? "You cannot see it." : "White wool.";
+    const tool = `club: ${club}`;
+    const target = `flock: ${flock}`;
+    expect(await ask({ toolId, targetId })).toMatchObject({ tool, target });
+    const free = await ask({});
+    for (const request of [await ask({ toolId }), await ask({ targetId }), free]) {
+      expect(request).toMatchObject({
+        objects: expect.arrayContaining([
+          { id: toolId, description: tool },
+          { id: targetId, description: target },
+        ]),
+      });
+    }
+    expect(free.menu?.things).toEqual(
+      expect.arrayContaining([
+        { id: toolId, name: "club", description: club },
+        { id: targetId, name: "flock", description: flock },
+      ]),
+    );
+  }
+});
+
 it("replays from the public journal how many a referee's blow took", () => {
   const named = withAmounts(policy, amounts, start);
   const visitor = {
@@ -868,4 +936,61 @@ it("remembers a hidden trade receipt and can divide it", async () => {
   expect(
     await world.change("bob", { kind: "amount-divide", objectId: "logs", quantity: 2 }),
   ).toHaveProperty("made");
+});
+
+it("limits counting in darkness to a body with touch", async () => {
+  for (const touch of [true, false]) {
+    const map: VisitorMap = {
+      ...policy,
+      spaces: policy.spaces.map((room) => ({ ...room, dark: true })),
+      bodySenses: touch ? ["touch"] : ["sight"],
+    };
+    const world = theYard({ map });
+    const state = world.state();
+    const body = state.visitors![0]!;
+    const here = {
+      personaId: body.personaId,
+      spaceId: yard,
+      senses: sensesOf(visitorsOf(state), body),
+    };
+    const counts = countedAmounts(
+      { amounts },
+      { state, possessions: world.possessions() },
+      body.personaId,
+      (thing) => countedHandle(map, state, here, thing),
+    );
+    expect(counts).toEqual(touch ? [{ id: "logs", count: 20, unit: "logs" }] : []);
+    const action = { kind: "amount-divide", objectId: "logs", quantity: 21 };
+    await world.change("ada", action);
+    expect(world.refusal()).toMatchObject({
+      reason: "Take a whole number, and fewer than there are.",
+    });
+    const menu = await world.menu("ada");
+    const divide = menu.find(({ act }) => act.kind === "amount-divide")!;
+    expect(divide.says).toBe(
+      touch ? "divide some off from logs (20 logs)" : "divide some off from logs",
+    );
+    const questions = operandQuestions(divide, "divide all");
+    expect(Object.keys(questions)).toHaveLength(touch ? 2 : 16);
+    const tooMany = Object.fromEntries(
+      Object.entries(questions).map(([key, question]) => [
+        key,
+        "longer" in question.options ? "longer" : "0",
+      ]),
+    );
+    expect(operandsOf(divide, "divide 10000000000000000", tooMany)).toEqual({
+      over: [`how many they divide off, ${touch ? 19 : Number.MAX_SAFE_INTEGER} at most`],
+    });
+    expect(JSON.stringify(questions).includes("19 when they mean all")).toBe(touch);
+    for (const [kind, field, limit] of [
+      ["amount-divide", "quantity", 19],
+      ["amount-give", "quantity", 20],
+      ["amount-make", "times", 6],
+      ["trade-offer", "giveQuantity", 20],
+    ] as const) {
+      const offer = menu.find(({ act, asks }) => act.kind === kind && asks?.[field]);
+      expect(offer?.asks?.[field]).toMatchObject({ most: touch ? limit : Number.MAX_SAFE_INTEGER });
+    }
+    expect(await world.change("ada", { ...action, quantity: 4 })).toHaveProperty("made");
+  }
 });

@@ -20,6 +20,7 @@ import {
   type LiveDecisionRecord,
   perceivedWords,
   sha256Hex,
+  visitorHandle,
 } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
@@ -921,6 +922,25 @@ export function openPrivateGames(options: {
   ): Session {
     return world.resume(issuer, journal, played.get(id)?.session.gameRows());
   }
+  function gamePaintingPrivacy({ look, people, guestId }: ReturnType<typeof decodeAnswer>) {
+    const personas = people
+      .filter((p) => p.kind === "visitor" && p.id !== guestId)
+      .map((p) => p.id);
+    const visible = new Set(
+      look.ok ? look.entities.flatMap((e) => (e.container ? [e.id, e.container.id] : [e.id])) : [],
+    );
+    const things = [...visible].filter((id) => id.startsWith("brought."));
+    const policy = options.definition.policy;
+    const found = policy.entities.some(
+      (item) => (item.discoverBy || item.group) && visible.has(visitorHandle(policy, item)),
+    );
+    return {
+      persona: guestId,
+      personas,
+      things,
+      personal: found || !!personas.length || !!things.length,
+    };
+  }
   const { narrator } = options.definition.policy;
   const rulesOfPlay = options.definition.policy.game;
   // An expedition is for one visitor whatever the pack says.
@@ -1684,7 +1704,8 @@ export function openPrivateGames(options: {
           const game = lookedAt(id, saved.journal);
           return playerAnswer((game.visitor(viewer) ?? game).read(), narrator);
         }
-        const answer = internal ? record(input.answer, "answer") : current();
+        const answer =
+          internal && asked !== "painting" ? record(input.answer, "answer") : current();
         if (!answer || answer.gameId !== id || answer.guestId !== viewer) return denied();
         const media = factory
           ? await worldTurn(
@@ -1698,6 +1719,11 @@ export function openPrivateGames(options: {
                 ...(clip && { clip }),
                 automatic: asked === "radio",
                 privateGame: true,
+                ...(asked === "painting" && {
+                  shelfPrivacy: gamePaintingPrivacy(
+                    decodeAnswer(JSON.parse(JSON.stringify(answer))),
+                  ),
+                }),
                 bandHistory: () => saved && paintingHistory(saved.journal, viewer, answer),
                 story: async () => saved && privatePanels(saved.journal, viewer, answer),
               },

@@ -158,6 +158,9 @@ async function picture(
           : [result],
       body.format,
     )),
+    ...(!("panels" in result) &&
+      !result.painted &&
+      body.living === true && { checkFailure: result.why }),
     reader,
     qualifiedReader: qualification.model ?? null,
   };

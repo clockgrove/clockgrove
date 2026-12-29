@@ -1,5 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
+import { sightInLight } from "./body-senses.js";
 import { seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
@@ -287,9 +288,8 @@ export function exposedFind(
   lit: boolean,
 ) {
   return !!(
-    lit &&
-    (policy.bodySenses === undefined || policy.bodySenses.includes("sight")) &&
     item.discoverBy &&
+    sightInLight(policy, lit).visible &&
     entity?.carriage?.last &&
     !entity.heldBy &&
     !entity.containment?.containerId

@@ -44,12 +44,13 @@ The engine compares the recorded command with acts it can describe here.
 Only the live view supplies names. An unmatched position or an act without
 words gives the free fallback.
 
-Search covers walking, taking and dropping things, containers, tools, light,
-listening, touch and waiting for elapsed-time conditions. It projects the player's
-own acts from the current snapshot. It cannot plan another player's moves, secret
-orders or future world events. Exhausting the possibilities gives the screened `unwinnable` reply
-(default “You can no longer win from here.”). Reaching the search limit or needing
-unsupported conditions gives the plain fallback without charge.
+Search projects living visitor commands and settles points and endings after each act.
+It considers fastenings, gifts and help from visitors even outside the game.
+Each visitor acts from their own view. Only the first instruction reaches the player.
+Answers need notebook evidence. Other players’ secret submissions stay private.
+A proven dead end gives the screened `unwinnable` reply (default “You can no longer
+win from here.”). An uncertain result or an exhausted attempt budget gives the
+plain fallback without charge.
 
 The referee compares the hint with the player's view and discoveries under the usual
 model budget. With models off, the runtime instead checks for

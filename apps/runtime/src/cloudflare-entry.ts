@@ -348,6 +348,7 @@ import {
   researchArtifactStore,
   worldApprover,
 } from "./research.js";
+import { PostgreSqlResidentBeliefsInspector } from "./resident-beliefs.js";
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
 import {
   ingestionWorkflowInstanceId,
@@ -4685,6 +4686,24 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial, correlationId) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
             new PostgreSqlPreviewComparison(client).deny(input, principalId, denial, correlationId),
+          ),
+      },
+      residentBeliefs: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlResidentBeliefsInspector(
+              client,
+              composeWorldOwnerReader(env, client),
+            ).inspect(input, context),
+          ),
+        deny: (input, principalId, denial, correlationId) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlResidentBeliefsInspector(client).deny(
+              input,
+              principalId,
+              denial,
+              correlationId,
+            ),
           ),
       },
       actorHousehold: {

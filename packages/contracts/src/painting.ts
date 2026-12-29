@@ -1,3 +1,9 @@
+/**
+ * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
+ * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
+ */
+export const DEFAULT_READER = "google/gemini-3-flash";
+
 // Bump whenever the painting request or its acceptance rules change.
 export const PAINTING_RECIPE = 1;
 
@@ -79,9 +85,17 @@ export async function paintingKey(
   pictureLookDigest: string,
   painterModel: string,
   recipe: number = PAINTING_RECIPE,
+  owner?: { worldId: string; holder: string },
 ) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify(["painting", recipe, pictureLookDigest, painterModel, scene]),
+    JSON.stringify([
+      "painting",
+      recipe,
+      pictureLookDigest,
+      painterModel,
+      scene,
+      ...(owner ? [owner.worldId, owner.holder] : []),
+    ]),
   );
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");

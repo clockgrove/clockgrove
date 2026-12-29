@@ -481,11 +481,10 @@
             },
             "required": [
               "kind",
-              "personId",
-              "text"
+              "personId"
             ],
             "additionalProperties": false,
-            "description": "Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words, with how they know each thing they say in its sources, and outcome.act what became of it. Ask \"How do you know?\" for the source of what they last said. After a pending answer, send the same words with its talkId."
+            "description": "Omit text to say “Hello.” Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words, with how they know each thing they say in its sources, and outcome.act what became of it. Ask \"How do you know?\" for the source of what they last said. After a pending answer, send the same words with its talkId."
           },
           {
             "type": "object",
@@ -832,7 +831,6 @@
             "additionalProperties": false,
             "description": "Feel for things here."
           },
-
           {
             "type": "object",
             "properties": {
@@ -847,7 +845,6 @@
             "additionalProperties": false,
             "description": "Smell for things here."
           },
-
           {
             "type": "object",
             "properties": {
@@ -1118,6 +1115,43 @@
             ],
             "additionalProperties": false,
             "description": "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "condition"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "injure"
+              },
+              "agree": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "const": "harm"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "kind",
+              "agree"
+            ],
+            "additionalProperties": false,
+            "description": "Accept a reversible injury to yourself only with the player's explicit agreement."
           },
           {
             "type": "object",

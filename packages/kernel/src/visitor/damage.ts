@@ -47,6 +47,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
+import { driftingSupports } from "../world/waters.js";
 import { canCarry } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
@@ -65,8 +66,8 @@ import {
 } from "./damage-matter.js";
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
-import { visitorDark } from "./light.js";
-import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { visitorDark, visitorRoomSight } from "./light.js";
+import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -130,6 +131,7 @@ export function* mendingMaterials<T extends { entity: WorldEntity }>(
   cause: EventId = decodeOpaqueId("mend-preview", "EventId"),
 ) {
   if (tool.objectId === target.objectId) return;
+  if (visitorFactRecord(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends")?.secret) return;
   const struck = substance(policy, target);
   // Only reassembly can mend a whole piece. Let the command decide which pieces fit.
   if (!struck || (struck.step === "whole" && !rejoinable(target))) return;
@@ -407,19 +409,17 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       undefined,
       thing.spaceId,
     )?.has(id);
-    const seenBy =
-      visitorBodySenses(policy).includes("sight") &&
-      !visitorDark(policy, thing.spaceId, state, visitor?.senses)
-        ? state.visitors
-            ?.filter(
-              (body) =>
-                body.spaceId === thing.spaceId &&
-                !body.steppedOut &&
-                (visibleToRoom ||
-                  visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
-            )
-            .map(visitorKey)
-        : undefined;
+    const seenBy = visitorRoomSight(policy, thing.spaceId, state, visitor?.senses).visible
+      ? state.visitors
+          ?.filter(
+            (body) =>
+              body.spaceId === thing.spaceId &&
+              !body.steppedOut &&
+              (visibleToRoom ||
+                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
+          )
+          .map(visitorKey)
+      : undefined;
     wrecks.push({
       ...(seenBy?.length && { seenBy }),
       cause,
@@ -697,7 +697,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (denied) return denied;
     }
   } else if (act.kind === "exposure") {
-    if (act.loss === "water") {
+    if (act.loss === "water" && !act.absent.has(act.root.objectId)) {
       const matter = substance(policy, act.root);
       if (matter && !sealed(policy, act.root.objectId, "condition")) {
         const denied = wear(act.root, matter);
@@ -742,6 +742,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const loose = new Set(state.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id));
+  if (visitor) for (const id of driftingSupports(state, policy)) loose.add(id);
   const standing = (id: string) => {
     if (loose.has(id) || isAsh(state, id) || (act.kind === "exposure" && act.absent.has(id)))
       return false;

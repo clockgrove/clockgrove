@@ -20,6 +20,12 @@ INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
   VALUES ('tenant-b',clockgrove.media_world_digest('tenant-b','world-b'),gen_random_uuid());
 INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
   VALUES ('tenant-b', 'world-b', '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, 'world-b');
+INSERT INTO clockgrove.media_shelf_withdrawals VALUES ('tenant-b', 'world-b', 'withdrawn');
+INSERT INTO clockgrove.media_shelf
+  (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,
+   personas,things,place,light,scene)
+  VALUES ('tenant-b','world-b','painting','scene',gen_random_uuid(),'world-b','world-b','kept',1,1,'frame',
+          '{}','{}','hall','day','{}');
 INSERT INTO clockgrove.pilot_world_budgets VALUES ('tenant-b', 'world-b', 1);
 INSERT INTO clockgrove.pilot_turn_budgets VALUES ('tenant-b', 'session-b', 'message-b', 1);
 

@@ -7,8 +7,8 @@ import {
   perceiveVisitorElements,
   type VisitorElementAction,
   visitorBodySenses,
-  visitorDark,
   visitorInventory,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
 import { confirmationOf, confirming, withoutConfirmation } from "../confirming.js";
@@ -90,7 +90,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     );
     if (!decision.ok) return recordFact(act, decision);
     const warning = confirming(act, element, confirmCommandId !== undefined).falls(
-      [],
+      decision.forecast,
       decision.caught ? "This will set the target on fire. It can burn to ash." : undefined,
     );
     if (warning) return warning;
@@ -101,9 +101,8 @@ export const elementsFamily: VisitorFamily<"elements"> = {
         : work(act, "poured onto", contact.into, contact.objectId, "the ground");
     const senses = visitorBodySenses(act.policy);
     const sight =
-      senses.includes("sight") &&
-      (!visitorDark(act.policy, act.spaceId, act.state, act.senses) ||
-        !visitorDark(act.policy, act.spaceId, decision.state, act.senses));
+      visitorRoomSight(act.policy, act.spaceId, act.state, act.senses).visible ||
+      visitorRoomSight(act.policy, act.spaceId, decision.state, act.senses).visible;
     const held = visitorInventory(act.current.possessions, act.personaId);
     const outcomes = elementOutcomes(act.state, decision.state, contact);
     const flame = outcomes.find((outcome) => outcome.flame !== undefined);

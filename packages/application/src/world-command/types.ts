@@ -381,6 +381,8 @@ export interface WorldCommandAppend {
   /** Only for the games settling this command. */
   readonly gameEvidence?: GameWorld["evidence"];
   readonly gameMoves?: readonly GameMove[];
+  /** Tests made by acts within this command, in execution order. */
+  readonly responseTries?: readonly { readonly fact: GameTry; readonly cause: string }[];
   /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
   readonly tried?: {
     readonly fact: GameTry;

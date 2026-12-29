@@ -1,6 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { guestLabel, type WorldState } from "@clockgrove/domain";
-import { audibleStandingSounds } from "../../standing-sounds.js";
+import { heardStandingSounds } from "../../standing-sounds.js";
 import { screenedByCover } from "../../world/pursuit.js";
 import { sensesReaching, visitorBodySenses } from "../body-senses.js";
 import type { VisitorFamily } from "../family.js";
@@ -8,7 +8,7 @@ import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fasten
 import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
 import type { Examined } from "../lift-readings.js";
-import { burningSpaces, visitorDark } from "../light.js";
+import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
 import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
@@ -67,6 +67,7 @@ function soundsAt(
   visitor: Here,
   available: readonly FactSense[],
   objectId?: string,
+  heard?: (id: string) => void,
 ) {
   if (!available.includes("hearing") || !policy.standingSounds?.length) return [];
   const standingSounds =
@@ -74,12 +75,13 @@ function soundsAt(
       ? policy.standingSounds
       : policy.standingSounds.filter((sound) => sound.entityId === objectId);
   if (!standingSounds.length) return [];
-  return audibleStandingSounds(
+  return heardStandingSounds(
     { ...policy, standingSounds },
     visitor.spaceId,
     new Set(burningSpaces(state, visitor.senses, policy)),
     state,
-  );
+    heard,
+  ).map((sound) => sound.text);
 }
 
 /** A broken hold can be felt without identifying the hidden thing it belongs to. */
@@ -139,13 +141,14 @@ function surroundings(
   visitor: Here,
   target: string,
   sense?: ExaminationSense,
+  heard?: (id: string) => void,
 ) {
   const { spaceId, personaId } = visitor;
-  const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
+  const { visible, unseenName } = visitorRoomSight(policy, spaceId, current.state, visitor.senses);
   const bodySenses = visitorBodySenses(policy);
-  const visible = lit && bodySenses.includes("sight");
+
   const available = selected(
-    bodySenses.filter((by) => lit || by !== "sight"),
+    bodySenses.filter((by) => visible || by !== "sight"),
     sense,
   );
   const answer = (
@@ -189,14 +192,14 @@ function surroundings(
       : "";
     return answer(
       spaceId,
-      visible ? room.name : "Darkness",
+      visible ? room.name : unseenName,
       [
         ...declaredFacts(policy, spaceId, PLACE, available),
         ...placeElementFacts(policy, current.state, spaceId, available),
         ...localMarks(policy, current, visitor, available),
       ],
       description,
-      soundsAt(policy, current.state, visitor, available),
+      soundsAt(policy, current.state, visitor, available, undefined, heard),
     );
   }
   if (target === personaId || !visible) return unknown;
@@ -246,6 +249,7 @@ export function examineThing(
   visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
   target: string,
   sense?: ExaminationSense,
+  sensed?: { thing: (id: string) => void; sound: (id: string) => void },
 ):
   | {
       readonly ok: true;
@@ -258,7 +262,7 @@ export function examineThing(
   const found = resolveVisitorTarget(policy, current, visitor, target);
   if (!found.ok)
     return found.code === "unknown-target"
-      ? surroundings(policy, current, visitor, target, sense)
+      ? surroundings(policy, current, visitor, target, sense, sensed?.sound)
       : found;
   const { objectId } = found;
   const item = visitorItemById(policy, objectId);
@@ -272,7 +276,8 @@ export function examineThing(
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
   const senses = selected(sensesReaching(policy, thing, lit), sense);
-  const sounds = soundsAt(policy, current.state, visitor, senses, objectId);
+  if (senses.length) sensed?.thing(objectId);
+  const sounds = soundsAt(policy, current.state, visitor, senses, objectId, sensed?.sound);
   const { facts, text, seen, tasted, writing } = readThing(
     policy,
     current.state,

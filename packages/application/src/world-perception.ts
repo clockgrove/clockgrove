@@ -405,7 +405,8 @@ function relationshipInputs(
 ) {
   const touched = new Map<string, { actorId: string; relationshipId: string }>();
 
-  for (const { draft, seekingFood, testimony } of perceived) {
+  for (const { draft, seekingFood, testimony, sharedArrival } of perceived) {
+    if (sharedArrival) continue;
     if (testimony !== undefined) {
       const relationshipId = relationshipIdOf(
         scope.worldId,

@@ -58,12 +58,12 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         const pending = (await slow.json()) as Body;
         expect(pending.answer.guestId).toBe(personaId);
         expect(pending.content).toEqual([
-          { type: "text", text: "Painting unavailable. The world took too long." },
+          { type: "text", text: "The world is still painting this scene. Look again to see it." },
         ]);
         expect(await charge()).toBe("100000");
         await tool("play_look", { token, ...paint });
         expect(content()).toEqual([
-          { type: "text", text: "Painting unavailable. The world is still making it." },
+          { type: "text", text: "The world is still painting this scene. Look again to see it." },
         ]);
         expect(await charge()).toBe("100000");
         expect(jobs).toEqual(["draw", "draw", "paint"]);

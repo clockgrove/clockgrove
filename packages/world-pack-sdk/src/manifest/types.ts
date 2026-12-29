@@ -56,6 +56,11 @@ export interface WorldPackPorts {
   readonly commandCatalog?: readonly { type: string; version: number }[];
   /** Kinds of visitor act a visitor policy may give a length; without it any kind is let through. */
   readonly visitorActs?: readonly string[];
+  /** Checks standing work against the engine's default durations when available. */
+  readonly canRepeatAct?: (
+    policy: { readonly actLengths?: Readonly<Record<string, number>> },
+    kind: string,
+  ) => boolean;
   /** Full visitor catalog, including acts whose length is fixed. */
   readonly visitorActKinds?: readonly string[];
   /** World events a visitor policy may mark as rousing; without it any event is let through. */

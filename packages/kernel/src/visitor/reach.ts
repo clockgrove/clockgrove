@@ -14,7 +14,7 @@ import {
   type VisitorObserver,
   type VisitorSenses,
 } from "./knowledge.js";
-import { lighting, visitorDark } from "./light.js";
+import { lighting, visitorDark, visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { containerOpen, type MobilityState } from "./possessions.js";
 import { enterable } from "./rooms.js";
@@ -262,7 +262,7 @@ export function holdView(
   const { state } = current;
   const observer = { personaId: here.personaId, senses: here.senses ?? emptyVisitorSenses };
   const senses = visitorBodySenses(policy);
-  const sight = senses.includes("sight") && !visitorDark(policy, here.spaceId, state, here.senses);
+  const sight = visitorRoomSight(policy, here.spaceId, state, here.senses).visible;
   let view: ReturnType<typeof visitorInView>;
   const local = () => (view ??= visitorInView(policy, current, observer, here.spaceId));
   function name(id: string) {
@@ -599,19 +599,19 @@ export function visitorDiscoveryCandidates(
   policy: VisitorMap,
   current: MobilityState,
   visitor: Here,
+  known?: (item: Item, rule: Condition | undefined) => void,
 ) {
   const local = reachable(policy, current, visitor);
   if (!local) return;
-  const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+  const { visible } = visitorRoomSight(policy, visitor.spaceId, current.state, visitor.senses);
   const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
     [];
   for (const item of visitorItemsOf(policy, local.keys())) {
-    if (
-      !item.discoverBy ||
-      (lit && item.group && visitorBodySenses(policy).includes("sight")) ||
-      discovered(visitor, item.id)
-    )
+    if (!item.discoverBy || (visible && item.group)) continue;
+    if (discovered(visitor, item.id)) {
+      known?.(item, foundCondition(policy, item.id));
       continue;
+    }
     const entity = local.get(item.id)!;
     const rule = foundCondition(policy, item.id);
     const fact: Discovery = {

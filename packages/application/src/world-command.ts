@@ -83,6 +83,7 @@ export {
   rejoinCause,
 } from "./world-command/place-message.js";
 export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
+export { previewGame } from "./world-command/preview-game.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export { executeStanceAnswer } from "./world-command/stance-answer.js";

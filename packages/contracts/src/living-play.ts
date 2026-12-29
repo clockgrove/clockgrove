@@ -79,6 +79,7 @@ export interface LivingInputs {
     before?: string;
   };
   play_hint: Player & {
+    assists?: boolean;
     level?: "nudge" | "pointer" | "answer";
     gameId?: string;
     backTo?: string;
@@ -171,6 +172,7 @@ const item = fields({
   speech: maybe(speech),
 });
 const state = {
+  assists: maybe(flag),
   may: maybe(
     fields({
       act: list(action),
@@ -306,7 +308,15 @@ const game = fields({
 const perceivedEvent = fields({
   eventId: string,
   text: maybe(string),
-  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+  why: maybe(
+    fields({
+      reasonCode: string,
+      modality: maybe(string),
+      explanation: maybe(string),
+      private: maybe(flag),
+      causes: list(record),
+    }),
+  ),
 });
 const published = { eventId: string, category: string, text: string };
 const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });

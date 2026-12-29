@@ -29,6 +29,7 @@ import {
   decodeOfferList,
   record as decodeRecord,
   decodeRecordedWhy,
+  decodeResidentBeliefs,
   decodeResidentHistory,
   decodeSayReceipt,
   decodeSettingsView,
@@ -348,6 +349,7 @@ function settlementResult(
 
 type ObservationEndpoint =
   | "/v1/runtime/previews/fork"
+  | "/v1/runtime/residents/beliefs"
   | "/v1/runtime/residents/history"
   | "/v1/runtime/settings"
   | "/v1/runtime/settings/consent"
@@ -498,6 +500,26 @@ export class WorldClient {
     );
     if (!sameSceneScope(request, value)) throw new ApiRefusal(403, undefined, trace.traceId);
     return value;
+  }
+
+  inspectResidentBeliefs(
+    credential: CredentialProvider,
+    request: Omit<ResidentHistoryRequest, "beforeSequence">,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, async (trace) => {
+      const value = await this.readObservation(
+        "/v1/runtime/residents/beliefs",
+        credential,
+        request,
+        signal,
+        decodeResidentBeliefs,
+        trace,
+      );
+      if (value.actorId !== request.actorId) throw new ApiRefusal(403, undefined, trace.traceId);
+      return value;
+    });
   }
 
   readResidentHistory(

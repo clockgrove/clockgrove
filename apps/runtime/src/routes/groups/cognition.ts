@@ -5,15 +5,22 @@ import {
   decodeDecisionCognitionRequest,
   decodeDocumentChangeRequest,
   decodeDocumentReadRequest,
+  type ResidentBeliefs,
+  type ResidentBeliefsRequest,
 } from "@clockgrove/contracts";
 import { decodeActorHouseholdInput } from "../../actor-household.js";
 import { ActorMuteTargetNotFoundError, GOVERN_GRANT } from "../../cognition.js";
 import { INSPECT_GRANT } from "../../inspector.js";
+import { decodeResidentBeliefsInput } from "../../resident-beliefs.js";
+import type { AuditedPort } from "../../worker.js";
 import { cognitionRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import { jsonResponse, type RequestNote, refusal } from "../requests.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly residentBeliefs?: AuditedPort<ResidentBeliefsRequest, ResidentBeliefs>;
+  }
   interface RouteGroups {
     cognition: true;
   }
@@ -63,6 +70,20 @@ export const cognitionRoutes: RouteGroup<"cognition"> = {
           right,
           decodeDecisionCognitionRequest,
           server.bindings.decisionCognition,
+        ),
+    }),
+    route({
+      path: "/v1/runtime/residents/beliefs",
+      logs: "causal_chain_inspection_answered",
+      right: { grant: INSPECT_GRANT, access: "recorded-read" },
+      handle: (server, request, note, right) =>
+        cognitionRead(
+          server,
+          request,
+          note,
+          right,
+          decodeResidentBeliefsInput,
+          server.bindings.residentBeliefs,
         ),
     }),
     route({

@@ -96,7 +96,14 @@ import { commandPerceptions } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { bindPhysicalContacts, settlePlayerClock } from "./player-clock.js";
-import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
+import {
+  draftOf,
+  graphOf,
+  headOf,
+  type ResidentResponse,
+  thingsBefore,
+  worldReactionDispatches,
+} from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
   DUE_WORK_ADVANCE_BUDGET,
@@ -172,6 +179,7 @@ export function runKernel(
   kernel: WorldKernel,
   locked: LockedPartitionState,
   resident?: {
+    readonly response: ResidentResponse;
     readonly answeredCall?: WorldKernelInput["answeredCall"];
     readonly offset: number;
     readonly map: InstalledVisitorPolicy | undefined;
@@ -772,6 +780,7 @@ export function runKernel(
       recorded,
       firing,
       message?.eventId,
+      resident?.response,
     ),
   );
   const dispatches = worldReactionDispatches(request, events);

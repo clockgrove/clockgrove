@@ -37,7 +37,8 @@ A step falls due at the order's `nextAt`, and `world.advance` stops there. Each 
 cause is the event that gave the order:
 
 - `order.moved`: the carrier is in the next room, with what they hold.
-- `order.told`: they say the words of a `tell`. Only the person they are for hears them.
+- `order.told`: they whisper the words of a `tell` to the recipient alone. The giver learns at
+  dispatch that the message is to be whispered. Only successful word back confirms the whisper.
 - `order.tried`: they tried the task. Taking a thing up is [seen](deeds.md) by whoever is there, and is [work](../../domain/docs/people.md#tiredness). The result is `done`, `missing`, `too-dark`, `refused` (it
   cannot be taken) or `hands-full`. They see by the [same light as visitors](visitor-senses.md), including a lamp inside a box with its lid open.
 - `order.held`: something keeps them (`cause`). They try again after five minutes, then ever less often,

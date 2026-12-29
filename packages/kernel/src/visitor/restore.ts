@@ -31,13 +31,13 @@ import { holdersOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
+import { driftingSupports } from "../world/waters.js";
 import { withAmounts } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
-import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { fitDenial, isAmount } from "./loads.js";
 import type { InstalledMap, MobilityState } from "./possessions.js";
@@ -55,8 +55,7 @@ export function restoreTargets(
   const targets = new Map<string, { id: ObjectId; name: string; loss?: OutstandingBreak }>();
   if (
     policy.allowRestore === false ||
-    !visitorBodySenses(policy).includes("sight") ||
-    visitorDark(policy, spaceId, state, who.senses)
+    !visitorRoomSight(policy, spaceId, state, who.senses).visible
   )
     return targets;
   const shown = (id: string) => {
@@ -372,6 +371,7 @@ export function decideRestore(
     const loose = new Set(
       after.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id),
     );
+    for (const id of driftingSupports(after, policy)) loose.add(id);
     const standing = (id: string) => {
       const t = findEntity(after.entities, id);
       return (

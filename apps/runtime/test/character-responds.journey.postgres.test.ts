@@ -240,6 +240,7 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
       expect.objectContaining({
         text: told,
         why: {
+          explanation: "They were following a rule they keep.",
           reasonCode: "direct-target",
           modality: "social",
           causes: [expect.objectContaining({ text: heard })],

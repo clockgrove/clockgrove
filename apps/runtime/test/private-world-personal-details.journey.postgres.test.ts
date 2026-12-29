@@ -6,7 +6,7 @@
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { PERSON, privatePersona, startPrivateWorld } from "./private-world-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -229,7 +229,12 @@ journey("checks the locked audience before speaking or dropping unjudged words",
         payload: {
           schemaVersion: 1,
           text: phone,
-          ...(whisper && { recipient: { kind: "persona", personaId: "persona-person" } }),
+          ...(whisper && {
+            recipient: {
+              kind: "persona",
+              personaId: await privatePersona(town, scope.worldId, PERSON),
+            },
+          }),
         },
       },
       { ...scope, routingEpoch: epoch, authorityEpoch: epoch },
