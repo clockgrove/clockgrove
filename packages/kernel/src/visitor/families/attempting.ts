@@ -100,7 +100,7 @@ interface Visitor {
 type Pair = { readonly toolId: ObjectId; readonly targetId: ObjectId };
 type Strike = Extract<ReturnType<typeof visitorUseLimit>, { ok: true }>;
 
-function unchangedStrike(state: WorldState, reason: string, code?: "state-condition") {
+function unchangedStrike(state: WorldState, reason: string, code?: string) {
   return { changed: false, state, reason, ...(code && { code }) } as const;
 }
 
@@ -183,7 +183,7 @@ export function decideVisitorReferee(
   lifecycle?: LifecyclePolicy,
 ) {
   const limit = visitorUseLimit(policy, current, visitor, { ...pair, use: "strike" });
-  if (!limit.ok) return unchangedStrike(current.state, limit.reason);
+  if (!limit.ok) return unchangedStrike(current.state, limit.reason, limit.code);
   const result = ruleStrike(policy, current, visitor, limit, proposal, lifecycle);
   if (!result.changed) return result;
   const { condition } = result.transition;

@@ -25,10 +25,13 @@ const allowedLicenses = new Set([
   "BlueOak-1.0.0",
   "Unlicense",
   "LGPL-3.0-or-later",
-  // For @audio/encode-mp3's LAME, taken under LGPL-3.0 terms. Owner decisions let two things ship the
-  // packages with LGPL parts: the media desk (2026-12-23, #2064), and the published create-clockgrove
-  // (2026-12-24, #2110), which may contain @audio/encode-mp3, libheif-js and mpg123-decoder, each
-  // unmodified, as its own replaceable package with its licence text. Neither approves another LGPL package.
+  // For @audio/encode-mp3's LAME, taken under LGPL-3.0 terms.
+  // The owner approved LGPL components for the media desk (2026-12-23, #2064).
+  // For published packages, each approved dependency must remain unmodified and separately
+  // replaceable with its licence text. Approval applies only to the packages listed here.
+  // create-clockgrove (2026-12-24, #2110): @audio/encode-mp3, libheif-js and mpg123-decoder.
+  // @clockgrove/media-factory (2026-12-28, #2857): @audio/encode-mp3, libheif-js,
+  // mpg123-decoder and codec-parser.
   "LGPL-2.0-or-later",
   "MPL-2.0",
 ]);

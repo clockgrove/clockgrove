@@ -153,7 +153,7 @@ export async function startWorld(pack, interrupt, { args = [], env: extra = {} }
   // world dev normally retains worlds between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, XDG_STATE_HOME: state };
+  const env = { ...process.env, XDG_STATE_HOME: state, CLOCKGROVE_PLAYTEST: "1" };
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   delete env.ANTHROPIC_API_KEY;
   delete env.VERCEL_AI_GATEWAY_API_KEY;

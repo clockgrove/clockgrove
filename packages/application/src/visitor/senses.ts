@@ -118,6 +118,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
+  readonly live?: Pick<import("../live-partition.js").LivePartition, "occupants" | "thing">;
   readonly asked?: ObjectId;
   readonly perceivers?: WorldPerceptionPolicy;
   readonly processes?: WorldBehaviorPolicy["processes"];
@@ -357,11 +358,15 @@ function residentListeners(
   const occupants =
     "occupants" in input
       ? input.occupants
-      : (room: string) =>
-          observerCandidates(
-            ("after" in input.action ? input.action.after : input.current.state).entities,
-            { room },
-          );
+      : (room: string) => {
+          const local = "after" in input.action ? input.action.after : input.current.state;
+          const ids = observerCandidates(local.entities, { room });
+          // The selected place owns residents who moved or disappeared in this act.
+          const remote = input.live
+            ?.occupants(room)
+            .filter((id) => !findEntity(input.current.state.entities, id));
+          return remote?.length ? [...ids, ...remote] : ids;
+        };
   return {
     reached(
       room: string,
@@ -373,12 +378,19 @@ function residentListeners(
       const observers = occupants(room)
         .filter((id) => {
           if (!declared.has(id) || !listens(id)) return false;
+          const remote =
+            "current" in input && !findEntity(input.current.state.entities, id)
+              ? input.live?.thing(id)
+              : undefined;
           if (continuousFrom !== undefined) {
             const prior =
-              typeof before === "function" ? before(id) : findEntity(before.entities, id);
+              typeof before === "function"
+                ? before(id)
+                : (findEntity(before.entities, id) ?? remote);
             if (prior?.spaceId === continuousFrom) return false;
           }
-          const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+          const entity =
+            typeof after === "function" ? after(id) : (findEntity(after.entities, id) ?? remote);
           return entity && entityIsActive(entity) && residentUses(input.policy, entity, "hearing");
         })
         .sort();

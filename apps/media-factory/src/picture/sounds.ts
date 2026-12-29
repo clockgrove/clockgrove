@@ -112,7 +112,7 @@ export interface Sounds {
  * file is measured first: the beds must be ten seconds and the effects at most two.
  */
 export async function createSounds(
-  look: Look | undefined,
+  look: Pick<Look, "sounds"> | undefined,
   mixer: Mixer,
 ): Promise<Sounds | undefined> {
   if (look === undefined || look.sounds.size === 0) return undefined;

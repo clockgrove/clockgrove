@@ -1340,7 +1340,8 @@ export class PostgreSqlCommandOwner {
             .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
         ],
         fastenings: installed.policy.fastenings,
-        referenced: [...named, ...glancedThings(standing)],
+        referenced: [...named, ...glancedThings(standing), `scene:${personaId}`],
+        localInteraction: true,
         flames: true,
       };
     });
