@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 35
 // test-claim: Living MCP events replay a player's look and seat notices, and stop with access.
 // test-reason: Poll, push, waiting and reconnection share a real town and a private world.
 import { expect, it } from "vitest";
@@ -156,6 +156,11 @@ it("follows only the player's items and endings across disconnects", { timeout: 
 it("replays a personal ending once in a world with separate places", async ({ onTestFinished }) => {
   const { call, feed } = await (await guestWorlds(onTestFinished))("places", true, undefined, {
     time: "play",
+    elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
+    facts: [
+      { subject: "beacon.axe-01", fact: "heat", value: "burning", status: "sealed" },
+      { subject: "beacon.axe-01", fact: "material", value: "oak" },
+    ],
     behavior: {
       places: [
         { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall"] },
@@ -163,6 +168,7 @@ it("replays a personal ending once in a world with separate places", async ({ on
       ],
     },
     policy: {
+      game: { fire: true },
       games: [
         {
           id: "visit",
@@ -170,6 +176,12 @@ it("replays a personal ending once in a world with separate places", async ({ on
           about: "Visit the gallery.",
           players: { min: 1, max: 1 },
           start: { on: "players" },
+          turns: {
+            acts: ["take"],
+            pieces: ["beacon.hammer"],
+            leaveOnExit: false,
+            phases: [{ rule: "ordered", id: "choose", end: { count: 1 } }],
+          },
           endings: [
             {
               id: "there",
@@ -192,6 +204,8 @@ it("replays a personal ending once in a world with separate places", async ({ on
   const follow = async (after: number) =>
     (await call("play_view_perceptions", { token, after })).value;
   const start = await follow(0);
+  const personal = await feed.subscribe({ ...options, name: "visitor.perception" });
+  const received = personal[Symbol.asyncIterator]();
   for (const action of [
     { kind: "game-start", game: "visit" },
     { kind: "go", exit: "north" },
@@ -201,6 +215,20 @@ it("replays a personal ending once in a world with separate places", async ({ on
     });
   }
   const items = await follow(start.next);
+  expect(items.items).toContainEqual(
+    expect.objectContaining({
+      category: "turn",
+      private: true,
+      text: "It is your turn in game-1.",
+    }),
+  );
+  expect(items.items).toContainEqual(
+    expect.objectContaining({
+      text: expect.stringContaining("You hear fire crackling through the south exit."),
+    }),
+  );
+  for (const item of items.items) expect((await received.next()).value.data).toEqual(item);
+  await personal.cancel();
   expect(items.items.filter((item: { private?: true }) => item.private)).toContainEqual({
     category: "game",
     private: true,

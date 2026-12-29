@@ -77,7 +77,7 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
               text,
               speech: { type: "object" },
             },
-            required: ["category", "eventIds"],
+            required: [...keys],
           })
         : fields<unknown>(keys, optional),
       // A guest's only webhook is for news.

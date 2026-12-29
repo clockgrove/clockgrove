@@ -160,6 +160,7 @@ export async function readGuestPerceptions(
   subscription?: {
     stored: HydratedWorldOwner;
     outcomes: boolean;
+    live: boolean;
     received(item: Perception & { eventIds: string[] }, position: number, outcome?: string): void;
   },
 ) {
@@ -226,7 +227,11 @@ export async function readGuestPerceptions(
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
-  const full = () => pageable && page?.before !== undefined && count >= page.before;
+  const full = () =>
+    (pageable && page?.before !== undefined && count >= page.before) ||
+    (subscription && !subscription.live && !mergePlaces && follow
+      ? count > follow.after + 1
+      : false);
   const evidence = new Map<string, Evidence>();
   const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
@@ -307,7 +312,11 @@ export async function readGuestPerceptions(
             if (!admitted || (again && !follow && sequence > through)) return;
             // Count only what this player perceived. Activity elsewhere cannot move their cursor.
             if (subscription?.outcomes && !source.outcome) return;
-            if (follow && !mergePlaces && ++count <= follow.after) return;
+            if (follow && !mergePlaces) {
+              count++;
+              if (count <= follow.after || subscription?.live) return;
+              if (subscription && count > follow.after + 1) return;
+            }
             if (complete()) return;
             const seat = category === "game" && frame.reasonCode === "direct-target";
             if (seat && acrossPlaces) return;
@@ -416,13 +425,12 @@ export async function readGuestPerceptions(
     return look && selected ? { ...look, speech: selected.speech } : undefined;
   };
   let past: Awaited<ReturnType<typeof read>>;
+  const seatsOnly = mergePlaces && subscription?.outcomes;
   const stays =
-    mergePlaces || ((page || eventIds) && partitioned)
+    (mergePlaces && !seatsOnly) || ((page || eventIds) && partitioned)
       ? await playerStays(client, authorization, place)
       : [];
-  if (mergePlaces && subscription?.outcomes) {
-    // Only the seat query below is needed.
-  } else if (stays.length) {
+  if (stays.length) {
     for (const stay of stays) {
       if (full() || (past && page?.at !== "last")) break;
       const there = { ...scope, spaceId: stay.spaceId };
@@ -445,41 +453,56 @@ export async function readGuestPerceptions(
           true,
         )) ?? past;
     }
-  } else if (through !== null && after !== null) {
+  } else if (!seatsOnly && through !== null && after !== null) {
     past = await read(scope, context, stored, after, through);
+  }
+  // A crossing changes the membership that names the same player. Recheck the
+  // seat against that identity for both unread looks and independent replay.
+  function notice(row: {
+    fact: unknown;
+    membership_id: string;
+    persona_id: string;
+    event_id: string;
+  }) {
+    const fact = gameFactOf(row.fact);
+    const ending =
+      fact &&
+      gameEndingFor(fact, {
+        principalId: context.principalId,
+        worldMembershipId: row.membership_id,
+        personaId: row.persona_id,
+      });
+    if (!ending) return;
+    return {
+      item: {
+        category: "game",
+        private: true as const,
+        text: gameNotice(ending),
+        eventIds: [row.event_id],
+      },
+      outcome: ending.result === "win" ? "won" : "ended",
+    };
   }
   if (mergePlaces) {
     const notices = await replayGuestEndings(client, authorization, place, head, positions);
-    const outcomes = new Map<string, string>();
     let inserted = 0;
+    let outcome: string | undefined;
     for (const row of notices) {
-      const fact = gameFactOf(row.fact);
-      const ending =
-        fact &&
-        gameEndingFor(fact, {
-          principalId: context.principalId,
-          worldMembershipId: row.membership_id,
-          personaId: row.persona_id,
-        });
-      if (!ending) continue;
-      outcomes.set(row.event_id, ending.result === "win" ? "won" : "ended");
-      items.splice(row.preceding + inserted++, 0, {
-        category: "game",
-        private: true,
-        text: gameNotice(ending),
-        eventIds: [row.event_id],
-      });
+      const result = notice(row);
+      if (!result) continue;
+      const index = row.preceding + inserted++;
+      if (index === follow.after) outcome = result.outcome;
+      items.splice(index, 0, result.item);
     }
     count = items.length;
     items.splice(0, follow.after);
-    for (const item of items) {
-      if (subscription) {
-        subscription.received(item, follow.after + 1, outcomes.get(item.eventIds[0]!));
-        break;
+    if (subscription) {
+      if (items[0]) subscription.received(items[0], follow.after + 1, outcome);
+    } else
+      for (const item of items) {
+        if ("speech" in item) heard.push(item.speech);
+        else if (!item.private) perceived.push(item.text);
       }
-      if ("speech" in item) heard.push(item.speech);
-      else if (!item.private) perceived.push(item.text);
-    }
   }
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
@@ -497,22 +520,8 @@ export async function readGuestPerceptions(
       acrossPlaces ? player : undefined,
     );
     for (const row of notices) {
-      const fact = gameFactOf(row.fact);
-      // Crossing changes the membership that names the same player.
-      const ending =
-        fact &&
-        gameEndingFor(fact, {
-          principalId: context.principalId,
-          worldMembershipId: row.membership_id,
-          personaId: row.persona_id,
-        });
-      if (ending)
-        items.push({
-          category: "game",
-          private: true,
-          text: gameNotice(ending),
-          eventIds: [row.event_id],
-        });
+      const result = notice(row);
+      if (result) items.push(result.item);
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
@@ -640,6 +649,7 @@ export async function readVisitorPage(
       {
         stored,
         outcomes: name === "visitor.outcome",
+        live: !previous,
         received(item, position, outcome) {
           if (!previous || events.length) return;
           const change = changes.get(item.eventIds[0]!);
