@@ -12,7 +12,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     time: "play",
     steadyWeather: true,
     modelsOff: true,
-    tellDeeds: true,
+    bell: true,
     decisionAndTideIntervalMs: 60000n,
     policy: {
       livingOnly: true,
@@ -45,13 +45,14 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     return result.value;
   };
   const { token } = await run("play_join", { name: "Ada" });
-  const other = (await run("play_join", { name: "Bob" })).token;
+  const other = (await run("play_join", { name: "Bob", allowSkip: true })).token;
   const act = async (action: object) => {
     const result = await run("play_act", { token, action });
     expect(
       result.outcome,
       JSON.stringify([
         action,
+        result.look.place.id,
         result.outcome.code,
         result.outcome.reason,
         result.may.act.filter((a: { kind: string }) => a.kind === "encounter"),
@@ -107,7 +108,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     );
     expect(await open(token, await last("visitor.decision"))).toEqual([]);
   }
-  await act({ kind: "wait", minutes: 1 });
+  await act({ kind: "rest", minutes: 1 });
   expect(await open(token, await last("character.left"))).toMatchObject([
     { why: { explanation: "They were making their rounds." } },
   ]);
