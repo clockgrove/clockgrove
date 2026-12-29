@@ -114,6 +114,7 @@ export async function checkUpload(
   policy: object,
   file: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  completed?: () => void,
 ) {
   signal.throwIfAborted();
   const header = new TextEncoder().encode(JSON.stringify(policy) + "\n");
@@ -127,8 +128,11 @@ export async function checkUpload(
       },
       async pull(controller) {
         const { done, value } = await reader.read();
-        if (done) controller.close();
-        else controller.enqueue(value);
+        if (done) {
+          signal.throwIfAborted();
+          controller.close();
+          completed?.();
+        } else controller.enqueue(value);
       },
       cancel: stop,
     });

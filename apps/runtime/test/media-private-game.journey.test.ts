@@ -88,7 +88,15 @@ beforeAll(async () => {
   const filters = { violence: false, hate: false, badLanguage: null };
   definition = {
     ...published,
-    policy: { ...published.policy, bringing: { level: "full", photograph, filters } },
+    policy: {
+      ...published.policy,
+      bringing: {
+        level: "full",
+        photograph,
+        filters,
+        recording: { becomes: "a tape", needsPlayer: true, perVisitor: 2, worldTotal: 3 },
+      },
+    },
   } as PrivateGameDefinition;
   desk = await standInDesk(() => WORDS);
   running = withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -265,6 +273,22 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
   const { invitation } = await tool("invite", ada);
   const bo = (await call("/join", undefined, { invitation, name: "Bo" })).token;
   const id = `/${ada.gameId}`;
+  const refused = await tool("game_media_send", {
+    ...ada,
+    kind: "sound",
+    upload: btoa("personal"),
+  });
+  const appealToken = refused.appealToken;
+  expect(appealToken).toEqual(expect.any(String));
+  const appeal = { version: 1, appealToken };
+  expect(await call(`${id}/media/appeal`, bo, appeal, 404)).toEqual({
+    error: "media_appeal_not_found",
+  });
+  expect(await tool("game_media_appeal", { ...ada, appealToken })).toEqual({ status: "open" });
+  expect(await call(`${id}/media/appeal-status`, ada.token, appeal)).toEqual({ status: "open" });
+  expect(await tool("game_media_appeal_status", { ...ada, appealToken })).toEqual({
+    status: "open",
+  });
   await tool("act", { ...ada, action: { kind: "drop", objectId: thing } });
   expect(things(await call(id, bo))).toContain("Print");
   await tool("act", { ...ada, action: { kind: "pickup", objectId: thing } });

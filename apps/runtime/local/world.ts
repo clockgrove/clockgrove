@@ -458,8 +458,20 @@ export async function runLocalWorld(
   try {
     const pack = await realpath(options.pack);
     const files = options.playerMedia;
+    let spend: ReturnType<typeof localSpend> | undefined;
     const check =
-      files && (files.slot ?? { fetch: localCheck({ ...process.env, AI_GATEWAY_API_KEY: key }) });
+      files &&
+      (files.slot ?? {
+        fetch: localCheck(
+          { ...process.env, AI_GATEWAY_API_KEY: undefined },
+          key
+            ? {
+                key,
+                reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
+              }
+            : undefined,
+        ),
+      });
     const assets = files && !files.asset ? await packMediaFiles(pack) : [];
     const asset =
       files?.asset ??
@@ -704,7 +716,7 @@ export async function runLocalWorld(
         }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
-        const spend =
+        spend =
           key && cap !== undefined
             ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
             : undefined;

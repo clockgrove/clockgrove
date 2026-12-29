@@ -76,6 +76,7 @@ it("keeps only the checked recording and charges the governing world's media all
       keep: "file" | "words",
       bytes: Buffer,
       revoked: boolean | "lowered" = false,
+      failure?: "short" | "missing" | "lost",
     ) {
       const context = { principalId: authorization.principalId } as TrustedExecutionContext;
       const view = (level: "full" | "words") =>
@@ -97,11 +98,16 @@ it("keeps only the checked recording and charges the governing world's media all
         intake: {
           connect,
           allowanceMicrousd,
-          limitMicrousd: 3000,
+          limitMicrousd: failure === "lost" ? 2170 : 3000,
           slot() {
-            starts++;
+            if (failure === "missing") throw new Error("No check container");
+            if (!failure) starts++;
             return {
               async fetch(request) {
+                if (failure) {
+                  await request.arrayBuffer();
+                  throw new Error("Missing reply");
+                }
                 const reply = await run(request);
                 if (revoked) current = revoked === "lowered" ? view("words") : undefined;
                 return reply;
@@ -144,7 +150,7 @@ it("keeps only the checked recording and charges the governing world's media all
         authorization,
         {
           body: new Blob([new Uint8Array(bytes)]).stream(),
-          length: String(bytes.length),
+          length: String(bytes.length + (failure === "short" ? 1 : 0)),
         },
       );
       expect(result.status).toBe(200);
@@ -164,6 +170,12 @@ it("keeps only the checked recording and charges the governing world's media all
     }
     try {
       await mkdir(directory);
+      for (const failure of ["short", "missing"] as const) {
+        expect(await send("file", source, false, failure)).toMatchObject({
+          outcome: "unreachable",
+        });
+        expect((await store.report()).chargedMicrousd).toBe(0);
+      }
       const refusal = await send("file", Buffer.from("not an audio recording"));
       expect(refusal).toMatchObject({ state: "refused", outcome: "unsupported-type" });
       expect(await readdir(directory)).toEqual([]);
@@ -197,7 +209,7 @@ it("keeps only the checked recording and charges the governing world's media all
       expect(await readdir(directory)).toEqual([id]);
       expect(await store.report()).toMatchObject({
         chargedMicrousd: 2490,
-        counts: { held: 4, passed: 3, "unsupported-type": 1 },
+        counts: { held: 6, "check-failed": 2, passed: 3, "unsupported-type": 1 },
       });
       expect(
         await worldMediaStore(
@@ -218,6 +230,8 @@ it("keeps only the checked recording and charges the governing world's media all
           },
         ),
       ).toEqual({ status: "spent" });
+      expect(await send("file", source, false, "lost")).toMatchObject({ outcome: "unreachable" });
+      expect((await store.report()).chargedMicrousd).toBe(allowanceMicrousd);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

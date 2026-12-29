@@ -64,13 +64,15 @@ export function privateGameDesk(
   return { ...access, cap };
 }
 
-const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z]+)$/u;
+const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z-]+)$/u;
 
 /** The game and media route a path names, or undefined. */
 export function gameMediaRoute(path: string) {
   const [, gameId, name] = MEDIA_PATH.exec(path) ?? [];
-  const route =
-    name === "settings" ? ("settings" as const) : MEDIA_ROUTES[`/v1/runtime/media/${name}`];
+  const route: "settings" | "appeal" | "appeal-status" | (typeof MEDIA_ROUTES)[string] =
+    name === "settings" || name === "appeal" || name === "appeal-status"
+      ? name
+      : MEDIA_ROUTES[`/v1/runtime/media/${name}`];
   return gameId && route ? { gameId, route } : undefined;
 }
 
@@ -200,7 +202,7 @@ export async function answerGameMedia(
       by: "bringer" | "owner",
     ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined;
   },
-  route: MediaRoute,
+  route: MediaRoute | "appeal" | "appeal-status",
   body: Record<string, unknown>,
   { gameId, viewer, owner }: GameMediaCaller,
   file?: SentFile,
@@ -208,6 +210,16 @@ export async function answerGameMedia(
   const { tenantId, worldId } = scope;
   const world: MediaWorld = { tenantId, worldId };
   const input = decodeMediaRequest(route, { ...body, ...scope });
+  if (route === "appeal" || route === "appeal-status") {
+    const status = await playerMediaStore(
+      desk.intake.connect,
+      world,
+      desk.intake.allowanceMicrousd,
+    ).appeal(input.appealToken!, deskSender(gameId, viewer), route === "appeal");
+    return status
+      ? { status: 200, body: { status } }
+      : { status: 404, body: { error: "media_appeal_not_found" } };
+  }
   const { media } = store;
   const items = media.items(gameId, viewer, world);
   const uploads = media.uploads(gameId, viewer);
@@ -236,7 +248,7 @@ export async function answerGameMedia(
           await refuse("budget");
           return {};
         }
-        const result = await checkPlayerMedia(intake, input);
+        const result = await checkPlayerMedia(intake, input, account, item);
         if (result.status === "refused") {
           const outcome = refusedUpload(result.category);
           const appealable =

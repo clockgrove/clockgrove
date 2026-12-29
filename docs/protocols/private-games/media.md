@@ -32,6 +32,10 @@ four scope ids. A player in the game [sends a file](../media-desk.md#sending-a-f
 Over `/mcp` they are `game_media`, `game_media_send` (the app's alone), `game_media_bring` and
 `game_media_delete`. A world without a desk answers 503 `media_uploads_off`. Caves and expeditions take nothing in.
 
+For a refused recording, send its `appealToken` with `version: 1` to `appeal` and read the
+decision with `appeal-status`. The corresponding tools are `game_media_appeal` and
+`game_media_appeal_status`. Only the sender in that game can use the token.
+
 The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
 game. The rules' `perVisitor` and `worldTotal` count within that game.
 

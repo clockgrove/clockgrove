@@ -83,7 +83,12 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
   return { status: "passed", words, times, bytes, contentType, cost } as const;
 }
 
-export async function checkPlayerMedia(intake: Intake, input: Upload) {
+export async function checkPlayerMedia(
+  intake: Intake,
+  input: Upload,
+  account: ReturnType<typeof playerMediaStore>,
+  job: string,
+) {
   const { kind, mode, filters, keep, body, signal } = input;
   const policy = {
     ...intake.providers,
@@ -93,9 +98,25 @@ export async function checkPlayerMedia(intake: Intake, input: Upload) {
     keep,
     limitMicrousd: intake.limitMicrousd,
   };
-  const result = await checked(await checkUpload(intake.slot(), policy, body, signal), kind, keep);
-  signal.throwIfAborted();
-  return result;
+  let complete = false;
+  try {
+    const response = await checkUpload(intake.slot(), policy, body, signal, () => {
+      complete = true;
+    });
+    if (response.status === 402) return { status: "refused", category: "budget", cost: 0 } as const;
+    const result = await checked(response, kind, keep);
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    // A broken stream cannot run a check. After EOF the command may have incurred a bill.
+    if (!complete)
+      await account.finish(job, input.sender, 0, {
+        result: "refused",
+        reason: "check-failed",
+        appealable: false,
+      });
+    throw error;
+  }
 }
 
 /** After consent and upload admission. The job identifies the clean object, item and
@@ -119,7 +140,7 @@ export async function takePlayerMedia(
     );
     return {};
   }
-  const result = await checkPlayerMedia(intake, { ...input, sender });
+  const result = await checkPlayerMedia(intake, { ...input, sender }, store, job);
   async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
     const row = await new PostgreSqlMediaUploads(client).answerInTransaction(
       authorization,
