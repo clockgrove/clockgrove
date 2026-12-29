@@ -60,8 +60,7 @@ const lookFields = inOrder(namedParts((family) => family.look?.fields));
 type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
 
 /** A personal-details answer: the command was held before anything was kept. */
-function personalDetailsHold(body: unknown) {
-  const error = message(body)?.error;
+function personalDetailsHold(error: unknown) {
   return error === "personal-details" || error === "personal-details-unavailable";
 }
 
@@ -378,7 +377,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     let uncertain = mayHaveCommitted;
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
+      if (status >= 500 && !personalDetailsHold(message(body)?.error)) uncertain = true;
       try {
         ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
       } catch (error) {
@@ -413,7 +412,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
         .sign(encoder.encode(guest.retrySecret!)),
     });
-    if (uncertain && personalDetailsHold(body)) {
+    if (uncertain && personalDetailsHold(message(body)?.error)) {
       // The check could not run: the original command, unchanged, may be asked about again. Its
       // token goes back only to its own sender.
       if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
@@ -437,9 +436,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
       };
     }
-    if (status >= 500 && !personalDetailsHold(body) && holdsSensitiveText(bytes))
+    if (status >= 500 && !personalDetailsHold(message(body)?.error) && holdsSensitiveText(bytes))
       return { ...unkept, code: message(body)?.error ?? `http-${status}` };
-    if (status >= 500 && !personalDetailsHold(body))
+    if (status >= 500 && !personalDetailsHold(message(body)?.error))
       return retry(message(body)?.error ?? `http-${status}`);
     return refused(status, body);
   }
@@ -550,14 +549,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     let answer: unknown;
     let uncertain = false;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(answer)) uncertain = true;
+      if (status >= 500 && !personalDetailsHold(message(answer)?.error)) uncertain = true;
       ({ status, body: answer } = await call("runtime", path, token, body, ticket));
       if (status < 500) break;
     }
     return {
       status,
       body: answer,
-      unanswered: uncertain || (status >= 500 && !personalDetailsHold(answer)),
+      unanswered: uncertain || (status >= 500 && !personalDetailsHold(message(answer)?.error)),
       refusal: () => commandRefusal(answer) ?? refused(status, answer),
     };
   }
@@ -724,7 +723,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
    * nor observes: it waits for that call's answer, else answers pending), or this call's to run,
    * with the command bytes a lost holder kept, which are resubmitted unchanged and answered from
    * their one receipt. Just before observing, the holder checks it still holds the claim; a call
-   * that lost it answers as the key now stands and reads nothing. Every answer but a pending one,
+   * that lost it answers as the key now stands and reads nothing. Every definitive answer,
    * and every refusal of the request itself, is kept under the key; a pending answer or a failure
    * releases the claim. The store keeps a digest of `request`, never its text, and an answer
    * without a brought thing's words, which a repeat reads again.
@@ -830,9 +829,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw failure instanceof ClaimCheckFailed ? failure.cause : failure;
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
-    const status = message(result.outcome)?.status;
-    if (status === "pending" || status === "waiting") {
-      await step({ step: "release", holder }).catch(() => undefined);
+    const outcome = message(result.outcome);
+    const definiteHold = outcome?.status === "refused" && personalDetailsHold(outcome.code);
+    if (definiteHold || outcome?.status === "pending" || outcome?.status === "waiting") {
+      // A definite hold, unlike a lost reply, proves the withheld bytes never committed.
+      await step({ step: definiteHold ? "held" : "release", holder }).catch(() => undefined);
       return result;
     }
     return keep({ result });
@@ -881,9 +882,9 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
-/** The token identifies the player separately. */
+/** The token identifies the player separately. A ticket can clear the same request. */
 function request(tool: string, args: Fields) {
-  const { token: _token, ...rest } = args;
+  const { token: _token, ticket: _ticket, ...rest } = args;
   return orderedJson({ tool, ...rest });
 }
 

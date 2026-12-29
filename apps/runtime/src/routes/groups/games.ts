@@ -84,6 +84,8 @@ export const gamesRoutes: RouteGroup<"games"> = {
         visitorRead(server, request, note, right, {
           name: "visitorHint",
           split: splitHint,
+          texts: ({ backTo, gameId }) =>
+            [backTo, gameId].filter((id): id is string => typeof id === "string"),
           ask: async (read, scope, context, { level, gameId, backTo, preview }) => {
             const answer = await read(scope, context, level, gameId, backTo, preview);
             return { answer, ok: answer.ok };

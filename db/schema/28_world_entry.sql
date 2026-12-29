@@ -308,6 +308,51 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.invited_players(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.invited_players(text,text,text,text) TO clockgrove_runtime;
 
+-- Only a command member may ask. Match the scene anchor for observers without a
+-- body here. The owner checks standing visitors separately under the action lock.
+CREATE FUNCTION clockgrove.watched_entry(t text, w text, tl text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH home AS (
+    SELECT coalesce(clockgrove.home_of_space(t, w, s), s) AS space_id
+  ), members AS (
+    SELECT m.space_id, m.principal_id, m.membership_id, m.persona_id, m.roles, m.grants, m.privacy_ceiling
+    FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id, m.world_id, m.timeline_id) = (t, w, tl)
+      AND clockgrove.membership_reaches(t, w, m.space_id, (SELECT space_id FROM home))
+      AND clockgrove.membership_in_force(m)
+  ), bodies AS (
+    SELECT CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END AS identity,
+           field#>>'{1,1}' AS room
+    FROM clockgrove.timeline_partitions p
+    JOIN clockgrove.partition_state_rows b USING (tenant_id, timeline_id, partition_id)
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN b.collection='visitor' THEN b.value->1 END) field
+    WHERE (p.tenant_id, p.world_id, p.timeline_id, p.space_id) = (t, w, tl, (SELECT space_id FROM home))
+      AND b.collection = 'visitor' AND field->>0='spaceId' AND field->1->>0='string'
+  ), speaker AS (
+    SELECT b.room FROM members m
+    LEFT JOIN bodies b ON b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id)
+    WHERE m.space_id = s AND m.principal_id = clockgrove.runtime_principal_id()
+      AND 'runtime:world-command' = ANY (m.grants)
+  )
+  SELECT clockgrove.has_runtime_context(t) AND EXISTS (
+    SELECT FROM speaker, members m
+    WHERE m.principal_id <> clockgrove.runtime_principal_id()
+      AND 'runtime:world-observe' = ANY (m.grants)
+      AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+      AND NOT EXISTS (SELECT FROM bodies b
+        WHERE b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id))
+      AND (speaker.room IS NULL OR speaker.room = CASE WHEN 'world-watcher' = ANY (m.roles) THEN (
+        SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId'
+        FROM clockgrove_birth.pack_installations i
+        JOIN clockgrove_birth.pack_artifact_resources r USING (tenant_id, pack_id, pack_version)
+        WHERE i.tenant_id=t AND i.world_id=w AND r.resource_kind='policies'
+          AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'
+      ) ELSE m.space_id END)
+  )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.watched_entry(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.watched_entry(text,text,text,text) TO clockgrove_runtime;
+
 -- Whether a private world's clock may rest until someone comes: no person has entered it or acted in
 -- it for an hour. NULL for a town, which never rests. Its time still runs, and whoever comes catches
 -- it up.

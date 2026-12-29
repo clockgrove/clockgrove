@@ -1846,8 +1846,8 @@ export function openPrivateGames(options: {
         notify(wake);
         return json(state);
       }
-      if (step === "release" && typeof holder === "string") {
-        const state = at({ release: holder });
+      if ((step === "release" || step === "held") && typeof holder === "string") {
+        const state = at({ release: holder, held: step === "held" });
         notify(wake);
         return json(state);
       }
