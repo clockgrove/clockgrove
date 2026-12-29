@@ -138,7 +138,7 @@ Request `sound` for the place’s clip and transcript or `both` to include a dra
 
 ## Radio play
 
-Request `radio` for a radio play. If pending, repeat the request with the returned `clip`.
+Request `radio` for a radio play. If pending, repeat the request with the returned `clip`. If a sound clip or radio play reports that the world is busy, ask again after five seconds without a `clip`. The world charges nothing for a busy slot.
 
 ## Optional brought media index
 

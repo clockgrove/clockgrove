@@ -17,6 +17,7 @@ CREATE TABLE clockgrove.world_media (
   -- leaving time for a late settlement after the replacement was dispatched.
   expires_at timestamptz,
   reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  busy boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id,world_id,dispatch),
   FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );
@@ -66,7 +67,7 @@ REVOKE ALL ON FUNCTION clockgrove.settle_making(text,text,uuid,bigint,text,boole
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
   job uuid,allowance bigint,reserve bigint,automatic boolean)
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE town text := clockgrove.governing_world(t,w); active boolean;
+DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
@@ -75,10 +76,10 @@ BEGIN
   END IF;
   -- A collection cannot reserve, supersede or extend the lifetime of a job.
   IF job IS NULL THEN
-    SELECT frame, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
-      INTO result, active FROM clockgrove.world_media
+    SELECT frame, busy, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+      INTO result, was_busy, active FROM clockgrove.world_media
       WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-    status := CASE WHEN result IS NOT NULL THEN 'kept' WHEN active THEN 'pending' ELSE 'refused' END;
+    status := CASE WHEN result IS NOT NULL THEN 'kept' WHEN was_busy THEN 'busy' WHEN active THEN 'pending' ELSE 'refused' END;
     RETURN QUERY SELECT status, result;
     RETURN;
   END IF;
@@ -89,10 +90,10 @@ BEGIN
   DELETE FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND expires_at<=now();
   -- Cover the 190s factory deadline plus startup and settlement. A lost host
   -- must not prevent an explicit retry forever or permit an automatic retry.
-  SELECT frame, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
-    INTO result, active FROM clockgrove.world_media
+  SELECT frame, busy, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+    INTO result, was_busy, active FROM clockgrove.world_media
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-  IF FOUND AND result IS NULL AND (automatic OR active) THEN
+  IF FOUND AND NOT was_busy AND result IS NULL AND (automatic OR active) THEN
     status := CASE WHEN automatic THEN 'attempted' ELSE 'pending' END;
     RETURN QUERY SELECT status, result;
     RETURN;
@@ -104,6 +105,11 @@ BEGIN
   ELSE
     status := clockgrove.reserve_making(t,town,job,reserve);
     IF status='reserved' THEN
+      -- A busy receipt has no outstanding work or frame to retain.
+      IF was_busy THEN
+        DELETE FROM clockgrove.world_media
+          WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
+      END IF;
       UPDATE clockgrove.world_media SET expires_at=now()+interval '24 hours'
         WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
       INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
@@ -117,16 +123,19 @@ GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,
 
 CREATE FUNCTION clockgrove.finish_world_media(t text,w text,job uuid,cost bigint,answer bytea,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE held bigint; dropped boolean; town text;
+DECLARE held bigint; dropped boolean; town text; was_busy boolean := coalesce(refusal='busy',false);
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
   END IF;
+  -- Local overload must never pause the town as a provider refusal.
+  IF was_busy THEN refusal := NULL; END IF;
   -- Lock in admission order. Consume the hold once, even when another request won delivery.
   SELECT budget_world INTO town FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND dispatch=job;
   PERFORM FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town AND purpose='media' FOR UPDATE;
-  UPDATE clockgrove.world_media SET pending=false,spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
+  UPDATE clockgrove.world_media SET pending=false,busy=was_busy,
+    spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
     expires_at=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN now() ELSE expires_at END,
     frame=CASE WHEN NOT superseded THEN answer END
     WHERE tenant_id=t AND world_id=w AND dispatch=job AND pending AND (expires_at IS NULL OR expires_at>now())
