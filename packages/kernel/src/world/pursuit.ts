@@ -19,7 +19,7 @@ import { declaredActors } from "../perception/declarations.js";
 import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { goingAlong } from "../visitor/characters.js";
-import { lighting } from "../visitor/light.js";
+import { heldLightReaches, lighting } from "../visitor/light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../visitor/loads.js";
 import { routes } from "../visitor/routes.js";
 import { pursuersOf, visitorItemById } from "../visitor/things.js";
@@ -83,15 +83,8 @@ function observe(
       !thing.containment?.containerId,
   );
   if (uses("sight") && (!perception || declaredActors(perception).has(actor.objectId))) {
-    const flame = held.find(
-      (thing) => thing.burning || state.elements?.things[thing.objectId]?.heat === "burning",
-    );
-    if (
-      flame &&
-      (local || map.spaces.find((room) => room.id === spaceId)?.lights?.includes(actor.spaceId)) &&
-      !kept("sight")
-    )
-      return { spaceId, sense: "light", sourceId: flame.objectId };
+    const flame = held.find((thing) => heldLightReaches(map, state, thing, actor.spaceId));
+    if (flame && !kept("sight")) return { spaceId, sense: "light", sourceId: flame.objectId };
     if (
       local &&
       !screenedByCover(state, spaceId, coverId) &&

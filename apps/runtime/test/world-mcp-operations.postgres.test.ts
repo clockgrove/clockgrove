@@ -62,6 +62,8 @@ fixtureIt(
           ["play_remove", false],
           ["media_status", true],
           ["media_collect", false],
+          ["media_appeal", false],
+          ["media_appeal_status", true],
           ["media_send", false],
           ["command_submit", false],
         ]);

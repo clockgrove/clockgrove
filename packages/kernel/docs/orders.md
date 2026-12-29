@@ -39,7 +39,7 @@ cause is the event that gave the order:
 - `order.moved`: the carrier is in the next room, with what they hold.
 - `order.told`: they say the words of a `tell`. Only the person they are for hears them.
 - `order.tried`: they tried the task. Taking a thing up is [seen](deeds.md) by whoever is there, and is [work](../../domain/docs/people.md#tiredness). The result is `done`, `missing`, `too-dark`, `refused` (it
-  cannot be taken) or `hands-full`. In a dark room they see by whatever burns there at that moment.
+  cannot be taken) or `hands-full`. They see by the [same light as visitors](visitor-senses.md), including a lamp inside a box with its lid open.
 - `order.held`: something keeps them (`cause`). They try again after five minutes, then ever less often,
   hourly at most.
 - `order.stopped`: they got no further. Someone held for a day gives up, a dead one ends it, and so do

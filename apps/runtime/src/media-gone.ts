@@ -23,7 +23,8 @@ const COMPARED_A_PASS = 500;
 const FINISHED_A_PASS = 20;
 
 export interface MediaGonePorts {
-  readonly desk: DeskAccess;
+  readonly desk?: DeskAccess;
+  attached(gone: GoneMedia): Promise<boolean>;
   sql<T>(operation: (client: PostgreSqlClient) => Promise<T>): Promise<T>;
   /** Forgets the item's words, characters' memories of it and what quoted it. */
   forget(gone: GoneMedia): Promise<void>;
@@ -34,8 +35,12 @@ export interface MediaGonePorts {
 /** Really deletes one queued item; false while something of it is left, for a later pass. */
 async function finish(ports: MediaGonePorts, gone: GoneMedia): Promise<boolean> {
   if (gone.held) {
-    // Whatever the desk still has goes first, a page upload's kept answer included.
-    if (!(await deskErase(ports.desk, gone, gone.sender, gone.item))) return false;
+    // A world-owned item queues storage cleanup when its words are erased.
+    if (
+      !(await ports.attached(gone)) &&
+      (!ports.desk || !(await deskErase(ports.desk, gone, gone.sender, gone.item)))
+    )
+      return false;
     await ports.forget(gone);
   }
   for (const place of await ports.sql((client) => goneMediaPlaces(client, gone)))
@@ -68,6 +73,7 @@ export async function takeGoneMessage(
 /** The scheduled pass: compares the ids due with the desk's, then finishes what is queued. */
 export async function catchUpWithDesk(ports: MediaGonePorts) {
   let compared = 0;
+  if (!ports.desk) return { compared, ...(await finishDue(ports)) };
   const due = await ports.sql((client) => mediaToCompare(client, COMPARED_A_PASS));
   for (const { items, ...world } of due) {
     const missing = await deskMissing(ports.desk, world, items);

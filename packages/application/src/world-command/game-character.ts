@@ -1,5 +1,10 @@
 import type { GameDeclaration } from "@clockgrove/domain";
-import type { ShadowDecider } from "../decision-shadow.js";
+import type { LiveDecisionRecord } from "@clockgrove/kernel";
+import {
+  type ShadowDecider,
+  type ShadowModelOutcome,
+  spentDecisionBudget,
+} from "../decision-shadow.js";
 import type { CharacterMemory } from "./resident-memory.js";
 
 type Seat = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
@@ -10,7 +15,12 @@ export type CharacterModel = (
   ceiling: number,
 ) => ShadowDecider | undefined;
 export interface CharacterAnswers {
-  readonly gameCharacters: readonly { key: string; action?: string; reason?: string }[];
+  readonly gameCharacters: readonly {
+    key: string;
+    action?: string;
+    reason?: string;
+    modelStatus: LiveDecisionRecord["status"];
+  }[];
   readonly revision: string;
 }
 
@@ -38,6 +48,16 @@ export interface CharacterChoice {
 
 function choiceKey({ gameId, phase, seat, index, operand }: CharacterChoice) {
   return JSON.stringify({ gameId, phase, actorId: seat.actorId, index, operand });
+}
+
+export function characterFailure(
+  result: Extract<ShadowModelOutcome, { status: "failed" }> | undefined,
+): "budget" | "invalid" | "off" | "unavailable" {
+  if (!result) return "off";
+  if (spentDecisionBudget(result.code)) return "budget";
+  return result.invalidChoice || result.code === "invalid_output" || result.code === "refused"
+    ? "invalid"
+    : "unavailable";
 }
 
 async function ask(
@@ -74,9 +94,10 @@ async function ask(
     options,
     instructions,
   });
-  return result?.status === "completed" && Object.hasOwn(options, result.label)
-    ? result.label
-    : undefined;
+  if (result?.status !== "completed") return { key, modelStatus: characterFailure(result) };
+  return Object.hasOwn(options, result.label)
+    ? { key, action: result.label, modelStatus: "picked" as const }
+    : { key, modelStatus: "invalid" as const };
 }
 
 // Pause at the first model choice. The pending receipt owns one dispatch, so resume
@@ -98,11 +119,15 @@ export function characterChoices<T>(
         const gameCharacters = [];
         while (!step.done) {
           const key = choiceKey(step.value);
-          const action = await ask(model, commandId, key, step.value, stored).catch(
-            () => undefined,
-          );
-          gameCharacters.push({ key, ...(action && { action }) });
-          step = turns.next(action);
+          const answer: CharacterAnswers["gameCharacters"][number] = await ask(
+            model,
+            commandId,
+            key,
+            step.value,
+            stored,
+          ).catch(() => ({ key, modelStatus: "unavailable" as const }));
+          gameCharacters.push(answer);
+          step = turns.next(answer.action);
         }
         return { revision, gameCharacters };
       },

@@ -9,7 +9,7 @@ import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import type { TellPayload } from "../world/input.js";
 import { tellOfDeed } from "./deeds.js";
 import { holdsDeed, type RegardInput, regardFor } from "./regard.js";
-import { relationshipsOn, startingTrust } from "./relationships.js";
+import { DEFAULT_RELATIONSHIP_POLICY, relationshipsOn, startingTrust } from "./relationships.js";
 
 // The trust floor for telling and fetching in the reference game (docs/deeds.md).
 const TRUSTED = 5000;
@@ -36,6 +36,20 @@ function harmedProperty(belief: BeliefRevisedPayload, holderId: string) {
     !belief.deed.allowed &&
     (kind === "forced" || kind === "took" || kind === "broke")
   );
+}
+
+/** The command fixes who remembers a wrong. Sight and possession are checked at each taking. */
+export function guardingOwners(
+  beliefs: readonly BeliefRevisedPayload[] | undefined,
+  policy = DEFAULT_RELATIONSHIP_POLICY,
+): ReadonlySet<string> {
+  const owners = new Set<string>();
+  for (const belief of beliefs ?? []) {
+    const id = belief.provenance.ownerActorId;
+    if (relationshipsOn(policy, id) && holdsDeed(belief, id) && harmedProperty(belief, id))
+      owners.add(id);
+  }
+  return owners;
 }
 
 /**

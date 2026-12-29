@@ -104,6 +104,8 @@ export interface ConversationResponse {
    * said in, how many of `sources` have their claim said in full by that line's end.
    */
   readonly spoken?: { readonly sentences: number; readonly claims: readonly number[] };
+  /** Owner evidence for a spoken turn answered with the author's line. */
+  readonly plainReason?: "models off" | "budget spent" | "call failed" | "answer not allowed";
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;

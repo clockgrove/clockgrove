@@ -10,12 +10,14 @@
 import { decodeCanonicalNode, type PrincipalId, type WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent, type WorldEvent } from "@clockgrove/domain";
 import {
+  burningSpaces,
   createDeterministicIdSource,
   createWorldSchedules,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   knownOrders,
   serializeNamedRandomState,
+  visitorDark,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -342,6 +344,58 @@ it("sends a character room by room to try a task, and tells the giver when they 
     "arrived hall 130",
     "reported hall 130",
   ]);
+});
+
+it("shared light lets a messenger find the coin only with the lamp box open", async () => {
+  const report = async (fastened: boolean) => {
+    const play = new Play();
+    play.pack = {
+      ...policy,
+      entities: [...policy.entities, label("box")],
+      mobility: {
+        ...policy.mobility,
+        archetypes: policy.mobility.archetypes.map((kind) =>
+          kind.id === "anvil-kind" ? { ...kind, container: { open: false } } : kind,
+        ),
+      },
+      fastenings: [{ id: "lid", kind: "lock", on: { entityId: "box" }, withstands: 5, fastened }],
+    };
+    play.state = createWorldState({
+      ...world,
+      entities: [
+        ...world.entities.filter((item) => item.objectId !== "lamp"),
+        thing("box", "cellar", { archetypeId: "anvil-kind@1" }),
+        thing("lamp", "cellar", {
+          burning: true,
+          containment: { kind: "object", capacity: 1, containerId: "box" },
+        }),
+      ],
+    } as never);
+    play.burning = ["lamp"];
+    const senses = { ...emptyVisitorSenses, burning: play.burning } as never;
+    const dark = visitorDark(play.pack as never, "cellar", play.state, senses);
+    const lookup = (id: string) => play.state.entities.find((thing) => thing.objectId === id);
+    const rooms = [play.state, lookup].map((state) => {
+      expect(burningSpaces(state, senses, play.pack as never, "lamp")).toEqual(
+        fastened ? [] : ["cellar"],
+      );
+      expect(burningSpaces(state, senses, play.pack as never, "box")).toEqual([]);
+      return burningSpaces(state, senses, play.pack as never);
+    });
+    await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
+    await play.until(200);
+    return { dark, rooms, words: play.words() };
+  };
+  expect(await report(true)).toEqual({
+    dark: true,
+    rooms: [[], []],
+    words: ["The keeper says: it was too dark to see in the cellar."],
+  });
+  expect(await report(false)).toEqual({
+    dark: false,
+    rooms: [["cellar"], ["cellar"]],
+    words: ["The keeper says: the coin is in the cellar."],
+  });
 });
 
 it("judges the task by how things are there, not by what the giver believed", async () => {

@@ -1149,6 +1149,7 @@ export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
 };
 
 export interface MediaRequest {
+  readonly appealToken?: string;
   readonly scope: RuntimeScope;
   readonly kind?: MediaKind;
   readonly item?: string;
@@ -1183,7 +1184,10 @@ export function mediaFilters(view: BringingView): MediaFilters {
 }
 
 const scopeKeys = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
-const routeKeys: Record<MediaPath, readonly string[]> = {
+export type MemberMediaPath = MediaPath | "appeal" | "appeal-status";
+const routeKeys: Record<MemberMediaPath, readonly string[]> = {
+  appeal: ["appealToken"],
+  "appeal-status": ["appealToken"],
   status: [],
   consent: ["agree"],
   send: ["kind"],
@@ -1193,13 +1197,13 @@ const routeKeys: Record<MediaPath, readonly string[]> = {
   erase: ["item"],
 };
 
-const uuid = (value: unknown, path: string, what: string): string => {
+export const mediaId = (value: unknown, path: string, what: string): string => {
   const text = string(value, path);
   if (!ITEM_ID.test(text)) throw new ContractDecodeError(path, `expected a ${what}`);
   return text;
 };
 
-export function decodeMediaRequest(route: MediaPath, value: unknown): MediaRequest {
+export function decodeMediaRequest(route: MemberMediaPath, value: unknown): MediaRequest {
   const v = record(value, "media");
   // An erase names its item, the thing it became or the upload it was sent as.
   // A file is asked for by the caller's play, or by the item they brought.
@@ -1219,6 +1223,8 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
     timelineId: v.timelineId,
     spaceId: v.spaceId,
   }) as RuntimeScope;
+  if (route === "appeal" || route === "appeal-status")
+    return { scope, appealToken: mediaId(v.appealToken, "media.appealToken", "appeal token") };
   if (route === "status") return { scope };
   if (route === "send") return { scope, kind: literal(v.kind, ["photo", "sound"], "media.kind") };
   if (route === "consent") {
@@ -1232,16 +1238,16 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
     return {
       scope,
       ...(fields[0] === "item"
-        ? { item: uuid(v.item, "media.item", "desk item id") }
+        ? { item: mediaId(v.item, "media.item", "desk item id") }
         : { event: decodeOpaqueId(v.event, "EventId", "media.event") }),
       ...(v.presents !== undefined && {
         presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
       }),
     };
   if (fields[0] === "uploadId")
-    return { scope, uploadId: uuid(v.uploadId, "media.uploadId", "upload id") };
+    return { scope, uploadId: mediaId(v.uploadId, "media.uploadId", "upload id") };
   if (fields[0] === "thing") return { scope, thing: decodeOpaqueId(v.thing, "ObjectId") };
-  return { scope, item: uuid(v.item, "media.item", "desk item id") };
+  return { scope, item: mediaId(v.item, "media.item", "desk item id") };
 }
 
 /** A send's request, from the address the file is posted to: its body is the file alone. */

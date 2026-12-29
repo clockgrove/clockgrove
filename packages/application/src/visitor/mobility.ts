@@ -15,10 +15,8 @@ import {
   fitPart,
   goneTo,
   type Holder,
-  isCharacter,
   leaveTracks,
   type OwnershipPass,
-  ownerOf,
   passedAlong,
   reduceWorldEvent,
   type Track,
@@ -32,23 +30,21 @@ import {
   bodyKind,
   bodyOf,
   carriedLoad,
-  containerOpen,
-  DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
-  deedChoices,
   feltOnLift,
-  handlingAudience,
+  guardedTaking,
+  guardingOwners,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
   neededUntilNow,
   type Possession,
+  type RelationshipPolicy,
   recallWitnesses,
   replayVisitorSense,
   residentUses,
   settleSupports,
   spentDwells,
-  thingsInside,
   usesVisitorHandles,
   VISITOR_BODY_KIND,
   type VisitorMap,
@@ -514,54 +510,32 @@ export function refusedMovement(
   return { ...refused(movement), mobility: movement.evidence };
 }
 
+export function propertyGuards(locked: VisitorAct["locked"], policy?: RelationshipPolicy) {
+  const held = locked.guardEvidence;
+  if (!held?.length && !locked.guardEvidenceFor) return undefined;
+  return (owners: readonly string[]) =>
+    guardingOwners(held ?? locked.guardEvidenceFor?.(owners), policy);
+}
+
 /** Only a present owner who knows of harm to their property can intervene. */
 export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
-  const deeds = act.perception?.policy.deeds;
-  const held = act.locked.guardEvidence;
-  if (!deeds?.encounters?.includes("guard") || (!held?.length && !act.locked.guardEvidenceFor))
-    return;
-  const inside = thingsInside(act.state, objectId, (container) =>
-    containerOpen(act.policy.mobility, container),
-  );
-  const { seen, reduced } = handlingAudience(
-    act.state,
-    act.spaceId,
-    act.policy,
-    act.senses,
-    act.perception?.policy,
-    objectId,
-    taking ? undefined : act,
-    taking,
-  );
-  const owners = new Set<string>();
-  for (const thingId of [objectId, ...inside]) {
-    const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
-    if (owner?.kind !== "character" || owner.objectId === taking) continue;
-    if (!seen.includes(owner.objectId) && !reduced.includes(owner.objectId)) continue;
-    const resident = findEntity(act.state.entities, owner.objectId);
-    if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
-    owners.add(owner.objectId);
-  }
-  if (!owners.size) return;
-  const beliefs = held ?? act.locked.guardEvidenceFor?.([...owners]);
-  if (!beliefs?.length) return;
-  for (const holderId of owners) {
-    const choice = deedChoices({
-      holderId,
-      at: Number(act.state.simulationTime),
-      deeds,
-      beliefs,
-      policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
-      relationships: [],
-      quiet: new Set(),
-      away: new Set(),
-    });
-    if (choice.guard)
-      return {
-        ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
-        visitorDenial: "policy-denied",
-      };
-  }
+  if (
+    guardedTaking(
+      act.state,
+      act.policy,
+      act.behavior.policy.ownership,
+      propertyGuards(act.locked, act.perception?.relationships),
+      act.perception?.policy,
+      act.spaceId,
+      act.senses,
+      objectId,
+      { visitor: act, residentId: taking },
+    )
+  )
+    return {
+      ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
+      visitorDenial: "policy-denied",
+    };
   return undefined;
 }
 
@@ -588,8 +562,14 @@ export function moveThing(
   if (target) return target;
   const moved = movePossessions(act, held, action, undefined, accepting?.recipient);
   const lifted = () =>
-    action.kind === "pickup"
-      ? feltOnLift(act.policy, act.current, act, action.objectId)
+    action.kind === "pickup" || action.kind === "removeFromContainer"
+      ? feltOnLift(
+          act.policy,
+          act.current,
+          act,
+          action.objectId,
+          action.kind === "pickup" ? "pickup" : { containerId: action.containerId },
+        )
       : undefined;
   if (!moved.ok) {
     const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;

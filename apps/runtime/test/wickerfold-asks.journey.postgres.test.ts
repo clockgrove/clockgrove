@@ -2,7 +2,7 @@
 // test-seconds: 40
 // test-claim: A Wickerfold grower a guest asks waters her plot, accepts its trade and declines what her
 //  world refuses her, and answers for no claim that went unheard, with it or past what is said aloud; a muted guest is refused; past the owner's budget or with models off she says
-//  her author's plain line, and the guest is told no cause.
+//  her author's plain line, and only the owner's run records why.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -49,6 +49,7 @@ const water = (plot: string) => ({
 });
 
 function answer(asked: string, prompt: string) {
+  if (asked.includes("An impossible answer")) return { reply: false };
   if (asked.includes("Who can hear us"))
     return {
       reply: [
@@ -107,8 +108,13 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const talk = async (text: string, token = asker.token) =>
         (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
 
+      const recorded = (summary: string) =>
+        sql(
+          `SELECT count(*) FROM clockgrove.run_steps WHERE kind='model_attempt' AND summary=$$${summary}$$`,
+        );
       // She knows that what a guest and she say is said aloud.
       expect((await talk("Who can hear us?")).outcome.reply.text).toBe("Anyone near us.");
+      expect(await recorded("Model answered")).toBe("1");
 
       // She does what she may, and declines by the world's rules what is not hers to do.
       const watered = await talk("Please water your plot.");
@@ -207,6 +213,9 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       expect(await answers()).toBe(before);
       await mute(false);
 
+      expect((await talk("An impossible answer")).outcome.reply).toEqual(plainly.reply);
+      expect(await recorded("Author's line (answer not allowed)")).toBe("1");
+
       // Past the owner's budget she gives her author's plain line, aloud, and asks no model.
       const budget = {
         scope: "world",
@@ -225,6 +234,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const refused = await talk(HELLO);
       expect(refused.outcome).toEqual(plainly);
       expect(model.turns).toBe(spent);
+      expect(await recorded("Author's line (budget spent)")).toBe("1");
     });
   });
 
@@ -240,6 +250,15 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const { token } = (await call("shared_join")).value;
       const talk = { token, personId: "wick.bettany", text: HELLO };
       expect((await call("shared_talk", talk)).value.outcome).toEqual(plainly);
+      expect(
+        (
+          await database.psqlQuery(
+            fixture.tools,
+            fixture.environment,
+            "SELECT summary FROM clockgrove.run_steps WHERE kind='model_attempt'",
+          )
+        ).trim(),
+      ).toBe("Author's line (models off)");
       // Asked how she knows, and asked again, the line she answers for is still her author's.
       for (const text of ["How do you know?", "But how do you know that?"])
         expect((await call("shared_talk", { ...talk, text })).value.outcome.reply).toEqual({

@@ -91,7 +91,7 @@ export function registerMediaTools(
       {
         description,
         inputSchema: fromJsonSchema(inputSchema),
-        annotations: { readOnlyHint: name === "media_status" },
+        annotations: { readOnlyHint: name === "media_status" || name === "media_appeal_status" },
         ...(hidden && { _meta: appOnly }),
       },
       async (args) => {
@@ -118,6 +118,19 @@ export function registerMediaTools(
     "Says where a file you sent stands: `upload.state`, and once it `passed`, `upload.item` with its `words`. Then `command_submit` with `visitor.bring` and that item brings it into the world.",
     object({ scope, uploadId: { type: "string", pattern: "^[0-9a-f-]{36}$" } }),
     asks("collect"),
+  );
+  const appeal = object({ scope, appealToken: { type: "string", pattern: "^[0-9a-f-]{36}$" } });
+  tool(
+    "media_appeal",
+    "Appeal your own refused recording using the appealToken returned by media_send.",
+    appeal,
+    asks("appeal"),
+  );
+  tool(
+    "media_appeal_status",
+    "Read your appeal's status (open, upheld or overturned).",
+    appeal,
+    asks("appeal-status"),
   );
   tool(
     SEND,

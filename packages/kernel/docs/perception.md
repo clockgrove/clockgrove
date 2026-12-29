@@ -98,6 +98,14 @@ The `perception` section of [evidence reports](evidence.md#evidence-report-files
 
 [word-budget]: # (120)
 
+## Shared loads
+
+Resolve a lift or set-down where the load stands and a carry at both ends. Only a lit view
+through the resident’s own senses identifies the bearers and load. A listener without that
+view hears an indistinct noise. Examination and failed attempts are silent gestures.
+
+[word-budget]: # (49)
+
 ## Anchored observers and sound through exits
 
 `resolveAnchoredPerception(state, source, policy, anchor)` uses post-event state, authorized

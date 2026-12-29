@@ -168,6 +168,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         personaId,
         visitorDark(policy, spaceId, state, senses),
         act.perception?.policy,
+        policy,
       ),
     };
     const lifecycle = causedEvents(act, state, looked.learned ?? []);

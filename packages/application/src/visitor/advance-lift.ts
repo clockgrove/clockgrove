@@ -2,6 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PersonEventData, personOf, visitorKey } from "@clockgrove/domain";
 import {
   decideLiftAccept,
+  feltOnLift,
   firstRousing,
   resolveVisitorTarget,
   sensesOf,
@@ -98,7 +99,11 @@ export function advanceLift(
   if (!result.ok) return;
   const warning = confirmFalls(act, result.record.notices);
   if (warning) return warning;
-  const append = act.append(VISITOR_TRANSITION, null, result.record);
+  const examined = feltOnLift(policy, act.current, act, objectId, "together");
+  const append = act.append(VISITOR_TRANSITION, null, {
+    ...result.record,
+    ...(examined && { receipt: { examined } }),
+  });
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
   // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.
   const replied = append.events.filter(

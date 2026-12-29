@@ -81,6 +81,9 @@ it("releases known names without a model and keeps discoveries personal", async 
   expect(await ada.ask("nudge")).toBe("Look at the Hammer.");
   expect(await ada.ask("pointer")).toBe("Look again.");
   expect(await ada.ask("answer")).toBe("Look again.");
+  expect(
+    (await call("play_hint", { token: ada.token, history: true })).value.history[0],
+  ).toMatchObject({ modelStatus: "off", ruling: "unknown-name" });
   await ada.act({ kind: "touch" });
   expect(await ada.ask("pointer")).toBe("Pick up the AXE!");
   expect(await ada.ask("answer")).toBe("Look again.");
