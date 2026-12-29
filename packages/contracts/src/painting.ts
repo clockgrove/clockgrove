@@ -1,3 +1,9 @@
+/**
+ * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
+ * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
+ */
+export const DEFAULT_READER = "google/gemini-3-flash";
+
 // Bump whenever the painting request or its acceptance rules change.
 export const PAINTING_RECIPE = 1;
 

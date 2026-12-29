@@ -29,8 +29,10 @@
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- After worktree integration, relocation or removal, rebuild launchers with
+- After moving or removing a worktree, rebuild launchers with
   `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
+  If hoisted links still point to a deleted checkout, move `node_modules/.pnpm/node_modules` and
+  `node_modules/.modules.yaml` aside together and repeat the command. pnpm can otherwise reuse broken links.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
 - Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
 

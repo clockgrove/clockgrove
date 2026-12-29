@@ -99,11 +99,7 @@ export interface Transcriber extends CostCeiling {
   ): Promise<{ readonly text: string; readonly times?: TranscriptTimes } & Costed>;
 }
 
-/**
- * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
- * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
- */
-export const DEFAULT_READER = "google/gemini-3-flash";
+export { DEFAULT_READER } from "@clockgrove/contracts";
 /** A picture or sound in memory. */
 export interface MadeMedia {
   readonly bytes: Uint8Array;
