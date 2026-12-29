@@ -42,15 +42,17 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   const denied = await inspect(world.player.credential);
   expect(denied.status).toBe(403);
   expect(await denied.text()).not.toContain(player.personaId);
-  const view = await new WorldClient(world.origin).inspectResidentBeliefs(
-    async () => world.owner.credential,
-    {
-      version: 1,
-      ...decodeBrowserScope(world.scope),
-      actorId: decodeOpaqueId(actorId, "ObjectId"),
-    },
-    new AbortController().signal,
-  );
+  const read = (scope: unknown) =>
+    new WorldClient(world.origin).inspectResidentBeliefs(
+      async () => world.owner.credential,
+      {
+        version: 1,
+        ...decodeBrowserScope(scope),
+        actorId: decodeOpaqueId(actorId, "ObjectId"),
+      },
+      new AbortController().signal,
+    );
+  const view = await read(world.scope);
   const name = "Guest " + player.personaId.slice(14, 20);
   const shoved = view.beliefs.filter((b) => b.revision.proposition.relation === "shoved");
   expect(shoved).toMatchObject([
@@ -72,6 +74,20 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     }),
   );
   expect(JSON.stringify(view)).not.toContain(other.personaId);
+  const solo = (await call("start_world", { entry: "one" })).value;
+  const acted = await call("play_act", {
+    token: solo.token,
+    action: { kind: "shove", characterId: actorId },
+  });
+  expect(acted.value.outcome).toMatchObject({ status: "committed" });
+  const privateView = await read(solo.world);
+  expect(privateView.regard).toContainEqual(
+    expect.objectContaining({ personId: solo.personaId, response: "avoid" }),
+  );
+  expect(JSON.stringify(privateView)).not.toContain(player.personaId);
+  expect(privateView.beliefs.map((b) => b.revision.beliefId)).not.toContain(
+    shoved[0]!.revision.beliefId,
+  );
   expect(
     JSON.parse(
       await adminSql(
@@ -82,6 +98,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   ).toMatchObject([
     { principal_id: world.owner.principalId, decision: "deny" },
     { principal_id: world.player.principalId, decision: "deny" },
+    { principal_id: world.owner.principalId, decision: "allow", reason_code: "served" },
     { principal_id: world.owner.principalId, decision: "allow", reason_code: "served" },
   ]);
 });
