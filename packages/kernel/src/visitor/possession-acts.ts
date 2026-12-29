@@ -1,29 +1,24 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
-  borneBy,
   bracesAfter,
   characterHolder,
   fitPart,
   type Holder,
-  handsOnWays,
   heldForSomeone,
   isBorne,
   personaHolder,
   type WorldEntity,
-  type WorldState,
 } from "@clockgrove/domain";
 import { withFastenings } from "./fastenings.js";
 import {
-  bodyOf,
   type CarryingRefusal,
   capital,
   carriedLoad,
+  carryingFor,
   fitDenial,
-  freeHands,
   peopleToLift,
   thingName,
   tooMuchWhy,
-  VISITOR_BODY_KIND,
   visitorFact,
 } from "./loads.js";
 import { consentDenial } from "./owning.js";
@@ -44,12 +39,6 @@ import { visitorItemById } from "./things.js";
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
 const doerOf = ({ asked, personaId }: Visitor): Holder =>
   asked ? characterHolder(personaId as string as ObjectId) : personaHolder(personaId);
-
-/** What someone bears with others, which their hands and strength count beside what they hold. */
-export function sharedBy(state: WorldState, person: Holder): readonly ObjectId[] {
-  const lift = borneBy(state, person);
-  return lift === undefined ? [] : [lift.objectId];
-}
 
 /** The outermost thing `id` is in, or itself. */
 function outermostOf(entities: ReadonlyMap<string, WorldEntity>, id: string): string {
@@ -75,7 +64,15 @@ function begin(
   policy = withFastenings(policy, current.state);
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
-  const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));
+  const capacity = carryingFor(
+    policy,
+    state,
+    doerOf(visitor),
+    visitor.asked?.body,
+    visitor.steadying,
+    visitor.shared,
+  );
+  const { shared, body: visitorBody } = capacity;
   const observer = visitor.asked?.by ?? personaId;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
@@ -190,8 +187,6 @@ function begin(
   const { objects, evidence, refuse, refusal } = examine(moving);
   if (refusal) return refusal;
 
-  const reserved = visitor.steadying ?? handsOnWays(state, doerOf(visitor));
-  const visitorBody = freeHands(bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND), reserved);
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -399,11 +394,11 @@ function begin(
         "too-much",
         `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
       );
-    if (!policy.carrying && !(state.waySupport && reserved)) return undefined;
+    if (!capacity.checked) return undefined;
     const after = { ...state, entities: placed(undefined) };
-    const load = carriedLoad(policy, after, visitorBody, [...inventory, id], shared);
+    const load = capacity.load([...inventory, id], after);
     if (load.band === "too-much") {
-      const alone = carriedLoad(policy, after, visitorBody, [id], shared);
+      const alone = capacity.load([id], after);
       return refuse(
         "too-much",
         `${what} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(id, alone.band !== "too-much")}`,
