@@ -23,12 +23,9 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
-  UNSEEN,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
-  visitorBodySenses,
-  visitorDark,
   visitorHandle,
   visitorInventory,
   visitorItem,
@@ -46,7 +43,13 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
-import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
+import {
+  type Named,
+  type VisitorOffer,
+  type VisitorScene,
+  visitorScene,
+  visitorSight,
+} from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -83,11 +86,10 @@ export interface VisitorRefereePair {
   readonly targetId: ObjectId;
 }
 
-function candidates({ policy, current, visitor }: Context) {
-  const lit =
-    visitor.spaceId &&
-    visitorBodySenses(policy).includes("sight") &&
-    !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+function candidates(
+  { policy, current, visitor }: Context,
+  { lit, named }: ReturnType<typeof visitorSight>,
+) {
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
@@ -97,14 +99,14 @@ function candidates({ policy, current, visitor }: Context) {
     if (spaceId !== visitor.spaceId) return [];
     const item = visitorItemById(policy, objectId);
     if (!item) return [];
-    const view = visitorItem(policy, visitor, item, !!lit, entity);
+    const view = visitorItem(policy, visitor, item, lit, entity);
     return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
       ? [
           {
             objectId,
             item,
             id: view.id,
-            description: `${view.name}: ${lit ? view.description : UNSEEN}`,
+            description: named(view),
           },
         ]
       : [];
@@ -116,13 +118,13 @@ type Offer = Effect & Partial<VisitorRefereePair>;
 
 type Hints = Partial<VisitorRefereePair> & { readonly onlyNamed?: true };
 
-function selectionMenu(context: Context, hints: Hints) {
+function selectionMenu(context: Context, hints: Hints, sight: ReturnType<typeof visitorSight>) {
   const { policy, current, visitor, lifecycle } = context;
   const { conditions, offers: discoveries } = hints.onlyNamed
     ? { conditions: [], offers: [] }
     : visitorRefereeDiscoveryChoices(policy, current, visitor);
   const offers: Offer[] = [...discoveries];
-  const items = candidates(context);
+  const items = candidates(context, sight);
   const tools = items.filter(
     ({ item, objectId }) =>
       item.toolUses?.includes("strike") && (!hints.toolId || hints.toolId === objectId),
@@ -240,10 +242,7 @@ export function prepareVisitorReferee(
   const pair = !hints.onlyNamed && toolId && targetId ? { toolId, targetId } : undefined;
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
-  const description = (id: ObjectId) => {
-    const item = visitorItemById(policy, id)!;
-    return `${item.name}: ${item.description}`;
-  };
+  const sight = visitorSight(policy, current.state, visitor);
   const { tenantId, worldId, timelineId, partitionId, revision } = current.state;
   return {
     ok: true,
@@ -258,14 +257,14 @@ export function prepareVisitorReferee(
       spaceId: visitor.spaceId,
       ...(eligible && pair
         ? {
-            tool: description(pair.toolId),
-            target: description(pair.targetId),
+            tool: sight.named(visitorItemById(policy, pair.toolId)!),
+            target: sight.named(visitorItemById(policy, pair.targetId)!),
             ...((eligible.conditions.length || !eligible.offers.length) && {
               conditions: eligible.conditions,
               offers: eligible.offers,
             }),
           }
-        : selectionMenu(context, hints)),
+        : selectionMenu(context, hints, sight)),
       ...(menu && { menu }),
     },
     ...(pair && { pair }),
@@ -574,7 +573,7 @@ export function settleVisitorReferee(
         (offer.kind !== "mark" || ("grade" in effect && effect.grade === offer.grade)),
     );
     if (!selected?.toolId || !selected.targetId) return notOffered();
-    const items = candidates(context);
+    const items = candidates(context, sight);
     const tool = items.find((item) => item.id === toolId);
     const target = items.find((item) => item.id === targetId);
     if (!tool || !target) {
