@@ -34,6 +34,7 @@ import {
   gameNotice,
   HARM_RESOLVER,
   HOLDING_ALONE,
+  type PerceivedSource,
   ROUND_ALONE,
   readScenePerceptions,
 } from "./scene-perceptions.js";
@@ -87,6 +88,11 @@ interface Evidence {
   reasonCode: string;
   modality: string;
   cause: string | undefined;
+}
+
+function guestCause(source: PerceivedSource) {
+  const id = source.causationId ?? source.attribution?.immediateCauseId;
+  return id && guestCitation(id);
 }
 
 function openEvents(
@@ -264,7 +270,7 @@ export async function readGuestPerceptions(
               if (mine && (admitted || event.type === VISITOR_TRANSITION))
                 own.set(guestCitation(event.eventId), {
                   text: mine,
-                  cause: event.causationId && guestCitation(event.causationId),
+                  cause: guestCause(event),
                 });
             },
             transition(_before, _at, event, onRound) {
@@ -328,20 +334,19 @@ export async function readGuestPerceptions(
                     ...heardDoor(frame),
                     ...subject,
                   };
-            const { eventId, causationId } = source;
+            const { eventId } = source;
             if (history) {
               history.perceived(eventId, "speech" in item ? item.speech : undefined);
               return;
             }
+            const citation = guestCitation(eventId);
             if (eventIds) {
               // A public description of the same event must not displace a personal injury.
-              const citation = guestCitation(eventId);
-              const cause = causationId ?? source.attribution?.immediateCauseId;
               if (!evidence.get(citation)?.injury)
                 evidence.set(citation, {
                   injury: frame.resolverVersion === HARM_RESOLVER,
                   visible: { ...item, eventId: citation },
-                  cause: cause && guestCitation(cause),
+                  cause: guestCause(source),
                   origin:
                     frame.detailLevel === "full" && current?.id === eventId
                       ? current.origin
@@ -350,9 +355,6 @@ export async function readGuestPerceptions(
                   modality: frame.modality,
                 });
             } else {
-              const citation = source.type?.startsWith("character.")
-                ? guestCitation(eventId)
-                : eventId;
               items.push({ ...item, eventIds: [citation] });
               if (page) {
                 count++;

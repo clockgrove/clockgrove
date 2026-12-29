@@ -70,17 +70,18 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     expect(result.outcome, JSON.stringify(action)).toMatchObject({ status: "committed" });
     return result.items;
   };
-  for (const args of [
-    { day: 1 },
-    { thing: keeper, day: 1 },
-    { eventIds: ["x"], before: "x" },
-    { before: "x" },
-  ]) {
+  for (const [args, reason] of [
+    [{ day: 1 }, "Pass day with eventIds alone."],
+    [{ thing: keeper, day: 1 }, "Pass day with eventIds alone."],
+    [{ eventIds: ["x"], before: "x" }, "Pass before with thing alone."],
+    [{ before: "x" }, "Pass before with thing alone."],
+    [{ thing: keeper, eventIds: ["x"] }, "Pass eventIds or thing, not both."],
+    [{ gameId: "x", thing: keeper }, "Pass gameId alone."],
+    [{ damage: true, gameId: "x" }, "Pass damage alone."],
+  ] as const) {
     const result = await call("play_why", { token, ...args });
-    expect(result.value).toMatchObject({
-      error: "invalid_tool_input",
-      reason: "day" in args ? "Pass day with eventIds alone." : "Pass before with thing alone.",
-    });
+    expect(result.error).toBe(true);
+    expect(result.value).toMatchObject({ error: "invalid_tool_input", reason });
   }
   const { read } = journalOf(world);
   const last = async (type: string) =>
