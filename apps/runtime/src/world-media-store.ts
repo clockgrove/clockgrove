@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type PaintingScene } from "@clockgrove/contracts";
 import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -7,7 +7,15 @@ import {
 
 type Connection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
+export interface ShelfPrivacy {
+  personal: boolean;
+  personas: string[];
+  things: string[];
+  persona?: string;
+}
+
 export interface MediaRequest {
+  readonly shelf?: ShelfPrivacy & { scene: PaintingScene };
   /** Stable authenticated holder, scoped to the game or membership. */
   readonly holder: string;
   readonly medium: "picture" | "sound";
@@ -21,6 +29,8 @@ export interface MediaRequest {
 }
 
 interface MediaBill {
+  readonly rejection?: "budget" | "busy" | "verification";
+  readonly drawing?: Uint8Array;
   readonly spentMicrousd: number | "unknown";
   /** Only checked, finished results are reusable. */
   readonly frame?: Uint8Array;
@@ -28,7 +38,8 @@ interface MediaBill {
 
 export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
-  | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" | "failed" };
+  | { status: "refused" | "superseded" | "spent" | "attempted" | "pending" }
+  | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
 export function worldMediaStore(
@@ -53,10 +64,10 @@ export function worldMediaStore(
     });
   }
 
-  return async (
+  async function requestMedia(
     request: MediaRequest,
     run: (limitMicrousd: number) => Promise<MediaBill>,
-  ): Promise<Outcome> => {
+  ): Promise<Outcome> {
     const { holder, medium, moment, limitMicrousd, automatic } = request;
     if (
       !Number.isSafeInteger(limitMicrousd) ||
@@ -68,17 +79,33 @@ export function worldMediaStore(
       !(await request.allowed())
     )
       return { status: "refused" };
+    const { shelf } = request;
+    if (shelf && (automatic || request.collect)) return { status: "refused" };
     const dispatch = request.collect ? null : crypto.randomUUID();
-    const admission = (await transaction(
-      "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-      [holder, medium, moment, dispatch, allowanceMicrousd, limitMicrousd, automatic],
-    )) as
+    const admission = (
+      shelf
+        ? await transaction("SELECT * FROM clockgrove.begin_media_shelf($1,$2,$3,$4,$5,$6,$7,$8)", [
+            holder,
+            moment,
+            dispatch,
+            allowanceMicrousd,
+            limitMicrousd,
+            JSON.stringify(shelf),
+          ])
+        : await transaction(
+            "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            [holder, medium, moment, dispatch, allowanceMicrousd, limitMicrousd, automatic],
+          )
+    ) as
       | { status: "kept"; result: Uint8Array }
+      | { status: "failed"; failure_reason: string }
       | { status: "spent" | "attempted" | "pending" | "refused" | "reserved" };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
         : { status: "refused" };
+    if (admission.status === "failed")
+      return { status: "failed", lost: admission.failure_reason !== "verification" };
     if (admission.status !== "reserved") return { status: admission.status };
 
     if (!dispatch) return { status: "refused" };
@@ -97,6 +124,23 @@ export function worldMediaStore(
         ? spent
         : null;
     const frame = bill.frame;
+    if (shelf) {
+      const { settled } = (await transaction(
+        "SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6) AS settled",
+        [dispatch, cost, frame ?? null, bill.rejection ?? (frame ? null : "failed")],
+      )) as { settled: boolean };
+      if (!settled) return { status: "refused" };
+      if (bill.rejection === "budget") return { status: "spent" };
+      if (bill.rejection === "busy") return { status: "failed" };
+      if (!frame)
+        return {
+          status: "failed",
+          attempt: dispatch,
+          lost: bill.rejection !== "verification",
+          ...(bill.drawing && { drawing: bill.drawing }),
+        };
+      return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
+    }
     const { current } = (await transaction(
       "SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5) AS current",
       [dispatch, cost, frame ?? null],
@@ -104,5 +148,18 @@ export function worldMediaStore(
     if (!current) return { status: "superseded" };
     if (!frame) return { status: "failed" };
     return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
-  };
+  }
+
+  return Object.assign(requestMedia, {
+    async tellFailure(job: string, holder: string) {
+      const result = (await transaction(
+        "SELECT clockgrove.tell_media_failure($1,$2,$3,$4) AS told",
+        [job, holder],
+      )) as { told: boolean };
+      return result.told;
+    },
+    async eraseThing(id: string) {
+      await transaction("SELECT clockgrove.delete_media_shelf_thing($1,$2,$3)", [id]);
+    },
+  });
 }

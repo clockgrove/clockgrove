@@ -27,6 +27,12 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
+    PERFORM clockgrove.begin_media_shelf('tenant-a','world-a','player','scene',
+      '00000000-0000-0000-0000-000000000001',1000,1,'{"personal":false}');
+    RAISE EXCEPTION 'player admitted a painting directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.retire_physical_branch('tenant-a','world-a','timeline-a');
     RAISE EXCEPTION 'person retired physical history';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -229,6 +235,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_desk_gone', 'none'),
   ('clockgrove', 'media_forgettings', 'none'),
   ('clockgrove', 'media_search_items', 'none'),
+  ('clockgrove', 'media_shelf', 'none'),
+  ('clockgrove', 'media_shelf_withdrawals', 'none'),
   ('clockgrove', 'media_writings', 'none'),
   ('clockgrove', 'member_news', 'none'),
   ('clockgrove', 'member_news_addresses', 'none'),
