@@ -210,7 +210,10 @@ it("gives no keyhole hint for a carried burned key", async () => {
     reason: expect.stringContaining("Something you carry might fit the keyhole."),
   });
   const locked = tryDoor(burned(state, "key"));
-  expect(locked).toMatchObject({ code: "fastened", reason: expect.not.stringContaining("keyhole") });
+  expect(locked).toMatchObject({
+    code: "fastened",
+    reason: expect.not.stringContaining("keyhole"),
+  });
   expect(locked).toEqual(tryDoor(state, []));
 });
 
