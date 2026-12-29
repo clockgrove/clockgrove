@@ -2,6 +2,7 @@
 // test-seconds: 31
 // test-claim: Guest acts carry signed confirmations and corrections through the same dispatch, including new acts.
 // test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import "../src/guest-tools/index.js";
@@ -105,12 +106,13 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         "correction",
       );
       await clear("shared_order", { characterId: "beacon.pilot", ...errand }, "confirmation");
-      const orders = await town.sql(`SELECT json_agg(payload ORDER BY payload->>'objectId')
+      const orders =
+        await town.sql(`SELECT json_agg(payload->'kernelEvent' ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='order.given'`);
-      expect(JSON.parse(orders || "[]")).toMatchObject(
+      const recorded: unknown[] = JSON.parse(orders || "[]");
+      expect(recorded.map((event) => decodeCanonicalNode(event))).toMatchObject(
         ["beacon.master", "beacon.pilot"].map((objectId) => ({
-          objectId,
-          order: { task: { kind: "tell", text: phone } },
+          payload: { objectId, order: { task: { kind: "tell", text: phone } } },
         })),
       );
       for (const kind of ["say", "emote"]) {
