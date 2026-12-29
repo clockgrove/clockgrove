@@ -5,7 +5,7 @@ import {
   perceiveVisitorSpeech,
   type SpeechSource,
   type VisitorClaim,
-  visitorDark,
+  visitorActHidden,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from "../events.js";
@@ -204,7 +204,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
         state,
         spaceId,
         act.personaId,
-        visitorDark(policy, spaceId, state, act.senses),
+        visitorActHidden(state, spaceId, act, policy, act.senses),
         act.perception?.policy,
         policy,
       ),

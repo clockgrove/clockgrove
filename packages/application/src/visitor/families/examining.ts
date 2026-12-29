@@ -8,7 +8,7 @@ import {
   perceiveVisitorSpeech,
   type SpeechSource,
   validSpeechText,
-  visitorDark,
+  visitorActHidden,
   visitorRoomSight,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
@@ -164,7 +164,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         state,
         spaceId,
         personaId,
-        visitorDark(policy, spaceId, state, senses),
+        visitorActHidden(state, spaceId, act, policy, senses),
         act.perception?.policy,
         policy,
       ),
