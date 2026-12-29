@@ -18,15 +18,15 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
   optional: ["waitMs"],
   async run(shared, { token, after, waitMs = 0 }) {
     const deadline = nowDate().getTime() + waitMs;
-    const scope = await shared.scopeOf(token);
+    const admitted = shared.scopeOf(token);
     // Unlike observe, this read never retries catch-up beyond the app's deadline.
-    const read = () =>
+    const read = (scope: Awaited<typeof admitted>) =>
       shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
         version: 1,
         ...scope,
         after,
       });
-    if (!waitMs) return read();
+    if (!waitMs) return read(await admitted);
     const empty = { version: 1, items: [], speech: [], perceived: [], next: after };
     const remaining = () => Math.max(0, deadline - nowDate().getTime());
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,9 +34,12 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
       timer = setTimeout(() => resolve(empty), remaining());
     });
     try {
+      // A slow admission may use the whole wait. Never read with an unverified scope.
+      const scope = await Promise.race([admitted, timeout]);
+      if (scope === empty) return empty;
       let last = false;
       while (remaining()) {
-        const result = await Promise.race([read(), timeout]);
+        const result = await Promise.race([read(scope), timeout]);
         if (result === empty || list(result.items).length) return result;
         if (last) break;
         // Match the event cadence. In the final second reserve half the time

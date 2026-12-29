@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 35
+// test-seconds: 45
 // test-claim: Living MCP events replay a player's look and seat notices, and stop with access.
 // test-reason: Poll, push, waiting and reconnection share a real town and a private world.
 import { expect, it } from "vitest";
@@ -98,11 +98,16 @@ it("follows only the player's items and endings across disconnects", { timeout: 
   expect(await follow(heard.next, 300)).toMatchObject({ items: [], next: heard.next });
   // Allow one local HTTP round trip outside the server wait.
   expect(Date.now() - began).toBeLessThan(500);
+  const third = await ask("play_join");
+  const beforeWhisper = await follow(heard.next);
+  await act(other.token, { kind: "whisper", personId: third.personaId, text: "Between us." });
+  expect(await follow(beforeWhisper.next)).toMatchObject({ items: [], next: beforeWhisper.next });
   await act(other.token, { kind: "carry", act: "pickup", thingId: "beacon.hammer" });
   await act(other.token, { kind: "light", target: "beacon.hammer" });
   await act(other.token, { kind: "go", exit: "north" });
   const look = await ask("play_look", { token });
   expect(look.items[0]).toEqual(first);
+  expect(JSON.stringify(look.items)).not.toContain("Between us.");
   expect(look.items).toContainEqual(
     expect.objectContaining({
       category: "hearing",
