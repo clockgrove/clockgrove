@@ -7,7 +7,6 @@ import {
   type R2BucketLike,
   sha256Hex,
 } from "@clockgrove/persistence";
-import type { DurableObjectNamespace } from "./cloudflare-entry.js";
 import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import { checkUpload } from "./media-container.js";
 import type { DeskAccess } from "./media-desk.js";
@@ -199,7 +198,10 @@ export interface PlayerMediaEnvironment {
   HYPERDRIVE?: { connectionString: string };
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
-  MEDIA_CHECK_CONTAINERS?: DurableObjectNamespace<Slot>;
+  MEDIA_CHECK_CONTAINERS?: {
+    idFromName(name: string): { toString(): string };
+    get(id: { toString(): string }): Slot;
+  };
   MEDIA_CHECK_SLOT?: Slot | undefined;
   PLAYER_MEDIA_ASSET?: Slot | undefined;
   LOCAL_PLAYER_FILES?: Slot | undefined;

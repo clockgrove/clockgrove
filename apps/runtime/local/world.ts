@@ -25,6 +25,7 @@ import {
   PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldProvisioningStore,
   type R2BucketLike,
+  type R2ObjectEraser,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
@@ -205,7 +206,7 @@ export interface LocalWorldOptions {
     | {
         settings: import("../src/player-media-intake.js").PlayerMediaSettings;
         slot?: { fetch(request: Request): Promise<Response> };
-        bucket?: import("../src/cloudflare-entry.js").R2BucketBinding;
+        bucket?: R2BucketLike & R2ObjectEraser;
         asset?: (id: string) => Promise<Response>;
       }
     | undefined;
