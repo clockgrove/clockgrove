@@ -1,0 +1,80 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import type { RuntimeScope } from "./types.js";
+
+export type HistoryRequest =
+  | { save: { id: string; kind: string; outcome: Record<string, unknown> } }
+  | { refusalId: string }
+  | { recent: number; beforeAct?: string }
+  | { last: true };
+
+/** Only the in-process play adapter can attach a receipt to a perception request. */
+export const historyRequests = new WeakMap<Request, HistoryRequest>();
+
+export async function playerHistory(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  request: HistoryRequest,
+  position: { partitionId: string; sequence: bigint },
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const destination = [scope.worldId, scope.timelineId];
+    if ("save" in request) {
+      const { id, kind, outcome } = request.save;
+      await client.query(
+        `INSERT INTO clockgrove.player_history
+         (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+         VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),$3,$4,$5,$6)
+         ON CONFLICT DO NOTHING`,
+        [
+          ...destination,
+          id,
+          position.partitionId,
+          position.sequence.toString(),
+          JSON.stringify({ kind, outcome }),
+        ],
+      );
+      return { recorded: true };
+    }
+    const owner = `tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
+      AND principal_id=clockgrove.runtime_principal_id()`;
+    const page = "recent" in request;
+    const lookup = "refusalId" in request;
+    const limit = page ? request.recent : 1;
+    const before = page && request.beforeAct;
+    const { rows } = await client.query(
+      `SELECT act_id,summary,partition_id,through_sequence::text FROM clockgrove.player_history
+       WHERE ${owner}
+       ${lookup ? "AND act_id=$4" : before ? `AND position < (SELECT position FROM clockgrove.player_history WHERE ${owner} AND act_id=$4)` : ""}
+       ORDER BY position DESC LIMIT $3`,
+      [
+        ...destination,
+        limit + Number(page),
+        ...(lookup ? [request.refusalId] : before ? [before] : []),
+      ],
+    );
+    const acts = rows as {
+      act_id: string;
+      summary: { kind: string; outcome: { status: string } };
+      partition_id: string;
+      through_sequence: string;
+    }[];
+    if (page) {
+      const items = acts.slice(0, limit).reverse();
+      return {
+        acts: items.map((row) => row.summary),
+        ...(acts.length > limit && { earlierAct: items[0]!.act_id }),
+      };
+    }
+    const row = acts[0];
+    if (row?.summary.outcome.status !== "refused") return {};
+    if (
+      !lookup &&
+      (row.partition_id !== position.partitionId ||
+        BigInt(row.through_sequence) < position.sequence)
+    )
+      return {};
+    return { refusal: row.summary };
+  });
+}

@@ -7,9 +7,10 @@ import { list, text } from "./schema.js";
 definePlayTool({
   name: "play_why",
   description:
-    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new.",
   properties: {
     token: text,
+    refusalId: text,
     eventIds: citations,
     day: paperDay,
     gameId: text,
@@ -17,9 +18,21 @@ definePlayTool({
     before: text,
     damage: { type: "boolean" },
   },
-  optional: ["eventIds", "day", "gameId", "thing", "before", "damage"],
+  optional: ["refusalId", "eventIds", "day", "gameId", "thing", "before", "damage"],
   readOnly: true,
-  async run(shared, { token, eventIds, day, gameId, thing, before, damage }, context) {
+  async run(shared, { token, refusalId, eventIds, day, gameId, thing, before, damage }, context) {
+    if (refusalId !== undefined) {
+      if ([eventIds, day, gameId, thing, before, damage].some((v) => v !== undefined))
+        throw refuse("Pass refusalId alone.");
+      const { refusal } = await shared.observe(
+        GUEST_PERCEPTIONS_ROUTE,
+        token,
+        await shared.scopeOf(token),
+        { latest: 1 },
+        { refusalId },
+      );
+      return { refusal: refusal ?? null };
+    }
     const history = async (query: object) => {
       const { version: _version, ...answer } = await shared.observe(
         "/v1/runtime/visitors/notebook",
@@ -66,9 +79,16 @@ definePlayTool({
     let asked = eventIds;
     if (asked === undefined) {
       const scope = await shared.scopeOf(token);
-      const { items: latest } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
-        latest: 1,
-      });
+      const { items: latest, refusal } = await shared.observe(
+        GUEST_PERCEPTIONS_ROUTE,
+        token,
+        scope,
+        {
+          latest: 1,
+        },
+        { last: true },
+      );
+      if (refusal) return { refusal };
       asked = list(latest).flatMap((item) => item.eventIds as string[]);
       if (asked.length === 0) return { events: [] };
     }

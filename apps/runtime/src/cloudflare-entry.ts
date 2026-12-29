@@ -4979,7 +4979,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: async (asked, caller, again) => {
+        guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -4990,6 +4990,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               scope,
               context,
               again,
+              history,
             ),
           );
         },

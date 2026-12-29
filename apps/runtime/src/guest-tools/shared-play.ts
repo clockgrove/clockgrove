@@ -8,6 +8,7 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
+import { type HistoryRequest, historyRequests } from "../player-history.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
@@ -239,6 +240,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     body?: unknown,
     ticket?: string,
     turn?: GuestTurn,
+    history?: HistoryRequest,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -259,6 +261,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
     const response = await handler(request);
     if (
@@ -279,11 +282,25 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
   const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
   /** One read of the world, asked again while it lives through the time since anyone was last there. */
-  async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
+  async function observe(
+    path: string,
+    token: string,
+    scope: Fields,
+    extra: Fields = {},
+    history?: HistoryRequest,
+  ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
     for (;;)
       try {
-        return await required("runtime", path, token, { version: 1, ...scope, ...extra });
+        return await required(
+          "runtime",
+          path,
+          token,
+          { version: 1, ...scope, ...extra },
+          undefined,
+          undefined,
+          history,
+        );
       } catch (error) {
         if (
           !(error instanceof SharedRefusal) ||
@@ -716,6 +733,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     key: string,
     request: string,
     run: (claim: Claim) => Promise<Fields>,
+    recovered?: (result: Fields, operation: string) => Promise<Fields>,
   ) {
     await charge(token);
     const scope = guest.member && (await authorizedScope(token));
@@ -778,6 +796,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           message(sent?.payload),
           listener,
         );
+        if (recovered) result = await recovered(result, String(claimed.operation));
       } else
         result = await run({
           operation: String(claimed.operation),
@@ -954,12 +973,56 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       optional: spec.optional ?? [],
       run: run as Run,
     });
+  async function remember(shared: SharedPlay, args: Fields, result: Fields, operation?: string) {
+    const outcome = message(result.outcome);
+    if (
+      name !== "play_act" ||
+      !outcome ||
+      !["refused", "committed", "waited"].includes(String(outcome.status))
+    )
+      return result;
+    const token = String(args.token);
+    const id =
+      operation ??
+      (typeof args.retry === "string"
+        ? sha256Hex(encoder.encode(args.retry))
+        : crypto.randomUUID());
+    const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
+    const { status, code, reason, placeId, endings, scoreChanges } = outcome;
+    const summary =
+      status === "refused"
+        ? { status, code, reason, refusalId: id }
+        : { status, placeId, endings, scoreChanges };
+    try {
+      const scope = await shared.authorizedScope(token);
+      const saved = await shared.observe(
+        GUEST_PERCEPTIONS_ROUTE,
+        token,
+        scope,
+        { latest: 1 },
+        { save: { id, kind, outcome: summary } },
+      );
+      if (saved.recorded && status === "refused") return { ...result, refusalId: id };
+    } catch (error) {
+      // A failed history write cannot undo a committed action or invite a resubmission.
+      if (shared.refusalOf(error)?.error === "player-removed") throw error;
+      return { ...result, historyUnavailable: true };
+    }
+    return result;
+  }
   /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
-      return { answered: await run(context.shared, given as Args, context), fresh: true };
+      return {
+        answered: await remember(
+          context.shared,
+          given,
+          await run(context.shared, given as Args, context),
+        ),
+        fresh: true,
+      };
     let made: Fields | undefined;
     const answered = await context.shared.keyed(
       String(rest.token),
@@ -977,8 +1040,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           rest as Args,
           { ...context, key: chosen, claim },
         );
+        made = await remember(context.shared, rest, made, claim.operation);
         return made;
       },
+      (result, operation) => remember(context.shared, rest, result, operation),
     );
     return { answered, fresh: answered === made };
   }
@@ -1020,6 +1085,21 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
             if (context.member && given.token === undefined) given.token = "town";
+            // A fresh invitation can restore membership. Other tools can answer
+            // locally or replay a saved answer without otherwise checking it.
+            if (
+              typeof given.token === "string" &&
+              !(name === "play_join" && given.invitation !== undefined)
+            ) {
+              try {
+                const scope = await context.shared.authorizedScope(given.token);
+                await context.shared.observe("/v1/runtime/visitors/context", given.token, scope, {
+                  revision: false,
+                });
+              } catch (error) {
+                if (context.shared.refusalOf(error)?.error === "player-removed") throw error;
+              }
+            }
             // Metadata belongs to this request, never to a keyed action or its saved answer.
             const report = mcpReq._meta?.[LIVING_REPORT_META];
             if (report !== undefined && (name === "play_act" || name === "play_look")) {
@@ -1085,7 +1165,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             let refusal = error.body;
             if (
               typeof token === "string" &&
-              (refusal.error === "guests-not-shared" || refusal.error === "not-invited")
+              name === "play_join" &&
+              refusal.error !== "player-removed"
             ) {
               try {
                 const scope = await context.shared.scopeOf(token);

@@ -48,7 +48,34 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     return value.outcome;
   }
   await play({ kind: "go", exit: "north" }, away);
+  const token = actor.token;
+  const failed = { token, action: { kind: "go", exit: "missing" }, key: "missing" };
+  const { refusalId } = (await call("play_act", failed)).value;
+  expect(refusalId).toEqual(expect.any(String));
+  const refusal = {
+    kind: "go",
+    outcome: {
+      status: "refused",
+      code: "no-exit",
+      reason: "There is no such exit here.",
+      refusalId,
+    },
+  };
+  expect((await call("play_why", { token })).value.refusal).toEqual(refusal);
+  expect((await call("play_why", { token: witness, refusalId })).value.refusal).toBeNull();
+  await play({ kind: "say", text: "Hello." }, witness);
+  const look = (await call("play_look", { token })).value;
+  expect((await call("play_why", { token })).value.events).toMatchObject([
+    { eventId: look.items.at(-1).eventIds[0] },
+  ]);
   await play({ kind: "carry", act: "pickup", thingId: hammer });
+  expect((await call("play_act", failed)).value.refusalId).toBe(refusalId);
+  expect((await call("play_recap", { token })).value.acts).toMatchObject([
+    refusal,
+    { kind: "carry", outcome: { status: "committed" } },
+  ]);
+  expect((await call("play_why", { token, refusalId })).value.refusal).toEqual(refusal);
+  expect((await call("play_why", { token })).value.refusal).toBeUndefined();
   for (const kind of ["light", "extinguish"]) await play({ kind, target: hammer });
   await play({ kind: "fasten", target: chest });
   expect((await play({ kind: "force", target: chest })).fastening).toBe("held");

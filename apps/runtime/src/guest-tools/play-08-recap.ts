@@ -8,14 +8,15 @@ const RECAP_ITEMS = 20;
 
 definePlayTool({
   name: "play_recap",
-  description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page. Pass \`at\` with an eventId from your recap or "last" for the scene before leaving or stepping out. These looks are read-only.`,
-  properties: { token: text, before: text, at: text },
-  optional: ["before", "at"],
+  description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. Your own acts and outcomes are in acts. Pass earlierAct as beforeAct for older acts. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page. Pass \`at\` with an eventId from your recap or "last" for the scene before leaving or stepping out. These looks are read-only.`,
+  properties: { token: text, beforeAct: text, before: text, at: text },
+  optional: ["beforeAct", "before", "at"],
   readOnly: true,
-  async run(shared, { token, before, at }) {
+  async run(shared, { token, beforeAct, before, at }) {
     const scope = await shared.scopeOf(token!);
     if (at !== undefined) {
-      if (before !== undefined) throw refuse("Choose either at or before.");
+      if (before !== undefined || beforeAct !== undefined)
+        throw refuse("Choose either at or before.");
       const { past } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
         latest: RECAP_ITEMS,
         at,
@@ -27,11 +28,19 @@ definePlayTool({
     const {
       opening,
       items: latest,
+      acts,
+      earlierAct,
       earlier,
-    } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
-      latest: RECAP_ITEMS,
-      ...(before !== undefined && { before }),
-    });
+    } = await shared.observe(
+      GUEST_PERCEPTIONS_ROUTE,
+      token!,
+      scope,
+      {
+        latest: RECAP_ITEMS,
+        ...(before !== undefined && { before }),
+      },
+      { recent: RECAP_ITEMS, ...(beforeAct !== undefined && { beforeAct }) },
+    );
     // Someone invited only to watch plays no game.
     const { playing } = look.watching
       ? { playing: [] }
@@ -44,6 +53,8 @@ definePlayTool({
         endsWhen: list(endsWhen).map(ending),
       })),
       latest,
+      acts,
+      ...(earlierAct !== undefined && { earlierAct }),
       ...(typeof earlier === "string" && { earlier }),
     };
   },
