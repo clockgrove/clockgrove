@@ -104,8 +104,21 @@ function choicesFor(
   const cause = step.events.at(-1)!.eventId;
   const body = residentBody(state, who);
   if (!body) return;
+  // The locked counts precede the initiating act and any earlier seats.
+  // Include their journal drafts when checking room for another writing.
+  let snapshot = acting;
+  if (game.turns?.acts.includes("write")) {
+    const written = new Map(acting.locked.marks?.written);
+    for (const { type, payload } of step.events) {
+      if (type !== VISITOR_WRITTEN || !isRecord(payload) || typeof payload.objectId !== "string")
+        continue;
+      written.set(payload.objectId, (written.get(payload.objectId) ?? 0) + 1);
+    }
+    const marks = { written, answering: acting.locked.marks?.answering ?? new Set<string>() };
+    snapshot = { ...acting, locked: { ...acting.locked, marks } };
+  }
   const attempt = (act: Move, inspect?: (act: VisitorAct) => void) =>
-    actFor(acting, after, step.events.length, {
+    actFor(snapshot, after, step.events.length, {
       body,
       roles: [],
       act,
