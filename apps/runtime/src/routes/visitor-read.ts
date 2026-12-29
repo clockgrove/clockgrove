@@ -72,6 +72,9 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
         scope.timelineId.startsWith("branch:") ? "conversation" : undefined,
       ),
     );
+    // Identity checks precede even media deletion. Only a request for the current revision is a look.
+    if (ok && (name !== "visitorContext" || query === true))
+      await server.bindings.privateWorlds?.read?.(context);
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);
   } catch (error) {

@@ -309,6 +309,7 @@ BEGIN
     VALUES (t, w, invitation_kind, words, clock_timestamp())
     ON CONFLICT ON CONSTRAINT world_invitations_pkey DO UPDATE
       SET digest = excluded.digest, issued_at = excluded.issued_at;
+  UPDATE clockgrove_birth.kept_worlds k SET played_at=clock_timestamp() WHERE k.tenant_id=t AND k.world_id=w;
   RETURN 'invited';
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.invite_to_world(text,text,text,text) FROM PUBLIC;

@@ -144,6 +144,7 @@ async function settings(
         result = { ...target, muted: await read(target, context) };
       }
     }
+    await server.bindings.privateWorlds?.read?.(context);
     note.outcome = "read";
     return jsonResponse(result);
   } catch (error) {

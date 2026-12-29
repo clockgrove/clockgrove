@@ -60,7 +60,8 @@ sanction holds still apply.
 ## Expiry
 
 The Worker's five-minute cron calls `clockgrove.expire_idle_worlds`, 20 worlds a pass. A world is idle
-since its last `markPlayed` or the last allowed act by anyone but the world itself. These stay:
+since its last player read, invitation, pass, entry, `markPlayed` or allowed act by anyone but the world
+itself. An owner's oversight and withdrawing a deleted photo or recording do not count. These stay:
 
 - a world with an ordered turn or a [sealed round](../../packages/domain/docs/sealed-rounds.md) open on a
   live timeline (the sweep renews its idle interval), or a world marked as waiting on a player, however old;

@@ -111,6 +111,7 @@ export interface PrivateWorldsPort {
    * too much of it is left, `WorldCatchingUpError`.
    */
   arrive(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
+  read?(context: TrustedExecutionContext): Promise<void>;
   invite(
     context: TrustedExecutionContext,
     worldId: string,
@@ -287,6 +288,10 @@ export function privateWorldsPort(
       if (entered === "removed") return entered;
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
+    },
+    read: async (context) => {
+      if (!context.timelineId.startsWith("branch:"))
+        await store((kept) => kept.markPlayed(worldAuthorization(context), context.worldId, null));
     },
     arrive: async (scope, context) => {
       const { worldId, timelineId } = scope;

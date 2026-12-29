@@ -159,8 +159,17 @@ GRANT EXECUTE ON FUNCTION clockgrove.admit_world(text,text,text,text,text,text,b
 CREATE FUNCTION clockgrove.mark_world_played(t text, w text, is_waiting boolean) RETURNS boolean
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH marked AS (
-    UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp(), waiting = is_waiting
-     WHERE clockgrove.has_runtime_context(t) AND (k.tenant_id, k.world_id) = (t, w) RETURNING 1)
+    UPDATE clockgrove_birth.kept_worlds k
+       SET played_at = greatest(k.played_at, statement_timestamp()), waiting = coalesce(is_waiting, k.waiting)
+     WHERE clockgrove.has_runtime_context(t) AND (k.tenant_id, k.world_id) = (t, w)
+       -- A read or pass leaves the game's wait alone. An overseer has no player seat.
+       AND (is_waiting IS NOT NULL OR EXISTS (
+         SELECT FROM clockgrove.world_memberships m JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+          WHERE (m.tenant_id,m.world_id,m.principal_id) = (t,w,clockgrove.runtime_principal_id())
+            AND l.kind='live' AND l.state='active' AND clockgrove.membership_in_force(m)
+            AND NOT ('actor'=ANY(m.roles)) AND m.principal_id NOT LIKE 'system:%'
+            AND ('world-watcher'=ANY(m.roles) OR 'runtime:world-command'=ANY(m.grants))))
+     RETURNING 1)
   SELECT EXISTS (SELECT FROM marked)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.mark_world_played(text,text,boolean) FROM PUBLIC;
@@ -430,7 +439,7 @@ BEGIN
      ORDER BY k.played_at LIMIT greatest(p_limit, 0) FOR UPDATE OF k SKIP LOCKED
   LOOP
     -- An act in flight holds its partition: wait for it, then look for play since the last known: an act
-    -- by anyone but the world itself, its birth aside.
+    -- by anyone but the world itself, birth and media deletion aside.
     PERFORM 1 FROM clockgrove.timeline_partitions p WHERE (p.tenant_id, p.world_id) = (due.t, due.w)
       ORDER BY p.timeline_id, p.partition_id FOR UPDATE;
     IF NOT due.surrendered THEN
@@ -438,7 +447,7 @@ BEGIN
        WHERE d.tenant_id = due.t AND d.world_id = due.w AND d.outcome = 'allow'
          AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || due.w
          AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
-           AND e.event_type = 'WorldGenesisCreated');
+           AND e.event_type IN ('WorldGenesisCreated', 'visitor.withdrawn'));
       IF played > due.played_at THEN
         UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
       END IF;

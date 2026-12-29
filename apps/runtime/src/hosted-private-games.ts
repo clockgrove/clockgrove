@@ -230,6 +230,7 @@ export class PrivateGameHost {
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       mediaDesk: this.desk,
       worldMedia: () => this.factory,
+      livingConnection: () => this.mediaConnect,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });
     // No identity links, owner inspection, live cave choices or hint judge are hosted: owner-only

@@ -19,6 +19,7 @@ export function openPrivateGames(
   const store = openGameStore(directory, now);
   const games = openHandler({
     ...rest,
+    livingConnection: () => options.cleanup?.()?.connect,
     store,
     guest: { issuer: "urn:clockgrove:private-games", audience: "clockgrove-local" },
     environment: "local",
