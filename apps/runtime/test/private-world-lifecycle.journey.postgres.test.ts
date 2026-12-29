@@ -1,6 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: At the limit a keeper can replace a world with everyone's consent or release it for expiry.
+//   Expiry removes its keyed answers and unused passes, preserving another world’s pass.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -121,6 +122,7 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   ).toBe("0");
   expect(retained()).toEqual({ answers: 0, passes: 1 });
   expect((await call("use_pass", { pass })).value.error).toBe("pass-refused");
+  expect((await call("use_pass", { pass: otherPass })).error).toBe(false);
   const recovered = (await call("play_start", retry)).value;
   expect(recovered.world).toEqual(fresh.world);
   expect(recovered.invitation).toBeTruthy();

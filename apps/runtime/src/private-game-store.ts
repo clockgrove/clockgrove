@@ -690,7 +690,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     retireWorlds(digests: string[], belongs: (subject: string) => boolean) {
       passAccess(() => {
         for (const digest of digests) {
-          db.query("DELETE FROM guest_actions WHERE owner >= ? AND owner < ?", digest + ":", digest + ";");
+          db.query("DELETE FROM guest_actions WHERE owner GLOB ?", digest + ":*");
         }
         // The only candidates are unused living passes from the last ten minutes.
         for (const row of db.query("SELECT subject, digest FROM guest_passes WHERE game_id IS NULL"))

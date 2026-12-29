@@ -79,6 +79,10 @@ needs a line there; `pnpm run db:verify` names a missing one. The guards on appe
 (`clockgrove.expiring_worlds`). The pack's shared rows stay. PostgreSQL reuses the freed space; the
 files shrink when it is vacuumed.
 
+Deleting a kept world queues its digest in `clockgrove_birth.expired_play`. The scheduled Worker
+removes the world's keyed answers and unused passes from the games store in batches of 20 worlds.
+A failed call rolls back the dequeue so the next sweep can repeat it.
+
 Expiry and surrender move desk item and upload identifiers to `clockgrove_birth.expired_media`
 in the deletion statement. The cron claims up to 20 at a time, resolves uncollected uploads by
 their ticket even after the answer expires, and drops each record only after the desk confirms

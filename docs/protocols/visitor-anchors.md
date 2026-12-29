@@ -598,7 +598,9 @@ of them under `first`. Missing entries refuse with
 The shared world owner resolves hints under lock and commits the prepared
 command before reserving spend and calling the model.
 Settlement takes the locks again and writes the decision with private evidence
-in the authority decision's inputs. A disabled, unavailable or exhausted route
+in the authority decision's inputs. The author's own attempt text lives separately in
+`player_attempt_words`. Deleting the matching player history receipt removes the text.
+A disabled, unavailable or exhausted route
 refuses the action without a model decision. An exact retry resumes a saved answer
 or reads the terminal receipt. The private referee evidence names the model outcome
 (`picked`, `off`, `budget`, `unavailable`, `invalid` or `not-asked`) and the exact refusal.

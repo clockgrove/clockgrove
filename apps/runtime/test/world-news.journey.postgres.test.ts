@@ -226,6 +226,10 @@ it("keeps one agreement for each member and world beside the world, and decides 
   await sql(`INSERT INTO clockgrove.member_news_places
     (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through)
     VALUES ('${tenantId}', '${scope.worldId}', '${scope.timelineId}', '${boId}', '${scope.spaceId}', 0)`);
+  await sql(`INSERT INTO clockgrove.member_news_addresses
+    (tenant_id, world_id, timeline_id, principal_id, space_id, address, subscription_id, sealed)
+    SELECT tenant_id, world_id, timeline_id, principal_id, space_id, repeat('a',64), 'storyteller', 'sealed'
+    FROM clockgrove.member_news_places WHERE ${theirs}`);
   happened = new Date("2027-01-10T08:00:00Z");
   at("2027-01-10T08:14:00Z");
   expect((await signal(boId, "sent", "friend", scope))[0]).toBe("approved");
@@ -236,17 +240,18 @@ it("keeps one agreement for each member and world beside the world, and decides 
     sql(`SELECT
     (SELECT count(*) FROM clockgrove.member_news WHERE ${theirs}),
     (SELECT count(*) FROM clockgrove.member_news_places WHERE ${theirs}),
+    (SELECT count(*) FROM clockgrove.member_news_addresses WHERE ${theirs}),
     (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs}),
     (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs} AND delivered_at IS NOT NULL)`);
   expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
   expect(await news(token)).toMatchObject({ ...privateChoice, used: 2 });
-  expect(await remaining()).toBe("1|1|2|1");
+  expect(await remaining()).toBe("1|1|1|2|1");
   expect((await call("shared_leave", { token, permanent: true })).value.outcome.status).toBe(
     "committed",
   );
-  expect(await remaining()).toBe("0|0|0|0");
+  expect(await remaining()).toBe("0|0|0|0|0");
   expect((await signal(boId, "sent", "friend", scope))[1]).toBe("consent_required");
   for (const planted of [ZONE, HANDLE]) expect(await holding(planted)).toEqual([""]);
 });

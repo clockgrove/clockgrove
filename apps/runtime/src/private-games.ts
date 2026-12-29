@@ -1327,7 +1327,7 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
-    if (answered && holder.id === null) await passActivity(world, carried);
+    if (answered && holder.id === null && (await passActivity(world, carried)) === false) return refusedPass();
     return answered ?? refusedPass();
   }
 
