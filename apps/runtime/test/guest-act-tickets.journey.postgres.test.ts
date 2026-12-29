@@ -23,8 +23,8 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
     "fixture+orders",
     async (town) => {
       const { scope, act } = await startPrivateWorld(town, true);
-      await act("visitor.join", {}, PERSON);
-      await act("visitor.join", {});
+      await act("visitor.join", { name: "Ada" }, PERSON);
+      await act("visitor.join", { name: "Bo" });
       const submitted: number[] = [];
       const shared = sharedPlay(
         {
@@ -75,7 +75,8 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         expect(submitted).toEqual([422, 200]);
       };
       const look = await shared.lookAt("town", { ...scope });
-      const personId = look.people[0]!.id;
+      expect(look.people).toContainEqual(expect.objectContaining({ name: "Bo" }));
+      const personId = look.people.find((person) => person.name === "Bo")!.id;
       await clear(
         "play_act",
         { action: { kind: "whisper", personId, text: phone } },
