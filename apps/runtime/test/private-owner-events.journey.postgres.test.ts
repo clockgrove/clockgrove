@@ -113,8 +113,11 @@ it("follows private play once across undo, resumed delivery and a full town", as
   const whenEnded = await sql(
     `SELECT recorded_at FROM clockgrove.events WHERE world_id='${other.worldId}' AND payload#>>'{fact,action}'='game-ended'`,
   );
-  const undo = await call("shared_commons", { token, kind: "undo", key: "back" });
-  expect(undo.value.outcome).toMatchObject({ action: "undone" });
+  const undo = await call("shared_commons", { token, kind: "undo" });
+  expect(undo.value.outcome, undo.value.error).toMatchObject({
+    status: "committed",
+    undone: { acts: 1 },
+  });
   const starts = await subscribe("started", started);
   const read = async (sub: typeof starts, data: unknown, timestamp: string) => {
     const { value } = await sub[Symbol.asyncIterator]().next();
