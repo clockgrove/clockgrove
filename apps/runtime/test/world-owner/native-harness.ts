@@ -793,6 +793,8 @@ export async function withNativeWorldOwner(
     context = undefined as object | undefined,
     /** Supply the reference model configuration for a pack without runtime.json. */
     referenceModel = false,
+    /** Project the nearby people and residents addressed by play tools, as in a local world. */
+    memberPlay = false,
     /** The world's approver (`WORLD_APPROVER`) over its `runtime.json`; `null` configures none. */
     approver = undefined as object | null | undefined,
     /** Journeys that do not exercise rules skip the native worker's rule pass. */
@@ -1018,6 +1020,7 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
+        ...(memberPlay && { LOCAL_MEMBER_PLAY: "1" }),
         ...(eventWebhook && {
           MCP_EVENT_WEBHOOK_URL: eventWebhook.url,
           CLIENT_ORIGINS: JSON.stringify([new URL(eventWebhook.url).origin]),

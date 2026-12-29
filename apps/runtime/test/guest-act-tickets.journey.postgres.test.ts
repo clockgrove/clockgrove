@@ -116,6 +116,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
     },
     {
       referenceModel: true,
+      memberPlay: true,
       modelTransport: async (request) => {
         const body = await request.text();
         const { questions } = JSON.parse(body) as {
