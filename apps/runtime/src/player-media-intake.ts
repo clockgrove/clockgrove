@@ -1,0 +1,176 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { record } from "@clockgrove/contracts";
+import {
+  installAuthorization,
+  type PostgreSqlClient,
+  type R2BucketLike,
+  sha256Hex,
+} from "@clockgrove/persistence";
+import { checkUpload } from "./media-container.js";
+import {
+  MAX_WORDS,
+  type MediaFilters,
+  type MediaKeep,
+  type MediaKind,
+  type MediaLimits,
+  type MediaUploadAnswer,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaUploads,
+  readCapped,
+  refusedUpload,
+  validTimes,
+  type WorldMode,
+} from "./media-desk.js";
+import { playerMediaStore } from "./player-media-store.js";
+import type { RuntimeScope } from "./types.js";
+
+interface Intake {
+  connect: Parameters<typeof playerMediaStore>[0];
+  bucket: Pick<R2BucketLike, "put">;
+  slot(): Parameters<typeof checkUpload>[0];
+  allowanceMicrousd: number;
+  limitMicrousd: number;
+  providers: {
+    judge: object;
+    describe?: object;
+    allowUnmatchedPhotos?: boolean;
+    transcribe?: string;
+    billing?: object;
+  };
+}
+
+interface Upload {
+  authorization: RuntimeAuthorizationContext;
+  scope: RuntimeScope;
+  upload: string;
+  kind: MediaKind;
+  mode: WorldMode;
+  filters: MediaFilters;
+  keep: MediaKeep;
+  current(): Promise<{ keep: MediaKeep; limits: MediaLimits } | undefined>;
+  body: ReadableStream<Uint8Array>;
+  signal: AbortSignal;
+}
+
+// Only the command's reply is buffered. Bound it by frameLimit in the factory runner.
+async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
+  if (!response.ok) throw new Error("Check unavailable");
+  const frame = await readCapped(response, 32 * 1024 * 1024);
+  const end = frame?.indexOf(10) ?? -1;
+  if (!frame || end < 1) throw new Error("Missing check result");
+  const header = record(JSON.parse(new TextDecoder().decode(frame.subarray(0, end))), "check");
+  const bytes = frame.subarray(end + 1);
+  const { words, times, category, spentMicrousd } = header;
+  const cost = typeof spentMicrousd === "number" ? spentMicrousd : ("unknown" as const);
+  if (header.error === "media-refused" && typeof category === "string" && !bytes.length)
+    return { status: "refused", category, cost } as const;
+  const contentType = kind === "sound" ? "audio/mp4" : "image/jpeg";
+  if (
+    header.status !== "passed" ||
+    header.error !== undefined ||
+    typeof words !== "string" ||
+    !words.trim() ||
+    words.length > MAX_WORDS ||
+    (times !== undefined && (kind !== "sound" || !validTimes(times, words))) ||
+    (keep === "file"
+      ? !bytes.length || header.type !== contentType
+      : bytes.length || header.type !== undefined)
+  )
+    throw new Error("Invalid check result");
+  return { status: "passed", words, times, bytes, contentType, cost } as const;
+}
+
+/** After consent and upload admission. The job identifies the clean object, item and
+ * any appeal. Only the upload id comes from the player's existing status record. */
+export async function takePlayerMedia(intake: Intake, input: Upload) {
+  const { authorization, scope, upload, kind, mode, filters, keep, body, signal } = input;
+  const sender = authorization.principalId;
+  const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
+  const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
+  if (!job) {
+    await intake.connect((client) =>
+      new PostgreSqlMediaUploads(client).answer(
+        authorization,
+        scope,
+        upload,
+        refusedUpload("budget"),
+      ),
+    );
+    return {};
+  }
+  const policy = {
+    ...intake.providers,
+    kind,
+    mode,
+    filters,
+    keep,
+    limitMicrousd: intake.limitMicrousd,
+  };
+  const result = await checked(await checkUpload(intake.slot(), policy, body, signal), kind, keep);
+  async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
+    const row = await new PostgreSqlMediaUploads(client).answerInTransaction(
+      authorization,
+      scope,
+      upload,
+      outcome,
+    );
+    if (!row || typeof row === "string" || row.kind !== kind)
+      throw new Error("Upload no longer available");
+  }
+  if (result.status === "refused") {
+    const outcome = refusedUpload(result.category);
+    // As before, an unmatched photo has no clearance to appeal.
+    const appealable =
+      kind === "sound" && !["too-large", "budget", "busy"].includes(outcome.outcome);
+    const settled = await store.finish(job, sender, result.cost, {
+      result: "refused",
+      reason: outcome.outcome,
+      appealable,
+      async record(client) {
+        await installAuthorization(client, authorization);
+        await answer(client, outcome);
+      },
+    });
+    return settled && appealable ? { appealToken: job } : {};
+  }
+  const current = await input.current();
+  const retain = keep === "file" && current?.keep === "file";
+  const state = retain ? "kept" : "words";
+  await store.finish(job, sender, result.cost, {
+    result: retain ? "file" : "words",
+    async record(client, key) {
+      await installAuthorization(client, authorization);
+      if (!current) {
+        await answer(client, { state: "refused", outcome: "not-allowed" });
+        return "discard";
+      }
+      const item = {
+        item: job,
+        kind,
+        keep: retain ? ("file" as const) : ("words" as const),
+        words: result.words,
+        ...(result.times && { times: result.times }),
+      };
+      const saved = await new PostgreSqlMediaItems(client).keepInTransaction(
+        authorization,
+        scope,
+        item,
+        state,
+        { limits: current.limits, upload },
+      );
+      if (saved !== state) {
+        if (saved === "kept" || saved === "words") throw new Error("Unexpected player item");
+        await answer(client, { state: "refused", outcome: saved.replace("_", "-") });
+        return "discard";
+      }
+      await answer(client, { state: "passed", kind, item: job });
+      if (retain)
+        await intake.bucket.put(key, result.bytes, {
+          sha256: await sha256Hex(result.bytes),
+          httpMetadata: { contentType: result.contentType },
+        });
+      return undefined;
+    },
+  });
+  return {};
+}

@@ -70,7 +70,7 @@ export interface Radio {
 }
 
 export interface RadioDeps {
-  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers">;
+  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
   readonly look: Look & { readonly radio: LookRadio };
   readonly mixer: Mixer;
   readonly sounds: SoundSource;
@@ -428,9 +428,10 @@ export function createRadio(deps: RadioDeps): Radio {
     async play(holder, body, signal) {
       const turn = readTurn(body);
       if (typeof turn === "string") return turn;
-      const script = scriptOf(turn, radio);
       const words = turn.lines.map(({ text }) => text).filter((text) => text.trim() !== "");
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
+      const script = scriptOf(turn, radio, desk.maxSpeechBytes);
+      if (script === "budget") return unsent("budget");
       const wants = wantsOf(turn, radio, script);
       if (
         script.length === 0 &&

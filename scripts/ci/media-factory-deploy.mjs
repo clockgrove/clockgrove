@@ -11,7 +11,7 @@ export function factoryDeployment(config, declarations, env, root) {
   );
   const factory = config.mediaFactory;
   if (!factory) return;
-  const { maxInstances, paid, look, files } = factory;
+  const { maxInstances, paid, look, set, files } = factory;
   if (paid) {
     assert(
       declarations.secrets.some(
@@ -20,7 +20,7 @@ export function factoryDeployment(config, declarations, env, root) {
       "Paid mediaFactory needs VERCEL_AI_GATEWAY_API_KEY declared for runtime/model-gateway and supplied at deploy",
     );
   }
-  const assets = look || files ? JSON.stringify({ look, files }) : undefined;
+  const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
   const settings = {
     maxInstances,

@@ -21,7 +21,7 @@ import {
   type SpokenLine,
 } from "../ports.js";
 import { atOnce, LINES_PER_CALL } from "../radio/at-once.js";
-import type { StockVoice } from "../radio/voices.js";
+import { SPEECH_MODEL, type StockVoice } from "../radio/voices.js";
 
 export { assetgroveMixer } from "./mixer.js";
 
@@ -84,6 +84,9 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     painter,
     reader,
     speaks: speech !== undefined && check !== undefined,
+    // Assetgrove Make reserves Aura's 30 USD per million characters against UTF-8 bytes.
+    maxSpeechBytes: (model) =>
+      model === SPEECH_MODEL && speech ? Math.floor(speech.maxCostMicrousd / 30) : undefined,
     maxCostMicrousd: (call) =>
       call === "speech"
         ? (speech?.maxCostMicrousd ?? 0)
