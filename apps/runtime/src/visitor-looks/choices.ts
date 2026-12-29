@@ -137,6 +137,9 @@ export async function choices(
     : undefined;
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
+    // A directed invitation supplies its own operands, even without a visible person or load.
+    if (type === "visitor.commons" && act.help === "lift" &&
+        (act.kind === "accept" || act.kind === "decline")) return true;
     if (
       typeof act.personId === "string" &&
       !nearby.has(act.personId) &&

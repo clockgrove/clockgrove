@@ -46,7 +46,7 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   const flame = (kind: string) => doAct(a, "play_act", { action: { kind, target: hammer } });
   const whisper = (text: string) => doAct(a, "shared_whisper", { personId: b.personaId, text });
   const dark = await look();
-  expect(dark.people).toContainEqual(expect.objectContaining({ id: b.personaId, name: name(b) }));
+  expect(dark.people).toEqual([]);
   await whisper("In darkness");
   expect((await run(b, "shared_look")).speech).toMatchObject([
     { text: "In darkness", private: true },
@@ -101,6 +101,8 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
     `${name(a)} accepts Hammer from ${name(b)}. ${name(b)} gives Hammer to ${name(a)}.`,
     put,
   ]);
+  const again = await look();
+  expect(again.people).toContainEqual(expect.objectContaining({ id: b.personaId, name: name(b) }));
   const before = await notebook();
   expect(before).toContain(put);
   expect(before).toContain(taken);

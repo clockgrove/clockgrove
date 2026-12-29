@@ -18,7 +18,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import { recognisesVisitorsAt } from "../../scene-perceptions.js";
-import { actsOf, type LookFamily } from "../family.js";
+import { actsOf, type Look, type LookFamily } from "../family.js";
 
 type Participant = { readonly id: string; readonly name: string };
 type HelpAction =
@@ -76,7 +76,15 @@ declare module "../family.js" {
   }
 }
 
-export const liftingLookFamily: LookFamily<"lifting"> = {
+type LiftView = Pick<Look, "state" | "person"> & {
+  view: Pick<Look["view"], "spaceId">;
+  visitor: Pick<Look["visitor"], "personaId" | "worldMembershipId">;
+  authorization: Pick<Look["authorization"], "principalId">;
+  resources: Pick<Look["resources"], "resources">;
+  sight: Pick<Look["sight"], "policy" | "observer">;
+};
+
+export const liftingLookFamily = {
   id: "lifting",
   acts({ installed: { policy }, state, visitor, authorization }) {
     const { personaId } = visitor;
@@ -132,7 +140,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
         visitor,
         authorization,
         sight: { policy, observer },
-      }) {
+      }: LiftView) {
         if (!state.lifts && !state.waySupport && !state.holdsFor) return {};
         const { personaId } = visitor;
         const self = personaHolder(personaId);
@@ -254,4 +262,4 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
       },
     },
   ],
-};
+} satisfies LookFamily<"lifting">;
