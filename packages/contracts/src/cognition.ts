@@ -646,3 +646,13 @@ export function decodeActorHouseholdRequest(value: unknown): ActorHouseholdReque
     }),
   });
 }
+
+export interface ResidentBeliefsRequest {
+  readonly scope: BrowserScope;
+  readonly actorId: ObjectId;
+}
+
+export function decodeResidentBeliefsRequest(value: unknown): ResidentBeliefsRequest {
+  const { v, scope } = scoped(value, "residentBeliefs", ["actorId"], []);
+  return freeze({ scope, actorId: decodeOpaqueId(v.actorId, "ObjectId") });
+}
