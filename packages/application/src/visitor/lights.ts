@@ -42,6 +42,7 @@ export function fuelChange(prior: WorldEntity | undefined, now: WorldEntity | un
   if (!prior?.burning || !prior.resource?.quantity) return;
   if (!now?.burning && now?.resource?.quantity === 0) return "go out";
   if (!prior.resource.lowReported && now?.resource?.lowReported) return "run low";
+  return undefined;
 }
 
 function fuelSource(event: WorldSemanticEvent) {
