@@ -1,5 +1,5 @@
 import { createReadStream, existsSync } from "node:fs";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { access, constants, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
@@ -47,6 +47,8 @@ async function style(file) {
     );
   if (!path) return {};
   const input = JSON.parse(await readFile(path, "utf8"));
+  // create-clockgrove also keeps an Assetgrove design brief at the root.
+  if (!file && path === "look.json" && input.perspectiveDescription && !input.kind) return {};
   if (input.look) return { look: input.look, files: input.files, set: input.set };
   const root = await realpath(dirname(path));
   /** @type {Record<string,string>} */
@@ -90,11 +92,14 @@ export async function media(args) {
   const limitMicrousd = Number(raw ?? 0);
   const gatewayKey = process.env.AI_GATEWAY_API_KEY?.trim();
   const missing = [];
+  /** @type {NodeJS.ProcessEnv} */
+  const credentials = {};
   if ((paid && !raw) || !/^\d+$/u.test(raw ?? "0") || !Number.isSafeInteger(limitMicrousd))
     missing.push("--limit-microusd (whole millionths of a US dollar)");
   if (paid || (check && limitMicrousd > 0 && (!photo || values["allow-unmatched-photos"]))) {
     if (!gatewayKey) missing.push("AI_GATEWAY_API_KEY");
-    if (photo)
+    else credentials.AI_GATEWAY_API_KEY = gatewayKey;
+    if (photo) {
       for (const name of [
         "ANTHROPIC_API_KEY",
         "AWS_REGION",
@@ -102,8 +107,24 @@ export async function media(args) {
         "AWS_SECRET_ACCESS_KEY",
       ])
         if (!process.env[name]?.trim()) missing.push(name);
+        else credentials[name] = process.env[name];
+      if (process.env.AWS_SESSION_TOKEN)
+        credentials.AWS_SESSION_TOKEN = process.env.AWS_SESSION_TOKEN;
+    }
   }
   if (missing.length) throw new Error("Provide " + missing.join(" and ") + ". Spent 0 micro-USD.");
+  if (check) await access(subject, constants.R_OK);
+  if (paid) {
+    // The provider chooses the format. Check possible collisions before buying.
+    const candidates = values.out
+      ? [values.out]
+      : action === "line"
+        ? ["line.wav", "line.mp3", "line.bin"]
+        : ["paint.png", "paint.jpg", "paint.webp", "paint.bin"];
+    if (candidates.some((path) => existsSync(path)))
+      throw new Error("Choose a fresh --out path. Spent 0 micro-USD.");
+    await access(dirname(candidates[0]), constants.W_OK);
+  }
   const pack = values.pack ?? (existsSync("manifest.json") ? "." : "pack");
   /** @type {Record<string,unknown>} */
   let body;
@@ -156,7 +177,7 @@ export async function media(args) {
     const output = check
       ? await runCheck(
           Readable.from(upload()),
-          limitMicrousd ? process.env : {},
+          credentials,
           new AbortController().signal,
           executable,
         )

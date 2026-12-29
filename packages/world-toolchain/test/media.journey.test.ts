@@ -62,6 +62,15 @@ it("previews the Chart gallery and reports player refusals and spending from the
   expect((await run(["check", "voice-memo.m4a"])).stdout).toBe(
     zero + "This world has used up its budget for files, so nothing was kept.\n",
   );
+  // A real recording reaches cleaning and the transcription reservation.
+  expect((await run(["check", "voice-memo.m4a", "--limit-microusd", "1"], "unused")).stdout).toBe(
+    zero + "This world has used up its budget for files, so nothing was kept.\n",
+  );
+  await expect(
+    run(["paint", place, "--out", "gallery.png", "--limit-microusd", "1"], "unused"),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("Choose a fresh --out path. Spent 0 micro-USD."),
+  });
   for (const [action, subject, limit] of [
     ["paint", place, "100000"],
     ["line", "Welcome home.", "10000"],
