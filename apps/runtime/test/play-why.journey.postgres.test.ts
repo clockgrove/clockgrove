@@ -29,7 +29,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
         id: "response" + i,
         actorId: keeper,
         spaceId: hall,
-        when: { kind: "act", label: "Ask " + i },
+        when: { kind: "act", label: i ? "Ask again" : "Ask the keeper" },
         choices: [
           { id: "answer", label: "Private reason", cue, effect: { kind: "say", line: "Listen." } },
           { id: "quiet", label: "Secret place", effect: { kind: "quiet" } },
@@ -48,7 +48,15 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
   const other = (await run("play_join", { name: "Bob" })).token;
   const act = async (action: object) => {
     const result = await run("play_act", { token, action });
-    expect(result.outcome).toMatchObject({ status: "committed" });
+    expect(
+      result.outcome,
+      JSON.stringify([
+        action,
+        result.outcome.code,
+        result.outcome.reason,
+        result.may.act.filter((a: { kind: string }) => a.kind === "encounter"),
+      ]),
+    ).toMatchObject({ status: "committed" });
   };
   for (const args of [
     { day: 1 },
@@ -76,7 +84,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     "They trust you.",
     "They are not ready to confide in you.",
   ].entries()) {
-    await act({ kind: "encounter", label: "Ask " + i });
+    await act({ kind: "encounter", label: i ? "Ask again" : "Ask the keeper" });
     await run("play_look", { token: other });
     const id = await last("character.called");
     const mine = await open(token, id);
