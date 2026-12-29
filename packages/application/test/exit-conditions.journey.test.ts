@@ -31,7 +31,7 @@ async function hall() {
           kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind),
       },
     }),
-    [{ subject: chest, fact: "size", value: "two-person", status: "confirmed" }],
+    [{ subject: "visitor", fact: "hands", value: 3, status: "confirmed" }, { subject: chest, fact: "size", value: "two-person", status: "confirmed" }],
   );
   await world.join("ada");
   await world.join("bo");
@@ -65,7 +65,9 @@ it("names the bearer missing the piece and moves both with help on the rope", as
   const { world, steady } = await hall();
   expect((await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } })).code).toBeUndefined();
   const reason = "The keeper cannot take forge. Bring the hammer.";
-  expect((await world.act("ada", "visitor.commons", { action: { kind: "lift", objectId: chest, personId: keeper } })).types).toContain("lift.raised");
+  const raised = await world.act("ada", "visitor.commons", { action: { kind: "lift", objectId: chest, personId: keeper } });
+  expect(raised.refusal).toBeUndefined();
+  expect(raised.types).toContain("lift.raised");
   const go = (exit: string) => world.act("ada", "visitor.move", { exit });
   expect((await go("forge")).refusal).toMatchObject({ code: "state-condition", reason });
   for (const id of [keeper, chest, hammer]) expect(world.thing(id)?.spaceId).toBe("beacon.hall");
