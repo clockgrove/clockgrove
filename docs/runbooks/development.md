@@ -34,7 +34,10 @@
   If hoisted links still point to a deleted checkout, move `node_modules/.pnpm/node_modules` and
   `node_modules/.modules.yaml` aside together and repeat the command. pnpm can otherwise reuse broken links.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
-- Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
+- Install separately in each comparison worktree. Sharing `node_modules` can leave links under
+  `node_modules/.pnpm/node_modules` pointing to a deleted checkout, even after `--force`.
+  If that happens, move `node_modules/.pnpm` and `node_modules/.modules.yaml` to a temporary
+  directory outside the checkout and rerun `pnpm install --frozen-lockfile --ignore-scripts`.
 
 [word-budget]: # (326)
 
