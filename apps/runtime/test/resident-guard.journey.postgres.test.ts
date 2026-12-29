@@ -254,8 +254,9 @@ it.each(["work", "round", "unguarded-round"] as const)(
           ).value,
         ).toMatchObject({ status: "committed" });
       }
-      const through =
-        BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 4000n;
+      const through = mode === "work"
+        ? BigInt(await sql("SELECT payload->>'due' FROM clockgrove.events WHERE command_id='work' AND event_type='visitor.standing'"))
+        : BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 4000n;
       const result = await withClient(fixture.environment, (client) =>
         advanceDueWork(
           { ...provisioned.partition, through, settle: true },
@@ -273,7 +274,7 @@ it.each(["work", "round", "unguarded-round"] as const)(
       if (mode === "work") {
         expect(
           await sql(
-            "SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='work:event:0' AND payload ? 'ended'",
+            "SELECT payload->>'ended' FROM clockgrove.events WHERE event_type='visitor.standing' AND payload ? 'ended'",
           ),
         ).toBe("The owner is here and guarding their belongings.");
       } else {
