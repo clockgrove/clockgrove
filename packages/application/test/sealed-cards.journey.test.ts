@@ -61,9 +61,6 @@ it("settles a sealed discard before the other player draws it", async () => {
         },
       ],
     }));
-  await expect(table(["play"])).rejects.toThrow(
-    "Media play cannot be sealed. Use play-piece for a private piece",
-  );
   const world = await table([
     "lay",
     "draw-card",
@@ -140,4 +137,8 @@ it("settles a sealed discard before the other player draws it", async () => {
     ["7S", "3S", "5H", "2C", "7C"],
   ]);
   expect(world.state().games!.open[0]!.turn?.round).toBe(2);
+
+  await expect(table(["play"])).rejects.toThrow(
+    "Media play cannot be sealed. Use play-piece for a private piece",
+  );
 });
