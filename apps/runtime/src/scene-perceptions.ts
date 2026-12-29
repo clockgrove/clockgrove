@@ -3237,22 +3237,6 @@ export async function readScenePerceptions(
               )
                 return [];
             }
-            return [];
-            if (
-              !local &&
-              (!visitors ||
-                !actingPersona ||
-                !hearsBeyond(
-                  state,
-                  visitors,
-                  policy,
-                  anchor,
-                  room,
-                  actingPersona,
-                  VISITOR_SOUNDS.noise.carries,
-                ))
-            )
-              return [];
             return [
               {
                 room,
