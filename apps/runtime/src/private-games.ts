@@ -1,4 +1,5 @@
 import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
+import { AnswerHistory, decodeAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
   ContractDecodeError,
@@ -946,13 +947,18 @@ export function openPrivateGames(options: {
    * A shared game replayed turn by turn, as `replayPrefix` does for one visitor: `viewer`'s own
    * session and the answer to each of their actions, by its position in their own history.
    */
-  function sharedReplay(journal: readonly GameEvent[], viewer: string) {
+  function sharedReplay(
+    journal: readonly GameEvent[],
+    viewer: string,
+    opening?: (answer: GameAnswer) => void,
+  ) {
     let guestId = viewer;
     const replayer = { issue: () => ({ gameId: crypto.randomUUID(), guestId }) };
     const world = createPrivateGameWorld(options.definition, replayer);
     const game = world.resume(replayer, openingOf(journal));
     const starter = journal[0]?.kind === "started" ? journal[0].guestId : viewer;
     const as = (by: string | undefined) => game.visitor(by ?? starter) ?? game;
+    if (starter === viewer) opening?.(game.read());
     const answers: GameAnswer[] = [];
     for (const entry of journal.slice(1)) {
       switch (entry.kind) {
@@ -962,7 +968,9 @@ export function openPrivateGames(options: {
             ...(entry.name !== undefined && { name: entry.name }),
             ...(entry.agreed && { agree: entry.agreed }),
           };
-          if (!world.join(replayer, game, named).ok) throw new Error("Inconsistent game journal");
+          const joined = world.join(replayer, game, named);
+          if (!joined.ok) throw new Error("Inconsistent game journal");
+          if (guestId === viewer) opening?.(joined.session.read());
           break;
         }
         case "hint-request":
@@ -1000,6 +1008,22 @@ export function openPrivateGames(options: {
       if (entry.kind === "action" || entry.kind === "warned")
         turns.set(index + 1, answers[turns.size]!);
     return { game: mine, turns };
+  }
+  function paintingHistory(journal: readonly GameEvent[], viewer: string, answer: object) {
+    const current = decodeAnswer(JSON.parse(JSON.stringify(answer)));
+    if (!current.turn) return {};
+    const history = new AnswerHistory();
+    let before: ReturnType<typeof decodeAnswer> | undefined;
+    function remember(prior: GameAnswer) {
+      if (prior.turn >= current.turn || prior.guestId !== viewer || prior.gameId !== current.gameId)
+        return;
+      before = decodeAnswer(JSON.parse(JSON.stringify(playerAnswer(prior, narrator))));
+      history.add(before);
+    }
+    const { turns } = sharedReplay(journal, viewer, remember);
+    for (const prior of turns.values()) remember(prior);
+    const seen = history.add(current);
+    return { ...(before && { before }), ...(seen && { seen }) };
   }
   /** Replay the same recorded choices as a recap. Only this visitor's turns can become panels. */
   function privatePanels(journal: readonly GameEvent[], viewer: string, answer: object) {
@@ -1651,7 +1675,10 @@ export function openPrivateGames(options: {
             available: availableMedia(factory, await grant()),
             content: [],
           });
-        const saved = !internal || asked === "strip" ? store.observe(id, viewer, null) : undefined;
+        const saved =
+          !internal || asked === "strip" || asked === "painting"
+            ? store.observe(id, viewer, null)
+            : undefined;
         function current() {
           if (!saved) return;
           const game = lookedAt(id, saved.journal);
@@ -1671,6 +1698,7 @@ export function openPrivateGames(options: {
                 ...(clip && { clip }),
                 automatic: asked === "radio",
                 privateGame: true,
+                bandHistory: () => saved && paintingHistory(saved.journal, viewer, answer),
                 story: async () => saved && privatePanels(saved.journal, viewer, answer),
               },
               asked,

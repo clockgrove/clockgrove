@@ -1,10 +1,13 @@
 import { Buffer } from "node:buffer";
+import { bandText, decodeAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   MAX_SHOWN_BYTES,
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
   mediaEntitlements,
+  paintingKey,
+  paintingScene,
 } from "@clockgrove/contracts";
 import { readCapped } from "./media-desk.js";
 import type { RuntimeScope } from "./types.js";
@@ -13,6 +16,8 @@ import type { MediaRequest, Outcome, worldMediaStore } from "./world-media-store
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
 export interface WorldMediaSettings {
   digest?: string;
+  pictureLookDigest?: string;
+  thingIds?: readonly string[];
   look?: object;
   set?: Record<string, string>;
   files?: Record<string, string>;
@@ -58,6 +63,8 @@ type Turn = {
   presents: ClientPresents;
   answer: object;
   before?: object;
+  seen?: readonly string[];
+  bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
   board?: object;
@@ -84,7 +91,7 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   });
 }
 
-function unpack(frame: Uint8Array, audio: boolean, clip: boolean) {
+function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = false) {
   const end = frame.indexOf(10);
   if (end < 0) throw new Error("Missing command header");
   const header = JSON.parse(new TextDecoder().decode(frame.subarray(0, end))) as Record<
@@ -112,9 +119,10 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean) {
       return blocks;
     });
     if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
-  } else content = blocksFor(header, bytes, audio, clip);
+  } else content = blocksFor(header, bytes, audio, clip, painting);
   return {
     spentMicrousd,
+    painted: header.painted === true,
     why: header.why ?? header.error,
     content,
   };
@@ -149,6 +157,7 @@ function blocksFor(
   bytes: Uint8Array,
   audio: boolean,
   clip = false,
+  painting = false,
 ) {
   const mimeType = header.type;
   const words = audio ? transcriptWords(header.transcript, clip) : header.alt;
@@ -161,7 +170,13 @@ function blocksFor(
     bytes.length <= MAX_SHOWN_BYTES;
   return valid
     ? [
-        text((audio ? "Clip transcript: " : "Picture description: ") + words),
+        text(
+          (audio
+            ? "Clip transcript: "
+            : header.painted === true && painting
+              ? ""
+              : "Picture description: ") + words,
+        ),
         {
           type: audio ? ("audio" as const) : ("image" as const),
           mimeType,
@@ -196,8 +211,16 @@ export async function mediaBill(
   return { spentMicrousd, ...(content && !why && { frame }) };
 }
 const foregroundMs = 2000;
+// Match the factory wire value. In-process answers can include absent fields set to undefined.
+const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
-async function render(factory: WorldMedia, turn: Turn, form: Form, controller: AbortController) {
+async function render(
+  factory: WorldMedia,
+  turn: Turn,
+  form: Form,
+  controller: AbortController,
+  painted?: () => void,
+) {
   const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
     text(labels[form] + " unavailable. " + why),
@@ -268,6 +291,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
       failure = why;
     });
   }
+  let kept = false;
   let frame: Uint8Array | undefined;
   const allowed = async () =>
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
@@ -276,12 +300,22 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
     if (frame && !(await allowed())) return missing();
   } else {
     if (!paid) return missing("This world has paid media off.");
+    const scene =
+      form === "painting"
+        ? paintingScene(pictureAnswer(answer), factory.settings.thingIds)
+        : undefined;
+    const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
+    const identity = scene
+      ? await paintingKey(scene, factory.settings.pictureLookDigest ?? "", model)
+      : input;
     const moment =
       turn.clip ??
       Buffer.from(
         await crypto.subtle.digest(
           "SHA-256",
-          new TextEncoder().encode(JSON.stringify([scope.timelineId, scope.spaceId, form, input])),
+          new TextEncoder().encode(
+            JSON.stringify([scope.timelineId, scope.spaceId, form, identity]),
+          ),
         ),
       ).toString("hex");
     const request: PaidJob["request"] = {
@@ -316,9 +350,15 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
       return missing("The world is still making it.");
     }
     if (result.status === "attempted") return missing("This job was already attempted.");
+    kept = result.status === "kept";
     if ("frame" in result) frame = result.frame;
   }
-  const content = frame && unpack(frame, audio, form === "sound").content;
+  const result = frame ? unpack(frame, audio, form === "sound", form === "painting") : undefined;
+  // The paid attempt belongs to the scene. Its fallback drawing belongs to one turn.
+  if (kept && form === "painting" && !turn.privateGame && result && !result.painted)
+    return render(factory, turn, "pictures", controller);
+  const content = result?.content;
+  if (form === "painting" && result?.painted && content) painted?.();
   if (!content) return missing(failure);
   if (turn.privateGame && turn.clip && !show) return content.slice(0, 1);
   return show
@@ -348,6 +388,50 @@ export async function paintWhy(
     : { reason: words ?? "The strip is unavailable." };
 }
 
+/** The band has its own free command deadline. A failed draw cannot erase a paid result. */
+async function turnBand(factory: WorldMedia, turn: Turn) {
+  const { answer } = turn;
+  const { before, seen } = turn.bandHistory?.() ?? turn;
+  const words = bandText(
+    pictureAnswer(answer),
+    before === undefined ? undefined : pictureAnswer(before),
+    seen,
+  );
+  const description = text("Band description: " + words);
+  const { look, files, digest } = factory.settings;
+  const signal = AbortSignal.timeout(10_000);
+  async function draw() {
+    const response = await factory.service.fetch("https://factory/draw", {
+      method: "POST",
+      signal,
+      body:
+        JSON.stringify({
+          layout: "band",
+          format: "png",
+          answer,
+          before,
+          seen,
+          look,
+          files,
+          digest,
+        }) + "\n",
+    });
+    if (!response.ok) return;
+    const frame = await readCapped(response, 32 * 1024 * 1024);
+    if (!frame) return;
+    const result = unpack(frame, false, false);
+    const image = result.content?.[1];
+    if (!result.why && image?.type === "image" && image.mimeType === "image/png") return image;
+    return undefined;
+  }
+  const image = await Promise.race([
+    draw().catch(() => undefined),
+    new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined))),
+  ]);
+  if (!gate("painting", await turn.grant()).allowed) return;
+  return image ? [description, image] : [description];
+}
+
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
   const controller = new AbortController();
@@ -372,6 +456,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       // Free results have no shelf. Allow cold starts up to the cold command bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
       timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
+      let painted = false;
       const running = render(
         factory,
         {
@@ -382,6 +467,9 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         },
         form,
         controller,
+        () => {
+          painted = true;
+        },
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
       if (!free) factory.retain(running);
@@ -400,7 +488,11 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         );
         return { content, clip };
       }
-      content.push(...result);
+      if (painted && !controller.signal.aborted) {
+        const band = await turnBand(factory, turn);
+        if (!band) return { content: [text("Painting unavailable.")] };
+        content.push(...result, ...band);
+      } else content.push(...result);
     }
     return { content };
   } finally {

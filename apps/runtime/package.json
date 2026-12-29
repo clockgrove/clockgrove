@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@clockgrove/application": "workspace:*",
+    "@clockgrove/client": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/domain": "workspace:*",
     "@clockgrove/kernel": "workspace:*",

@@ -11,7 +11,8 @@ export function showcaseOwner(
 ) {
   const scope = decodeBrowserScope(owner.scope);
   const signal: globalThis.AbortSignal = new AbortController().signal;
-  const status = () => client.readWorldStatus(owner.credential, scope, signal);
+  const status = (): ReturnType<WorldClient["readWorldStatus"]> =>
+    client.readWorldStatus(owner.credential, scope, signal);
   const publicRequest = async (endpoint: string, body: object) => {
     const response = await fetch(`${client.origin}/v1/runtime/${endpoint}`, {
       method: "POST",

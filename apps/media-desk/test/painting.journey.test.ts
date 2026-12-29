@@ -11,6 +11,7 @@ import {
   type AssetgroveMakerConfig,
   assetgroveMaker,
 } from "@clockgrove/media-factory/adapters/assetgrove.js";
+import { sceneLayout } from "@clockgrove/media-factory/picture/draw.js";
 import {
   createPaintings,
   createPictures,
@@ -212,21 +213,26 @@ describe("a look around brings a checked painting", () => {
       '"Bat hall"',
       '"Coin", painted once with the number 2',
       '"Rope"',
-      '"Lantern", a light, burning',
-      'a gauge on the light, labelled "Lantern", showing the number 7',
     ])
       expect(prompt).toContain(fact);
+    expect(prompt).not.toMatch(/"Lantern"|gauge|carried|band/u);
+    expect(ink.requests[1]?.prompt).not.toMatch(/"Coin"|"Lantern"|gauge|carried|band/u);
     // The painter letters whatever marks a name is written between.
     expect(prompt).not.toMatch(/[«»]/u);
     expect(prompt).not.toContain(ink.look?.style.slice(0, 20));
-    for (const [index, before] of [
-      [0, undefined],
-      [2, cave[0]],
-    ] as const) {
-      const drawn = createPictures(ink.look).picture(fixture.cave[index], before);
-      if (typeof drawn === "string") throw new Error("no drawn picture");
-      const layout = new Uint8Array(await sharp(Buffer.from(drawn.svg)).png().toBuffer());
-      const references = ink.requests[index === 0 ? 0 : 1]?.references ?? [];
+    const rope = { name: "Rope", piece: "thing" };
+    const rooms = [
+      {
+        place: "Long cave",
+        ways: ["Bat hall"],
+        things: [{ name: "Coin", piece: "thing", count: 2 }, rope],
+      },
+      { place: "Bat hall", ways: ["Long cave"], things: [rope] },
+    ];
+    for (const [index, room] of rooms.entries()) {
+      const svg = sceneLayout({ ...room, light: "lantern", people: [] }, ink.look);
+      const layout = new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
+      const references = ink.requests[index]?.references ?? [];
       expect(references[0]).toMatchObject({ role: "layout" });
       expect(sha(references[0]?.bytes ?? new Uint8Array())).toBe(sha(layout));
       expect(

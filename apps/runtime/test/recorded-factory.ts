@@ -8,9 +8,11 @@ import { RADIO, tone } from "../../media-desk/test/radio-desk.js";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { watchReady } from "../../media-factory/runner.mjs";
 // @ts-expect-error -- repository-local command fixtures have no declarations.
-import { files, ink } from "../../media-factory/test/fixture.mjs";
+import { art, files, ink } from "../../media-factory/test/fixture.mjs";
 import type { LocalWorldOptions } from "../local/world.js";
 import type { Body } from "./lighthouse-world.js";
+
+export { art };
 
 export function recordedFactory({
   radio = RADIO,
