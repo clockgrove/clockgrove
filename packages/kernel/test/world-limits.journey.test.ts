@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: A world refuses the 12,801st actor, a portal host past the entity bound and a creation
 //   that would strand a pending birth, by name, and checks nested containment in linear time
-
 import {
   authoringCommandType,
   decodeAttributionEnvelope,

@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 30
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
-
 import { expect, it } from "vitest";
 import { localFactory } from "../../../infra/media-factory.js";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";

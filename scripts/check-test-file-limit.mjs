@@ -12,6 +12,7 @@ import path from "node:path";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
+import { startProblems } from "./test-starts.mjs";
 import {
   root as checkout,
   readListedTiers,
@@ -100,7 +101,10 @@ export function limitProblems(list, entries = []) {
     const entry = tiers.get(file);
     if (!entry || LONG_RUN_FILE.test(file))
       problems.push(`${LIST}: fileSeconds names an unlisted or exempt file: ${file}`);
-    else if (!Number.isSafeInteger(seconds) || seconds <= list.tierSeconds[entry.tier])
+    else if (
+      !Number.isSafeInteger(seconds) ||
+      seconds <= (entry.limit ?? list.tierSeconds[entry.tier])
+    )
       problems.push(`${LIST}: ${file} needs an integer allowance above its tier limit`);
   }
   return problems;
@@ -145,6 +149,8 @@ export function tierListProblems(testFiles, listed, headed = []) {
   for (const [file, entry] of entries) {
     if (!present.has(file))
       problems.push(`${file}: listed in a ${TIER_LIST}, but no such test file`);
+    if (entry.limit !== undefined && (entry.limit !== 30 || entry.tier !== 1))
+      problems.push(`${file}: only tier 1 may retain a 30 s limit`);
     if (!TIERS.includes(entry.tier))
       problems.push(
         entry.tier === undefined
@@ -280,11 +286,23 @@ export async function checkTestFileLimit(root) {
   const testFiles = (await sourceFiles(root, (file) => TEST_FILE.test(file))).map(([file]) => file);
   const list = JSON.parse(await readFile(path.join(root, LIST), "utf8"));
   const { listed, headed } = tierDescriptions(testFiles, root);
+  for (const [kind, call] of Object.entries({
+    server: "http.createServer()",
+    world: "startWorld()",
+    database: "withDisposableDatabase(use)",
+    browser: "chromium.launch()",
+    package: 'execFileSync("npm", ["install", tarball])',
+  })) {
+    assert.deepEqual(startProblems(root, [["sample.test.ts", { tier: 0 }]], call), [
+      `sample.test.ts: starts a ${kind}; set test-tier: 1 and add test-reason`,
+    ]);
+  }
   const problems = [
     ...moduleExemptionProblems(await readFile(path.join(root, MODULE), "utf8")),
     ...configLimitProblems(configs),
     ...limitProblems(list, [...listed, ...headed]),
     ...tierListProblems(testFiles, listed, headed),
+    ...startProblems(root, [...listed, ...headed]),
   ];
   assert.deepEqual(problems, [], problems.join("\n"));
   // The seconds the descriptions record are reported against the budgets, not refused.

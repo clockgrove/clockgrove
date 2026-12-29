@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Private players get media only for their own game and turns while shared guest admission stays closed.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: A belief about a deed holds only what sense or testimony gave, keeps its teller from
 //   mouth to mouth, and moves regard by the pack's rules and the world's clock; what a doubtful
 //   teller added, or a sense could not tell, is never held or said as surely known
-
 import {
   type BeliefRevisedPayload,
   type DeedKind,

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 12
 // test-claim: A look file gives its narrator and characters any stock voice Assetgrove takes a delivery
 //  for, with words for how lines are said and more for the dark, beside the four styles; any other voice,

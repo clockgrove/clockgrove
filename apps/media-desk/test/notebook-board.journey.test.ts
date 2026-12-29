@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 3
 // test-claim: One visitor's notebook becomes a stable painted board with source threads and a separate released account.
 import { readFile } from "node:fs/promises";

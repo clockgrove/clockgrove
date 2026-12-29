@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: The mill sluice floats a movable board, soaks a sack and closes both faces of the stair at the same marks through waits and replay.
-
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: Replays exact captured utility scoring before one need replacement and refuses
 //   mismatches without effects; documents share the encoded nodes of what they have in common
-
 import { decodeOpaqueId, type SharedCanonicalNodes } from "@clockgrove/contracts";
 import type { DecisionTrace } from "@clockgrove/domain";
 import { expect, it } from "vitest";

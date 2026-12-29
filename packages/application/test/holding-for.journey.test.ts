@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Only the asked player can take custody, either party can end it and a departure or loss sets it down. Each act replays.
 import { expect, it } from "vitest";

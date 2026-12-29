@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private world: its words
 //  always, its file only in the answer to their own request while it is kept, and who left it and when.

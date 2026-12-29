@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Sales exchange stock for money in one replayable event, wages and rent use the same accounts.
 import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";

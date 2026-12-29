@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 6
 // test-claim: A pickup and speech read only local witnesses and leave distant household rows untouched.
 import { DEFAULT_DEED_POLICY } from "@clockgrove/contracts";

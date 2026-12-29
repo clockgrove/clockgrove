@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
 import { expect, it } from "vitest";

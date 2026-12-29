@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Sound reaches the full town at long range and reads only nearby and subscribed poses at short range
-
 import { expect, it } from "vitest";
 import { perceiveVisitorUse, perceptionPolicyOf } from "../src/index.js";
 import { executeWorldKernel } from "../src/world.js";

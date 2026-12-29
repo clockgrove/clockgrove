@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Private worlds spend within the budgets of the town they were started from, together, and stop spending when it is paused; of a town's mode and its own a private world has both, so neither weakens the other.
 import { afterAll, beforeAll, expect, it } from "vitest";

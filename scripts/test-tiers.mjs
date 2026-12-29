@@ -83,6 +83,12 @@ export function parseTierHeader(text) {
     else last = undefined;
   }
   const number = (value) => (/^\d+(?:\.\d+)?$/u.test(value ?? "") ? Number(value) : value);
+  // Scheduling and the per-file budget are independent. A tier 1 test can
+  // retain the tighter unit budget when moved out of the merge queue.
+  if (values.tier === "1 (30s)") {
+    values.tier = "1";
+    values.limit = 30;
+  }
   return Object.keys(values).length === 0
     ? undefined
     : {
@@ -91,6 +97,7 @@ export function parseTierHeader(text) {
             ["tier", number(values.tier)],
             ["seconds", number(values.seconds)],
             ["claim", values.claim],
+            ["limit", values.limit],
             ["reason", values.reason],
           ].filter(([, value]) => value !== undefined),
         ),
@@ -191,20 +198,13 @@ export function outsideTier(
  */
 export function shareOfFiles(files, { index, count }, tier1Directory) {
   const shares = Array.from({ length: count }, () => ({ seconds: 0, files: [] }));
-  let fallback = 0;
   if (tier1Directory) {
-    // A missing or zero time gets a typical runtime file's weight. If none are timed,
-    // equal unit weights still spread the files by count.
-    const known = files
-      .map((file) => file.seconds)
-      .filter((s) => s > 0)
-      .sort((a, b) => a - b);
-    fallback = known[Math.floor(known.length / 2)] ?? 1;
-    // tier1-evidence runs every package suite alongside the first runtime shard.
-    const packages = tierListDirectories().filter((directory) => directory !== tier1Directory);
-    for (const [, entry] of allTierEntries(packages))
-      if (entry.tier === 1) shares[0].seconds += entry.seconds || fallback;
+    const selected = new Set(tier1Share({ index, count }).map((file) => file.name));
+    return files.filter((file) =>
+      selected.has(path.relative(root, path.join(tier1Directory, file.name)).replaceAll("\\", "/")),
+    );
   }
+  const fallback = 0;
   const weight = (file) => file.seconds || fallback;
   const order = (a, b) => weight(b) - weight(a) || (a.name < b.name ? -1 : 1);
   for (const file of [...files].sort(order)) {
@@ -213,6 +213,18 @@ export function shareOfFiles(files, { index, count }, tier1Directory) {
     least.files.push(file);
   }
   return shares[index - 1].files;
+}
+
+/** Deal all integration files together, irrespective of which config runs them. */
+export function tier1Share(share) {
+  const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
+  const known = entries
+    .map(([, entry]) => entry.seconds)
+    .filter((s) => s > 0)
+    .sort((a, b) => a - b);
+  const median = known[Math.floor(known.length / 2)] ?? 1;
+  const files = entries.map(([name, entry]) => ({ name, seconds: entry.seconds || median }));
+  return share ? shareOfFiles(files, share) : files;
 }
 
 /** Every entry of `directories` (lists and headers) as `[file relative to the checkout, entry]`. */
@@ -226,8 +238,13 @@ export function allTierEntries(directories) {
 }
 
 /** The owner may set a measured limit for one repository-relative test path. */
-export function fileBudgetSeconds(file, tier, budgets) {
-  return budgets.fileSeconds?.[file] ?? budgets.tierSeconds[tier] ?? budgets.limitSeconds;
+export function fileBudgetSeconds(file, entry, budgets) {
+  return (
+    budgets.fileSeconds?.[file] ??
+    entry?.limit ??
+    budgets.tierSeconds[entry?.tier] ??
+    budgets.limitSeconds
+  );
 }
 
 /**
@@ -271,9 +288,10 @@ const LONG_RUN = /\.long-run\.test\.[cm]?[jt]s$/u;
 export function tierBudgetProblems(entries, budgets) {
   const problems = [];
   const totals = new Map();
-  for (const [file, { tier, seconds }] of entries) {
+  for (const [file, entry] of entries) {
+    const { tier, seconds } = entry;
     totals.set(tier, (totals.get(tier) ?? 0) + seconds);
-    const budget = fileBudgetSeconds(file, tier, budgets);
+    const budget = fileBudgetSeconds(file, entry, budgets);
     if (!LONG_RUN.test(file) && seconds > budget)
       problems.push(`${file}: ${seconds} s, over tier ${tier}'s ${budget} s per file`);
   }

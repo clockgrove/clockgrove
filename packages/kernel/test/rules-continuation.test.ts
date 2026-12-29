@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: Rule evaluation split across advance calls matches the uninterrupted run
-
 import type { CommandId } from "@clockgrove/contracts";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";

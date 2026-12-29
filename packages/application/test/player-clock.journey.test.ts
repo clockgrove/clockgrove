@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Installed visitor needs follow elapsed world events and survive live and cold replay.
-
 import { LiveWorld, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { shop } from "../../kernel/test/shop.scenario.js";

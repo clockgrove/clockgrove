@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4.5
 // test-claim: A model call is refused before sending when a budget is spent or the developer's hook
 //   says no
-
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {

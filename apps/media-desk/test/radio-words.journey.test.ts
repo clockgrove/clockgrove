@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 4
 // test-claim: The SDK's living turn speaks only perceived names and words in the final clip.
 import { decodeWorldLook, decodeWorldPerceptions } from "@clockgrove/client";

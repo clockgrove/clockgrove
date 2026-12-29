@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: An upgrade that changes only data runs once on staging, disposable and durable
 //   databases and recreates none of them

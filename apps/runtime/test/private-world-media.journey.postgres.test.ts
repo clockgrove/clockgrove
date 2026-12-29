@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 30
 // test-claim: Private HTTP and MCP share the player's world command and paid results.
 import { mkdtemp, rm } from "node:fs/promises";

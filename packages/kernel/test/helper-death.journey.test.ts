@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: Losing a bearer or caller frees the survivor within the same advance.
-
 import type { ObjectId } from "@clockgrove/contracts";
 import { characterHolder, createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

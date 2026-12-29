@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: db:verify replays each deployment order once per fixture and catches a clash in older rows
 import { expect, it } from "vitest";

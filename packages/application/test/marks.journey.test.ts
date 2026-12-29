@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Forced fastenings and anonymous tracks survive replay, visible locally until weather or time erases tracks.
 import type { SpaceId } from "@clockgrove/contracts";

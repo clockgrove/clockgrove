@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 2
 // test-claim: An app says in a real Settings read whether it presents choices and takes descriptions,
 //  and nothing that names it; a picture from a real desk reaches an app that takes descriptions only

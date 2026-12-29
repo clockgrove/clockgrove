@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 6
 // test-claim: A quiet hour reads only the clock in a mixed town through 12,800 residents and wakes at the next round.
 import type {

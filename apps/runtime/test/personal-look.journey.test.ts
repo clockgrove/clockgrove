@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.2
 // test-claim: Living looks preserve personal distinctions, touch counts and carried details without lending sight.
 import "../src/world-commands.js";

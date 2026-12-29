@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Looking and examining agree on ash, cracks and fire across visible placements.
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

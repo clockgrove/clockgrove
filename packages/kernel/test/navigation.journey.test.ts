@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: An anchor route prefers clear walking edges and detours when the only edge crosses a
 //   blocker
-
 import { createWorldState, fixedPoint, parseAnchorGraph } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel } from "../src/world.js";

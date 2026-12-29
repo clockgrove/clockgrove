@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: the release that made visitors world state writes a stored world the rows and hashes its
 //   own commands wrote, whichever form of state hash it carried, and refuses a changed one; the
 //   snapshots and timelines cut before it still give their visitors
-
 import { readdirSync, readFileSync } from "node:fs";
 import {
   compatibilityBeforeVisitors,

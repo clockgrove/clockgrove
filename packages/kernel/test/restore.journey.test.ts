@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A restore reverses just one loss, respects later mends, placement and bearing loads, and replays without the pack.
-
 import {
   decodeCanonicalNode,
   type EventId,

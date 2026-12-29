@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: A player's own bring puts their checked photo into their hands as a new thing,
 //  once, which they then put down, pick up, hide in a container, take out and give; replay from

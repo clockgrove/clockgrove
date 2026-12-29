@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 0
 // test-claim: A household week with every model route off matches pure routine decision and
 //   diversity bytes through the native owner
-
 import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { canonicalBytes, restoreNamedRandomState } from "@clockgrove/kernel";

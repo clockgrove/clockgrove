@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 1.5
 // test-claim: A dark route through the humming cave, played by the private living world and sent by
 //  the client to a real desk, is told truly on every turn: lighting or putting out a light is no

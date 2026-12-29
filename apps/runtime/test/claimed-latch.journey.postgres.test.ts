@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A witness sees whose claimed room was forced, while a neighbor hears only the break.
 import { decodeOpaqueId } from "@clockgrove/contracts";

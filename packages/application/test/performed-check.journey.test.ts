@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A pack's game of invited players takes a client's claim of a test of skill within the
 //  results it declares, records it as that client's, and plays an old playtest's recorded inputs.

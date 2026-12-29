@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 5
 // test-claim: a replayed region entry, promise or weather change, a place that only asks about a resident,
 //   and a visitor's use of a thing or a player read nothing of the things elsewhere, at any size

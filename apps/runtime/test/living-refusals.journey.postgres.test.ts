@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A living guest gets actionable advice and the owner retains the model outcome and exact refusal, even when admission throws.
 import { AiSdkDecisionAdapter, decisionAlias, installLocalSpend } from "@clockgrove/model-gateway";

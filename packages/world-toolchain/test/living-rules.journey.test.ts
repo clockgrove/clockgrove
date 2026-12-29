@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 2
 // test-claim: Living search and replay run installed rules on physical acts and keep their effects local to each path.
 import { mkdtemp, rm } from "node:fs/promises";

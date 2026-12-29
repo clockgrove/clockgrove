@@ -14,6 +14,7 @@ import {
   configTimeouts,
   readTierList,
   root,
+  tier1Share,
   tierBudgetProblems,
   tierListDirectories,
   timeLimit,
@@ -287,7 +288,7 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
   }
 });
 
-it("runs every tier 1 runtime file in exactly one of five shares, evenly by seconds", async () => {
+it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenly by seconds", async () => {
   const quality = readFileSync(path.join(root, ".github/workflows/quality.yml"), "utf8");
   const qualification = readFileSync(
     path.join(root, ".github/workflows/qualification.yml"),
@@ -298,11 +299,16 @@ it("runs every tier 1 runtime file in exactly one of five shares, evenly by seco
   expect(owners).toHaveLength(1);
   const [workflow] = owners;
   const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(workflow)[1]);
-  expect(shares).toEqual([1, 2, 3, 4, 5]);
+  expect(shares).toEqual(Array.from({ length: shares.length }, (_, i) => i + 1));
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
   if (workflow === qualification) {
-    expect(quality).toContain("needs: [commands, node24]");
+    expect(quality).toContain(
+      qualification.includes("  node24:") ? "needs: [commands]" : "needs: [commands, node24]",
+    );
+    expect(
+      [quality, qualification].filter((text) => text.includes("node scripts/ci/node24.mjs")),
+    ).toHaveLength(1);
     expect(quality).not.toContain("needs.tier1");
     expect(workflow).toContain(
       "github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1')",
@@ -315,7 +321,7 @@ it("runs every tier 1 runtime file in exactly one of five shares, evenly by seco
   }
   const candidate = "a".repeat(40);
   const jobs = shares.map((index) => ({
-    name: `tier1 (${index}/5) ${candidate}`,
+    name: `tier1 (${index}/${shares.length}) ${candidate}`,
     conclusion: "success",
   }));
   expect(passedShares(jobs, candidate)).toBe(true);
@@ -326,33 +332,38 @@ it("runs every tier 1 runtime file in exactly one of five shares, evenly by seco
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
   const list = ["exec", "vitest", "list", "--filesOnly", "--json"];
-  const lists = await Promise.all(
-    shares.map(async (share) => {
-      const { stdout } = await promisify(execFile)(
-        "pnpm",
-        [...list, "--config", "apps/runtime/vitest.runtime.config.ts"].concat(
-          `--shard=${share}/${shares.length}`,
-        ),
-        { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "1" } },
-      );
-      return JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) =>
-        path.relative(runtime, file),
-      );
-    }),
-  );
+  const lists = [];
+  for (const share of shares) {
+    const { stdout } = await promisify(execFile)(
+      "pnpm",
+      [...list, "--config", "apps/runtime/vitest.runtime.config.ts"].concat(
+        `--shard=${share}/${shares.length}`,
+      ),
+      { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "1" } },
+    );
+    lists.push(
+      JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) => path.relative(runtime, file)),
+    );
+  }
   const tier1 = Object.keys(tierList).filter((file) => tierList[file].tier === 1);
   expect(lists.flat().sort()).toEqual(tier1.sort());
   const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
-  const known = tier1
-    .map((file) => tierList[file].seconds)
-    .filter((s) => s > 0)
-    .sort((a, b) => a - b);
-  const typical = known[Math.floor(known.length / 2)];
-  const seconds = lists.map((files) =>
-    files.reduce((sum, file) => sum + (tierList[file].seconds || typical), 0),
-  );
-  for (const [file, entry] of entries)
-    if (!file.startsWith("apps/runtime/")) seconds[0] += entry.seconds || typical;
+  const deals = shares.map((index) => tier1Share({ index, count: shares.length }));
+  expect(
+    deals
+      .flat()
+      .map((file) => file.name)
+      .sort(),
+  ).toEqual(entries.map(([file]) => file).sort());
+  for (const [index, files] of lists.entries())
+    expect(files.sort()).toEqual(
+      deals[index]
+        .filter((file) => file.name.startsWith("apps/runtime/"))
+        .map((file) => file.name.slice("apps/runtime/".length))
+        .sort(),
+    );
+  const seconds = deals.map((files) => files.reduce((sum, file) => sum + file.seconds, 0));
+  if (qualification.includes("  node24:")) expect(Math.max(...seconds)).toBeLessThan(600);
   // Dealt longest first to the emptiest share, so none is ahead by more than a short file.
   expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(30);
 });

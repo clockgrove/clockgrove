@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.2
 // test-claim: Journals a finite carried boundary import/export with literal actor, source, time and
 //   replay, and neither exports nor trades away another's goods without their yes
-
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,

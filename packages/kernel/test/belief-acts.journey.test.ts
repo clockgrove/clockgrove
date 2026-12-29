@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 5
 // test-claim: A character looks for, takes and puts a thing because of a belief it was told, true or
 //   false, never without one, and the record leads from the act back to the telling; on a live world
 //   each step and each replayed event gives the same without the whole world being read. It treats
 //   what it owns as its own and, in a world players share, leaves another's alone without their yes
-
 import {
   type BeliefRevisedPayload,
   type EpisodeRecordedPayload,

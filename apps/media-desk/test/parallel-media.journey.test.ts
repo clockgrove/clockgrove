@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 6
 // test-claim: PNG responses overtake real MP3 mixes and a full desk refuses more clips.
 import { readFile } from "node:fs/promises";

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: Journals finite plant-stage food yield at its growth instant across live, aggregate
 //   and replay
-
 import {
   createWorldState,
   decodeWorldScenario,

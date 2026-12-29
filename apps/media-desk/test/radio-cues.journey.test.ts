@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 24
 // test-claim: The listener's hearing and successful acts reach the mixed clip, including a
 //  dark move, a named direction and an extra delivery only where a standing sound stops.
-
 import { decodeWorldLook } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { mixScene } from "@clockgrove/media-factory/adapters/assetgrove.js";

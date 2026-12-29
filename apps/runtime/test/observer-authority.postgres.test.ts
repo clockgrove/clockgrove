@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4.1
 // test-claim: Observation, inspection and mutation stay separate authorities at the HTTP boundary
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeLivingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

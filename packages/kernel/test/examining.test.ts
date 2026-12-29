@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.1
 // test-claim: Looking closely weighs and counts an amount as it is now, to the unit only for a
 //   holder whose senses reach it, tells a body without sight nothing by sight, and is seen by characters with needs alone
-
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
 import { expect, it } from "vitest";

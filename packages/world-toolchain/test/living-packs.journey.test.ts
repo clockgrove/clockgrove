@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 16
 // test-claim: Shortest retrieval wins replay from genesis in all three living packs and retain earned points at cutoff.
 import { spawnSync } from "node:child_process";

@@ -5,24 +5,32 @@
     "claim": "The Rekognition, Anthropic, Deepgram and gateway judge adapters map recorded answers offline to exact findings, words and costs, send the bytes without player filenames, reject on abort, and stay replaceable behind their ports."
   },
   "test/cleaning.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4,
-    "claim": "Real iPhone HEIC and Voice Memos samples come out as fresh copies with no location, device, time, thumbnail, edit history or name, upright and in sRGB, and blurred boxes change only inside them."
+    "claim": "Real iPhone HEIC and Voice Memos samples come out as fresh copies with no location, device, time, thumbnail, edit history or name, upright and in sRGB, and blurred boxes change only inside them.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/intake.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3,
-    "claim": "The desk takes a file only with a fresh world ticket, asks the matcher first and stops on a match, refuses photos without a working matcher, and drops a file whose check fails or times out with the category only."
+    "claim": "The desk takes a file only with a fresh world ticket, asks the matcher first and stops on a match, refuses photos without a working matcher, and drops a file whose check fails or times out with the category only.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/policy.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "Sexual content, bank cards, ID papers and readable personal text are refused in every mode, a child passes invited and is refused open, faces and plates are blurred only in an open world, and no option skips the checks."
+    "claim": "Sexual content, bank cards, ID papers and readable personal text are refused in every mode, a child passes invited and is refused open, faces and plates are blurred only in an open world, and no option skips the checks.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/owner.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "A refused sender appeals and reads the owner's decision, a match has no appeal, the owner sees numbers-only counts behind a constant-time token, and the budget stops paid calls."
+    "claim": "A refused sender appeals and reads the owner's decision, a match has no appeal, the owner sees numbers-only counts behind a constant-time token, and the budget stops paid calls.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/words.journey.test.ts": {
     "tier": 0,
@@ -30,14 +38,18 @@
     "claim": "Photo descriptions and transcripts pass the engine card-number check before any model call and the personal-details judge after, with naming forbidden and evidence withheld; any hit or unjudged answer refuses the words."
   },
   "test/keeping.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3,
-    "claim": "A passed item is kept in the owner's GroveStore under its random id, linked only finished and on the world's word, and erased with every copy as a scan of the store's folders shows; a late or partial write is found by the next sweep, a restarted desk erases what was left unfinished, used tokens and the ledger survive a restart and a second desk, and the owner's deletion erases the item, tells its world and leaves it among the ids the world is told are missing."
+    "claim": "A passed item is kept in the owner's GroveStore under its random id, linked only finished and on the world's word, and erased with every copy as a scan of the store's folders shows; a late or partial write is found by the next sweep, a restarted desk erases what was left unfinished, used tokens and the ledger survive a restart and a second desk, and the owner's deletion erases the item, tells its world and leaves it among the ids the world is told are missing.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/main.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline."
+    "claim": "The desk starts only from a complete environment with declared transcription billing, a public world key, its own private key and a kept store that can share, and composes offline.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/pictures.journey.test.ts": {
     "tier": 0,
@@ -45,53 +57,73 @@
     "claim": "A world's look file, read by the desk alone, lays out one record built from a visitor's own answers into the same SVG bytes every time; every piece read back is what the record holds, the alt text names every fact, a world without one gets a true plain map, and two styles differ only in style text and pieces."
   },
   "test/picture-words.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow."
+    "claim": "The client hands back the answer in words at once and the desk's picture on its own, which comes back empty without a request when media is off and empty when the desk is down or too slow.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/filters.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/media-allowed.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget."
+    "claim": "On the visitor fixture world a real Settings read gates each media kind by the world, the token's grant, what the app presents and the desk's budget, naming the first that fails; a switch of app shows on the next read, and the desk draws and spends nothing without the world's pass or past the budget.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/intake-answers.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "The desk's intake opens only to its world's one-use intake request, never to a pass or another request, and no page or upload route is left; each answer, an author's filter refusal among them, is kept for its own world and player only until it expires or its item is erased."
+    "claim": "The desk's intake opens only to its world's one-use intake request, never to a pass or another request, and no page or upload route is left; each answer, an author's filter refusal among them, is kept for its own world and player only until it expires or its item is erased.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/making.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
+    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/painting.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.5,
-    "claim": "On recorded answers, a look or a changed return is painted from the drawn picture and the look's pieces with the facts apart from the style, read back by a second model and sent only on an exact match, kept for its moment, labelled AI-made in file and answer, counted per world and model within the one budget; a move, an unchanged return, the dark, a misreading, a can't-tell, a failure, a slow painting or a spent budget give the drawn or one dark picture; a strip after days away checks each panel; a newer look drops the older."
+    "claim": "On recorded answers, a look or a changed return is painted from the drawn picture and the look's pieces with the facts apart from the style, read back by a second model and sent only on an exact match, kept for its moment, labelled AI-made in file and answer, counted per world and model within the one budget; a move, an unchanged return, the dark, a misreading, a can't-tell, a failure, a slow painting or a spent budget give the drawn or one dark picture; a strip after days away checks each panel; a newer look drops the older.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/sounds.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 5,
-    "claim": "A look file's sounds and the picture's record alone make the same ten-second clip every time, through Assetgrove's mixer, with each fact in its transcript; a sound only another visitor could hear never reaches it; a world without sounds sends none; and the client asks only on a return or when the player asks."
+    "claim": "A look file's sounds and the picture's record alone make the same ten-second clip every time, through Assetgrove's mixer, with each fact in its transcript; a sound only another visitor could hear never reaches it; a world without sounds sends none; and the client asks only on a return or when the player asks.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/parts.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider."
+    "claim": "Drawn pictures, uploads and making are turned on separately and each asks only for its own settings, naming the missing ones with their part; uploads need every check and a budget, as making does, with no default; a pictures-only desk started by its own command draws, answers media-part-off for uploads and loads no provider.",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/why-strip.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4,
-    "claim": "On the lighthouse fixture world a player's chain of causes becomes one strip of three to six panels captioned in its own words, read back and sent only on an exact match, labelled AI-made with the captions in order as alt text, kept for its chain and returned with no call; a step the player missed is a mystery panel though they were told of it or may read the record, and the painter never learns it; a failed check, a spent budget or a refused pass leaves the same chain in words."
+    "claim": "On the lighthouse fixture world a player's chain of causes becomes one strip of three to six panels captioned in its own words, read back and sent only on an exact match, labelled AI-made with the captions in order as alt text, kept for its chain and returned with no call; a step the player missed is a mystery panel though they were told of it or may read the record, and the painter never learns it; a failed check, a spent budget or a refused pass leaves the same chain in words.",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/radio.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 25,
-    "claim": "With sound on, the own words of a turn, a private game's or one in the shared world, come back as a radio play in the look file's style voices, every line checked against its script and none sent that fails, over the place's sound and heard sounds from their direction, each from its own side and only while the turn's changes have it sounding; a long turn is spoken whole, a guest hears it where the owner grants guests media, and it is labelled AI-made, kept for its moment, stops at the owner's budget with the player told, and its sounds come from the replaceable ready-made set, a missing one made once and kept."
+    "claim": "With sound on, the own words of a turn, a private game's or one in the shared world, come back as a radio play in the look file's style voices, every line checked against its script and none sent that fails, over the place's sound and heard sounds from their direction, each from its own side and only while the turn's changes have it sounding; a long turn is spoken whole, a guest hears it where the owner grants guests media, and it is labelled AI-made, kept for its moment, stops at the owner's budget with the player told, and its sounds come from the replaceable ready-made set, a missing one made once and kept.",
+    "limit": 30,
+    "reason": "Starts a server"
   }
 }

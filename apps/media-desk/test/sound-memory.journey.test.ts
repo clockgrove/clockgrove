@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 8
 // test-claim: A witness's attributed clip uses the owner's shelf and budget and only the selected hearing.
 import { readdir } from "node:fs/promises";

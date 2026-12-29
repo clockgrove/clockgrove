@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { psql, psqlQuery, withDisposableDatabase } from "../database/lib.mjs";
+import { tier1Share } from "../test-tiers.mjs";
+import { editedTierFiles, tier1Commands } from "./change-checks.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 // runtime.yml's evidence of every tier 0 runtime file after merge (issue 1142).
@@ -79,46 +81,43 @@ export function parseShare(argument) {
   return { index, count };
 }
 
-/** Tier 1, or one share of it: the first share runs the package suites, each its runtime files. */
+/** Package wrappers (including the starter tarball) must run on their owning share.
+ * PostgreSQL files use the same deal inside the runtime sequencer. */
 export async function runTier1(share) {
-  const environment = { ...process.env, CLOCKGROVE_TEST_TIER: "1" };
-  const run = (args) =>
-    new Promise((resolve) => {
-      const child = spawn("pnpm", args, { cwd: root, env: environment, stdio: "inherit" });
-      child.on("error", () => resolve(1));
-      child.on("close", (status) => resolve(status ?? 1));
+  const files = tier1Share(share).map((file) => file.name);
+  const { tier1, unrun } = editedTierFiles(files);
+  if (unrun.length) throw new Error("No tier 1 runner for " + JSON.stringify(unrun));
+  let failed = false;
+  for (const [, argv] of tier1Commands("tests-toolchain", tier1)) {
+    const result = spawnSync(argv[0], argv.slice(1), {
+      cwd: root,
+      env: { ...process.env, CLOCKGROVE_TEST_TIER: "" },
+      stdio: "inherit",
     });
-  // The package suites (one package at a time) run beside the runtime suite: a native lane uses
-  // about one CPU (0.8–1.2 CPU-seconds a second), so its two lanes leave CI's four CPUs room, and
-  // tier 1 takes the runtime suite's time, not the sum (issue 1191).
-  // `--only` runs the test tasks without the `check` (tsc --noEmit) and `transit` (no script) they
-  // depend on. Neither writes a file a test reads. Quality runs the type checks.
-  // Force execution: a replayed result is no run of this commit. Continue independent suites on red.
-  const packageSuites = [
-    "exec",
-    "turbo",
-    "run",
-    "test",
-    "--only",
-    "--cache-dir=.turbo/cache",
-    "--concurrency=25%",
-    "--force",
-    "--continue=always",
-    "--",
-    "--passWithNoTests",
-  ];
-  const [packages, runtime] = await Promise.all([
-    (share?.index ?? 1) === 1 ? run(packageSuites) : 0,
-    run([
-      "exec",
-      "vitest",
-      "run",
-      "--config",
-      "apps/runtime/vitest.runtime.config.ts",
-      ...(share ? [`--shard=${share.index}/${share.count}`] : []),
-    ]),
-  ]);
-  return packages || runtime;
+    if (result.status !== 0) failed = true;
+  }
+  if (
+    files.some((file) => file.startsWith("apps/runtime/") && file.endsWith(".postgres.test.ts"))
+  ) {
+    const result = spawnSync(
+      "pnpm",
+      [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "apps/runtime/vitest.runtime.config.ts",
+        ...(share ? [`--shard=${share.index}/${share.count}`] : []),
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, CLOCKGROVE_RUNTIME_FILES: "postgres", CLOCKGROVE_TEST_TIER: "1" },
+        stdio: "inherit",
+      },
+    );
+    if (result.status !== 0) failed = true;
+  }
+  return Number(failed);
 }
 
 /** Every tier 0 runtime file, as a bare `pnpm run test:runtime` runs them, with its evidence. */

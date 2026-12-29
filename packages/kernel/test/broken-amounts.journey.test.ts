@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: What a visitor breaks leaves only pieces of its weight, one of a group at a time, and
 //   its stores. Mended together they are it again, a group weighs whole on what holds it, and
 //   whoever chose or sheltered in a broken thing chooses again.
-
 import {
   decodeOpaqueId,
   type EventId,

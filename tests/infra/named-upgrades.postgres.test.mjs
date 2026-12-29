@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 16
 // test-claim: Two branches that each add a database upgrade merge in either order without a
 //   conflict and pass the release check and db:verify, and a database kept from any commit gets

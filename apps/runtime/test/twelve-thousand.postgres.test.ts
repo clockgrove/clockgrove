@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: a 12,800-thing world starts, refuses one more, takes a snapshot, restarts and replays from its journal to the same state
 import {

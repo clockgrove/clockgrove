@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
-
 import type { EventId, ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

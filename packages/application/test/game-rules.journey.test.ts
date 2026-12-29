@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Living passage, tool and reading rules depend on the acting player's hands and knowledge.
-
 import { expect, it } from "vitest";
 import { living } from "./living-lighthouse.js";
 

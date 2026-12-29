@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4.3
 // test-claim: What a character saw or was told someone did, true or not, changes how it answers them
 //   and what it chooses, fades by world time, needs no model and replays exactly
-
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { deedIdOf } from "@clockgrove/kernel";

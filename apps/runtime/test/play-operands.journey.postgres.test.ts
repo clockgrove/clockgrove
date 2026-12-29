@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 19
 // test-claim: The living play referee can select only strikes matching the player's named operands.
-
 import { expect, it } from "vitest";
 import { guestWorlds, mark, pair, scratch } from "./guest-shared-world.js";
 

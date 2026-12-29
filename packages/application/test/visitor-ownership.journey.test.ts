@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: In a world two players have been in, breaking, taking and locking away what is another's
 //   is refused with the reason unless its owner said yes, the pack opens the place, or nobody owns it;
@@ -7,7 +8,6 @@
 //   one player residents need the player's leave while the player needs none. A character asked to act needs
 //   the yes as its visitor does, keeps what it takes up, and lends a member that names it no say; a
 //   refusal names nothing the visitor cannot see. Posted stock sells at the agreed price after departure.
-
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,

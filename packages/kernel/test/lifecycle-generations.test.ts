@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.4
 // test-claim: At the cleanup threshold the dead move to the lineage instead of the birth being refused
 

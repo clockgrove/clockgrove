@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A player brings a photo into their private game over /mcp and HTTP, hosted and local; deleting it, or the game's expiry, erases the file and its words.
 import { createHash } from "node:crypto";

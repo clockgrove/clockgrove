@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1.2
 // test-claim: Heard text waits for the personal-details judge, asks once among invited players, is
 //   refused in an open space or for a password or id, and a correction ticket from its own sender
@@ -6,7 +7,6 @@
 
 // Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

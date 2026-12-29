@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade), and one that stops a resident's walk, takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
 import { join } from "node:path";

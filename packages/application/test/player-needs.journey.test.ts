@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Authenticated player care, warning receipts, absence and physical contacts produce replayable body facts.
-
 import {
   createWorldState,
   OFFER_STANDS_MS,

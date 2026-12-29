@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 5
 // test-claim: A world holds 10,000 objects made while playing, refuses the next by name, and
 //   replays and restarts to the same state
-
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import {
   createWorldState,

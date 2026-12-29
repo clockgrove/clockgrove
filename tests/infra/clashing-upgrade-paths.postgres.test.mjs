@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 17
 // test-claim: db:verify refuses an upgrade that fails on an empty database, or on one also deployed
 //   between two merges

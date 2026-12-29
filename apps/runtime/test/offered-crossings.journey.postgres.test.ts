@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: A look offers only crossings whose help, opening, possession and flame conditions hold.
 import { expect, it } from "vitest";

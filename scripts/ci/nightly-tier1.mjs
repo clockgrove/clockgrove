@@ -23,9 +23,23 @@ function* greenRuns(event) {
   }
 }
 
+// Admission uses the trusted main checkout, before dependencies are installed.
+const workflow = readFileSync(
+  new URL("../../.github/workflows/qualification.yml", import.meta.url),
+  "utf8",
+);
+export const tier1Shares = JSON.parse(
+  /^ {2}tier1:\n(?: .*\n)*? +share: (\[\d.*\])$/mu.exec(workflow)[1],
+);
+assert(tier1Shares.length > 0 && tier1Shares.every((share, index) => share === index + 1));
+
 export function passedShares(jobs, sha) {
-  return [1, 2, 3, 4, 5].every((index) =>
-    jobs.some((job) => job.name === `tier1 (${index}/5) ${sha}` && job.conclusion === "success"),
+  return tier1Shares.every((index) =>
+    jobs.some(
+      (job) =>
+        job.name === `tier1 (${index}/${tier1Shares.length}) ${sha}` &&
+        job.conclusion === "success",
+    ),
   );
 }
 

@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Elapsed danger warns privately, confirmation binds recovery, and possessions follow the declared split.
-
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   applyVitals,

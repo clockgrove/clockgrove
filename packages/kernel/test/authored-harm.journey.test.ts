@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: An author seal refuses direct and referee harm before any effect.
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

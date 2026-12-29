@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 8
 // test-claim: The installed skill's first session builds a committed garden and serves the game at the advertised address.
 import { execFileSync, spawn } from "node:child_process";

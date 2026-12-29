@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.5
 // test-claim: A character that goes into a room of another place ends its walk and its talk, takes
 //   what it holds, as wet and tired as they were, and is nowhere until that place records it; a room
@@ -8,7 +9,6 @@
 //   water starts in the place of its room, a seller with the stock. What a player brought or a
 //   stall sells stays, and neither parent of a child on its way goes without the other. Whoever may act
 //   in one room mends no surface in another
-
 import type {
   EventId,
   ObjectId,

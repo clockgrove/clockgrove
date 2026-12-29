@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A place more than 2 s behind runs its own time slower than the world's clock, by recorded clock events, then makes it up and has lost nothing; a place beside it is untouched, and an act crossing between them is recorded at the destination's present; those there are told in words and in data
 import {

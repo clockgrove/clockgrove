@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 6
 // test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was; so does a visitor's act between them, a strike that marks a thing included, whichever of them opens the world; an act on a place with sounds and shelters puts no whole state together, nor does a visitor's, nor an act that may not touch what a visitor holds, however many things are elsewhere
 import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";

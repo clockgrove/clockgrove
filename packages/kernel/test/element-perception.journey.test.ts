@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A world exposure sends fire and flood cues only through available senses and open exits.
-
 import { decodePerceptionRecorded, type SpaceId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Every table that holds something of a world declares its undo treatment in db/undo, those that go back are the ones the
 //  database restores, and no rule on them stands in an undo's way. An erasure ends undo from the moment it is due, and takes what

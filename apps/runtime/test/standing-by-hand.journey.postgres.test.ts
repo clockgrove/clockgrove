@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: A player's acts leave the same events, dispatches, schedules, world rows and resident
 //   memories whether the player does them or a standing instruction does, and both replay to the same state.

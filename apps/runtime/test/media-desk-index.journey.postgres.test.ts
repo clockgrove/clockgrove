@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: The owner erases a file and the world takes out its thing, including on queued recovery.
 import { randomUUID } from "node:crypto";

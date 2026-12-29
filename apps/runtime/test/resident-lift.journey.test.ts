@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A player can answer only the current unseen resident’s invitation using the actions in their look.
 import { sensesOf, visitorsOf } from "@clockgrove/kernel";

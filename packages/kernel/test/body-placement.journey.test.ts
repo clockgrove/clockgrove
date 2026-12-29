@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Carrying and game placement end cover and leave clothing wearable only with the garment.
-
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   afterSharedCarry,

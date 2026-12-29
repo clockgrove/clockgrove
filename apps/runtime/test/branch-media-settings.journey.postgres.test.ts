@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: A branch member's Settings read reports media entitlements under its own branch
 //   membership without routing, materializing or recording anything on the untouched branch

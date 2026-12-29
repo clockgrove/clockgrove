@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: A game starts on an event of any committed command, a clock control and an earlier chunk
 //  of an unfinished one included, by what the event refers to, a deed told, an amount

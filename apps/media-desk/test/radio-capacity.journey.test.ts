@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 5
 // test-claim: Overlapping radio plays survive mixer contention and replay without paying twice.
 import { afterEach, expect, it } from "vitest";

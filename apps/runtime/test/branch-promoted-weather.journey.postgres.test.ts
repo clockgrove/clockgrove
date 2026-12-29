@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5.3
 // test-claim: An answered weather conflict commits one confirmed fresh live command while
 //   preserving its preview.
-
 import { canonicalBytes } from "@clockgrove/application";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

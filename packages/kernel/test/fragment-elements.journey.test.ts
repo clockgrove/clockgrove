@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Breakage, use and return transfer live material and placement exactly once across exposures.
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

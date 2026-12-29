@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 10
 // test-claim: The listener's words place the same hum in the encoded clip and its transcript.
-
 import { assetgroveMixer } from "@clockgrove/media-factory/adapters/assetgrove.js";
 import { afterEach, expect, it } from "vitest";
 import wavefile from "wavefile";
