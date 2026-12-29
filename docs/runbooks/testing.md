@@ -71,7 +71,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-The 26 ten-minute shares take all tier 1 files longest first, assigning each to the lightest share. Zero estimates get the median positive time. Review drift in timing artifacts and replay a complete run with `node scripts/ci/tier1-balance.mjs share-*/timings.json` or one unsharded artifact.
+Quality deals affected packages by measured wall time, falling back to file estimates for unmeasured packages. The 26 ten-minute shares take all tier 1 files longest first, assigning each to the lightest share. Zero estimates get the median positive time. Review drift in timing artifacts and replay a complete run with `node scripts/ci/tier1-balance.mjs share-*/timings.json` or one unsharded artifact.
 
 [word-budget]: # (81)
 

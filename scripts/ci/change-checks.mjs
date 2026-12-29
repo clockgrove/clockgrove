@@ -85,6 +85,25 @@ const TIER1_COMMAND = "test-tier1-";
 
 // Keep the package as Turbo's cache unit. Include testkit's root suites in its weight.
 export const TEST_SHARES = ["tests", "tests-simulator", "tests-toolchain"];
+// Uncached Vitest wall seconds on four CPUs (#3170, 2026-12-29). Transform,
+// import and global setup dominate several suites. Use file estimates for
+// packages without a measurement until the next rebalance.
+const unitSeconds = new Map([
+  ["@clockgrove/application", 65.81],
+  ["@clockgrove/client", 6.33],
+  ["@clockgrove/contracts", 4.87],
+  ["@clockgrove/domain", 3.54],
+  ["@clockgrove/kernel", 91.32],
+  ["@clockgrove/media-desk", 15.38],
+  ["@clockgrove/media-factory", 2.64],
+  ["@clockgrove/model-gateway", 2.86],
+  ["@clockgrove/persistence", 9.13],
+  ["@clockgrove/runtime", 66.85],
+  ["@clockgrove/simulator", 108.43],
+  ["@clockgrove/testkit", 96.51],
+  ["@clockgrove/world-pack-sdk", 17.08],
+]);
+
 export function unitPackages() {
   const packages = [];
   const units = (directory) =>
@@ -101,7 +120,9 @@ export function unitPackages() {
     if (files.length)
       packages.push({
         name: manifest.name,
-        seconds: files.reduce((sum, [, entry]) => sum + entry.seconds, 0),
+        seconds:
+          unitSeconds.get(manifest.name) ??
+          files.reduce((sum, [, entry]) => sum + entry.seconds, 0),
       });
   }
   return packages;
