@@ -216,20 +216,20 @@ function mayTake(
 }
 
 /**
- * Who and what goes along when a character's own rule sends it to `to`: what it holds, and whoever
+ * The passage and party when a character's own rule sends it to `to`: what it holds, and whoever
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
  * there, or something with them may not leave, as when a visitor leads or asks them. An operator who
  * sends them to another place (`sent`) needs no way that leads there.
  */
 // package-export
-export function goingAlong(
+export function residentJourney(
   policy: InstalledMap,
   { state, possessions }: MobilityState,
   character: WorldEntity,
   to: SpaceId,
   sent = false,
   namedExit?: string,
-): readonly ObjectId[] | undefined {
+): { readonly along: readonly ObjectId[]; readonly residentExit?: string } | undefined {
   const from = character.spaceId;
   const held = heldByCharacter(possessions, character.objectId);
   const led = onLead(state, from, held);
@@ -249,6 +249,40 @@ export function goingAlong(
     (entity) => crossing.has(entity.objectId) || (loose && entity === character),
   );
   if (!mayTake(policy, character, things, to, namedExit !== undefined)) return undefined;
+  const way = sent
+    ? undefined
+    : residentWay(policy, state, character, to, walkers, { namedExit, all });
+  if (!sent && !way) return undefined;
+  return {
+    along: [...held, ...walkers.slice(1).flatMap(({ body, own }) => [body.objectId, ...own])],
+    ...(way && { residentExit: way.name }),
+  };
+}
+
+/** The cargo alone for callers that do not record the walk. */
+// package-export
+export function goingAlong(...args: Parameters<typeof residentJourney>) {
+  return residentJourney(...args)?.along;
+}
+
+/** Destination-only walks take the first passage usable by the whole party. */
+export function residentWay(
+  policy: CarryingMap,
+  state: WorldState,
+  character: WorldEntity,
+  to: SpaceId,
+  walkers: readonly { body: WorldEntity; own: readonly ObjectId[]; cargo: readonly ObjectId[] }[],
+  {
+    namedExit,
+    arriving,
+    all,
+  }: {
+    namedExit?: string | undefined;
+    arriving?: boolean;
+    all?: readonly ObjectId[];
+  },
+) {
+  const from = character.spaceId;
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo, own }) => {
       if (climbDenial(policy, body, exit)) return false;
@@ -259,16 +293,11 @@ export function goingAlong(
       return !wayDenial(policy, state, bearer, cargo, exit, { from, to }, () => false, [], all);
     });
   const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
-  if (
-    !sent &&
-    !exits.some(
-      (exit) =>
-        (namedExit === undefined || exit.name === namedExit) &&
-        exit.to === to &&
-        !passageHeld(policy, state, from, exit.name) &&
-        takes(exit),
-    )
-  )
-    return undefined;
-  return [...held, ...walkers.slice(1).flatMap(({ body, own }) => [body.objectId, ...own])];
+  return exits.find(
+    (exit) =>
+      (namedExit === undefined || exit.name === namedExit) &&
+      exit.to === to &&
+      (arriving || !passageHeld(policy, state, from, exit.name)) &&
+      takes(exit),
+  );
 }

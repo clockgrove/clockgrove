@@ -5,7 +5,6 @@ import {
   type GamePerson,
   personaHolder,
   rememberedPlaces,
-  returnExit,
   samePerson,
   type Track,
   type VisitorBody,
@@ -14,6 +13,7 @@ import {
   walkTracks,
 } from "@clockgrove/domain";
 import {
+  arrivalExit,
   commonsVisitorMap,
   observedMove,
   type PlaceHalf,
@@ -83,24 +83,22 @@ export function witnessedVisit(
         borneBy(state, personaHolder(act.personaId), transition.fromSpaceId);
       return lift ? [...held, lift.objectId] : held;
     };
+    const map =
+      transition.kind === "moved"
+        ? commonsVisitorMap(
+            act.policy,
+            state.commons,
+            act.personaId,
+            state.simulationTime,
+            transition.fromSpaceId,
+          )
+        : act.policy;
     const arrivalWay =
       act.perception &&
       transition.kind === "moved" &&
       transition.exit &&
       (into.seen.length || heardArrivals.length) &&
-      (transition.crossing === "returns"
-        ? transition.exit
-        : returnExit(
-            commonsVisitorMap(
-              act.policy,
-              state.commons,
-              act.personaId,
-              state.simulationTime,
-              transition.fromSpaceId,
-            ).spaces,
-            transition.fromSpaceId,
-            transition.exit,
-          ));
+      arrivalExit(map, transition);
     const places = observedMove(
       act.policy,
       act,
@@ -118,7 +116,7 @@ export function witnessedVisit(
         transition.exit &&
         !act.sharedPassenger &&
         walkMarks(
-          act.installed?.facts ? { ...act.policy, facts: act.installed.facts } : act.policy,
+          act.installed?.facts ? { ...map, facts: act.installed.facts } : map,
           state,
           transition,
           undefined,

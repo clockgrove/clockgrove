@@ -39,10 +39,12 @@ import {
   type WorldCommandAppend,
   type WorldCommandStep,
   withoutBeliefs,
+  witnessedVisit,
 } from "../src/index.js";
 import { damageReceipt } from "../src/visitor/damage.js";
 import { bindPhysicalContacts, settlePlayerClock } from "../src/world-command/player-clock.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
+import { PERCEPTION } from "./living-lighthouse.js";
 
 const world = await wellbeingWorld({
   ...COMFORT_SPEC,
@@ -1153,7 +1155,15 @@ it("records a flood against resident wellbeing even without a player clock", asy
 });
 
 it("compensates denied arrivals and charges imported health only on first entry into deep water", () => {
-  const map = { ...policy, playerNeeds: { harmSteps: { deepWater: 2400 } } };
+  const map = {
+    ...policy,
+    playerNeeds: { harmSteps: { deepWater: 2400 } },
+    facts: [{ subject: "zone", fact: "footing", value: "soft" }],
+    spaces: [
+      { ...policy.spaces[0]!, exits: [{ name: "down", to: "pool" }] },
+      { id: "pool", name: "Pool", description: "Pool", exits: [{ name: "up", to: "zone" }] },
+    ],
+  };
   const player = identity("pat") as VisitorIdentity;
   const local = identity("sam") as VisitorIdentity;
   const room = {
@@ -1165,6 +1175,11 @@ it("compensates denied arrivals and charges imported health only on first entry 
     createWorldState({
       ...world.state,
       place: { placeId: id },
+      entities: world.state.entities.map((one) =>
+        one.objectId === "exposed-weather"
+          ? { ...one, conversationMode: "cognitive" as const }
+          : one,
+      ),
       elements: initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
         {
           spaceId,
@@ -1221,28 +1236,37 @@ it("compensates denied arrivals and charges imported health only on first entry 
     }
     return { departureEventId: "left", departedAt: event.simulationTime, departure: event.payload };
   };
-  const finish = (state: WorldState, crossing: "returns" | "arrives") => {
+  const crossing = depart(false);
+  const finish = (state: WorldState, half: "returns" | "arrives") => {
     const body = state.visitors!.find((b) => b.principalId === player.principalId)!;
-    const returning = crossing === "returns";
+    const returning = half === "returns";
     expect(body.spaceId).toBe(returning ? "pool" : "zone");
-    const placed = placeBody(
-      state,
-      body,
+    const transition = witnessedVisit(
       {
         kind: "moved",
-        crossing,
-        exit: "down",
+        crossing: half,
+        exit: crossing.departure.player!.exit,
         fromSpaceId: body.spaceId!,
         spaceId: (returning ? "zone" : "pool") as never,
       },
-      "moved" as never,
-      map,
+      state,
+      {
+        ...body,
+        policy: map,
+        perception: { policy: { ...PERCEPTION, actors: ["exposed-weather"] } },
+      },
     );
+    if (returning) {
+      expect(transition.arrivalWay).toBe("down");
+      expect(transition.tracks).toEqual([
+        { spaceId: "zone", direction: "from", exit: "down", size: "medium" },
+      ]);
+    }
+    const placed = placeBody(state, body, transition, "moved" as never, map);
     return visitorsOf(placed).body(body)!;
   };
   const outside = join(place("outside", "pool", true), local, "pool");
   const answer = { departureEventId: "left" };
-  const crossing = depart(false);
   const denied = run(outside, "place.arrive", answer, { crossing });
   expect(denied.events).toMatchObject([
     { type: "place.refused", payload: { check: "harm.consent", fromPlaceId: "inside", ...answer } },

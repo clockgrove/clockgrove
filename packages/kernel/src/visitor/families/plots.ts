@@ -47,6 +47,7 @@ import { clamp } from "../../world/limits.js";
 import { vesselCapacity } from "../../world/resources.js";
 import { heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
+import { isAsh } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
@@ -95,7 +96,7 @@ function waterRefusal(
   const source = state.entities.find((entry) => entry.objectId === p.sourceObjectId);
   if (
     water === undefined ||
-    state.elements?.things[p.sourceObjectId]?.ash ||
+    isAsh(state, p.sourceObjectId) ||
     !water.sources.includes(p.sourceObjectId) ||
     source === undefined ||
     !stillThere(source) ||
@@ -115,7 +116,7 @@ function waterRefusal(
   const vessel = water.vessels.find((entry) => entry.objectId === p.vesselObjectId);
   const holder = heldBy(state, p.vesselObjectId, actor.objectId);
   if (
-    state.elements?.things[p.vesselObjectId]?.ash ||
+    isAsh(state, p.vesselObjectId) ||
     vessel === undefined ||
     holder === undefined ||
     holder.resource?.kind !== "water"
@@ -144,6 +145,11 @@ function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayloa
     quantity: payload.quantity,
   };
 }
+
+function waterAvailable(state: WorldState, can: WorldEntity) {
+  return !isAsh(state, can.objectId) && can.resource?.kind === "water" ? can.resource.quantity : 0;
+}
+
 /** The open plot's own can or basket when `objectId` names it and it is in place. */
 function openHolder(
   state: WorldState,
@@ -261,7 +267,7 @@ function plotRefusal(
   if (store?.resource?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
-    return store.resource.quantity < p.quantity
+    return waterAvailable(state, store) < p.quantity
       ? { path: "payload.quantity", check: "plot.quantity@1" }
       : undefined;
   const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
@@ -711,7 +717,7 @@ function fill(
   if (
     declared === undefined ||
     sourceObjectId === undefined ||
-    state.elements?.things[sourceObjectId]?.ash ||
+    isAsh(state, sourceObjectId) ||
     !declared.sources.includes(sourceObjectId) ||
     !active(source) ||
     source.resource?.kind !== "water"
@@ -722,7 +728,7 @@ function fill(
   const can = entityOf(state, plot.waterObjectId!);
   if (
     !active(can) ||
-    state.elements?.things[can.objectId]?.ash ||
+    isAsh(state, can.objectId) ||
     !declared.vessels.some((vessel) => vessel.objectId === can.objectId)
   )
     return refuse("not-vessel", `The watering can at ${plot.name} cannot be filled.`);
@@ -759,12 +765,7 @@ function water(
   const can = entityOf(state, plot.waterObjectId!);
   const away = misplaced(state, plot, "waterObjectId");
   if (away !== undefined) return away;
-  if (
-    !active(can) ||
-    state.elements?.things[can.objectId]?.ash ||
-    can.resource?.kind !== "water" ||
-    can.resource.quantity < quantity
-  )
+  if (!active(can) || waterAvailable(state, can) < quantity)
     return refuse("short", `The watering can at ${plot.name} holds less than that.`);
   const growth = settledGrowth(policy, state, plot.plantId);
   const before = state.ecology!.plants.find((entry) => entry.objectId === plot.plantId)!;

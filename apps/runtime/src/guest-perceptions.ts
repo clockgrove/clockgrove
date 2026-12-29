@@ -19,11 +19,13 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { historicalMoment } from "./historical-look.js";
+import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   DANGER,
   gameNotice,
@@ -104,7 +106,12 @@ export type GuestPerceptionQuery =
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number; readonly before?: number; readonly at?: string };
+  | {
+      readonly latest: number;
+      readonly attempts?: true;
+      readonly before?: number;
+      readonly at?: string;
+    };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -114,6 +121,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  history?: HistoryRequest,
   worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
@@ -129,6 +137,7 @@ export async function readGuestPerceptions(
   const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
+  let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
   const page = again && "latest" in again ? again : undefined;
   if (page?.at && isWorldWatcher(context))
     throw new AuthorizationRefusedError("only players may revisit a look");
@@ -304,6 +313,7 @@ export async function readGuestPerceptions(
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if (page) {
+                latestPosition = { partitionId: stored.partitionId, sequence };
                 count++;
                 if (items.length > page.latest) items.shift();
                 return;
@@ -396,6 +406,10 @@ export async function readGuestPerceptions(
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  const attempts =
+    page?.attempts && !isWorldWatcher(context)
+      ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
+      : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
@@ -412,6 +426,8 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(history && (await playerHistory(client, authorization, scope, history, latestPosition))),
+    ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),

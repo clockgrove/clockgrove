@@ -70,6 +70,7 @@ export interface LivingInputs {
     key?: string;
   };
   play_why: Player & {
+    refusalId?: string;
     eventIds?: readonly string[];
     day?: number;
     gameId?: string;
@@ -92,7 +93,7 @@ export interface LivingInputs {
     answer?: "agree" | "decline" | "replace";
     key?: string;
   };
-  play_recap: Player & { before?: string; at?: string };
+  play_recap: Player & { beforeAct?: string; before?: string; at?: string };
   play_notebook: Player & { about?: string; before?: string };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
@@ -241,6 +242,7 @@ const confirm = fields({
   confirmation: string,
 });
 const refused = fields({
+  refusalId: maybe(string),
   status: choice("refused"),
   code: string,
   reason: maybe(string),
@@ -277,7 +279,11 @@ function outcome(value: unknown, path: string) {
 }
 function turn(value: unknown, path: string) {
   const seen = fields(view)(value, path);
-  return { ...seen, outcome: outcome(record(value, path).outcome, path + ".outcome") };
+  return {
+    ...seen,
+    refusalId: maybe(string)(record(value, path).refusalId, path + ".refusalId"),
+    outcome: outcome(record(value, path).outcome, path + ".outcome"),
+  };
 }
 const score = fields({
   name: string,
@@ -358,6 +364,7 @@ export const livingAnswers = {
   play_look: fields({ ...view, look }),
   play_act: turn,
   play_why: fields({
+    refusal: maybe(nullable(fields({ kind: string, outcome: refused }))),
     ...state,
     events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
@@ -406,6 +413,8 @@ export const livingAnswers = {
     look,
     games: list(game),
     latest: list(item),
+    acts: maybe(list(fields({ kind: string, outcome }))),
+    earlierAct: maybe(string),
     earlier: maybe(string),
   }),
   play_notebook(value: unknown, path: string) {

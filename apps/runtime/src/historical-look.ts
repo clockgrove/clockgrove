@@ -2,8 +2,8 @@ import type { StoredEvent } from "@clockgrove/application";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import { livingLook, visitorsOf } from "@clockgrove/kernel";
-import type { Look } from "./visitor-looks/family.js";
-import { peopleHere, visiblePeople } from "./visitor-looks/people.js";
+import type { Look, SightedRead } from "./visitor-looks/family.js";
+import { peopleHere, recognisedLook, visiblePeople } from "./visitor-looks/people.js";
 
 interface Moment {
   state: WorldState;
@@ -89,7 +89,8 @@ export interface PastLook {
 }
 
 /** Allow only descriptions. No open acts, current games, leadership, clock or revision. */
-export async function describePast(look: Look): Promise<PastLook> {
+export async function describePast(read: Look & SightedRead): Promise<PastLook> {
+  const look = await recognisedLook(read, read);
   const { view, ways, made, lighting, carried } = livingLook(look);
   const people = visiblePeople(look, await peopleHere(look));
   return {

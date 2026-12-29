@@ -278,6 +278,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'moderation_case_keys', 'none'),
   ('clockgrove', 'moderation_case_evidence', 'none'),
   ('clockgrove', 'earlier_places', 'none'),
+  ('clockgrove', 'player_history', 'journal_append'),
   ('clockgrove', 'hint_requests', 'none'),
   ('clockgrove', 'hint_rulings', 'none'),
   ('clockgrove', 'referee_budgets', 'none'),
@@ -477,7 +478,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_items',
+        'clockgrove.player_history', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_items',
         'clockgrove.media_consents', 'clockgrove.media_uploads', 'clockgrove.turn_choices'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
@@ -1470,7 +1471,7 @@ BEGIN
     IF seen.answer IS DISTINCT FROM (CASE seen.asked
          WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active","invited_players":false}'::jsonb
          WHEN 'another''s identity' THEN own - 'standing'
-         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'admission',
+         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'watched_entry', true, 'admission',
            jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
          WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
@@ -7791,10 +7792,34 @@ DO $$ BEGIN
    RAISE EXCEPTION 'physical fork observer refused before authority loss';
  END IF;
  INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','cursor-physical','principal-a',1);
+ INSERT INTO clockgrove.player_history
+   (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+   VALUES ('tenant-a','world-a','cursor-physical','principal-a','mine','space-a',1,'{}');
+ IF NOT EXISTS (SELECT FROM clockgrove.player_history WHERE act_id='mine') THEN
+   RAISE EXCEPTION 'player cannot read own receipt';
+ END IF;
 END $$;
 DO $$
 DECLARE attack text;
 BEGIN
+ FOREACH attack IN ARRAY ARRAY['other','revoked'] LOOP
+   IF attack='other' THEN
+     PERFORM pg_temp.act_as('tenant-a','principal-b');
+   ELSE
+     PERFORM pg_temp.act_as('tenant-a','principal-a');
+     PERFORM clockgrove_test.cursor_authority('revoked');
+   END IF;
+   IF EXISTS (SELECT FROM clockgrove.player_history WHERE act_id='mine') THEN
+     RAISE EXCEPTION 'private receipt readable by % principal',attack;
+   END IF;
+   BEGIN
+     INSERT INTO clockgrove.player_history
+       (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+       VALUES ('tenant-a','world-a','cursor-physical','principal-a','forged','space-a',2,'{}');
+     RAISE EXCEPTION 'receipt forged by % principal',attack;
+   EXCEPTION WHEN insufficient_privilege THEN NULL;
+   END;
+ END LOOP;
  FOREACH attack IN ARRAY ARRAY['grant','privacy','revoked','banned','identity'] LOOP
    PERFORM clockgrove_test.cursor_authority(attack);
    IF clockgrove.feed_cursor_owner('tenant-a','world-a','cursor-physical','principal-a')

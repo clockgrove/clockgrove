@@ -67,6 +67,7 @@ import {
   restoreWorldCommandValue,
   runtimeLogRecord,
   SET_PLACE_SPEED,
+  SpeechNeedsCheck,
   type StanceAsked,
   type TimelineClockPolicy,
   VISITOR_ANSWER,
@@ -138,6 +139,7 @@ import {
   type BranchMember,
   type ClockOwnerState,
   databaseFailureClass,
+  guestScenePosition,
   type HydratedWorldOwner,
   mayRestore,
   mayUndo,
@@ -194,6 +196,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -251,6 +254,8 @@ export interface WorldCommandInput {
    * it: the owner refuses the act, under its lock, once they stand in another.
    */
   readonly visitorSpaceId?: SpaceId;
+  /** Roll back before anyone hears unchecked words. Only set by the worker. */
+  readonly unheardOnly?: "watched" | "players";
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /**
@@ -631,6 +636,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            watchedEntry: asked.watchedEntry !== false,
             ...(asked.players && { players: asked.players }),
             world: () =>
               judgedSpace(
@@ -1074,7 +1080,12 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Who the caller is there and, unless `revision` is false, the state their next act starts from. */
-  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext, revision = true) {
+  async visitorContext(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    revision = true,
+    history?: HistoryRequest,
+  ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (
@@ -1086,7 +1097,24 @@ export class PostgreSqlCommandOwner {
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const route = await this.reader.route(authorization, scope);
+    const partitionId = route.partitionId;
+    const sequence =
+      history && "save" in history && history.save.outcome.status === "refused"
+        ? ((
+            await guestScenePosition(this.client, authorization, {
+              ...scope,
+              partitionId,
+              personaId,
+              worldMembershipId,
+            })
+          ).consumed ?? 0n)
+        : 0n;
     return {
+      ...(history &&
+        (await playerHistory(this.client, authorization, scope, history, {
+          partitionId,
+          sequence,
+        }))),
       version: 1,
       ...scope,
       worldMembershipId,
@@ -1173,6 +1201,7 @@ export class PostgreSqlCommandOwner {
               scope,
               context,
               head: state.coveredHeadSequence,
+              stored: state,
               state: stored,
               sight: await this.visitorSight(read),
               person: (id) => publicVisitor(stored, id),
@@ -1359,6 +1388,7 @@ export class PostgreSqlCommandOwner {
     return {
       read: {
         authorization,
+        reader: this.reader,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
@@ -1408,16 +1438,18 @@ export class PostgreSqlCommandOwner {
   private async projectLook(
     read: Pick<
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
-      "authorization" | "resources" | "visitor" | "watching"
+      "reader" | "authorization" | "resources" | "visitor" | "watching"
     > & {
       readonly playerNames?: ReadonlyMap<string, string> | undefined;
-      readonly state: {
-        readonly document: { readonly state: WorldState };
-        readonly coveredHeadSequence: bigint;
-        readonly clockPolicy?:
-          | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]["clockPolicy"]
-          | undefined;
-      };
+      readonly state:
+        | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]
+        | {
+            readonly document: { readonly state: WorldState };
+            readonly coveredHeadSequence: bigint;
+            readonly clockPolicy?:
+              | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]["clockPolicy"]
+              | undefined;
+          };
     },
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
@@ -1446,7 +1478,10 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      ...(!watching && { roles: context.roles }),
+      ...(!watching && {
+        roles: context.roles,
+        history: { reader: read.reader, context, ...("partitionId" in state && { stored: state }) },
+      }),
       watching,
       clockPolicy: state.clockPolicy,
     });
@@ -2567,6 +2602,7 @@ export class PostgreSqlCommandOwner {
         ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
         ...(input.room && { authorizedSpaceId: input.room }),
+        ...(input.unheardOnly && { unheardOnly: input.unheardOnly }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
@@ -4513,6 +4549,7 @@ export class WorldCatchingUpError extends Error {
 }
 
 export type WorldCommandRpcFailure =
+  | Readonly<{ code: "speech_needs_check"; player: boolean }>
   | Readonly<{ code: "branch_refused"; reason: BranchRefusalCode }>
   | Readonly<{ code: "world_catching_up" }>
   | Readonly<{
@@ -4705,6 +4742,8 @@ export async function worldCommandRpc<T>(
   } catch (error) {
     // Not an answer: whoever called is told where the route's owner is now, and asks there.
     if (error instanceof OwnerMovedError) throw error;
+    if (error instanceof SpeechNeedsCheck)
+      return { ok: false, failure: { code: "speech_needs_check", player: error.player } };
     if (error instanceof JournalRevisionConflictError)
       return {
         ok: false,
@@ -4780,6 +4819,8 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
     switch (failure.code) {
       case "branch_refused":
         throw new BranchRefusedError(failure.reason);
+      case "speech_needs_check":
+        throw new SpeechNeedsCheck(failure.player);
       case "world_command_conflict":
         throw new JournalRevisionConflictError(failure.kind, failure.expected, failure.actual);
       case "durable_state_corrupt":

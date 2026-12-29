@@ -47,7 +47,15 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   });
   const walk = await act({ kind: "go", exit: "north" });
   expect(walk.look.place).toMatchObject({ id: gallery, name: "Darkness" });
-  const drop = await act({ kind: "carry", act: "drop", thingId: hammer });
+  const dropHammer = async () =>
+    (
+      await call("play_act", {
+        token,
+        action: { kind: "carry", act: "drop", thingId: hammer },
+        key: "drop",
+      })
+    ).value;
+  const drop = await dropHammer();
   expect(drop.outcome).toMatchObject({ status: "waiting" });
   async function advance() {
     const pass = await poster(world.origin)(
@@ -110,6 +118,40 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const arrival = { look: await look() };
   expect(worldTurnRecord(arrival, before).completed).toEqual([{ kind: "move", target: "south" }]);
   expect(worldTurnRecord({ look: await look() }, arrival).completed).toBeUndefined();
+
+  const recap = async () => (await call("play_recap", { token })).value.acts;
+  expect((await recap()).slice(-2)).toMatchObject([
+    { kind: "drop", outcome: { status: "committed" } },
+    { kind: "move", outcome: { status: "committed" } },
+  ]);
+  // Recovering a waiting command after settlement must leave its original receipt in place.
+  const beforeRecovery = await recap();
+  expect((await dropHammer()).outcome.status).toBe("committed");
+  expect(await recap()).toEqual(beforeRecovery);
+  const attempt = async () =>
+    (await call("play_act", { token, action: { kind: "go", exit: "missing" }, key: "missing" }))
+      .value;
+  const missing = await attempt();
+  expect(missing.outcome.status).toBe("waiting");
+  await advance();
+  await expect.poll(settled).toBe("3");
+  const settledActs = await recap();
+  const refusal = settledActs.at(-1);
+  expect(refusal).toEqual({
+    kind: "move",
+    outcome: {
+      status: "refused",
+      code: "no-exit",
+      reason: "There is no such exit here.",
+      refusalId: missing.outcome.id,
+    },
+  });
+  expect((await call("play_why", { token, refusalId: missing.outcome.id })).value.refusal).toEqual(
+    refusal,
+  );
+
+  expect((await attempt()).refusalId).toBe(missing.outcome.id);
+  expect(await recap()).toEqual(settledActs);
 
   // In a private world on play time the same impact belongs to the drop itself.
   const player = (await call("play_start", { time: "play" })).value.token;

@@ -16,6 +16,8 @@ tail -n+2 result > room.png
 
 Choose `png`, `jpeg` or `webp`. Add `before` and `seen` for changes. Substitute `panels` (one to six ordered answers) for `answer` for a strip. Multiple frames follow the header in order, split at each panel's byte `length`. Use `notebook` with an optional `revealed` string for the notebook board.
 
+For the inventory band, use `draw` with `layout: "band"` and an `answer`. Include the previous answer as `before` and the ids already shown as `seen` when known. The free job returns a PNG with the carried things, remaining light and changes since the last look. The header’s `alt` gives the same facts in words.
+
 For a style or sounds, pass the parsed look.json as `look` and a `files` object mapping each relative asset name to base64. Omit both for the plain map. For example, in a directory containing the style, make an input fragment with
 
 ```bash

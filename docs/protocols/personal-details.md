@@ -70,6 +70,12 @@ authorization records no denial while its text would be judged, heard or not: th
 plain refusal, so unjudged text is never kept. A retry of a Talk message its session already
 accepted is not judged again: it joins or resumes its turn.
 
+Speech and emotes with no audience, including whispers with no listener, are checked after the
+response. The owner checks the audience under the action lock. With a listener it rolls back
+before the judge runs. A whisper's
+gesture does not give a bystander its words. Watchers count at the entry place. Other observers without a body count in each room where their membership lets them read the scene, even when several rooms share a partition. If the judge cannot answer during [guest talk](guest-talk.md)
+and no other player would hear, the resident gives the authored line and the guest's words are dropped.
+
 Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
 `visitor.sense` are judged in the background, kept alive past the response. An attempt whose words
 become speech is then judged as that speech, before anyone hears it. Their caller-made IDs
@@ -135,7 +141,7 @@ A hit answers `422` and never repeats the text or the detail:
 - `{ error: "personal-details", outcome: "confirm", kinds, reason, confirmation, correction }`
 - `{ error: "personal-details", outcome: "refused", kinds, reason, correction }`
 
-A judge that is missing, fails, throws or is late answers
+Outside the guest talk exception above, a judge that is missing, fails, throws or is late answers
 `503 { error: "personal-details-unavailable", reason }`.
 Nothing is kept; the sender may try again.
 
@@ -149,7 +155,9 @@ The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeS
 `say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
 `personalDetails`; `ticket` on the guest tool `play_act`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
-`code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id
+`code: "personal-details"`. A definite hold leaves the action key unanswered. Repeat the same action
+with its confirmation or correction ticket under that key. The ticket is outside the action's identity.
+A keyed guest action keeps its command's strings (text, an exit, an id
 it chose) only once the command commits. A guest command held after an earlier attempt that may
 have committed answers `pending`, never a refusal: with the usual `retry` when the check could not
 run, without one when held for personal details. A retry token records that an attempt may have

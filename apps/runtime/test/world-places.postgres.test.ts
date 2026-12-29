@@ -2,6 +2,7 @@
 // test-seconds: 62
 // test-claim: A world of declared places runs one owner and one record to each; a crossing is one
 //   message with a receipt, and clock, weather, news and causes reach across places as recorded
+//   Speech screening follows the speaker across rooms of a place with unjoined observers.
 // test-reason: A crossing is what PostgreSQL commits in two partitions and a queue message between,
 //   which the pure kernel tests cannot show.
 
@@ -601,6 +602,47 @@ const walking = {
   },
 };
 const guest = ["runtime:world-command", "runtime:world-observe"];
+
+it("counts unjoined observers in the speaker's room across a shared partition", async () => {
+  const visitors = { ...walking.visitors, entrySpaceId: room(1) };
+  await play({ ...walking, visitors }, async (played) => {
+    const { sql, scopeOf, provisioned } = played;
+    await using live = await liveRuntime(played);
+    const { tenantId, worldId, timelineId } = scopeOf(room(0));
+    await sql(`INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other')`);
+    await live.join(room(0), "house", guest);
+    await live.join(room(1), "observer", ["runtime:world-observe"], "other");
+    const watched = async (index = 0) =>
+      (
+        await sql(`SET ROLE clockgrove_runtime;
+      SET app.tenant_id = '${tenantId}';
+      SET app.principal_id = '${provisioned.authorization.principalId}';
+      SELECT clockgrove.watched_entry('${tenantId}', '${worldId}', '${timelineId}', '${room(index)}')`)
+      )
+        .split("\n")
+        .at(-1);
+    await done(live.submit(room(0), "in", "visitor.join", {}));
+    const move = (exit: string) =>
+      played
+        .revisionOf(0)
+        .then((revision) => done(live.submit(room(0), exit, "visitor.move", { exit }, revision)));
+    await move("back");
+    expect(await watched()).toBe("f");
+    await move("on");
+    expect(await watched()).toBe("t");
+    await done(live.submit(room(0), "out", "visitor.leave", {}));
+    await live.join(room(1), "away", guest);
+    await done(live.submit(room(1), "rejoin", "visitor.join", {}));
+    await sql(
+      "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE principal_id='other'",
+    );
+    expect(await watched(1)).toBe("f");
+    await live.join(room(0), "also-home", ["runtime:world-observe"], "other");
+    expect(await watched(1)).toBe("f");
+    await sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE principal_id='other'");
+    expect(await watched(1)).toBe("t");
+  });
+}, 60_000);
 
 it("takes a player with all they carry to another place, once, and back", async () => {
   await play(walking, async (played) => {

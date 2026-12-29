@@ -29,6 +29,7 @@ import {
   validSpeechText,
   visitorBodySenses,
   visitorDark,
+  visitorHandle,
   visitorInventory,
   visitorItem,
   visitorItemById,
@@ -276,13 +277,18 @@ export function prepareVisitorReferee(
 
 /** The private record of one ruling: the words, what was chosen for them, and the call's receipt. */
 export interface RefereeEvidence {
-  /** Absent when they were, or may have been, to be written on a thing: nothing but it keeps them. */
+  /** Route for a refusal before dispatch. */
+  readonly partitionId?: string;
+  /** Absent when picked for writing: nothing but the thing keeps the writing. */
   readonly action?: string;
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
+  /** A ruling made directly, with only the handles its author learned. */
+  readonly interpreted?: VisitorOffer["act"];
   readonly modelStatus: "picked" | "off" | "budget" | "unavailable" | "invalid" | "not-asked";
   readonly refusal?: { readonly code: string; readonly reason?: string };
+  /** No model receipt exists when dispatch itself was refused. */
   readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
   readonly operandsReceipt?: Receipt;
@@ -414,6 +420,48 @@ function fitsNone({ acts }: VisitorWordsMenu) {
   });
 }
 
+/** Record only a listed choice or a validated strike, even if the scene has since changed. */
+function interpretation(
+  policy: VisitorMap,
+  { request, pair }: Prepared,
+  reply: Reply,
+): VisitorOffer["act"] {
+  const undecided = { kind: "undecided" };
+  if (reply.status !== "completed") {
+    const picked = pickedOf(request.menu, reply);
+    return picked && takesApart(picked) ? picked.act : undecided;
+  }
+  const { proposal } = reply.value;
+  if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undecided;
+  if (proposal.kind === "none") return { kind: "none" };
+  if (proposal.kind === "act") return pickedOf(request.menu, reply)?.act ?? undecided;
+  const offered = request.offers?.find(
+    (offer: Offer) =>
+      Object.keys(offer).length === Object.keys(proposal).length &&
+      Object.entries(offer).every(
+        ([key, value]) => Object.hasOwn(proposal, key) && Reflect.get(proposal, key) === value,
+      ),
+  );
+  // Discovery offers name hidden things by list position. Only success reveals a handle.
+  if (offered?.kind === "found") return { kind: "found" };
+  if (!pair) return offered ? { ...offered } : undecided;
+  if (request.offers && !offered) return undecided;
+  const { kind } = proposal;
+  const grade = "grade" in proposal && proposal.grade;
+  if (
+    kind !== "kill" &&
+    kind !== "destroy" &&
+    !(kind === "mark" && (grade === 1 || grade === 2 || grade === 3))
+  )
+    return undecided;
+  return {
+    kind,
+    ...(kind === "mark" && typeof grade === "number" && { grade }),
+    toolId: visitorHandle(policy, visitorItemById(policy, pair.toolId)!),
+    targetId: visitorHandle(policy, visitorItemById(policy, pair.targetId)!),
+  };
+}
+
 export function settleVisitorReferee(
   context: Context,
   prepared: Prepared,
@@ -425,11 +473,16 @@ export function settleVisitorReferee(
   const { request } = prepared;
   const { state } = current;
   let { pair } = prepared;
-  let publicTargetId: ObjectId | undefined;
-  const evidence: RefereeEvidence = {
+  let operands: VisitorRefereePair | undefined;
+  let evidence: RefereeEvidence = {
     ...askedOf(prepared, reply),
+    interpreted: interpretation(policy, prepared, reply),
     ...(pair && { pair }),
   };
+  const interpretedAs = (interpreted: VisitorOffer["act"]): RefereeEvidence => ({
+    ...evidence,
+    interpreted,
+  });
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   // A ruling with a code says the action can't be done here, or was no answer: that is no try.
   const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
@@ -496,7 +549,7 @@ export function settleVisitorReferee(
     }
     return {
       state,
-      evidence,
+      evidence: interpretedAs({ kind: "found", thing: discovery.found.id }),
       discovery: discovery.fact,
       outcome: { changed: true, reason: "You discovered something.", disclosure },
       effect: {
@@ -551,8 +604,8 @@ export function settleVisitorReferee(
       return notOffered();
     }
     pair = { toolId: tool.objectId, targetId: target.objectId };
-    publicTargetId = target.id;
-    evidence.pair = pair;
+    operands = { toolId: tool.id, targetId: target.id };
+    evidence = { ...evidence, pair, interpreted: { ...selected, ...operands } };
     proposal = effect;
   }
   const result = decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
@@ -580,7 +633,7 @@ export function settleVisitorReferee(
   return {
     state: next,
     evidence,
-    ...(publicTargetId && { publicTargetId }),
+    ...(operands && { publicTargetId: operands.targetId, publicToolId: operands.toolId }),
     outcome: {
       changed: true,
       reason: transition.killed
@@ -666,6 +719,7 @@ export type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
 export type RefereeAnswer =
   | {
       readonly ok: false;
+      readonly pickedOffer?: number;
       readonly code?: "referee-off" | "referee-budget" | "referee-unavailable";
       readonly reason: string;
     }
@@ -813,33 +867,64 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   offers: () => [],
   run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
+    const action = named.action ?? act.referee?.words?.held;
+    if (action === undefined) return refused(act.referee?.words ? unavailable : off);
+    const decision = act.locked.refereeDecision;
+    // A refusal before the first choice cannot rule out writing. Prefer the original
+    // offers, even if the thing has since left the player's hands.
+    const undecided = (): RefereeEvidence => {
+      const words = act.referee?.words;
+      const scene =
+        !decision &&
+        !named.toolId &&
+        !named.targetId &&
+        words &&
+        visitorScene(act, action, words.around);
+      const menu = decision ? decision.prepared.request.menu : scene ? wordsMenu(scene) : undefined;
+      return {
+        modelStatus: "not-asked",
+        ...(!menu?.acts.some(takesApart) && { action }),
+        interpreted: { kind: "undecided" },
+        ...(act.request.route && { partitionId: act.request.route.partitionId }),
+      };
+    };
     const held = heldBy(act);
-    if (!held.ok) return held.refusal;
+    if (!held.ok) return { ...held.refusal, referee: undecided() };
     const context: Context = {
       policy: act.policy,
       current: act.current,
       lifecycle: act.behavior.policy.lifecycle,
       visitor: act,
     };
-    const action = named.action ?? act.referee?.words?.held;
-    if (action === undefined) return refused(act.referee?.words ? unavailable : off);
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);
-    const decision = act.locked.refereeDecision;
-    if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
+    if (!confirm.matches() || (confirmed && !decision))
+      return { ...confirm.mismatch(), referee: undecided() };
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
         (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
-      return tired || prepare(act, context, referee);
+      return { ...(tired || prepare(act, context, referee)), referee: undecided() };
     }
     const { answer } = decision;
-    if (!answer.ok)
+    if (!answer.ok) {
+      const picked =
+        answer.pickedOffer === undefined
+          ? undefined
+          : decision.prepared.request.menu?.acts[answer.pickedOffer];
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
+        referee: picked
+          ? {
+              modelStatus: "unavailable",
+              chosen: picked.act,
+              ...(!takesApart(picked) && { action }),
+            }
+          : undecided(),
         visitorDenial: answer.code ?? "unavailable",
       };
+    }
     const { reply } = answer;
     const { request } = decision.prepared;
     const prepared = { ...decision.prepared, request: { ...request, action } };
@@ -850,7 +935,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
       if (chosen === "none")
-        return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
+        return {
+          ...fitsNone(menu!),
+          visitorDenial: "policy-denied",
+          referee: { ...evidence, interpreted: { kind: "none" } },
+        };
       if ("operands" in chosen)
         return {
           ...unfit(chosen),
@@ -943,7 +1032,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
               }),
           lifecycle,
           receipt: {
-            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...("publicTargetId" in settled && {
+              refereeTargetId: settled.publicTargetId,
+              refereeToolId: settled.publicToolId,
+            }),
             ...(transition?.lost && { lost: transition.lost }),
           },
           ...(support?.notices.length

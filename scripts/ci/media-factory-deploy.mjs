@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-
 import { playerMediaSecrets } from "../../infra/environment-schema.ts";
+import { pictureSettings } from "../../infra/media-factory.ts";
 
 function factoryContainer(root, class_name, max_instances) {
   return {
@@ -76,6 +76,7 @@ export function factoryDeployment(config, declarations, env, root) {
   const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
   const settings = {
+    ...pictureSettings(look, files),
     maxInstances,
     paid,
     digest,

@@ -435,19 +435,20 @@ export function withCommandOwner<T>(
   utility?: UtilityDriver,
   historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
-  return withHyperdrivePostgreSqlClient(connectionString, (client) =>
-    operation(
+  return withHyperdrivePostgreSqlClient(connectionString, (client) => {
+    const scoped = activation?.counted(client) ?? client;
+    return operation(
       new PostgreSqlCommandOwner(
-        activation?.counted(client) ?? client,
+        scoped,
         metrics,
         notifier,
-        undefined,
+        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped)),
         model,
         utility,
         historyArtifacts,
       ),
-    ),
-  );
+    );
+  });
 }
 
 /** The trusted world owner resolves a lazy route before handing it to the space owner. */
@@ -1337,7 +1338,11 @@ export function composeWorldOwnerReader(
   env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
   client: PostgreSqlClient,
 ) {
-  return new PostgreSqlWorldOwnerReader(client, composeBranchTimelines(env, client));
+  return new PostgreSqlWorldOwnerReader(
+    client,
+    composeBranchTimelines(env, client),
+    composeArtifactStore(env, client),
+  );
 }
 
 function composeCanonicalState(
@@ -4790,13 +4795,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
-        visitorContext: async (asked, caller, revision) => {
+        visitorContext: async (asked, caller, revision, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           if (revision === true) await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
-            ...(await owner.visitorContext(scope, context, revision !== false)),
+            ...(await owner.visitorContext(scope, context, revision !== false, history)),
             // Acts are asked, and their caller checked, for the room this was asked of.
             spaceId: asked.spaceId,
           }));
@@ -4948,7 +4953,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: async (asked, caller, again) => {
+        guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -4959,6 +4964,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               scope,
               context,
               again,
+              history,
               env.WORLD_MEDIA,
             ),
           );
@@ -4994,6 +5000,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
+        submitUnheard: (input, context, placed) =>
+          submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         plainLine: (scope, context, actorId) =>

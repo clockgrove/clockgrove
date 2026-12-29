@@ -2,24 +2,17 @@
 // test-seconds: 20
 // test-claim: Only the requesting player gets checked living art from their own perceptions within the world budget.
 
-import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 
 it("paints the visitor's look and only their recent perceptions through the budgeted factory", async () => {
-  const fixture = JSON.parse(
-    await readFile(
-      new URL("../../media-factory/test/fixtures/painting/answers.json", import.meta.url),
-      "utf8",
-    ),
-  );
   const person = (words: string) => ({ kind: "person", words });
   const thing = (words: string) => ({ kind: "thing", words });
   const panel = (caption: string, ...pieces: object[]) => ({ caption, mystery: false, pieces });
   const captions = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."];
   const artReadings = [
-    fixture.readings.board,
+    art.readings.board,
     JSON.stringify({
       light: "daylight",
       pieces: [
@@ -67,12 +60,14 @@ it("paints the visitor's look and only their recent perceptions through the budg
             .toBe("0");
           const jobs = inputs.length;
           await tool("play_look", ask);
-          expect(inputs).toHaveLength(jobs);
+          expect(inputs.slice(jobs).map((job) => job.layout)).toEqual(
+            ask.turnMedia === "painting" ? ["band"] : [],
+          );
         }
       };
       await madeArt(painting);
-      expect(content()[0].text).toContain("Picture description: Made by AI.");
-      expect(content()[0].text).toContain("Ways out: north, east.");
+      expect(content()[0].text).toMatch(/^Made by AI\./u);
+      expect(content()[0].text).toContain("Ways out: east, north.");
       expect(last.carried).toEqual(image);
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
         true,

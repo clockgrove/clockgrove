@@ -18,6 +18,18 @@ export function plain(code: unknown, reason: unknown) {
 // Keep receipt facts off the guest answer while a command awaits its matching look.
 const receipts = new WeakMap<Fields, { value: Fields; commandId: unknown }>();
 
+export function withReceipt(outcome: Fields, value: Fields, commandId: unknown) {
+  receipts.set(outcome, { value, commandId });
+  return outcome;
+}
+
+export function enrichOutcome(outcome: Fields, fields: Fields) {
+  const enriched = { ...outcome, ...fields };
+  const receipt = receipts.get(outcome);
+  if (receipt) receipts.set(enriched, receipt);
+  return enriched;
+}
+
 export function receiptId(outcome: Fields) {
   return receipts.get(outcome)?.commandId;
 }
@@ -56,7 +68,7 @@ export function committedOutcome(
     },
     ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
   );
-  if (said.status === "refused") return said;
+  if (said.status === "refused") return withReceipt(said, value, commandId);
   const outcome = {
     status: "committed",
     placeId: value.visitorSpaceId,
@@ -65,8 +77,7 @@ export function committedOutcome(
     ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };
-  receipts.set(outcome, { value, commandId });
-  return outcome;
+  return withReceipt(outcome, value, commandId);
 }
 
 /** An act that waits for an earlier one of the player's, in words and as data. */
@@ -110,4 +121,12 @@ export function lookedAct(
     reason: plain(rest.code, rest.reason),
     ...(rest.code === "confirmation-required" && { confirm: id }),
   };
+}
+
+/** Retain only the player-facing result of an immediate or queued act. */
+export function historyOutcome(id: string, outcome: Fields) {
+  const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;
+  return status === "refused"
+    ? { status, code, reason, refusalId: id }
+    : { status, placeId, performed, fastening, endings, scoreChanges };
 }

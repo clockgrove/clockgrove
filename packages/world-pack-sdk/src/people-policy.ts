@@ -1,6 +1,7 @@
 import { fail } from "./errors.js";
 import { factValue } from "./facts.js";
 import { uses } from "./game/acts.js";
+import { type KnowHowCause, knowHowCauses } from "./game/subjects/know-how.js";
 import { exact, text } from "./validation/shape.js";
 
 const CODE = "INVALID_POLICY";
@@ -31,6 +32,8 @@ export interface KnowHow {
   readonly teaching?: "shown" | "told";
   /** The characters who know it when the world begins. */
   readonly knownBy?: readonly string[];
+  /** Starting knowledge with a stated origin, one entry per additional character. */
+  readonly learnedBy?: readonly { readonly actorId: string; readonly cause: KnowHowCause }[];
 }
 
 /** How work tires: each act adds `restMs` of rest needed, and none may bring it past `limit` acts. */
@@ -85,7 +88,7 @@ export function parseKnowHow(
     const rule = exact(
       raw,
       ["id", "name", "opens"],
-      ["readIn", "workedOutBy", "knownBy", "teaching", "readsScript", "writingIn"],
+      ["readIn", "workedOutBy", "knownBy", "learnedBy", "teaching", "readsScript", "writingIn"],
       at,
       CODE,
     );
@@ -106,6 +109,7 @@ export function parseKnowHow(
         rule.readIn ||
         rule.workedOutBy ||
         rule.knownBy ||
+        rule.learnedBy ||
         (rule.teaching && rule.teaching !== "told"))
     )
       fail(CODE, at, "a written message can only be read there or told");
@@ -137,6 +141,23 @@ export function parseKnowHow(
         workedOutBy = { kind: "use", ...usedOn(done, where) };
       }
     }
+    const knownBy = Object.hasOwn(rule, "knownBy")
+      ? things(rule.knownBy, at + ".knownBy")
+      : undefined;
+    const recipients = new Set(knownBy);
+    const learnedBy = Object.hasOwn(rule, "learnedBy")
+      ? list(rule.learnedBy, at + ".learnedBy").map((item, j) => {
+          const where = at + ".learnedBy[" + j + "]";
+          const entry = exact(item, ["actorId", "cause"], [], where, CODE);
+          const actorId = thing(entry.actorId, where + ".actorId");
+          if (recipients.has(actorId))
+            fail(CODE, where + ".actorId", "expected each starting learner once");
+          recipients.add(actorId);
+          const cause = knowHowCauses.find((kind) => kind === entry.cause);
+          if (!cause) fail(CODE, where + ".cause", "expected taught, read or worked-out");
+          return { actorId, cause };
+        })
+      : undefined;
     const { teaching } = rule;
     if (teaching !== undefined && teaching !== "shown" && teaching !== "told")
       fail(CODE, at + ".teaching", "expected shown or told");
@@ -152,7 +173,8 @@ export function parseKnowHow(
       ...(Object.hasOwn(rule, "readIn") && { readIn: things(rule.readIn, `${at}.readIn`) }),
       ...(teaching && { teaching }),
       ...(workedOutBy && { workedOutBy }),
-      ...(Object.hasOwn(rule, "knownBy") && { knownBy: things(rule.knownBy, `${at}.knownBy`) }),
+      ...(knownBy && { knownBy }),
+      ...(learnedBy && { learnedBy }),
     };
   });
   if (kinds.length > KNOW_HOW_LIMIT)

@@ -11,7 +11,8 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { ashMass } from "../elements.js";
+import { isAsh, residueMass } from "./ash.js";
+
 import type { VisitorMap } from "./map.js";
 import { supportedExit } from "./spans.js";
 import { visitorItemById } from "./things.js";
@@ -249,10 +250,9 @@ function unitsMass(policy: CarryingMap, state: WorldState, id: string) {
 }
 
 function currentMass(policy: CarryingMap, state: WorldState, id: string) {
-  if (!state.elements?.things[id]?.ash) return mass(policy, id) + unitsMass(policy, state, id);
+  if (!isAsh(state, id)) return mass(policy, id) + unitsMass(policy, state, id);
   const fuel = findEntity(state.entities, id);
-  const grams = fuel?.damage?.mass ?? visitorFact(policy, id, "mass") ?? fuel?.physics?.mass;
-  return typeof grams === "number" ? ashMass(grams) : 0;
+  return residueMass(fuel, visitorFact(policy, id, "mass"));
 }
 
 /** A thing's own mass, its units' and its contents', in grams. */
@@ -282,7 +282,7 @@ export function feltMass(
   const secret = (each: string) =>
     (!lifting || each !== id) && visitorFactRecord(policy, each, "mass")?.secret === true;
   const known =
-    (state.elements?.things[id]?.ash && currentMass(policy, state, id) > 0) ||
+    (isAsh(state, id) && currentMass(policy, state, id) > 0) ||
     visitorFact(policy, id, "mass") !== undefined ||
     unitsMass(policy, state, id) > 0;
   if (!known || secret(id)) return undefined;
@@ -305,7 +305,7 @@ export function carriedLoad(
 ): Load {
   const ids = [...held, ...shared.filter((id) => !held.includes(id))];
   const things = ids.map((objectId) => {
-    const ash = state.elements?.things[objectId]?.ash;
+    const ash = isAsh(state, objectId);
     const size = ash ? undefined : sizeOf(policy, objectId);
     const people = shared.includes(objectId) ? peopleToLift(policy, objectId) : 1;
     const isShared = shared.includes(objectId);
@@ -322,10 +322,7 @@ export function carriedLoad(
   let units = 0;
   for (const thing of things) {
     // A carrier bears its own weight. Its operator needs free hands only to travel.
-    if (
-      !state.elements?.things[thing.objectId]?.ash &&
-      visitorFact(policy, thing.objectId, "propulsion")
-    )
+    if (!isAsh(state, thing.objectId) && visitorFact(policy, thing.objectId, "propulsion"))
       continue;
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
     const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
@@ -374,7 +371,7 @@ export function fitDenial(
   container: ObjectId,
 ): string | undefined {
   const outer = sizeOf(policy, container);
-  const ash = state.elements?.things[thing]?.ash;
+  const ash = isAsh(state, thing);
   const inner = ash ? undefined : sizeOf(policy, thing);
   const what = thingName(policy, thing);
   if (!ash && visitorFact(policy, thing, "propulsion"))

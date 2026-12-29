@@ -4,6 +4,7 @@ import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { roomMatches } from "../names.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
@@ -278,10 +279,10 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     ];
   },
   // A room given up is read whole from anywhere: one something lies in does not clear.
-  reads({ payload }) {
+  reads({ payload }, place) {
     const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;
     return kind === "release" && typeof spaceId === "string"
-      ? { spaces: [spaceId as SpaceId] }
+      ? { spaces: roomMatches(place, spaceId).map((room) => room.id as SpaceId) }
       : {};
   },
   run(act, { commons }) {

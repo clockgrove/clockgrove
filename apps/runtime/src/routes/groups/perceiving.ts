@@ -7,6 +7,7 @@ import type {
   VisitorEventQuery,
 } from "../../guest-perceptions.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../../guest-shared.js";
+import { historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
@@ -29,6 +30,7 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       again?: GuestPerceptionQuery,
+      history?: Parameters<typeof readGuestPerceptions>[6],
     ): ReturnType<typeof readGuestPerceptions>;
   }
 }
@@ -60,7 +62,7 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
           name: "guestPerceptions",
           split: splitPerceptions,
           ask: async (read, scope, context, again) => ({
-            answer: await read(scope, context, again),
+            answer: await read(scope, context, again, historyRequests.get(request)),
             ok: true,
           }),
         }),
@@ -80,12 +82,18 @@ function splitPerceptions(body: unknown): {
     eventIds: ids,
     after,
     latest,
+    attempts,
     at,
     before,
     changedThings,
     entering,
     ...scope
   } = body as Record<string, unknown>;
+  if (
+    attempts !== undefined &&
+    (attempts !== true || latest === undefined || before !== undefined || at !== undefined)
+  )
+    throw new ContractDecodeError("attempts", "expected true with the latest page");
   if (at !== undefined && (before !== undefined || latest === undefined || typeof at !== "string"))
     throw new ContractDecodeError("at", "expected a recap event or last with latest");
   if (
@@ -144,6 +152,7 @@ function splitPerceptions(body: unknown): {
     scope,
     query: {
       latest,
+      ...(attempts === true && { attempts }),
       ...(at !== undefined && { at: at === "last" ? at : decodeOpaqueId(at, "EventId", "at") }),
       ...(before !== undefined && { before: Number(before) }),
     },

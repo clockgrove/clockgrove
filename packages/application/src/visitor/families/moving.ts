@@ -19,7 +19,6 @@ import {
   settleHarm,
   type VisitorSenses,
   visitorInventory,
-  visitorMatches,
   visitorQuestion,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -46,6 +45,7 @@ import {
   replayMobility,
   settlingWhoLeft,
 } from "../mobility.js";
+import { exitDestinations, exitMatches } from "../names.js";
 
 import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
@@ -246,14 +246,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           personaId,
           senses: context.senses,
         });
-      const ways = view?.ok
-        ? view.exits.flatMap((way) =>
-            way.destination
-              ? [{ id: way.name, name: way.destination }]
-              : [{ id: way.name, name: way.name }],
-          )
-        : [];
-      const matches = visitorMatches(ways, exit);
+      const matches = view?.ok ? exitMatches(view.exits, exit) : [];
       if (matches.length > 1) return { ok: false, ...visitorQuestion(matches), code: "no-exit" };
       return decideVisitorAction(
         {
@@ -285,39 +278,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
       {},
     ),
   ],
-  reads({ type, payload }, { policy, anchor, personaId, world, behavior, places }) {
+  reads({ type, payload }, place) {
+    const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
-    // The rooms visitors build have exits too.
-    const { spaces } = commonsVisitorMap(
-      policy,
-      world.commons,
-      personaId,
-      world.simulationTime,
-      anchor,
-    );
-
-    const destinations = spaces
-      .filter(({ id }) => id === anchor)
-      .flatMap(({ exits }) =>
-        exits.filter(({ name, to }) => {
-          const word = payload.exit;
-          if (typeof word !== "string") return false;
-
-          return (
-            name === word ||
-            // Load a remembered destination even if its name changed since the last visit.
-            visitorMatches(
-              [{ id: name, name: places?.find((place) => place.spaceId === to)?.name ?? name }],
-              word,
-            ).length > 0 ||
-            visitorMatches(
-              [{ id: name, name: spaces.find((room) => room.id === to)?.name ?? name }],
-              word,
-            ).length > 0
-          );
-        }),
-      )
-      .map(({ to }) => decodeOpaqueId(to, "SpaceId"));
+    const destinations = exitDestinations(place, payload.exit);
     // Whoever leaves the place is settled with it whole.
     const here = placeOfSpace(behavior, anchor);
     if (here && destinations.some((to) => !here.spaces.includes(to))) return undefined;

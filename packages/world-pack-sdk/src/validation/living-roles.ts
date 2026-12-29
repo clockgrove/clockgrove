@@ -44,6 +44,11 @@ export function checkLivingRoles(
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }
+  forEachEntry(policy.knowHow, ({ knownBy, learnedBy }, i) => {
+    const at = path + ".knowHow[" + i + "]";
+    knownBy?.forEach((id, j) => resident(id, at + ".knownBy[" + j + "]"));
+    learnedBy?.forEach(({ actorId }, j) => resident(actorId, at + ".learnedBy[" + j + "].actorId"));
+  });
   forEachEntry(policy.residentRounds, ({ actorId }, i) =>
     resident(actorId, path + ".residentRounds[" + i + "].actorId"),
   );

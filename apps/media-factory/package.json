@@ -21,6 +21,7 @@
     "@clockgrove/application": "workspace:*",
     "@clockgrove/assetgrove-make": "1.8.2",
     "@clockgrove/client": "workspace:*",
+    "@clockgrove/contracts": "workspace:*",
     "@clockgrove/model-gateway": "workspace:*",
     "@clockgrove/runtime": "workspace:*",
     "heic-decode": "2.1.0",

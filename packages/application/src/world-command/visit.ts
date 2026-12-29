@@ -136,7 +136,7 @@ export function visitorPlace(
     command: request.command,
   };
   const places =
-    type === "visitor.move"
+    type === "visitor.move" || type === "visitor.ask"
       ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places
       : undefined;
   const input = { policy, anchor, personaId, world, behavior, places };
@@ -556,7 +556,17 @@ export function visitorAnswer(
           : locked.refereeDecision
             ? "unavailable"
             : "not-asked";
-    answer = { ...answer, referee: { modelStatus, ...answer.referee, refusal } };
+    answer = {
+      ...answer,
+      referee: {
+        ...answer.referee,
+        modelStatus:
+          answer.referee && "receipt" in answer.referee && answer.referee.receipt
+            ? answer.referee.modelStatus
+            : modelStatus,
+        refusal,
+      },
+    };
   }
   const player = actingPlayer(request);
   if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;

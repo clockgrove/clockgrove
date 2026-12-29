@@ -130,6 +130,29 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
     code: "no-exit",
     reason: "There is no such exit here.",
   });
+  const privateGame = (await call("play_start", { name: "River" })).value;
+  const visitor = await account("play_join", { invitation: privateGame.invitation, name: "Fern" });
+  const target = { token: visitor.token };
+  const attempt = { ...target, key: "missing", action: { kind: "go", exit: "missing" } };
+  const failed = await account("play_act", attempt);
+  expect(failed.outcome.code).toBe("no-exit");
+  expect((await account("play_why", target)).refusal.outcome.refusalId).toBe(failed.refusalId);
+  expect(
+    (await call("play_remove", { token: privateGame.token, personId: visitor.personaId })).value
+      .removed,
+  ).toBe(true);
+  for (const reply of [
+    await account("play_act", attempt),
+    await account("play_why", { ...target, refusalId: failed.refusalId }),
+    await account("play_worlds", target),
+    await account("play_join", target),
+    await account("play_join", { worldId: privateGame.world.worldId }),
+    await account("play_look", target),
+  ])
+    expect(reply).toMatchObject({
+      error: "player-removed",
+      reason: "You were removed from this world.",
+    });
   const home = await account("play_start", { name: "Amy", key: "home" });
   expect(home.opening).toBe(opening);
   const token = home.token;

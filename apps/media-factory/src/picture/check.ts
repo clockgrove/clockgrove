@@ -4,6 +4,7 @@
 // returned when it is asked for again. Every call goes through the factory's making, so it spends from
 // the owner's one budget.
 import { createHash } from "node:crypto";
+import { pictureDigest } from "../../../../infra/media-factory.js";
 import type { MakingJobs } from "../making.js";
 import type { MadeMedia, MakeRequest, Making, PaintingShelf, ReadRequest } from "../ports.js";
 import type { Look } from "./look.js";
@@ -54,11 +55,10 @@ const marked = (bytes: Uint8Array) => Buffer.from(bytes).includes(AI_MARK, 0, "l
 
 /** The look a picture is made in: another style or another piece is another picture. */
 export function digestOf(look: Look | undefined): string {
-  return sha256(
-    JSON.stringify([
-      look?.style ?? null,
-      [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]),
-    ]),
+  // parseLook orders picture pieces by key.
+  return pictureDigest(
+    look,
+    [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]),
   );
 }
 

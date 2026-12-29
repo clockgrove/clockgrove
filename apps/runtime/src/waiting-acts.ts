@@ -80,6 +80,12 @@ export interface WaitingActsOwner {
     context: TrustedExecutionContext,
     inLine?: InLine,
   ) => Promise<WorldCommandResult>;
+  readonly remember: (
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    kind: string,
+    result: WorldCommandResult,
+  ) => Promise<void>;
   /** The receipt the command already has. */
   readonly stored: (
     input: WorldCommandInput,
@@ -363,11 +369,14 @@ export class WaitingActs {
 
   /** Whether the line goes on: the act is settled, or must wait longer, as `line` then says. */
   private async giveTurn(scope: RuntimeScope, lines: Lines, line: Line, act: WaitingAct) {
+    let result: WorldCommandResult | undefined;
     let refusal: WaitingActRefusal | undefined;
+    let sent: ReturnType<typeof sentAct> | undefined;
     try {
-      const { input, context } = sentAct(act);
+      sent = sentAct(act);
+      const { input, context } = sent;
       if (!(await this.owner.takesActs(input, context))) return this.tryLater(line);
-      await this.owner.submit(input, context, { turn: true });
+      result = await this.owner.submit(input, context, { turn: true });
     } catch (error) {
       if (error instanceof VisitorBusyError) {
         line.blocked = error.busy;
@@ -390,6 +399,19 @@ export class WaitingActs {
       if (refusal === undefined) {
         if (passes(error) || line.failures + 1 < UNKNOWN_FAILURES) return this.tryLater(line);
         refusal = FAILED;
+      }
+    }
+    if (sent) {
+      try {
+        await this.owner.remember(
+          sent.input,
+          sent.context,
+          act.act,
+          result ?? refusedResult({ ...act, refusal: refusal! }),
+        );
+      } catch (error) {
+        // A vanished route can prevent both submission and history. Still settle the original answer.
+        if (refusalOf(error) === undefined) return this.tryLater(line);
       }
     }
     try {

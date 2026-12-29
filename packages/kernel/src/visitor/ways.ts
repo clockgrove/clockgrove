@@ -19,7 +19,7 @@ import {
 import { type VisitorObserver, type VisitorSenses, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
-import { type Possession, visitorInventory } from "./possessions.js";
+import { carriesUsable, type Possession } from "./possessions.js";
 import { holdView } from "./reach.js";
 import {
   entryDenial,
@@ -69,16 +69,12 @@ export function heldWords(
   const hold = livingDoor(policy, visitor.state, anchor, exit);
   if (!sensing || !hold || !holdsFast(hold)) return "That way is held shut.";
   const { fastening, condition, inside, own, far } = hold;
-  const keys = new Set<string>(visitorInventory(visitor.possessions ?? [], visitor.personaId));
-  const carries = (id: string) => keys.has(id);
+  const current = { state: visitor.state, possessions: visitor.possessions ?? [] };
+  const carries = carriesUsable(current, visitor.personaId);
   const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
   const name =
     own.length && sensing === "sight"
-      ? holdView(
-          policy,
-          { state: visitor.state, possessions: visitor.possessions ?? [] },
-          { ...visitor, spaceId: anchor },
-        ).name
+      ? holdView(policy, current, { ...visitor, spaceId: anchor }).name
       : () => "something";
   const words = refusalWords({
     ...(fastening && { fastening }),
