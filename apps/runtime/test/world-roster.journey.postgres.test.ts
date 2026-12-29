@@ -72,14 +72,14 @@ it("limits the roster and passes to current stays and records successful carry-o
   await play("play_remove", { token: ada.token, personId: ben.personaId });
   await outside(ben.token);
   await refuse(removed);
-  const pass = await issue(town.token);
+  const pass = await issue(back.token);
   const carried = await play("use_pass", { pass });
-  expect(carried.personaId).toBe(town.personaId);
+  expect(carried.personaId).toBe(start.personaId);
   await refuse(pass);
   const search = (credential: string) =>
     poster(world.origin)(
       "/v1/runtime/model-calls/search",
-      { version: 1, ...world.scope, clientReports: {}, limit: 10 },
+      { version: 1, ...start.world, clientReports: {}, limit: 10 },
       credential,
     );
   expect((await search(carried.token)).status).toBe(403);
@@ -87,7 +87,7 @@ it("limits the roster and passes to current stays and records successful carry-o
   expect(page.status).toBe(200);
   expect(await page.json()).toMatchObject({
     clientReports: {
-      reports: [{ operation: "carried-on", reportedBy: "runtime", personaId: town.personaId }],
+      reports: [{ operation: "carried-on", reportedBy: "runtime", personaId: start.personaId }],
       nextBefore: null,
     },
   });

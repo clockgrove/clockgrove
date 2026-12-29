@@ -55,7 +55,9 @@ REVOKE ALL ON FUNCTION clockgrove.world_players(text,text,text,text) FROM PUBLIC
 CREATE OR REPLACE FUNCTION clockgrove.world_leader_candidates(t text, w text, tl text)
 RETURNS TABLE(principal_id text, persona_id text, player_name text, starter boolean, latest bigint)
 LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
-  SELECT * FROM clockgrove.world_players(t,w,tl,NULL) WHERE starter IS NOT NULL
+  -- Ordinary town looks ask for leadership too. Skip the player scan there.
+  SELECT * FROM clockgrove.world_players(t,w,tl,NULL)
+  WHERE EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id,k.world_id)=(t,w))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.world_leader_candidates(text,text,text) FROM PUBLIC;
 
