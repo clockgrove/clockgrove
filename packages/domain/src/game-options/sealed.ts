@@ -525,9 +525,9 @@ export function readSealed(
     const kinds = each(raw.kinds, `${at}.kinds`, acts.length, (value, where) => {
       const kind = oneOf(value, where, acts);
       if (kind === "play")
-        fail(CODE, where, "media play cannot be sealed; use play-piece for a private piece");
+        fail(CODE, where, "Media play cannot be sealed. Use play-piece for a private piece");
       if (kind.startsWith("game-") || NOT_ORDERED.has(kind))
-        fail(CODE, where, `${kind} requires a direct command and cannot be sealed`);
+        fail(CODE, where, `expected an act a player can order. ${kind} requires a direct command`);
       return kind;
     });
     distinct(kinds, `${at}.kinds`);
