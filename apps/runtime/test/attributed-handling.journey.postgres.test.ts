@@ -19,9 +19,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
     true,
     undefined,
     {
-      time: "play",
       steadyWeather: true,
-      decisionAndTideIntervalMs: 60000n,
       refereeScript: {
         [words]: { kind: "act", act: { kind: "destroy", toolId: hammer, targetId: glass } },
       },
