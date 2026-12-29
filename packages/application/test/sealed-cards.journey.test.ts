@@ -83,6 +83,7 @@ it("settles a sealed discard before the other player draws it", async () => {
     ["7S", "3S", "5H", "2C"],
   ]);
   await give("ada", { kind: "lay", pieceIds: ["7C"] });
+  expect(world.state().games!.open[0]!.told?.map(t => t.outcomes)).toEqual([[{kind:"lay",result:"done"}],[{kind:"draw-card",result:"done"}]]);
   expect(hands()).toEqual([
     ["7D", "7H", "4C"],
     ["7S", "3S", "5H", "2C", "7C"],
