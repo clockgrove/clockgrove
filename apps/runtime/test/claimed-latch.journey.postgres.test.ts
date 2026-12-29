@@ -4,7 +4,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import type { Json } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { putResource, visitorFixture } from "./visitor-fixture.js";

@@ -9,14 +9,14 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
-  type Holder,
+  type Holder, isAllowed, ownerOf,
   isCharacter,
   type OwnershipPolicy,
   type VisitorIdentity,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { ownerToDoers, thingsInside } from "../cognition/deeds.js";
+import { thingsInside } from "../cognition/deeds.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
   type DetailLevel,
@@ -186,14 +186,13 @@ export function guardedTaking(
   spaceId: SpaceId,
   senses: VisitorSenses,
   objectId: string,
-  visitor?: VisitorIdentity,
-  residentId?: ObjectId,
+  taker: {visitor: VisitorIdentity;residentId?:ObjectId|undefined} | {residentId:ObjectId;visitor?:never},
 ) {
   if (!guards?.size || !perception?.deeds?.encounters?.includes("guard")) return false;
+  const {visitor,residentId}=taker;
   const doers: Holder[] = [];
   if (visitor) doers.push({ kind: "persona", personaId: visitor.personaId });
   if (residentId) doers.push({ kind: "character", objectId: residentId });
-  const doer = residentId ?? visitor!.personaId;
   const { seen, reduced } = handlingAudience(
     state,
     spaceId,
@@ -208,14 +207,11 @@ export function guardedTaking(
     containerOpen(map.mobility, container),
   );
   return [objectId, ...inside].some((id) => {
-    const { ownerId, allowed } = ownerToDoers(state, ownership, id, doer, doers);
-    return (
-      ownerId !== undefined &&
-      ownerId !== doer &&
-      !allowed &&
-      guards.has(ownerId) &&
-      (seen.some((actor) => actor === ownerId) || reduced.some((actor) => actor === ownerId))
-    );
+    const found = ownerOf(state, ownership, id);
+    if (found?.owner?.kind !== "character") return false;
+    const owner = found.owner.objectId;
+    return owner !== residentId && guards.has(owner) &&
+      (seen.includes(owner) || reduced.includes(owner)) && !doers.every(who=>isAllowed(found,who));
   });
 }
 

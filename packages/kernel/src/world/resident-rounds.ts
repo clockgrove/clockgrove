@@ -366,8 +366,7 @@ function attempt(
       visitor.spaceId,
       senses,
       objectId,
-      undefined,
-      actorId,
+      {residentId:actorId},
     )
   )
     return;

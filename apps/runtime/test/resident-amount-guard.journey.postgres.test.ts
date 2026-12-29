@@ -3,7 +3,7 @@
 // test-claim: A watching owner stops a recipe and a loose stack joining a held one, but allows division.
 
 import { previewSeedProjection } from "@clockgrove/simulator";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
   type FixtureSource,
@@ -25,6 +25,16 @@ async function configure(source: FixtureSource) {
       makes: { kind: "board", quantity: 2 },
     },
   ]);
+  const map = "policies/visitors.json";
+  const visitors = parseVisitorPolicy(decodeResource(source.resources[map]!,map));
+  await putResource(source,"policies",map,{
+    ...visitors, livingOnly:true,
+    entities: visitors.entities.map(item => {
+      if(item.id === "beacon.desk") return {...item,toolUses:["consume"]};
+      if(item.id === objectId) return {...item,targetUses:["consume"],visitorUses:["consume"]};
+      return item;
+    }),
+  });
   const path = "policies/behavior.json";
   const behavior = decodeResource(source.resources[path]!, path) as {
     policy: { ownership: object };
@@ -82,6 +92,9 @@ it("guards amounts used up or taken into the visitor's hands", async () => {
     expect((await submit("drop", { kind: "drop", objectId }, revision)).value).toMatchObject({
       status: "committed",
     });
+    const consume = await submit("consume",{use:"consume",toolId:"beacon.desk",targetId:objectId},null,identity,"visitor.use");
+    expect(consume.value).toMatchObject({status:"refused",refusal:{code:"guarded"}});
+    expect(consume.events).toEqual([]);
     await guarded("combine", { kind: "amount-join", objectId, withObjectId });
   });
 });
