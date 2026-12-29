@@ -1149,7 +1149,11 @@ export async function runLocalWorld(
                 });
             };
             // A short session may end before the first minute, including in play-only time.
-            if (divided && !provided?.manualReactions && (save?.resume || provided?.mode === "resume"))
+            if (
+              divided &&
+              !provided?.manualReactions &&
+              (save?.resume || provided?.mode === "resume")
+            )
               tick();
             const catchUp = setInterval(tick, 60_000);
             let bound: NodeJS.Timeout | undefined;
