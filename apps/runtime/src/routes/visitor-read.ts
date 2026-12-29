@@ -2,6 +2,7 @@ import { AuthorizationRefusedError } from "@clockgrove/application";
 import { decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { OBSERVE_GRANT } from "../inspector.js";
+import { deletionReads } from "../player-history.js";
 import type { RuntimeScope } from "../types.js";
 import { isWorldWatcher, WorldOwnerUnavailableError } from "../world-commands.js";
 import type { GrantRight, RouteServer } from "./group.js";
@@ -73,7 +74,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
       ),
     );
     // Identity checks precede even media deletion. Only a request for the current revision is a look.
-    if (ok && (name !== "visitorContext" || query === true))
+    if (ok && !deletionReads.has(request) && (name !== "visitorContext" || query === true))
       await server.bindings.privateWorlds?.read?.(context);
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);

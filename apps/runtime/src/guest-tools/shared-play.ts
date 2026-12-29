@@ -8,7 +8,7 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
-import { type HistoryRequest, historyRequests } from "../player-history.js";
+import { deletionReads, type HistoryRequest, historyRequests } from "../player-history.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
@@ -236,6 +236,7 @@ export interface SharedGuest {
  * call is charged to the guest's own MCP budgets (`charge`, `bodyBytes` of this exchange).
  */
 export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number) {
+  let deleting = false;
   async function send(
     serve: "games" | "runtime",
     path: string,
@@ -264,6 +265,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    // The reads that add time and available actions to a deletion receipt are not player looks.
+    if (path === "/v1/runtime/media/erase") deleting = true;
+    else if (deleting) deletionReads.add(request);
     if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
     const response = await handler(request);

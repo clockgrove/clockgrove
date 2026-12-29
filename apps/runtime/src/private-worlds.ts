@@ -290,8 +290,9 @@ export function privateWorldsPort(
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
     },
     read: async (context) => {
-      if (!context.timelineId.startsWith("branch:"))
-        await store((kept) => kept.markPlayed(worldAuthorization(context), context.worldId, null));
+      const { worldId, timelineId } = context;
+      if (worldId && timelineId && !timelineId.startsWith("branch:"))
+        await store((kept) => kept.markPlayed(worldAuthorization(context), worldId, null));
     },
     arrive: async (scope, context) => {
       const { worldId, timelineId } = scope;

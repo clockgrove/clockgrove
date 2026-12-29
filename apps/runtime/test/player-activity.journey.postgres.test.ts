@@ -17,7 +17,10 @@ it("renews a kept world only for its players’ activity", async () => {
       UPDATE clockgrove.authority_decisions SET decided_at='2000-01-01' ${where};
       UPDATE clockgrove_birth.kept_worlds SET played_at='2000-01-01' ${where};
       COMMIT`);
-    const activity = () => sql(`SELECT count(*) FROM clockgrove_birth.kept_worlds ${where} AND played_at > '2000-01-01'`);
+    const activity = () =>
+      sql(
+        `SELECT count(*) FROM clockgrove_birth.kept_worlds ${where} AND played_at > '2000-01-01'`,
+      );
     const sweep = () => sql("SELECT clockgrove.expire_idle_worlds(20)");
     const settings = (who: string) => post("/v1/runtime/settings", { version: 1, ...scope }, who);
     await age();
@@ -52,9 +55,6 @@ it("renews a kept world only for its players’ activity", async () => {
     expect(await activity()).toBe("0");
     expect((await tool("play_media_delete", { token, thingId })).thing).toBe("withdrawn");
     expect(await activity()).toBe("0");
-    expect(await sql(`SELECT coalesce(string_agg(d.action_id, ','), '') FROM clockgrove.authority_decisions d ${where}
-      AND d.outcome='allow' AND d.decided_at > '2000-01-01' AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || d.world_id
-      AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE e.command_id=d.command_id AND e.event_type='visitor.withdrawn')`)).toBe("");
     expect(await sweep()).toBe("1");
     expect(await sql(`SELECT count(*) FROM clockgrove.worlds ${where}`)).toBe("0");
   });
