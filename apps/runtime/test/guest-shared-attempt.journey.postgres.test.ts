@@ -50,5 +50,14 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
     },
   });
   const shared = await call("shared_attempt", { token: a.token, text: scratch });
-  expect(shared.structured).toMatchObject({ outcome: { status: "committed", ruling: mark } });
+  expect(shared.structured).toMatchObject({
+    outcome: {
+      status: "committed",
+      ruling: { ...mark, targetId: "beacon.desk", toolId: "beacon.hammer" },
+    },
+  });
+  const history = await call("play_why", { token: a.token, thing: "beacon.desk" });
+  expect(history.value.changes).toMatchObject([
+    { how: "try", target: "beacon.desk", tool: "beacon.hammer", to: "marked" },
+  ]);
 });

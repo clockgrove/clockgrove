@@ -556,7 +556,17 @@ export function visitorAnswer(
           : locked.refereeDecision
             ? "unavailable"
             : "not-asked";
-    answer = { ...answer, referee: { modelStatus, ...answer.referee, refusal } };
+    answer = {
+      ...answer,
+      referee: {
+        ...answer.referee,
+        modelStatus:
+          answer.referee && "receipt" in answer.referee && answer.referee.receipt
+            ? answer.referee.modelStatus
+            : modelStatus,
+        refusal,
+      },
+    };
   }
   const player = actingPlayer(request);
   if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
