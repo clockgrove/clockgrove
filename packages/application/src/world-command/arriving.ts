@@ -11,10 +11,13 @@ import {
   bodyOf,
   carriedLoad,
   followBinding,
+  sensesOf,
   standingResponse,
   VISITOR_BODY_KIND,
   type VisitorTransition,
   visitorInventory,
+  visitorMatches,
+  visitorNames,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -22,7 +25,9 @@ import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { thingFields } from "../visitor/names.js";
 import { pursuedBy } from "../visitor/pursuit.js";
+import { isRecord } from "../visitor/reading.js";
 import { witnessedVisit } from "../visitor/transitions.js";
 import { attributedTo, withActs } from "./acting.js";
 import { departingPlayers, type PlaceMessage } from "./place-message.js";
@@ -149,6 +154,27 @@ export function withPlayer(
         departure.cargo,
         state.simulationTime,
         source.eventId,
+        (payload) => {
+          const visitors = visitorsOf(state);
+          const { choices } = visitorNames(
+            policy,
+            { state, possessions: visitors.held() },
+            { ...visitor, senses: sensesOf(visitors, visitor) },
+            to,
+          );
+          const operands = workThings(payload);
+          return (
+            operands.length > 0 &&
+            operands.every((word) => {
+              const matches = visitorMatches(choices, word);
+              return (
+                matches.length === 1 &&
+                matches[0]!.held &&
+                crossingInventory.includes(matches[0]!.entity.objectId)
+              );
+            })
+          );
+        },
       );
       if (standing !== body.standing)
         add(
@@ -178,10 +204,15 @@ function continued(
   cargo: PlaceCargo,
   time: bigint,
   by: string,
+  carried: (payload: Record<string, unknown>) => boolean,
 ) {
   const { cause, instruction, leader } = standing;
-  if (instruction.kind === "work")
-    return { cause, ended: "You left the place where you were working.", by };
+  if (instruction.kind === "work") {
+    if (instruction.until !== undefined && time >= BigInt(instruction.until))
+      return { cause, ended: "The time you set for work has come.", by };
+    if (carried(instruction.payload)) return standing;
+    return { cause, ended: "You did not bring what you need for that work.", by };
+  }
   if (instruction.kind === "until") {
     const response = standingResponse(instruction, {
       time,
@@ -210,4 +241,14 @@ function continued(
     }
   }
   return { cause, ended: "You cannot continue that instruction here.", by };
+}
+
+function workThings(payload: Record<string, unknown>): string[] {
+  const action = isRecord(payload.action) ? payload.action : payload;
+  return Object.entries(action).flatMap(([field, value]) => {
+    if (field === "objectIds" && Array.isArray(value))
+      return value.filter((word): word is string => typeof word === "string");
+    if (typeof value !== "string") return [];
+    return thingFields.has(field) || field.endsWith("ObjectId") ? [value] : [];
+  });
 }

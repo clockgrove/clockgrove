@@ -40,3 +40,13 @@ export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: s
   if (length === undefined) throw new TypeError(`no length for the visitor act ${kind}`);
   return length;
 }
+
+/** Standing instructions cannot issue controls or confirm tearing up media. */
+// package-export
+export function canRepeatAct(policy: Pick<VisitorMap, "actLengths">, kind: string): boolean {
+  return (
+    TIMED_ACT_KINDS.includes(kind) &&
+    !["stand", "join", "leave", "referee", "bring", "withdraw", "tear"].includes(kind) &&
+    visitorActLength(policy, kind) > 0
+  );
+}

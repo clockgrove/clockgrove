@@ -1,4 +1,5 @@
 import type { StandingInstruction } from "@clockgrove/domain";
+import { canRepeatAct } from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -21,7 +22,8 @@ export const standingLookFamily: LookFamily<"standing"> = {
     {
       order: 75,
       show({ sight: { act, policy } }) {
-        const work = policy.workActs?.length ? { workActs: policy.workActs } : {};
+        const workActs = policy.workActs?.filter((kind) => canRepeatAct(policy, kind));
+        const work = workActs?.length ? { workActs } : {};
         if (!act) return work;
         return {
           ...work,

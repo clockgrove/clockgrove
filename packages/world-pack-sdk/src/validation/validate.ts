@@ -1225,11 +1225,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             "no such kind of act, or one that never takes time",
           );
       visitor.workActs?.forEach((kind, i) => {
-        if (
-          ports.visitorActs?.includes(kind) === false ||
-          visitor.actLengths?.[kind] === 0 ||
-          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
-        )
+        if (ports.visitorActs?.includes(kind) === false || !ports.canRepeatAct?.(visitor, kind))
           conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.workActs[${i}]`,

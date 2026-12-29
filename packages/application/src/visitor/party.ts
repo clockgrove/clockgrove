@@ -4,6 +4,7 @@ import {
   type PlaceCargo,
   personaHolder,
   type VisitorBody,
+  type VisitorIdentity,
   visitorKey,
   withContents,
 } from "@clockgrove/domain";
@@ -87,7 +88,26 @@ function permitted(act: VisitorAct, body: VisitorBody, moved: Move, joint: boole
   return "path" in clearance ? undefined : baggage;
 }
 
-/** Only direct followers of a mover respond. Carrying commits every bearer to the same way. */
+/** Index the original orders so each successful mover can call up their own followers. */
+export function followersOf(bodies: readonly VisitorBody[]) {
+  const byLeader = new Map<string, VisitorBody[]>();
+  for (const body of bodies) {
+    const { standing } = body;
+    if (
+      !standing ||
+      !("instruction" in standing) ||
+      standing.instruction.kind !== "follow" ||
+      !standing.leader
+    )
+      continue;
+    const line = byLeader.get(standing.leader) ?? [];
+    line.push(body);
+    byLeader.set(standing.leader, line);
+  }
+  return (leader: VisitorIdentity) => byLeader.get(followBinding(leader)) ?? [];
+}
+
+/** Carrying commits every bearer to the same way. Only admitted companions lead others. */
 export function travellingParty(
   act: VisitorAct,
   body: VisitorBody,
@@ -129,23 +149,15 @@ export function travellingParty(
       visitorKey(one) !== visitorKey(body) &&
       lift?.bearers.some((b) => b.kind === "persona" && b.personaId === one.personaId),
   );
-  const leaders = new Set([body, ...required].map(followBinding));
+  const followers = followersOf(here);
+  const seen = new Set([visitorKey(body)]);
+  const queue = [...required, ...followers(body)];
   const companions: Companion[] = [];
-  for (const other of here) {
-    if (visitorKey(other) === visitorKey(body)) continue;
+  for (const other of queue) {
+    const key = visitorKey(other);
+    if (seen.has(key)) continue;
+    seen.add(key);
     const joint = required.includes(other);
-    const { standing } = other;
-    if (
-      !joint &&
-      !(
-        standing &&
-        "instruction" in standing &&
-        standing.instruction.kind === "follow" &&
-        standing.leader &&
-        leaders.has(standing.leader)
-      )
-    )
-      continue;
     const next = destination(other);
     const baggage = next && permitted(act, other, moved, joint);
     if (!next || !baggage) {
@@ -153,6 +165,7 @@ export function travellingParty(
       continue;
     }
     companions.push(next);
+    queue.push(...followers(other));
     for (const id of baggage) along.add(id);
   }
   const jointPersonas = lift?.bearers.flatMap((one) =>
