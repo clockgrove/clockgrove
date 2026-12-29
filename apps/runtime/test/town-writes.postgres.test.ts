@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 3
-// test-claim: The day report counts the witnesses' private journal writes once and none for a distant resident.
+// test-claim: The day report counts the actor’s deeds and witnesses’ memories once and none for a distant resident.
 // test-reason: The real perception recorder and both journals need a disposable PostgreSQL world.
 
 import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
@@ -34,10 +34,16 @@ it("counts private writes for the witness and listener but none for a distant re
       const end = world.birth.state.simulationTime + day;
       const throughMs = world.birth.state.simulationTime + 1n;
       for (const index of [0, 1]) await owner.advanceBy(scopeOf(room(index)), { throughMs });
-      const result = await act(0, "hide", "containment.put", {
-        objectId: coin(0),
-        containerId: satchel(0),
-      });
+      const result = await act(
+        0,
+        "hide",
+        "containment.put",
+        {
+          objectId: coin(0),
+          containerId: satchel(0),
+        },
+        traveller(0),
+      );
       expect(result.value.status).toBe("committed");
       const residents = [traveller(0), traveller(1), traveller(2)];
       expect((await townWrites(sql, residents, end)).byResident[traveller(0)]).toEqual({

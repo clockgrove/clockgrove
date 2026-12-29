@@ -717,13 +717,13 @@ deployment.
 
 Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` at 128, 1,280 and
 12,800 residents. Live advances twice daily. Sleep settles a day. Simultaneous decisions use
-64 residents per place. Repeat the same absolute target until complete.
-Each advance runs one step, then up to 31 more while elapsed time plus the slowest step fits
+64 residents per place. Repeat the absolute target until complete.
+Run one step, then up to 31 more while elapsed time plus the slowest step fits
 1,000 ms. Calls may overrun by one step. Lagging places await ordered redelivery independently.
 The first decision day targets 3.1 physical events per resident, quiet days one across 2, 8 and
 64 places. Times are in ms. `perResident` averages physical events. `writes.byResident` counts
-physical and cognitive writes, including episodes. Physical writes count toward the resident
-actor or, absent one, the resident subject.
+physical and cognitive writes, including episodes. Count physical writes by resident
+actor, otherwise by resident subject.
 `writes.total` includes shared events.
 
 [word-budget]: # (110)
