@@ -413,6 +413,7 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
     const result = unpack(frame, false, false);
     const image = result.content?.[1];
     if (!result.why && image?.type === "image" && image.mimeType === "image/png") return image;
+    return undefined;
   }
   const image = await Promise.race([
     draw().catch(() => undefined),

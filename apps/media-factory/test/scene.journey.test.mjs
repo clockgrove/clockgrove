@@ -143,7 +143,7 @@ test("free band draws the inventory, remaining light and change together", async
   const body = { answer: bo[1], before: bo[0], seen: [], layout: "band", look: ink, files };
   const drawn = await run("draw", body, new Uint8Array());
   expect(drawn.type).toBe("image/png");
-  expect(drawn.alt).toContain("You carry: Hammer.");
+  expect(drawn.alt).toBe("You carry: Hammer (not lit). Since your last look: you took Hammer.");
   expect(drawn.alt).toContain("you took Hammer");
   const lamp = await run("draw", { ...body, answer, before: undefined }, new Uint8Array());
   expect(lamp.alt).toContain("Lantern: 7 of 10 left.");
