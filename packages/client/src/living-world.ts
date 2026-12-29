@@ -83,8 +83,12 @@ export class LivingWorldClient {
     return this.call("play_worlds", { token }, livingAnswers.play_worlds);
   }
 
-  invite(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {
-    return this.call("play_invite", { token, kind }, livingInvitation);
+  invite(
+    token: string,
+    kind: LivingInputs["play_invite"]["kind"] = "play",
+    options: Pick<Options<"play_invite">, "singleUse" | "personId"> = {},
+  ) {
+    return this.call("play_invite", { token, kind, ...options }, livingInvitation);
   }
 
   withdrawInvitation(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {

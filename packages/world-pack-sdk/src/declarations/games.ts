@@ -1,5 +1,7 @@
+import { discoveryNeedSenses } from "@clockgrove/domain";
 import type { VisitorDeclaration } from "../declaration.js";
 import { forEachEntry } from "../errors.js";
+import { uses } from "../game/acts.js";
 import { type GameDeclaration, parseGames } from "../games-policy.js";
 
 declare module "../declaration.js" {
@@ -40,7 +42,37 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
       forEachEntry(policy.games, ({ needs }, i) => {
         needs?.forEach(({ when }, j) => {
           const at = `${path}.games[${i}].needs[${j}].when`;
-          if (when.kind === "use") {
+          if (when.kind === "sensed") {
+            const { sense } = when;
+            const available =
+              sense === "light" || sense === "extinguish"
+                ? policy.entities.some((item) => item.light)
+                : (sense === "listen" && policy.standingSounds?.length) ||
+                  policy.entities.some((item) => {
+                    if (!item.discoverBy) return false;
+                    const actions = policy.stateConditions?.find(
+                      (rule) => rule.entityId === item.id && rule.state === "found",
+                    )?.actions;
+                    return discoveryNeedSenses(item.discoverBy, actions).includes(sense);
+                  });
+            if (!available)
+              report(
+                "INVALID_POLICY",
+                `${at}.sense`,
+                "expected a declared light, discovery or standing sound",
+              );
+          }
+          if (
+            when.kind === "use" &&
+            when.use === "tear" &&
+            !policy.entities.some((item) => item.id === when.targetId && item.media)
+          )
+            report("INVALID_POLICY", `${at}.targetId`, "expected visitor media");
+          if (
+            when.kind === "use" &&
+            when.use !== "strike" &&
+            uses.some((use) => use === when.use)
+          ) {
             const target = policy.entities.find((item) => item.id === when.targetId);
             const tool = policy.entities.some(
               (item) => item.id !== when.targetId && item.toolUses?.some((use) => use === when.use),

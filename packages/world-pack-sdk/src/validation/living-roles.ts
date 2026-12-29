@@ -8,8 +8,9 @@ const code = "INVALID_POLICY";
 export interface RoleActor {
   kind: string;
   space?: string;
-  resource: boolean;
+  resourceKind?: string;
   character: boolean;
+  material?: string;
 }
 
 /** Check author-visible roles as soon as the policy is read. Pack validation adds
@@ -41,7 +42,7 @@ export function checkLivingRoles(
     if (entity.discoverBy) report(code, at, "a resident cannot be hidden by discoverBy");
     if (entity.group) report(code, at, "a resident cannot be hidden in a group");
     if (entity.targetUses?.includes("consume")) report(code, at, "a resident cannot be consumed");
-    if (actor?.resource) report(code, at, "a resident cannot be a resource");
+    if (actor?.resourceKind) report(code, at, "a resident cannot be a resource");
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }

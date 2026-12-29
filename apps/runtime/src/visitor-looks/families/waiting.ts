@@ -1,3 +1,4 @@
+import { visitorKey } from "@clockgrove/domain";
 import { guestScenePosition, readWaitedActs, type WaitedAct } from "@clockgrove/persistence";
 import { decodeCanonicalBytes } from "@clockgrove/simulator";
 import { guestCommands } from "../../guest-tools/listed-families.js";
@@ -122,9 +123,17 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
     {
       order: 76,
       playerOnly: true,
-      async show({ client, authorization, visitor, state, clockPolicy, head, view }) {
+      async show({ client, authorization, visitor, state, clockPolicy, head, view, waits }) {
         // Where time moves with play nobody is ever still busy.
-        if (clockPolicy?.time === "play") return {};
+        if (clockPolicy?.time === "play") {
+          const player = visitorKey({ ...visitor, principalId: authorization.principalId });
+          const commandId = clockPolicy.reports?.find((r) => r.player === player)?.requestId;
+          if (!commandId || !waits) return {};
+          const value = await waits.waited(visitor, commandId);
+          return value
+            ? { acts: [{ commandId, value, act: "wait", status: "committed", events: [] }] }
+            : {};
+        }
         const waited = await readWaitedActs(client, authorization, visitor);
         const position = waited.some((one) => one.commandBytes)
           ? await guestScenePosition(client, authorization, visitor)

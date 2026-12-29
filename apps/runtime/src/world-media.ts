@@ -198,6 +198,9 @@ export function qualifiedInput(input: string, qualifiedReader?: string) {
   return qualifiedReader ? JSON.stringify({ ...JSON.parse(input), qualifiedReader }) + "\n" : input;
 }
 
+// Suggest one warm local clip deadline before asking again. No command is queued.
+export const mediaRetrySeconds = 5;
+
 export async function mediaBill(
   response: Response,
   audio: boolean,
@@ -206,12 +209,10 @@ export async function mediaBill(
   failed: (why: string) => void,
   painting = false,
 ) {
-  if (response.status === 503 || response.status === 402) {
-    failed(response.status === 503 ? "The world is busy." : MEDIA_REFUSAL_SENTENCES.budget_spent);
-    return {
-      spentMicrousd: 0,
-      rejection: response.status === 503 ? ("busy" as const) : ("budget" as const),
-    };
+  if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
+  if (response.status === 402) {
+    failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
+    return { spentMicrousd: 0, rejection: "budget" as const };
   }
   if (!response.ok) throw new Error("Media command failed");
   // Same maximum frame as the local runner and container.
@@ -231,6 +232,7 @@ export async function mediaBill(
     checkFailure,
     providerRefusal,
   } = unpack(frame, audio, clip);
+  if (why === "busy") return { spentMicrousd, rejection: "busy" as const };
   const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
@@ -275,6 +277,12 @@ async function render(
   if (form === "sound" && (!look || !("sounds" in look)))
     return missing("This world has sound clips off.");
   const audio = form === "sound" || form === "radio";
+  const busy = () =>
+    missing(
+      audio
+        ? `The world is busy. Try again in ${mediaRetrySeconds} seconds.`
+        : "The world is busy.",
+    );
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
   if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
@@ -344,6 +352,7 @@ async function render(
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
     const bill = await run();
+    if ("rejection" in bill && bill.rejection === "busy") return busy();
     frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
@@ -390,7 +399,7 @@ async function render(
     let result: Outcome;
     if (factory.dispatch) {
       if (!(await allowed())) return missing();
-      pending();
+      if (!turn.clip) pending();
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
@@ -399,6 +408,7 @@ async function render(
         return run(qualifiedReader);
       });
     }
+    if (result.status === "busy") return busy();
     if (result.status === "paused") {
       if (scene) collectedFailure?.();
       return missing();

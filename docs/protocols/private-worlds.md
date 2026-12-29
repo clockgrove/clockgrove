@@ -33,10 +33,12 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
 - `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
 - The same person and `key` get the same world again, with a new invitation only while leading. With another `time` they
   are refused.
-- An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
-  digest and issue time are stored. `validUntil` explains that there is no time limit. Replacement,
-  withdrawal, removal or the end of the world ends it. The leader can send `withdraw: true` for
-  that kind without issuing another. People already admitted stay.
+- Each play or watch invitation lasts 24 hours, until the UTC instant in `validUntil`. Only its digest is kept with the issue details.
+  Repeating a start key replaces the start invitation. Other invitations coexist. Set `singleUse: true` for one admission.
+  Withdrawal ends all of that kind. Existing members stay. A full world refuses new play invitations
+  (`world-full`). A stopped game refuses both kinds (`world-over`). Earlier invitations still work and
+  joining players see `over` and `gameOver`. A refused join, including a name rejected before recording the command, cancels a newcomer's membership and releases any single-use reservation.
+  Retry with the invitation and town token.
 - A player can send `permanent: true` on `visitor.leave` to give up return rights across all places. Another player must remain to lead.
   Even with `anyone`, only a play invitation issued after departure admits that person again.
   Their token still identifies them when presenting the new invitation.
@@ -44,7 +46,7 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   Then the earliest remaining joiner leads, counting from each player's latest join. Stepping out
   preserves that place. The original keeper still spends the quota slot. A player's look gives
   `leader` with `id`, `name` and, for the leader, a `notice`. Refusals name the leader to other players.
-  Town removal stays with the owner. Removal ends both invitations. Even in an open world the removed player needs a fresh play invitation to return.
+  Town removal stays with the owner. Removal ends all invitations. Even in an open world the removed player needs a later single-use play invitation addressed to their persona with `personId`.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which

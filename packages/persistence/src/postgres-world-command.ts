@@ -1417,6 +1417,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
+        if (request.command.type === "visitor.join")
+          await this.client.query("SELECT clockgrove.settle_entry($1,$2,$3,$4)", [
+            request.authorization.tenantId,
+            request.command.target.worldId,
+            request.command.target.timelineId,
+            append.outcome === "committed",
+          ]);
         if (permanent && append.outcome === "committed") await giveUpReturn(true);
         if (removing) {
           if (append.outcome !== "committed") throw new AuthorizationRefusedError("leave refused");

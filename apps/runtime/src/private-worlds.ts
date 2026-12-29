@@ -13,6 +13,7 @@ import {
   WORLD_ENTRIES,
   WORLD_TIMES,
   type WorldEntry,
+  type WorldInvitationResult,
   WorldStartRefusedError,
   type WorldStartRule,
   type WorldTime,
@@ -31,6 +32,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import type { RuntimeScope } from "./types.js";
+import { visitorPolicyOf } from "./visitors.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 // Three spoken words from the stable world identity. Names are labels, never credentials.
@@ -45,6 +47,7 @@ function namedWorld(worldId: string) {
 }
 
 export const PRIVATE_WORLD_ROUTES = {
+  "/v1/runtime/private-worlds/roster": "roster",
   "/v1/runtime/private-worlds/list": "list",
   "/v1/runtime/private-worlds/carryover": "carryover",
   "/v1/runtime/private-worlds/start": "start",
@@ -73,6 +76,10 @@ interface Leader {
 }
 
 export interface PrivateWorldsPort {
+  roster(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<{ id: string; name: string; leader: boolean }[]>;
   leader(scope: RuntimeScope, context: TrustedExecutionContext): Promise<Leader | undefined>;
   list(
     town: RuntimeScope,
@@ -105,6 +112,7 @@ export interface PrivateWorldsPort {
     text: string,
     operation?: string,
   ): Promise<boolean>;
+  cancelEntry(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | "removed" | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
@@ -116,7 +124,9 @@ export interface PrivateWorldsPort {
     worldId: string,
     kind: EnteredWorld["as"],
     invitation: string | null,
-  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
+    scope: RuntimeScope,
+    options?: { singleUse?: boolean; personId?: string; starting?: boolean },
+  ): Promise<WorldInvitationResult>;
   configure(context: TrustedExecutionContext, worldId: string, rule: WorldStartRule): Promise<void>;
 }
 
@@ -167,6 +177,24 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
+    roster: (scope, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query("SELECT * FROM clockgrove.world_roster($1,$2,$3)", [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]);
+          return rows.map((row) => {
+            const { id, name, leader } = row as {
+              id: string;
+              name: string | null;
+              leader: boolean;
+            };
+            return { id, name: name ?? guestLabel(id) ?? "A visitor", leader };
+          });
+        }),
+      ),
     leader: (scope, context) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -282,6 +310,16 @@ export function privateWorldsPort(
       if (!("status" in entered)) await attended(town.tenantId, entered);
       return entered;
     },
+    cancelEntry: (scope, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          await client.query("SELECT clockgrove.settle_entry($1,$2,$3,false)", [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]);
+        }),
+      ),
     enter: async (context, way) => {
       const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
       if (entered === "removed") return entered;
@@ -293,8 +331,22 @@ export function privateWorldsPort(
       if (timelineId.startsWith("branch:")) return;
       if (await letIn(context, { worldId })) await liveThrough(scope, context);
     },
-    invite: (context, worldId, kind, invitation) =>
-      store((kept) => kept.invite(worldAuthorization(context), worldId, kind, invitation)),
+    invite: (context, worldId, kind, invitation, scope, options) =>
+      withClient(async (client) => {
+        const capacity =
+          invitation && kind === "play"
+            ? visitorPolicyOf(
+                await new PostgreSqlCommandOwner(client).installedPolicies(scope, context),
+              )?.maximumPlayers
+            : undefined;
+        return new PostgreSqlKeptWorldStore(client).invite(
+          worldAuthorization(context),
+          worldId,
+          kind,
+          invitation,
+          { ...options, ...(capacity !== undefined && { capacity }) },
+        );
+      }),
     configure: (context, worldId, rule) =>
       store((kept) => kept.configure(worldAuthorization(context), worldId, rule)),
   };
@@ -311,16 +363,14 @@ function newInvitation(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 }
 
-const validUntil =
-  "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
-
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
+  roster: [],
   list: [],
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
-  invite: ["kind", "withdraw"],
+  invite: ["kind", "withdraw", "singleUse", "personId"],
   rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
 };
 
@@ -376,6 +426,12 @@ export async function privateWorldAnswer(
     as: entered.as,
     entry: entered.entry,
   });
+  if (action === "roster") {
+    const roster = await port.roster(scope, context);
+    return roster.length
+      ? answer(200, { roster })
+      : refuse(403, "not-playing", "Only current players can read the roster.");
+  }
   if (action === "list") return answer(200, { worlds: await port.list(scope, context) });
   const leaderRefusal = async (error: string, fallback: string) => {
     const leader = await port.leader(scope, context);
@@ -447,9 +503,11 @@ export async function privateWorldAnswer(
       }
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
-      if ((await port.invite(context, entered.worldId, "play", invitation)) !== "invited")
-        return answer(200, inside(entered));
-      return answer(200, { ...inside(entered), invitation, validUntil });
+      const issued = await port.invite(context, entered.worldId, "play", invitation, scope, {
+        starting: true,
+      });
+      if (typeof issued === "string") return answer(200, inside(entered));
+      return answer(200, { ...inside(entered), invitation, ...issued });
     } catch (error) {
       if (error instanceof ProvisioningCaseConflictError)
         return change
@@ -498,13 +556,24 @@ export async function privateWorldAnswer(
     if (fields.withdraw !== undefined && typeof fields.withdraw !== "boolean")
       throw new ContractDecodeError("withdraw", "expected a boolean");
     const invitation = fields.withdraw ? null : newInvitation();
-    const invited = await port.invite(context, scope.worldId, kind, invitation);
+    if (fields.singleUse !== undefined && typeof fields.singleUse !== "boolean")
+      throw new ContractDecodeError("singleUse", "expected a boolean");
+    if (fields.personId !== undefined && kind !== "play")
+      throw new ContractDecodeError("personId", "expected a play invitation");
+    const invited = await port.invite(context, scope.worldId, kind, invitation, scope, {
+      singleUse: fields.singleUse === true,
+      ...(fields.personId !== undefined && { personId: words(fields.personId, "personId") }),
+    });
+    if (invited === "world-full")
+      return refuse(409, invited, "This world has no room for another player.");
+    if (invited === "world-over")
+      return refuse(409, invited, "This world's game has ended, and the world with it.");
     if (invited === "refused") return leaderRefusal("not-yours", "You cannot invite others here.");
     if (invited === "one")
       return refuse(409, "one-person", "This world was started for one person alone.");
     return invited === "withdrawn"
       ? answer(200, { kind, withdrawn: true })
-      : answer(200, { kind, invitation, validUntil });
+      : answer(200, { kind, invitation, ...invited });
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),

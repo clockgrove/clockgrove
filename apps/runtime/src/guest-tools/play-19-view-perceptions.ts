@@ -19,18 +19,39 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
   optional: ["waitMs"],
   async run(shared, { token, after, waitMs = 0 }) {
     const deadline = nowDate().getTime() + waitMs;
-    const scope = await shared.scopeOf(token);
-    for (;;) {
-      // A catch-up retry in observe could outlast the caller's deadline.
-      const read = await shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
+    const admitted = shared.scopeOf(token);
+    // Unlike observe, this read never retries catch-up beyond the app's deadline.
+    const read = (scope: Awaited<typeof admitted>) =>
+      shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
         version: 1,
         ...scope,
         after,
       });
-      const remaining = deadline - nowDate().getTime();
-      if (list(read.items).length || remaining <= 0) return read;
-      // Match shared observation's one-second cadence to bound work on quiet worlds.
-      await new Promise((resolve) => setTimeout(resolve, Math.min(1000, remaining)));
+    if (!waitMs) return read(await admitted);
+    const empty = { version: 1, items: [], speech: [], perceived: [], next: after };
+    const remaining = () => Math.max(0, deadline - nowDate().getTime());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<typeof empty>((resolve) => {
+      timer = setTimeout(() => resolve(empty), remaining());
+    });
+    try {
+      // A slow admission may use the whole wait. Never read with an unverified scope.
+      const scope = await Promise.race([admitted, timeout]);
+      if (scope === empty) return empty;
+      let last = false;
+      while (remaining()) {
+        const result = await Promise.race([read(scope), timeout]);
+        if (result === empty || list(result.items).length) return result;
+        if (last) break;
+        // Match the event cadence. In the final second reserve half the time
+        // for one last read so a short wait also observes new arrivals.
+        const left = remaining();
+        last = left <= 1000;
+        await new Promise((resolve) => setTimeout(resolve, last ? left / 2 : 1000));
+      }
+      return await timeout;
+    } finally {
+      clearTimeout(timer);
     }
   },
 });
