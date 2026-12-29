@@ -1182,6 +1182,7 @@ export function gamesView(
     const otherScore = others.reduce((sum, p) => sum + p.score, 0);
     const unseenWorth =
       mine.score + otherScore - [...changes, ...sharedChanges].reduce((sum, c) => sum + c.worth, 0);
+    const sharedHistory = others.some((p) => p.changes?.length);
     const truncated = mine.truncated || others.some((p) => p.truncated);
     const maximum = score.maximum ?? scoreCeiling(score.points, endings);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
@@ -1189,11 +1190,8 @@ export function gamesView(
       name: score.name,
       yours: mine.score,
       changes,
-      ...(others.some((p) => p.changes?.length)
-        ? { sharedChanges, unseenWorth }
-        : truncated || unseenWorth
-          ? { unseenWorth }
-          : {}),
+      ...(sharedHistory && { sharedChanges }),
+      ...((sharedHistory || truncated || unseenWorth !== 0) && { unseenWorth }),
       ...(truncated && { truncated: true }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(maximum !== undefined && { maximum }),
