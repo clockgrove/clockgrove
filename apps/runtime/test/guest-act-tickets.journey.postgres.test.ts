@@ -11,7 +11,7 @@ import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
 import { text } from "../src/guest-tools/schema.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
-import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { PERSON, privatePersona, startPrivateWorld } from "./private-world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("clears held words once for speech, errands, shared tools and a new act", async ({
@@ -118,7 +118,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         act: "send",
         place: "beacon.gallery",
         task: "tell",
-        thing: "persona-person",
+        thing: await privatePersona(town, scope.worldId, PERSON),
         words: phone,
       };
       await clear(

@@ -9,7 +9,12 @@
 import { decodeNotebookPage, decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";
-import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
+import {
+  PERSON,
+  privatePersona,
+  privateWorld,
+  startPrivateWorld,
+} from "./private-world-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
@@ -48,7 +53,7 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
     await act("visitor.join", {});
     const knots = { kind: "teach", knowHow: "knots" };
     await act("visitor.commons", { action: { kind: "read", objectId: "beacon.desk" } });
-    const pupil = "persona-person";
+    const pupil = await privatePersona(town, scope.worldId, PERSON);
     await act("visitor.commons", { action: { ...knots, to: pupil } });
     await command("visitor.ask", { characterId: KEEPER, action: knots }, PERSON, 409);
     await act("visitor.move", { exit: "north" });
@@ -110,7 +115,11 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       told(PILOT, "Pilot", "The pilot sets out for the chart gallery."),
       told(PILOT, "Pilot", word),
     ]);
-    const teacher = { kind: "person", id: "persona-runtime", name: "A visitor" };
+    const teacher = {
+      kind: "person",
+      id: await privatePersona(town, scope.worldId),
+      name: "A visitor",
+    };
     expect(await read(teacher.id)).toMatchObject([
       { text: "A visitor teaches you tying knots.", about: [teacher, place] },
     ]);
