@@ -102,7 +102,8 @@ it("paints only missing living scenes and repaints one by place or key", async (
  await import("./real.mjs");
  `,
   );
-  const result = await run(334000);
+  // Each board costs 1000. After two 3000 bills only the first two painters can reserve 300000.
+  const result = await run(304000);
   expect(result.stdout).toContain("Chart gallery " + gallery + " saved");
   expect(result.stdout).toMatch(/Lighthouse hall [a-f0-9]{64} failed its check/u);
   expect(result.stdout).toMatch(/Lantern room [a-f0-9]{64} limit/u);

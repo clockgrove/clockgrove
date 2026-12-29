@@ -73,7 +73,7 @@ export async function collectScenes(pack, { thingIds, pictureLookDigest }, paint
 export async function paintScenes(pack, limit, art, making, repaint, script) {
   const folder = resolve("picture/scenes");
   let spent = 0;
-  let uncertain = false;
+  let uncertain = "";
   try {
     const paintings = await readPaintings(folder);
     const settings = pictureSettings(art.look, art.files);
@@ -115,8 +115,9 @@ export async function paintScenes(pack, limit, art, making, repaint, script) {
         making,
         limitMicrousd: limit - spent,
         living: true,
+        retryReading: false,
       };
-      uncertain = true;
+      uncertain = label;
       const output = await runMedia("paint", Buffer.from(JSON.stringify(body) + "\n"), {
         gatewayKey,
         executable,
@@ -125,9 +126,9 @@ export async function paintScenes(pack, limit, art, making, repaint, script) {
       const result = JSON.parse(output.subarray(0, end).toString());
       const bill = result.spentMicrousd;
       if (!Number.isSafeInteger(bill) || bill < 0 || bill > limit - spent)
-        throw new Error(label + " failed its check. Keep the full limit reserved.");
+        throw new Error("Missing or invalid painting bill");
       spent += bill;
-      uncertain = false;
+      uncertain = "";
       const bytes = output.subarray(end + 1);
       if (result.painted !== true || !bytes.length) {
         console.log(
@@ -154,6 +155,9 @@ export async function paintScenes(pack, limit, art, making, repaint, script) {
       );
       console.log(label, "saved");
     }
+  } catch (error) {
+    if (uncertain) throw new Error(uncertain + " failed its check. Keep the full limit reserved.");
+    throw error;
   } finally {
     console.log("Spent", uncertain ? "unknown" : spent, "micro-USD");
   }
