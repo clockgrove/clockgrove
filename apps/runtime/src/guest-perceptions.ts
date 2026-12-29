@@ -574,7 +574,7 @@ export async function readVisitorPage(
     const after = Number(previous?.scene ?? 0);
     const changes = new Map(
       look.soundChanges?.map(({ eventId, kind, sound, exit, distanceM }) => [
-        eventId,
+        String(eventId),
         { kind, sound, exit, distanceM },
       ]),
     );

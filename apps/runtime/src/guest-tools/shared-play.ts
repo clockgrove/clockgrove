@@ -1134,6 +1134,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // locally or replay a saved answer without otherwise checking it.
             if (
               typeof given.token === "string" &&
+              // This tool always authorizes its read and must not spend its wait in a catch-up retry.
+              name !== "play_view_perceptions" &&
               !((name === "play_join" || name === "enter_world") && given.invitation !== undefined)
             ) {
               try {
