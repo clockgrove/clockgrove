@@ -24,7 +24,7 @@ Each pending invitation records its helper, the bearer who asked and the revisio
 
 | Event | Says |
 | --- | --- |
-| `person.learned` | who learned what, `by` whom they were taught, what they read, or their own work. Optional `source` stays in the persona’s `lessons` |
+| `person.learned` | who learned what, `by` whom they were taught, what they read, or their own work. The persona keeps the first source and any teacher or read object in `lessons` |
 | `person.worked` | the deadline `until` after work or declared `relief` from warmth or food |
 | `way.released` | a character lets go of all agreed ways here before considering a shared load. The exits are visible, the beneficiaries private |
 | `lift.asked` | who asked whom to lift what, and how many `people` it takes |

@@ -649,13 +649,23 @@ export function reducePersonEvent(
     );
   }
   if (event.type === "person.learned") {
-    const { person, knowHow, source } = event.payload;
+    const { person, knowHow, source, by } = event.payload;
     return withPerson(state, person, ({ knowHow: known = [], lessons = [] }) => {
       if (known.includes(knowHow)) fail("knowHow", "is known already");
       return {
         knowHow: [...known, knowHow].sort(),
         ...(source &&
-          person.kind === "persona" && { lessons: [...lessons, { id: knowHow, source }] }),
+          person.kind === "persona" && {
+            lessons: [
+              ...lessons,
+              {
+                id: knowHow,
+                source,
+                ...(by.kind === "read" && { objectId: by.objectId }),
+                ...(by.kind === "taught" && { teacher: by.teacher }),
+              },
+            ],
+          }),
       };
     });
   }

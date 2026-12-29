@@ -29,6 +29,12 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
     ...policy,
     // The guest-together recording walks to the stairs by daylight.
     spaces: policy.spaces.map(({ dark: _, denyEntry: _flood, ...room }) => room),
+    knowHow: ["sound-stopped", "sound-returned"].map((kind, i) => ({
+      id: i ? "echo" : "quieting",
+      name: i ? "Echo" : "Quieting",
+      opens: [{ use: "strike", targetId: thing }],
+      workedOutBy: { kind, soundId: "hum" },
+    })),
     standingSounds: [
       {
         id: "hum",
@@ -83,7 +89,12 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
         action: { kind: "light", target: thing },
       });
       expect(lit.value.outcome).toMatchObject({ status: "committed" });
+      expect(lit.value.outcome.learned).toEqual(["quieting"]);
+      expect(lit.value.look.knowHow).toEqual([
+        { id: "quieting", name: "Quieting", source: "worked-out", by: { act: "sound-stopped" } },
+      ]);
       const heard = (await call("play_look", { token: ada.token })).value;
+      expect(heard.look.knowHow).toEqual([]);
       expect(heard.perceived).toEqual(["The hum stops."]);
       for (const token of [ada.token, bo.token])
         expect((await call("play_games", { token })).value.ended).toMatchObject(ended);

@@ -15,6 +15,7 @@ import type {
   WorldState,
 } from "@clockgrove/domain";
 import {
+  type SoundHearing,
   type ThingLookup,
   thingsOf,
   versionOf,
@@ -98,6 +99,10 @@ export interface ControlRecord {
   /** What came into or left someone's hands by the act, one event for each after its own. */
   readonly hands?: PutDown;
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
+  readonly onHearing?: (
+    state: WorldState,
+    heard: readonly SoundHearing[],
+  ) => readonly WorldSemanticEvent[];
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** What became of a piece held unseen, or what a player sealed, as a private event after all the others. */
   readonly holding?: HoldingFact | AssignedStart | SealedFact;
@@ -131,7 +136,8 @@ export function appendControl(
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
   const { reports: _reports, skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
-  const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
+  const { simulationTime = headOf(locked).simulationTime } = record;
+  let lifecycle = record.lifecycle ?? [];
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
   const envelope = {
@@ -277,6 +283,19 @@ export function appendControl(
     events.push(holdingEvent(request, events, simulationTime, record.holding, offset));
   if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
   if (eventCount === 0) pursue();
+  const learned: string[] = [];
+  if (sensory?.ownHearings.length && record.onHearing) {
+    const state = next ?? recorded(locked.document.state);
+    const lessons = record.onHearing(state, sensory.ownHearings);
+    if (lessons.length) {
+      for (const event of lessons) {
+        events.push(draftOf(request, event.attribution, event, offset + events.length, lessons));
+        if (event.type === "person.learned") learned.push(event.payload.knowHow);
+      }
+      lifecycle = [...lifecycle, ...lessons];
+      next = followed(state, lessons);
+    }
+  }
   // What the world does of itself after an act is close the life of whoever died by it, and only
   // `lifecycle` holds a death. An offer that merely lapses (`following`) asks for no reaction.
   const dispatches =
@@ -338,6 +357,12 @@ export function appendControl(
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),
       ...record.receipt,
+      ...(learned.length && {
+        learned: [
+          ...(Array.isArray(record.receipt?.learned) ? record.receipt.learned : []),
+          ...learned,
+        ],
+      }),
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
       ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(visibleClock) }),

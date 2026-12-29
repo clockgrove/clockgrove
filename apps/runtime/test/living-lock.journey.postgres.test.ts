@@ -8,7 +8,7 @@ import {
   type VisitorAction,
   visitorRequest,
 } from "../../../packages/client/src/index.js";
-import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";
 
 it("reads, works out and teaches in a private lighthouse and opens and braces its door", async ({
   onTestFinished,
@@ -73,16 +73,26 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
     },
   });
   const read = await play({ kind: "read", objectId: chest });
-  expect(read.look.knowHow).toEqual([lock]);
+  const readLock = { ...lock, source: "read", by: "Chest" };
+  expect(read.outcome.learned).toEqual([lock.id]);
+  expect(read.look.knowHow).toEqual([readLock]);
   const taken = await play({ kind: "carry", act: "pickup", thingId: hammer });
   expect(taken.look.tiredness).toEqual({ level: 1, limit: 2 });
   expect(await send({ kind: "wait", minutes: 1 })).toMatchObject({ status: "committed" });
   expect((await call("play_look", { token })).value.look.tiredness).toEqual({ level: 0, limit: 2 });
   const worked = await play({ ...strike, toolId: hammer });
-  expect(worked.look.knowHow).toEqual([lock, glass]);
+  expect(worked.outcome.learned).toEqual([glass.id]);
+  expect(worked.look.knowHow).toEqual([
+    readLock,
+    { ...glass, source: "worked-out", by: { act: "strike", target: "Desk" } },
+  ]);
   const bo = (await call("play_join", { invitation: ana.invitation })).value;
-  await play({ kind: "teach", knowHow: lock.id, to: bo.personaId });
-  expect((await call("play_look", { token: bo.token })).value.look.knowHow).toEqual([lock]);
+  expect(
+    (await play({ kind: "teach", knowHow: lock.id, to: bo.personaId })).outcome,
+  ).not.toHaveProperty("learned");
+  expect((await call("play_look", { token: bo.token })).value.look.knowHow).toEqual([
+    { ...lock, source: "told", by: visitor(ana.personaId).name },
+  ]);
   expect(await send({ kind: "move", exit: "north" })).toMatchObject({
     status: "refused",
     refusal: {

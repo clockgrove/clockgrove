@@ -163,15 +163,6 @@ type Learned = Extract<PersonEventData, { type: "person.learned" }>;
 
 type Skill = NonNullable<PeopleMap["knowHow"]>[number];
 
-function tracks(skill: Skill) {
-  return (
-    skill.readsScript !== undefined ||
-    skill.writingIn !== undefined ||
-    skill.teaching !== undefined ||
-    (skill.workedOutBy !== undefined && "act" in skill.workedOutBy)
-  );
-}
-
 /** What a use someone just did taught them, when it is what works something out. */
 export function workedOut(
   policy: PeopleMap,
@@ -200,7 +191,7 @@ function discovery(person: Holder, skill: Skill): Learned {
       person,
       knowHow: skill.id,
       by: { kind: "worked-out" },
-      ...(tracks(skill) && { source: "worked-out" }),
+      source: "worked-out",
     },
   };
 }
@@ -211,14 +202,19 @@ export function practised(
   state: People,
   person: Holder,
   kinds: readonly string[],
+  heard: readonly { kind: string; soundId: string }[] = [],
 ): readonly Learned[] {
   const known = knowledge(policy, state, person);
   return (policy.knowHow ?? [])
     .filter(
       ({ id, workedOutBy }) =>
         workedOutBy &&
-        "act" in workedOutBy &&
-        kinds.includes(workedOutBy.act) &&
+        (("act" in workedOutBy && kinds.includes(workedOutBy.act)) ||
+          ("soundId" in workedOutBy &&
+            heard.some(
+              (change) =>
+                change.kind === workedOutBy.kind && change.soundId === workedOutBy.soundId,
+            ))) &&
         !known.includes(id),
     )
     .map((skill) => discovery(person, skill));
@@ -259,7 +255,7 @@ export function decideTeaching(
       person: learner,
       knowHow,
       by: { kind: "taught", teacher },
-      ...(tracks(skill) && { source: skill.teaching ?? "told" }),
+      source: skill.teaching ?? "told",
     },
   };
   return { ok: true, name: skill.name, events: [event] } as const;
@@ -325,7 +321,7 @@ function newlyRead(
           person,
           knowHow: skill.id,
           by: { kind: "read", objectId },
-          ...(tracks(skill) && { source: "read" }),
+          source: "read",
         },
       }),
     ),

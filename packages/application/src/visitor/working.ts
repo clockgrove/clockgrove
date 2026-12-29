@@ -102,6 +102,15 @@ export function afterPractice(
   };
 }
 
+/** Only the actor's own hearing can teach them what their act did. */
+export function soundPractice(act: VisitorAct): NonNullable<ControlRecord["onHearing"]> {
+  return (state, heard) => {
+    const person = actingHolder(act);
+    if (!personIn(state, person)) return [];
+    return causedEvents(act, state, practised(act.policy, state, person, [], heard));
+  };
+}
+
 /** Only the requests spent by a released skip can give warm rest. */
 export function afterRest(
   act: VisitorAct,
