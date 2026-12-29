@@ -65,7 +65,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       "SELECT count(*) FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL",
     );
   await expect.poll(settled).toBe("1");
-  async function listen(player: string, action?: object) {
+  async function listen(player: string, action?: object, status = "committed") {
     const from = mixes.length;
     const { value } = await call(action ? "play_act" : "play_look", {
       token: player,
@@ -73,8 +73,12 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       turnMedia: "radio",
       presents: "sound",
     });
-    if (action) expect(value.outcome.status).toBe("committed");
-    else expect(value.look.acts).toMatchObject([{ status: "committed" }]);
+    if (action) expect(value.outcome.status).toBe(status);
+    else
+      expect(value.look.acts).toMatchObject([
+        { id: drop.outcome.id, status: "committed" },
+        { status: "waiting" },
+      ]);
     if (value.clip)
       await expect
         .poll(
@@ -88,6 +92,8 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       .filter((part) => part.role === "effect")
       .map((part) => part.name);
   }
+  // Queuing the walk leaves the feed unread until the next look.
+  expect(await listen(token, { kind: "go", exit: "south" }, "waiting")).toEqual([]);
   expect(await listen(token)).toEqual(["Something falls on the stone floor."]);
   expect(await listen(token)).toEqual([]);
 
@@ -99,7 +105,6 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       ).json(),
     );
   const before = { look: await look() };
-  expect((await act({ kind: "go", exit: "south" })).outcome).toMatchObject({ status: "waiting" });
   await advance();
   await expect.poll(settled).toBe("2");
   const arrival = { look: await look() };
