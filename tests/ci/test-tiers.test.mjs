@@ -294,41 +294,23 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
     path.join(root, ".github/workflows/qualification.yml"),
     "utf8",
   );
-  // The protected workflow moves separately. Exactly one workflow owns the whole matrix.
-  const owners = [quality, qualification].filter((text) => text.includes("  tier1:\n"));
-  expect(owners).toHaveLength(1);
-  const [workflow] = owners;
-  const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(workflow)[1]);
-  expect(shares).toHaveLength(qualification.includes("  node24:") ? 26 : 5);
-  expect(shares).toEqual(Array.from({ length: shares.length }, (_, i) => i + 1));
-  expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
-  // The existing workflow and the separately delivered matrix expression must agree.
-  if (workflow.includes("  trace-tier1:\n")) {
-    expect(workflow).toContain("name: tier1 (${{ matrix.share }}/${{ strategy.job-total }})");
-    expect(workflow).toContain(
-      "test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}\n",
-    );
-  }
-  const expanded = workflow.replaceAll("${{ strategy.job-total }}", String(shares.length));
-  expect(expanded).toContain(`name: tier1 (\${{ matrix.share }}/${shares.length})`);
-  expect(expanded).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
-  if (workflow === qualification) {
-    expect(quality).toContain(
-      qualification.includes("  node24:") ? "needs: [commands]" : "needs: [commands, node24]",
-    );
-    expect(
-      [quality, qualification].filter((text) => text.includes("node scripts/ci/node24.mjs")),
-    ).toHaveLength(1);
-    expect(quality).not.toContain("needs.tier1");
-    expect(workflow).toContain(
-      "github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1')",
-    );
-  } else {
-    expect(quality).toContain("needs: [commands, node24, tier1]");
-    expect(quality).toContain(
-      'if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi',
-    );
-  }
+  expect(quality).not.toContain("  tier1:\n");
+  expect(quality).toContain("needs: [commands]");
+  expect(quality).not.toContain("needs.tier1");
+  expect(quality).not.toContain("node scripts/ci/node24.mjs");
+  expect(qualification).toContain("node scripts/ci/node24.mjs");
+  const matrix = qualification.split("  tier1:\n")[1].split("\n  node24:")[0];
+  const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(matrix)[1]);
+  expect(shares).toEqual(Array.from({ length: 26 }, (_, i) => i + 1));
+  expect(matrix).toContain("name: Run tier 1\n        timeout-minutes: 10");
+  expect(matrix).toContain("name: tier1 (${{ matrix.share }}/${{ strategy.job-total }})");
+  expect(matrix).toContain(
+    "tier1Share({index:${{ matrix.share }}, count:${{ strategy.job-total }}})",
+  );
+  expect(matrix).toContain("test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}\n");
+  expect(matrix).toContain(
+    "github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1')",
+  );
   const candidate = "a".repeat(40);
   const jobs = shares.map((index) => ({
     name: `tier1 (${index}/${shares.length}) ${candidate}`,
@@ -386,7 +368,7 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
         .sort(),
     );
   const seconds = deals.map((files) => files.reduce((sum, file) => sum + file.seconds, 0));
-  if (qualification.includes("  node24:")) expect(Math.max(...seconds)).toBeLessThan(600);
+  expect(Math.max(...seconds)).toBeLessThan(600);
   // Dealt longest first to the emptiest share, so none is ahead by more than a short file.
   expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(30);
 });

@@ -1,4 +1,4 @@
-// test-tier: 1
+// test-tier: 1 (30s)
 // test-seconds: 8
 // test-claim: A failed main journey traces through Git and Vitest to one Pendulum repair and closes only after automatic verification.
 // test-reason: Installs a small package and replays its tests at several commits.
