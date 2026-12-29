@@ -571,7 +571,7 @@ export function settleVisitorReferee(
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
-    evidence: operands ? { ...evidence, interpreted: operands } : evidence,
+    evidence: operands ? { ...evidence, interpreted: { ...operands } } : evidence,
     ...(operands && { publicTargetId: operands.targetId, publicToolId: operands.toolId }),
     outcome: {
       changed: true,
@@ -939,11 +939,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
               }),
           lifecycle,
           receipt: {
-            ...("operands" in settled &&
-              settled.operands && {
-                refereeTargetId: settled.publicTargetId,
-                refereeToolId: settled.publicToolId,
-              }),
+            ...("publicTargetId" in settled && {
+              refereeTargetId: settled.publicTargetId,
+              refereeToolId: settled.publicToolId,
+            }),
             ...(transition?.lost && { lost: transition.lost }),
           },
           ...(support?.notices.length
