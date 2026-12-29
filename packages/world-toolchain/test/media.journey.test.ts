@@ -3,7 +3,7 @@
 // test-claim: An installed author can follow the illustrated media guide with a real pack and capped spending.
 // test-reason: Install both release archives and exercise native drawing, mixing and upload checks through npx.
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -25,6 +25,8 @@ it("previews the Chart gallery and reports player refusals and spending from the
     cp(join(fixtures, "pictures/ink/picture"), join(cwd, "picture"), { recursive: true }),
     cp(join(fixtures, "voice-memo.m4a"), join(cwd, "voice-memo.m4a")),
   ]);
+  const look = join(cwd, "picture/look.json");
+  await writeFile(look, (await readFile(look, "utf8")).replaceAll('"pieces/', '"./pieces/'));
   const installed = join(cwd, "node_modules/clockgrove");
   const guide = await readFile(join(installed, "README.md"), "utf8");
   function run(args: string[], key = "") {
@@ -43,7 +45,11 @@ it("previews the Chart gallery and reports player refusals and spending from the
   }
   const place = "Chart gallery";
   const here = "You are in Chart gallery, in daylight.";
-  expect(guide).toContain("](lighthouse.png)");
+  expect
+    .soft(guide)
+    .toContain(
+      "](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)",
+    );
   expect((await run(["draw", place, "--out", "gallery.png"])).stdout).toBe(
     here +
       " Ways out: south to Lighthouse hall, up to Lantern room. Here: nothing you can see. You carry: nothing. With you: no one.\nSaved gallery.png\n",
