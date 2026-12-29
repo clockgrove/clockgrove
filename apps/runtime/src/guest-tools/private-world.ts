@@ -1,6 +1,6 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
-import { inWorld, playerWorlds } from "./player-worlds.js";
+import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, text } from "./schema.js";
 import { join } from "./shared-join.js";
@@ -78,7 +78,7 @@ defineSharedTool({
         world,
         worldName: started.worldName,
         entry: started.entry,
-        ...(invitation !== undefined && { invitation }),
+        ...(invitation !== undefined && { invitation, validUntil: started.validUntil }),
         ...joined,
       };
     });
@@ -147,35 +147,58 @@ defineSharedTool<Entry>({
   optional: ["token", "invitation", "worldId", "allowSkip"],
 });
 
-defineSharedTool({
+defineSharedTool<{ token: string; kind?: string; withdraw?: boolean }>({
   name: "invite_to_world",
   description:
-    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
-  properties: { token: text, kind: kind("play", "watch") },
-  run: async ({ required, scopeOf }, { token, kind: as }) =>
+    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter. Use withdraw: true to end the invitation of that kind without replacing it.",
+  properties: { token: text, kind: kind("play", "watch"), withdraw: { type: "boolean" } },
+  run: async ({ required, scopeOf }, { token, kind: as, withdraw }) =>
     required("runtime", "/v1/runtime/private-worlds/invite", token, {
       version: 1,
-      ...(await scopeOf(token!)),
+      ...(await scopeOf(token)),
+      ...(withdraw && { withdraw }),
       ...(as !== undefined && { kind: as }),
     }),
-  optional: ["kind"],
+  optional: ["kind", "withdraw"],
 });
 
-defineSharedTool<{ token: string; stepOut?: boolean; peer?: string; follow?: string }>({
+defineSharedTool<{
+  token: string;
+  stepOut?: boolean;
+  peer?: string;
+  follow?: string;
+  permanent?: boolean;
+}>({
   name: "shared_leave",
   commands: ["visitor.leave", "visitor.stand"],
   description:
-    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
-  properties: { token: text, stepOut: { type: "boolean" }, peer: text, follow: text },
-  optional: ["stepOut", "peer", "follow"],
-  run: async ({ command, scopeOf }, { token, stepOut, peer, follow }) => ({
-    outcome:
-      stepOut || peer !== undefined || follow !== undefined
-        ? await command(token, await scopeOf(token), "stand", {
+    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back unless you set permanent: true in a private world. Another player must remain to lead. Then only a new play invitation lets you return. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
+  properties: {
+    token: text,
+    stepOut: { type: "boolean" },
+    peer: text,
+    follow: text,
+    permanent: { type: "boolean" },
+  },
+  optional: ["stepOut", "peer", "follow", "permanent"],
+  run: async ({ command, scopeOf }, { token, stepOut, peer, follow, permanent }, context) => {
+    const scope = await scopeOf(token);
+    const temporary = stepOut || peer !== undefined || follow !== undefined;
+    if (permanent && (temporary || scope.worldId === (await playerHome(context)).worldId))
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: "invalid-departure",
+        reason: "Leave permanently only for yourself in a private world, without stepping out.",
+      });
+    return {
+      outcome: temporary
+        ? await command(token, scope, "stand", {
             stepOut: true,
             ...(peer !== undefined && { peer }),
             ...(follow !== undefined && { follow }),
           })
-        : await command(token, await scopeOf(token), "leave", {}),
-  }),
+        : await command(token, scope, "leave", permanent ? { permanent } : {}),
+    };
+  },
 });
