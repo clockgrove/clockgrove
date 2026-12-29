@@ -41,6 +41,11 @@ BEGIN
       VALUES (hostile,clockgrove.media_world_digest(hostile,hostile),gen_random_uuid());
     INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
       VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
+    INSERT INTO clockgrove.media_shelf
+      (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,
+       personas,things,place,light,scene)
+      VALUES (hostile,hostile,'painting','scene',gen_random_uuid(),hostile,hostile,'kept',1,1,'frame',
+              '{}','{}','hall','day','{}');
     INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
