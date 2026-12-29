@@ -575,6 +575,8 @@ export function liveUtilityRun(
     if (answer?.shadow.status === "over-budget" || spentDecisionBudget(answer?.shadow.detail ?? ""))
       return { status: "budget" } as const;
     return answer?.shadow.detail === "unknown-label" ||
+      answer?.shadow.detail === "invalid_output" ||
+      answer?.shadow.detail === "refused" ||
       answer?.shadow.status === "cant-tell" ||
       answer?.shadow.status === "low-confidence"
       ? ""

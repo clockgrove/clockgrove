@@ -123,6 +123,9 @@ it("distinguishes a local cap from a lost permission request before sending word
     "spend-cap-reached",
     "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
   ]);
+  // This model has no tariff on the normal host. Neither denial may reach a provider.
+  installLocalSpend({ fetch: localSpend("unused", 0, "owner") });
+  expect((await ask())[0]).toBe("unavailable");
   installLocalSpend({
     fetch: async () => {
       throw new Error("lost admission");

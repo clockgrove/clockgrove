@@ -501,7 +501,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       return {
         status: "failed",
         code,
-        retryable: reservation === undefined,
+        retryable: code !== "spend-cap-reached",
         record,
       };
     };

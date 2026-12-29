@@ -296,7 +296,7 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
 }
 
 /** What the evidence keeps of the words and of the calls they took. */
-function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
+function askedOf({ request: { action, menu } }: Prepared, reply: Reply): RefereeEvidence {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
   const apart = picked
@@ -306,12 +306,12 @@ function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
     ...(!apart && { action }),
     modelStatus:
       reply.status === "completed"
-        ? ("picked" as const)
+        ? "picked"
         : reply.code === "invalid_output" || reply.code === "refused"
-          ? ("invalid" as const)
+          ? "invalid"
           : reply.code === "budget_exceeded" || reply.code === "spend-cap-reached"
-            ? ("budget" as const)
-            : ("unavailable" as const),
+            ? "budget"
+            : "unavailable",
     receipt: record,
     ...(operandsRecord && { operandsReceipt: operandsRecord }),
   };
@@ -686,7 +686,7 @@ function prepare(
   const target = targetId && resolve(targetId);
   if (target && !target.ok && target.code === "group") return refused(target);
   if (tool && !tool.ok && tool.code === "group") return refused(tool);
-  if (!act.referee) return refused(unavailable);
+  if (!act.referee) return refused(toolId || targetId ? unavailable : off);
   if (tool && !tool.ok) return refused(tool);
   if (target && !target.ok) return refused(target);
   const { alias, words } = act.referee;
@@ -777,10 +777,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       lifecycle: act.behavior.policy.lifecycle,
       visitor: act,
     };
-    if (!named.toolId && !named.targetId && !act.referee?.words && !act.locked.refereeDecision)
-      return refused(off);
     const action = named.action ?? act.referee?.words?.held;
-    if (action === undefined) return refused(unavailable);
+    if (action === undefined) return refused(act.referee?.words ? unavailable : off);
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);

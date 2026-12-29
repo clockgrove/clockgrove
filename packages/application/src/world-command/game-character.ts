@@ -52,7 +52,9 @@ export function characterFailure(
 ): "budget" | "invalid" | "off" | "unavailable" {
   if (!result) return "off";
   if (spentDecisionBudget(result.code)) return "budget";
-  return result.invalidChoice ? "invalid" : "unavailable";
+  return result.invalidChoice || result.code === "invalid_output" || result.code === "refused"
+    ? "invalid"
+    : "unavailable";
 }
 
 async function ask(model: CharacterModel, commandId: string, key: string, choice: CharacterChoice) {
