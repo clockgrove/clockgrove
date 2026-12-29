@@ -5,6 +5,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -82,12 +83,14 @@ for (const scenario of ["local", "deployed", "sleep"]) {
       }
       expect(await sql(arrivals)).toBe("0/0");
       const source = () =>
-        sql(`SELECT jsonb_build_array(revision, simulation_time, clock_policy->'skip')
+        sql(`SELECT jsonb_build_array(revision, simulation_time, clock_policy)
         FROM clockgrove.partition_states WHERE partition_id IN
           (SELECT partition_id FROM clockgrove.events WHERE event_type='place.departed')`);
       const before = scenario === "sleep" ? await source() : undefined;
       if (before !== undefined)
-        expect(JSON.parse(before)[2]).toMatchObject([{ until: expect.anything() }]);
+        expect(decodeCanonicalNode(JSON.parse(before)[2])).toMatchObject({
+          skip: [{ until: expect.any(BigInt) }],
+        });
       // Restore the local row to the commit-before-send window. Hosted loses the sent message.
       // Hold consumption after the owner commits, so another replacement must deliver it again.
       await sql(`UPDATE clockgrove.event_dispatches SET next_attempt_at = now()
