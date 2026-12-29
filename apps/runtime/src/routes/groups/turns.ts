@@ -146,7 +146,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ? await server.bindings.rememberLook(
                     scope,
                     context,
-                    { answer, doorSequence: turn.doorSequence },
+                    { answer, partitionId: turn.partitionId, doorSequence: turn.doorSequence },
                     listening,
                   )
                 : undefined;

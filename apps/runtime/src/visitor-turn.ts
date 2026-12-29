@@ -24,6 +24,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
       readonly ok: true;
       readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
       readonly radio: object;
+      readonly partitionId: string;
       readonly doorSequence: string;
       readonly hearing: boolean;
     }
@@ -74,6 +75,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   });
   return {
     ok: true,
+    partitionId: visitor.partitionId,
     doorSequence,
     hearing,
     radio,

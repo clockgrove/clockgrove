@@ -36,7 +36,13 @@ export function turnChoices(
 
 export type TurnLook = {
   answer: { guestId: string; moves: number };
+  partitionId: string;
   doorSequence: string;
+};
+
+type SavedLook = {
+  answer: TurnLook["answer"];
+  doors: Record<string, string>;
   pendingDoor?: boolean;
 };
 
@@ -50,23 +56,32 @@ export function rememberLook(
 ) {
   return withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
     const key = [scope.tenantId, scope.worldId, scope.timelineId, context.principalId];
+    const { answer, partitionId, doorSequence } = look;
+    const doors = doorSequence === "0" ? {} : { [partitionId]: doorSequence };
     const { rows } = await client.query(
       `INSERT INTO clockgrove.turn_choices (tenant_id,world_id,timeline_id,principal_id,pictures,sound,last_look)
        VALUES ($1,$2,$3,$4,false,false,$5)
        ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE SET last_look=excluded.last_look
        RETURNING old.last_look`,
-      [...key, JSON.stringify(look)],
+      [...key, JSON.stringify({ answer, doors })],
     );
-    const { last_look: previous } = rows[0] as { last_look: TurnLook | null };
-    const prior = previous?.answer.guestId === look.answer.guestId ? previous : undefined;
-    // Private witness evidence can precede the player's first media request.
-    const door =
-      prior?.pendingDoor || BigInt(look.doorSequence) > BigInt(prior?.doorSequence ?? "0");
-    if (door && !listening)
+    const { last_look: previous } = rows[0] as { last_look: SavedLook | null };
+    const prior = previous?.answer.guestId === answer.guestId ? previous : undefined;
+    // A late read must never rewind a partition, even after a trip elsewhere.
+    const positions = new Map(Object.entries(prior?.doors ?? {}));
+    const fresh = BigInt(doorSequence) > BigInt(positions.get(partitionId) ?? "0");
+    const door = prior?.pendingDoor || fresh;
+    if (fresh) positions.set(partitionId, doorSequence);
+    const pendingDoor = door && !listening;
+    if (
+      pendingDoor ||
+      positions.size > 1 ||
+      (positions.size && positions.get(partitionId) !== doorSequence)
+    )
       await client.query(
-        `UPDATE clockgrove.turn_choices SET last_look=last_look || '{"pendingDoor":true}'::jsonb
+        `UPDATE clockgrove.turn_choices SET last_look=$5
        WHERE (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)`,
-        key,
+        [...key, JSON.stringify({ answer, doors: Object.fromEntries(positions), pendingDoor })],
       );
     return { before: prior?.answer, door };
   });
