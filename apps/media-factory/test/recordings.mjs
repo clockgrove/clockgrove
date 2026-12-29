@@ -40,7 +40,7 @@ export function anthropicDescriber() {
     },
   };
 }
-export function openaiTranscriber() {
+export function gatewayTranscriber() {
   return {
     maxCostMicrousd: () => 800,
     async transcribe() {

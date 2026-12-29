@@ -8,7 +8,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { COUNTED_BY, sensesReaching } from "./body-senses.js";
-import { visibleInjury } from "./damage-matter.js";
+import { visitorCondition } from "./condition.js";
 import { useConditions } from "./effects.js";
 import { forceMarks, thingFasteningHold } from "./fastenings.js";
 import { examinedWriting } from "./know-how.js";
@@ -29,7 +29,6 @@ import {
 import { ceilingOf } from "./possessions.js";
 import type { Here } from "./reach.js";
 import { type ExaminedFact, sensedElements } from "./sensed-facts.js";
-import { ASH_DESCRIPTION } from "./things.js";
 
 export const EXAMINATION_SENSES = ["look", "listen", "touch", "smell", "taste"] as const;
 export type ExaminationSense = (typeof EXAMINATION_SENSES)[number];
@@ -65,14 +64,15 @@ function factsOf(
   };
   const sensed = (fact: string) =>
     FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
-  if (state.elements?.things[thing.objectId]?.ash)
+  const { ash, condition, injury, burning } = visitorCondition(policy, state, thing);
+  if (ash)
     return [
       ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
       {
         fact: "condition",
         by: ["sight", "touch", "smell"],
         value: "ash",
-        words: ASH_DESCRIPTION,
+        words: ash,
       },
     ];
   // What was divided off an amount is made of what that is made of.
@@ -80,7 +80,6 @@ function factsOf(
   const material = visitorFactRecord(policy, source, "material")?.secret
     ? undefined
     : (thing.physics?.material ?? authored("material", source));
-  const { condition, injury } = visibleInjury(policy, thing);
   const changes = useConditions(condition);
   const altered = changes.some(({ value }) => ALTERED.has(value));
   const kind =
@@ -105,7 +104,7 @@ function factsOf(
       by: ["sight", "touch"] as const,
       ...change,
     })),
-    ...(thing.burning
+    ...(burning
       ? [
           {
             fact: "condition",
@@ -175,7 +174,13 @@ export function readThing(
   if (writing?.words)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
   // What an act made or divided off already says how many it is in its description.
-  const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
+  // Fire can be sensed both as heat and as a condition. Keep both facts but say it once.
+  const flame = facts.some(({ fact, value }) => fact === "condition" && value === "burning");
+  const more = facts.filter(
+    ({ fact, value }) =>
+      !(seen && thing.made && fact === "amount") &&
+      !(flame && fact === "heat" && value === "burning"),
+  );
   const marks =
     (seen || senses.includes("touch")) &&
     forceMarks(
