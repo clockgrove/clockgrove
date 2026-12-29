@@ -832,6 +832,7 @@
             "additionalProperties": false,
             "description": "Feel for things here."
           },
+
           {
             "type": "object",
             "properties": {
@@ -846,6 +847,7 @@
             "additionalProperties": false,
             "description": "Smell for things here."
           },
+
           {
             "type": "object",
             "properties": {

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 22
 // test-claim: Witnesses name the actor and thing for shoves, breakage and fire. The player recalls their own and requested acts.
 // test-reason: Guest play and notebook reads replay the same PostgreSQL journal.
 import { expect, it } from "vitest";
@@ -68,10 +68,10 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   await play({ kind: "go", exit: "north" }, away.token);
   for (const act of ["take", "drop"])
     await play({ kind: "ask", act, characterId: keeper, thingId: chair });
+  await play({ kind: "ask", characterId: keeper, act: "light", thingId: hammer });
   await play({ kind: "shove", characterId: keeper });
   await play({ kind: "shove", objectId: chair });
   for (const thingId of [hammer, jug]) await play({ kind: "carry", act: "pickup", thingId });
-  await play({ kind: "light", target: hammer });
   await play({ kind: "hold", objectId: hammer, targetId: desk });
   await play({ kind: "pour", objectId: jug, into: desk });
   await play({ kind: "carry", act: "drop", thingId: jug });
@@ -102,6 +102,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   const acts = [
     "Keeper takes Chair.",
     "Keeper drops Chair.",
+    "Keeper lights Hammer.",
     who + " shoves Keeper.",
     who + " shoves Chair.",
     who + " lights Desk.",
@@ -114,15 +115,15 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   for (const line of acts) expect(absent).not.toContain(line);
   for (const [thing, lines] of [
     [keeper, ["You shoved Keeper."]],
+    [hammer, ["Keeper lights Hammer."]],
     [chair, ["Keeper takes Chair.", "Keeper drops Chair.", "You shoved Chair."]],
     [desk, ["You lit Desk.", "You put out Desk."]],
     [jug, ["You dropped and broke Axe."]],
     [glass, ["You broke Glass."]],
   ] as const) {
     const history = (await call("play_why", { token: actor.token, thing })).value;
-    expect(
-      history.entries.map((entry: { text: string }) => entry.text),
-      thing,
-    ).toEqual(expect.arrayContaining([...lines]));
+    const texts = history.entries.map((entry: { text: string }) => entry.text);
+    expect(texts, thing).toEqual(expect.arrayContaining([...lines]));
+    if (thing === hammer) expect(texts).not.toContain("You lit Hammer.");
   }
 });
