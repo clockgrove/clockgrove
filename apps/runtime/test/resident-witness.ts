@@ -36,6 +36,7 @@ export async function witness(
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   if (!isNativeWorldOwnerChild()) {
     const source = await buildVisitorWorldSource(true);
+    // The perception fixture normally makes the keeper a container, preventing its clock-driven walk.
     const path = "archetypes/keeper.json";
     const keeper = decodeResource(source.resources[path]!, path) as {
       components: Record<string, unknown>;
@@ -106,7 +107,7 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
       await sql(`SELECT coalesce(json_agg(json_build_array(p.actor_id,p.command_id,p.payload#>>'{perceived,${field}}',p.payload#>>'{perceived,targetId}',p.payload#>>'{perceived,actorId}') ORDER BY p.actor_id,p.actor_sequence),'[]')
 FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
 WHERE p.payload#>'{perceived,${field}}' IS NOT NULL`),
-    ) as string[][];
+    ) as [string, string, string, string | null, string | null][];
   };
   return {
     act,

@@ -325,17 +325,15 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(path, "expected a witnessed visitor passage");
   if (
     perceived?.lightAction &&
-    (input.modality !== "sight" || input.sourceEventType !== "visitor.sense" || !perceived.targetId)
+    (input.modality !== "sight" ||
+      input.sourceEventType !== "visitor.sense" ||
+      !perceived.targetId ||
+      (perceived.actorId !== undefined &&
+        (perceived.lightAction === "run low" || perceived.lightAction === "go out")))
   )
     throw new ContractDecodeError(path, "expected a witnessed light change");
-  if (
-    perceived?.lightActor &&
-    (!perceived.actorId ||
-      !perceived.lightAction ||
-      perceived.lightAction === "run low" ||
-      perceived.lightAction === "go out")
-  )
-    throw new ContractDecodeError(path, "expected a resident switching a light");
+  if (perceived?.lightActor && (!perceived.actorId || !perceived.lightAction))
+    throw new ContractDecodeError(path, "expected a witnessed resident light action");
   if (
     perceived?.injury &&
     (input.modality !== "sight" ||

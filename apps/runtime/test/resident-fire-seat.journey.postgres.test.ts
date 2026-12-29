@@ -87,12 +87,7 @@ it("names the keeper acting during another player's pass", (ctx) =>
       const seen = (await memories("lightAction")).filter(
         ([who, key]) => who === "beacon.pilot" && key === "pass",
       );
-      expect(
-        seen,
-        await sql(
-          "SELECT string_agg(event_type||coalesce(payload#>>'{fact,act,kind}',payload->>'kind',''),',' ORDER BY journal_position) FROM clockgrove.events WHERE command_id='pass'",
-        ),
-      ).toEqual(
+      expect(seen).toEqual(
         [
           ["cover", other],
           ["light", desk],

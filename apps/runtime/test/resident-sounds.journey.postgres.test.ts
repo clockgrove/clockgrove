@@ -51,29 +51,31 @@ it("remembers sounds crossing a threshold and sources spent by pouring and fire"
         action: { kind: "amount-join", objectId: lamp, withObjectId: oil },
       });
       await advance(160000n);
-      const heard = (await memories("standingSound")).map(([actor_id, , words]) => ({
-        actor_id,
-        words,
-      }));
-      const keeper = "beacon.master";
-      const pilot = "beacon.pilot";
-      const stop = (actor_id: string, what: string) => ({
-        actor_id,
-        words: `I heard a sound stop: ${what} Gone.`,
-      });
-      const start = (actor_id: string, what: string) => ({
-        actor_id,
-        words: `I heard a sound start again: ${what} Back.`,
-      });
-      expect(heard).toEqual([
-        stop(keeper, "tick"),
-        start(keeper, "tick"),
-        stop(keeper, "tick"),
-        stop(keeper, "creak"),
-        start(pilot, "tick"),
-        stop(pilot, "hum"),
-        stop(pilot, "tick"),
-        start(pilot, "hum"),
+      const keeper = "beacon.master",
+        pilot = "beacon.pilot";
+      const stop = (who: string, command: string, what: string) => [
+        who,
+        command,
+        `I heard a sound stop: ${what} Gone.`,
+        null,
+        null,
+      ];
+      const start = (who: string, command: string, what: string) => [
+        who,
+        command,
+        `I heard a sound start again: ${what} Back.`,
+        null,
+        null,
+      ];
+      expect(await memories("standingSound")).toEqual([
+        stop(keeper, "north", "tick"),
+        start(keeper, "south", "tick"),
+        stop(keeper, "join-oil", "tick"),
+        stop(keeper, "advance160000", "creak"),
+        start(pilot, "north", "tick"),
+        stop(pilot, "north", "hum"),
+        stop(pilot, "south", "tick"),
+        start(pilot, "south", "hum"),
       ]);
     },
   ));
