@@ -3510,6 +3510,7 @@ export class PostgreSqlCommandOwner {
       scope,
       commandId,
       clock.simulationAnchor,
+      clock.wait?.commandId,
     );
     const endings = [];
     const scoreChanges = [];

@@ -1,0 +1,106 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: Points identify the perceived performer of a round, a standing response and a sealed order.
+// test-reason: Uses the live alarm, standing instructions, guest score view and recorded scene.
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+import { gallery, hall, hammer, journey, keeper } from "./living-play.js";
+import { HOUR, nightTown } from "./night-town.js";
+import { roundsGame } from "./rounds-game.js";
+
+function race(when: object) {
+  return {
+    id: "race",
+    name: "Race",
+    about: "Race",
+    players: { min: 1, max: 2 },
+    start: { on: "world" },
+    score: { name: "Steps", shared: true, points: [{ id: "step", worth: 3, when }] },
+    endings: [
+      {
+        id: "done",
+        name: "Done",
+        how: "Wait.",
+        says: "Done.",
+        when: { is: "elapsed", ms: 6000000 },
+        result: "neither",
+      },
+    ],
+  };
+}
+it("names the resident on rounds", async (ctx) => {
+  const { act, run, ada } = await journey(ctx, {
+    policy: {
+      livingOnly: true,
+      carrying: true,
+      actLengths: { move: 10000 },
+      residentRounds: [
+        {
+          actorId: keeper,
+          startSpaceId: hall,
+          intervalMs: 10000,
+          steps: [{ kind: "go", exit: "north" }],
+        },
+      ],
+      games: [race({ is: "thing-in", thing: keeper, space: gallery })],
+    },
+  });
+  await act({ kind: "go", exit: "north" });
+  const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
+  expect(score.changes).toMatchObject([
+    { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
+  ]);
+});
+it("credits the follower with their own standing move", async ({ onTestFinished }) => {
+  const { call } = await (await guestWorlds(onTestFinished))("following", true, undefined, {
+    time: "play",
+    policy: { carrying: true, games: [race({ is: "player-in", space: gallery })] },
+  });
+  const leader = (await call("start_world", {})).value;
+  const follower = (await call("enter_world", { invitation: leader.invitation })).value;
+  expect(
+    (
+      await call("shared_stand", {
+        token: follower.token,
+        instruction: { kind: "follow", personaId: leader.personaId },
+      })
+    ).value.outcome.status,
+  ).toBe("committed");
+  await call("play_act", { token: leader.token, action: { kind: "go", exit: "north" } });
+  const { score } = (await call("play_why", { token: follower.token, gameId: "game-1" })).value;
+  expect(score.changes).toMatchObject([
+    { worth: 3, actor: { id: follower.personaId }, act: "move" },
+  ]);
+  expect(score.changes[0]).not.toHaveProperty("commandId");
+});
+it("uses the executed sealed order for the point and bonus", async ({ onTestFinished }) => {
+  const when = { is: "player-holds", thing: hammer };
+  const game = {
+    ...roundsGame(hammer, { orders: { most: 1, kinds: ["take"] }, deadlineMs: 72 * HOUR }),
+    players: { min: 2, max: 2 },
+    score: race(when).score,
+    endings: [
+      { id: "done", name: "Done", how: "Take.", says: "Done.", when, points: 2, result: "win" },
+    ],
+  };
+  game.turns.acts = ["take"];
+  const { call, ada, bo } = await nightTown(onTestFinished, 3, undefined, [game]);
+  const gameId = "game-1";
+  for (const [token, orders] of [
+    [
+      ada.token,
+      [{ type: "visitor.mobility", payload: { action: { kind: "pickup", objectId: hammer } } }],
+    ],
+    [bo.token, []],
+  ] as const) {
+    expect(
+      (await call("play_act", { token, action: { kind: "game-orders", gameId, round: 1, orders } }))
+        .value.outcome.status,
+    ).toBe("committed");
+  }
+  await expect
+    .poll(
+      async () => (await call("play_why", { token: bo.token, gameId })).value.score.sharedChanges,
+    )
+    .toMatchObject([3, 2].map((worth) => ({ worth, act: "pickup", actor: { id: ada.personaId } })));
+});

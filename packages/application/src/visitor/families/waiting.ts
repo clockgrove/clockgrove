@@ -1,3 +1,4 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   actingHolder,
   decideVisitorWait,
@@ -131,9 +132,30 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       locked.players ?? visitorListeners,
       act,
       choice,
+      commandId,
     );
+    const requests =
+      resting?.flatMap((vote) =>
+        vote.requestId && vote.requestId !== commandId
+          ? [decodeOpaqueId(vote.requestId, "CommandId")]
+          : [],
+      ) ?? [];
     const next = reportPlay(
-      ready ? playedClockPolicy(ready, end, commandId) : pending,
+      ready
+        ? {
+            ...playedClockPolicy(ready, end, commandId),
+            ...(requests.length && {
+              agreement: {
+                principalId: act.principalId,
+                worldMembershipId: act.worldMembershipId,
+                personaId: act.personaId,
+                eventId: act.eventAt(0),
+                sequence: (locked.coveredHeadSequence + 1n).toString(),
+                requests,
+              },
+            }),
+          }
+        : pending,
       state.simulationTime,
       locked.players,
       act,

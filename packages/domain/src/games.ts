@@ -125,7 +125,10 @@ const change = credit.extend({ worth: z.number().int() });
 // Repeated awards keep the most recent breakdown within the existing snapshot budget.
 const maxChanges = MAX_GAME_POINTS + maxPayments + 1;
 const changes = z.array(change).max(maxChanges).optional();
-type Scored = { readonly changes?: readonly z.infer<typeof change>[] };
+type Scored = {
+  readonly truncated?: true | undefined;
+  readonly changes?: readonly z.infer<typeof change>[];
+};
 export interface GamePlayer extends GameSeat, Scored {
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
@@ -163,7 +166,9 @@ export interface GameTable {
   /** The game and the players it is between (`gameTableKey`). */
   readonly key: string;
   readonly games: number;
-  readonly scores: readonly GameScore[];
+  readonly scores: readonly (GameScore & {
+    readonly parts?: readonly { fromGameId: string; worth: number }[] | undefined;
+  })[];
   /** The declared points or number of games is reached; the next game starts a new one. */
   readonly complete: boolean;
 }
@@ -274,7 +279,18 @@ const tableSchema = z.strictObject({
   fromGameId: id.optional(),
   key: id,
   games: count.min(1),
-  scores: distinct(z.strictObject({ ...personFields, score: points }), MAX_GAME_PLAYERS, personKey),
+  scores: distinct(
+    z.strictObject({
+      ...personFields,
+      score: points,
+      parts: z
+        .array(z.strictObject({ fromGameId: id, worth: points }))
+        .max(GAME_ENDINGS_KEPT)
+        .optional(),
+    }),
+    MAX_GAME_PLAYERS,
+    personKey,
+  ),
   complete: z.boolean(),
 });
 const endedFields = {
@@ -289,6 +305,7 @@ const endedFields = {
     z.strictObject({
       ...seatFields,
       score: points,
+      truncated: z.literal(true).optional(),
       changes,
       assisted: z.literal(true).optional(),
       result: results,
@@ -324,6 +341,7 @@ const gamesSchema = z.strictObject({
             hintDue: count.optional(),
             paidHints: ids(maxPayments).optional(),
             hintCharges: z.array(count).max(maxPayments).optional(),
+            truncated: z.literal(true).optional(),
             changes,
           }),
           MAX_GAME_PLAYERS,
@@ -509,6 +527,7 @@ function award(
       : !fact.ending &&
         !player.awarded.includes(fact.points) && { awarded: [...player.awarded, fact.points] }),
     ...(fact.credit && {
+      ...(player.changes?.length === maxChanges && { truncated: true as const }),
       changes: [...(player.changes ?? []), { ...fact.credit, worth: fact.worth }].slice(
         -maxChanges,
       ),
@@ -579,8 +598,14 @@ export function applyGameFact(
           ...kept,
           at: time,
           players: ended.players.map((player) => {
-            const prior = open.players.find((one) => samePerson(one, player))?.changes;
-            return prior ? { ...player, changes: prior } : player;
+            const prior = open.players.find((one) => samePerson(one, player));
+            return prior?.changes
+              ? {
+                  ...player,
+                  changes: prior.changes,
+                  ...(prior.truncated && { truncated: true as const }),
+                }
+              : player;
           }),
         },
       ].slice(-GAME_ENDINGS_KEPT),

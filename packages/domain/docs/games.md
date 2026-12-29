@@ -80,9 +80,9 @@ In open and ended games the player's own `score.changes` explains `yours`, with 
 author's words, simulation time and act. Your own tested act includes `skill` with the test id in `test` and its `result`.
 Only your acts include a command id. Another's act names its
 actor when you perceived them doing it, otherwise it appears as `world`. A shared score lists others'
-perceived contributions in `sharedChanges` and their unexplained balance in `unseenWorth`.
+perceived contributions in `sharedChanges`. Add both lists and `unseenWorth` (zero if absent) to get the shared or individual score. `truncated` marks discarded changes, even if they cancel.
 A multiplayer ending names the triggering `actor` by id and name only to that actor and those who perceived the act.
-A running table names the previous game in `fromGameId`. A change kept through undo into a new game also carries its original `fromGameId`. An ending bonus is a final
+A running table names the previous game in `fromGameId`. Each score lists the last 32 game totals in `parts` by `fromGameId`, with `truncated` and `unseenWorth` for earlier games. A change kept through undo into a new game also carries its original `fromGameId`. An ending bonus is a final
 `game-points` fact marked `ending`, separate from the declared points that can survive undo.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,

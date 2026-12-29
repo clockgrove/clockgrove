@@ -4,6 +4,7 @@ import {
   type GameDeclaration,
   type GamePerson,
   type GamesState,
+  gameCharacterSeat,
   gameEndingFor,
   gameFactOf,
   gameReceipt,
@@ -127,10 +128,19 @@ export function withoutGames<
       const policy = decodeCanonicalNode(change.clockPolicy);
       if (
         !isRecord(policy) ||
-        (!("shared" in policy) && !("skip" in policy) && !("reports" in policy))
+        (!("shared" in policy) &&
+          !("skip" in policy) &&
+          !("reports" in policy) &&
+          !("agreement" in policy))
       )
         return [event];
-      const { shared: _shared, skip: _skip, reports: _reports, ...visible } = policy;
+      const {
+        shared: _shared,
+        skip: _skip,
+        agreement: _agreement,
+        reports: _reports,
+        ...visible
+      } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
@@ -179,6 +189,37 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
   if (kernelEvent === undefined) return eventRefersTo(type, payload, thing);
   const told = plainValue(decodeCanonicalNode(kernelEvent as never));
   return isRecord(told) && eventRefersTo(type, told.payload, thing);
+}
+
+/** Scheduled residents and character rules act without a visitor command. */
+function residentAct(event: JournalEventDraft) {
+  const { payload, type, eventId } = event;
+  if (!isRecord(payload) || !payload.kernelEvent) return [];
+  if (!event.ruleFiringId && !type.startsWith("resident.") && !type.startsWith("character."))
+    return [];
+  const told = plainValue(decodeCanonicalNode(payload.kernelEvent as never));
+  if (!isRecord(told) || !isRecord(told.payload)) return [];
+  const { actorId, objectId, spaceId } = told.payload;
+  const moving = type === "character.arrived";
+  const actor = event.ruleFiringId
+    ? event.attribution.effectiveActorId
+    : type.startsWith("resident.")
+      ? actorId
+      : told.onRound
+        ? objectId
+        : undefined;
+  if (typeof actor !== "string" || actor === "clockgrove:rule" || type === "resident.stepped")
+    return [];
+  return [
+    {
+      ...gameCharacterSeat(actor),
+      is: "acted" as const,
+      eventId,
+      act: moving ? "move" : type,
+      ...(typeof objectId === "string" && { thing: objectId }),
+      ...(typeof spaceId === "string" && { space: spaceId }),
+    },
+  ];
 }
 
 /** What the act's events start, with what its unfinished earlier parts left to start. */
@@ -308,12 +349,23 @@ export function withGames(
   const offset = response?.offset ?? 0;
   const trigger = events[offset];
   const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
+  const agreement = locked.clockPolicy?.agreement;
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...hearings],
+      evidence: [...(gameEvidence ?? []), ...recent.flatMap(residentAct), ...hearings],
+      ...(agreement &&
+        time > from &&
+        time <= locked.clockPolicy!.simulationAnchor && {
+          agreement: {
+            ...personOf(agreement),
+            act: "wait",
+            eventId: agreement.eventId,
+            sequence: agreement.sequence,
+          },
+        }),
       eventSequence(id) {
         const index = events.findIndex((event) => event.eventId === id);
         return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();
@@ -497,7 +549,13 @@ export function withGames(
     : { ...after!, state: { ...(injured ?? after!.state), ...header } };
   const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
-  const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
+  const {
+    agreement: _agreement,
+    reports: _reports,
+    skip: _skip,
+    shared: _shared,
+    ...visibleClock
+  } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const endings = sender ? settled.facts.flatMap((fact) => gameEndingFor(fact, sender) ?? []) : [];
   const scoreChanges = settled.facts.flatMap((fact) => {

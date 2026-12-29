@@ -1,4 +1,4 @@
-import { ContractDecodeError } from "@clockgrove/contracts";
+import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { encodeCanonicalNode } from "./canonical-node.js";
 import { cutWait, decodeReports, type PlayReport } from "./play-report.js";
@@ -39,6 +39,8 @@ export interface TimelineClockPolicy {
   readonly shared?: SharedTime;
   /** The wait that took the world there, until the player's next act that takes time. */
   readonly wait?: ClockWait;
+  /** Private provenance of the visitor whose agreement released pending requests. */
+  readonly agreement?: ReturnType<typeof decodeAgreement>;
 }
 
 /** A player's wait, and what cut it short. */
@@ -294,6 +296,28 @@ function isForkPauseBound(value: unknown): value is number {
   );
 }
 
+function decodeAgreement(value: unknown) {
+  if (!value || typeof value !== "object")
+    throw new ContractDecodeError("clockPolicy.agreement", "expected an agreement");
+  const { principalId, worldMembershipId, personaId, eventId, sequence, requests, ...extra } =
+    value as Record<string, unknown>;
+  if (
+    Object.keys(extra).length ||
+    typeof sequence !== "string" ||
+    !/^[0-9]+$/u.test(sequence) ||
+    !Array.isArray(requests)
+  )
+    throw new ContractDecodeError("clockPolicy.agreement", "invalid agreement");
+  return {
+    principalId: decodeOpaqueId(principalId, "PrincipalId"),
+    worldMembershipId: decodeOpaqueId(worldMembershipId, "WorldMembershipId"),
+    personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
+    eventId: decodeOpaqueId(eventId, "EventId"),
+    sequence,
+    requests: requests.map((id) => decodeOpaqueId(id, "CommandId")),
+  };
+}
+
 function decodeClockWait(value: unknown): ClockWait {
   const bad = () => new ContractDecodeError("clockPolicy.wait", "expected a wait");
   if (typeof value !== "object" || value === null) throw bad();
@@ -331,6 +355,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     "slowed",
     "time",
     "wait",
+    "agreement",
     "shared",
     "skip",
     "reports",
@@ -338,6 +363,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
   if (
     Object.keys(value).some((key) => !fields.includes(key)) ||
     ("time" in value && value.time !== "play") ||
+    ("agreement" in value && !("wait" in value)) ||
     ("wait" in value && !("time" in value)) ||
     ("reports" in value && !("time" in value)) ||
     ("skip" in value && !("time" in value)) ||
@@ -401,6 +427,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
           ),
         }
       : {}),
+    ...("agreement" in value ? { agreement: decodeAgreement(value.agreement) } : {}),
     ...("wait" in value ? { wait: decodeClockWait(value.wait) } : {}),
   };
 }
@@ -474,7 +501,7 @@ export function createTimelineClockPolicy(
  * to `until`. The world then lives through that time as a town's does (`clockEarnedSimulationTime`).
  */
 export function playedClockPolicy(
-  { wait: _over, shared: _closed, ...policy }: TimelineClockPolicy,
+  { agreement: _agreement, wait: _over, shared: _closed, ...policy }: TimelineClockPolicy,
   until: bigint,
   waitCommandId?: string,
 ): TimelineClockPolicy {
@@ -529,6 +556,7 @@ export function forkedClockPolicy(policy: TimelineClockPolicy): TimelineClockPol
   if (policy.time === undefined) return policy;
   const {
     time: _time,
+    agreement: _agreement,
     wait: _wait,
     shared: _shared,
     skip: _skip,

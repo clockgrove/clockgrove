@@ -18,6 +18,7 @@ import {
 import {
   decodeCanonicalNode,
   decodeOpaqueId,
+  encodeCanonicalNode,
   type PartitionId,
   type SpaceId,
   type StreamId,
@@ -306,24 +307,44 @@ export class PostgreSqlWorldOwnerReader {
   ): Promise<TimelineClockPolicy | undefined> {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
-        `SELECT change.payload -> 'clockPolicy' AS clock
+        `SELECT change.payload -> 'clockPolicy' AS clock, change.command_id AS release
            FROM clockgrove.journal_events AS asked
            JOIN LATERAL (
-             SELECT event.payload, event.partition_sequence FROM clockgrove.journal_events AS event
+             SELECT event.payload, event.command_id, event.partition_sequence FROM clockgrove.journal_events AS event
               WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
                 AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
                 AND event.partition_sequence >= asked.partition_sequence
+                AND NOT (event.payload -> 'clockPolicy' @> $6::jsonb)
               ORDER BY event.partition_sequence LIMIT 2
            ) AS change ON true
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
             AND asked.command_id = $4 AND asked.event_type = $5
           ORDER BY change.partition_sequence DESC`,
-        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED],
+        // Skip only clocks that still carry this exact outstanding request.
+        [
+          tenantId,
+          worldId,
+          timelineId,
+          commandId,
+          CLOCK_POLICY_CHANGED,
+          JSON.stringify(encodeCanonicalNode({ skip: [{ requestId: commandId }] })),
+        ],
       ),
     );
-    return rows
-      .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
-      .find(({ wait }) => wait?.commandId === commandId);
+    const clocks = rows.reverse().map((row) => {
+      const { clock, release } = record(row, "clock");
+      return { policy: decodeTimelineClockPolicy(decodeCanonicalNode(clock)), release };
+    });
+    const first = clocks[0];
+    if (
+      !first?.policy.wait ||
+      first.policy.wait.commandId !== first.release ||
+      (first.release !== commandId &&
+        !first.policy.agreement?.requests.some((id) => id === commandId))
+    )
+      return;
+    const next = clocks[1]?.policy;
+    return next?.wait?.commandId === first.release ? next : first.policy;
   }
 
   /** Points and game results earned while the wait's time passed, in journal order even after undo. */
@@ -332,6 +353,7 @@ export class PostgreSqlWorldOwnerReader {
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
     through: bigint,
+    releasedBy = commandId,
   ) {
     // The next player command may start at the same instant the wait ended.
     // A clock command can emit events attributed to a player acting on standing orders.
@@ -339,12 +361,16 @@ export class PostgreSqlWorldOwnerReader {
       this.client.query(
         `SELECT e.payload -> 'fact' AS fact, asked.attribution AS player
            FROM clockgrove.journal_events asked
+           JOIN clockgrove.journal_events started
+             ON started.tenant_id = asked.tenant_id AND started.timeline_id = asked.timeline_id
+            AND started.partition_id = asked.partition_id AND started.command_id = $7
+            AND started.event_type = $5 AND started.partition_sequence >= asked.partition_sequence
            LEFT JOIN LATERAL (
              SELECT later.partition_sequence FROM clockgrove.journal_events later
               WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
                 AND later.partition_id = asked.partition_id
-                AND later.partition_sequence > asked.partition_sequence
-                AND later.command_id <> asked.command_id
+                AND later.partition_sequence > started.partition_sequence
+                AND later.command_id <> started.command_id
                 AND (later.simulation_time > $6 OR
                      EXISTS (
                        SELECT 1 FROM clockgrove.command_receipts receipt
@@ -355,7 +381,7 @@ export class PostgreSqlWorldOwnerReader {
            ) AS boundary ON true
            JOIN clockgrove.journal_events e
              ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
-            AND e.partition_id = asked.partition_id AND e.partition_sequence > asked.partition_sequence
+            AND e.partition_id = asked.partition_id AND e.partition_sequence > started.partition_sequence
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
             AND asked.command_id = $4 AND asked.event_type = $5
             AND e.command_id <> asked.command_id AND e.simulation_time <= $6
@@ -370,7 +396,15 @@ export class PostgreSqlWorldOwnerReader {
                   'personaId', asked.attribution ->> 'personaId'))))
             AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
           ORDER BY e.partition_sequence`,
-        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
+        [
+          tenantId,
+          worldId,
+          timelineId,
+          commandId,
+          CLOCK_POLICY_CHANGED,
+          through.toString(),
+          releasedBy,
+        ],
       ),
     );
     return facts.rows.map((row) => {
