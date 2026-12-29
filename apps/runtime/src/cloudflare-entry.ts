@@ -656,12 +656,17 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   };
 }
 
+function playerCheckSlot(env: RuntimeEnvironment) {
+  const slots = env.MEDIA_CHECK_CONTAINERS;
+  return slots && (() => durableObject(env, slots, "check"));
+}
+
 function mediaDeskPort(
   env: RuntimeEnvironment,
   connection: string,
   bringing: MediaDeskPort["bringing"],
 ): MediaDeskPort | "invalid" | undefined {
-  const access = playerMediaAccess(env, runtimeConnection(env));
+  const access = playerMediaAccess(env, runtimeConnection(env), playerCheckSlot(env));
   if (!access) return;
   return {
     ...access,
@@ -3290,6 +3295,7 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       privateGameRefereePort(environment),
       worldFactory(environment),
       environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
+      playerCheckSlot(environment),
     );
   }
 

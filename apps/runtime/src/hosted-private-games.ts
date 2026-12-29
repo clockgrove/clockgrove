@@ -142,10 +142,11 @@ export class PrivateGameHost {
     private readonly referee?: (definition: PrivateGameDefinition) => RefereePort | undefined,
     private readonly factory?: import("./world-media.js").WorldMedia | undefined,
     private readonly mediaConnect?: Intake["connect"],
+    checkSlot?: Intake["slot"],
   ) {
     this.desk = privateGameDesk(
       environment,
-      mediaConnect && playerMediaAccess(environment, mediaConnect),
+      mediaConnect && playerMediaAccess(environment, mediaConnect, checkSlot),
     );
   }
 

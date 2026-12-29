@@ -196,10 +196,6 @@ export interface PlayerMediaEnvironment {
   WORLD_MEDIA?: string;
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
-  MEDIA_CHECK_CONTAINERS?: {
-    idFromName(name: string): { toString(): string };
-    get(id: { toString(): string }): Slot;
-  };
   MEDIA_CHECK_SLOT?: Slot | undefined;
   PLAYER_MEDIA_ASSET?: Slot | undefined;
   LOCAL_PLAYER_FILES?: Slot | undefined;
@@ -235,6 +231,7 @@ export function playerBucket(env: PlayerMediaEnvironment): Bucket | undefined {
 export function playerMediaAccess(
   env: PlayerMediaEnvironment,
   connect: Intake["connect"],
+  checkSlot?: Intake["slot"],
 ): DeskAccess | undefined {
   const bucket = playerBucket(env);
   if (!env.PLAYER_MEDIA || !bucket) return;
@@ -259,9 +256,8 @@ export function playerMediaAccess(
         providers: settings.providers,
         slot() {
           if (env.MEDIA_CHECK_SLOT) return env.MEDIA_CHECK_SLOT;
-          const slots = env.MEDIA_CHECK_CONTAINERS;
-          if (!slots) throw new Error("No check container");
-          return slots.get(slots.idFromName("check"));
+          if (!checkSlot) throw new Error("No check container");
+          return checkSlot();
         },
       },
       async asset(id) {
