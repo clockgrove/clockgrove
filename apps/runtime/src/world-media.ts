@@ -227,6 +227,8 @@ export async function mediaBill(
 }
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
+// Cold command bound for a free draw or clip, including a fallback drawing.
+const freeCommandMs = 10_000;
 // Match the factory wire value. In-process answers can include absent fields set to undefined.
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
@@ -377,13 +379,14 @@ async function render(
       if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");
       if (!(await allowed())) return missing();
       // The factory can finish long after the caller got the pending response.
-      if (result.attempt) await factory.store(scope).tellFailure(result.attempt, holder);
+      if (result.attempt && !(await factory.store(scope).tellFailure(result.attempt, holder)))
+        return missing();
       const notice = missing(
         failure ?? (result.lost ? "The job failed." : "The world couldn't verify the result."),
       );
       if (result.drawing && (await allowed()))
         return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
-      if (!result.attempt && !turn.privateGame) collectedFailure?.();
+      if (!result.attempt && !result.lost && !turn.privateGame) collectedFailure?.();
       return notice;
     }
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
@@ -499,7 +502,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       }
       // Free results have no shelf. Allow cold starts up to the cold command bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-      timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
+      timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
       let painted = false;
       let drawFallback = false;
       const running = render(
@@ -539,8 +542,13 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       if (drawFallback && !controller.signal.aborted) {
         // Never store a failed command's turn-specific drawing on a shared row.
         const freeDraw = new AbortController();
-        timer = setTimeout(() => freeDraw.abort(), 10_000);
-        const fallback = await render(factory, turn, "pictures", freeDraw).catch(() => []);
+        timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
+        const fallback = await Promise.race([
+          render(factory, turn, "pictures", freeDraw).catch(() => []),
+          new Promise<[]>((resolve) =>
+            freeDraw.signal.addEventListener("abort", () => resolve([])),
+          ),
+        ]);
         content.push(...result);
         if (fallback.some((block) => block.type === "image")) content.push(...fallback);
       } else if (painted && !controller.signal.aborted) {

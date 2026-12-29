@@ -98,11 +98,14 @@ export function worldMediaStore(
           )
     ) as
       | { status: "kept"; result: Uint8Array }
-      | { status: "failed" | "spent" | "attempted" | "pending" | "refused" | "reserved" };
+      | { status: "failed"; failure_reason: string }
+      | { status: "spent" | "attempted" | "pending" | "refused" | "reserved" };
     if (admission.status === "kept")
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
         : { status: "refused" };
+    if (admission.status === "failed")
+      return { status: "failed", lost: admission.failure_reason !== "verification" };
     if (admission.status !== "reserved") return { status: admission.status };
 
     if (!dispatch) return { status: "refused" };
@@ -149,7 +152,11 @@ export function worldMediaStore(
 
   return Object.assign(requestMedia, {
     async tellFailure(job: string, holder: string) {
-      await transaction("SELECT clockgrove.tell_media_failure($1,$2,$3,$4)", [job, holder]);
+      const result = (await transaction(
+        "SELECT clockgrove.tell_media_failure($1,$2,$3,$4) AS told",
+        [job, holder],
+      )) as { told: boolean };
+      return result.told;
     },
     async eraseThing(id: string) {
       await transaction("SELECT clockgrove.delete_media_shelf_thing($1,$2,$3)", [id]);

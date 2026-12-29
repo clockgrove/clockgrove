@@ -181,6 +181,8 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect((await ask("alice", scope, alice))[1]?.type).toBe("image");
     expect((await ask("bob", scope, bob))[1]?.type).toBe("image");
     expect((await ask("alice", scope, alice))[1]?.type).toBe("image");
+    expect((await ask("alice", scope, personal("a", ["other-rope"])))[1]).toEqual(original);
+    expect(await count("'other-rope'=ANY(things)")).toBe("1");
     expect(await charged()).toBe("364000");
     expect(await count("'rope'=ANY(things)")).toBe("2");
     async function erase(kind: "thing" | "persona", id: string) {
@@ -210,5 +212,31 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect(await count("holder IS NULL")).toBe("3");
     expect((await ask("bob", second))[1]).toEqual(original);
     expect(await charged()).toBe("496000");
+
+    // A different successful ask by the same holder cannot supersede the first.
+    media.settings.pictureLookDigest = "old";
+    running = Promise.withResolvers<void>();
+    hold = Promise.withResolvers<void>();
+    const older = ask("alice");
+    expect(await Promise.race([running.promise, older])).toBeUndefined();
+    const resume = hold;
+    hold = Promise.withResolvers<void>();
+    hold.resolve();
+    media.settings.pictureLookDigest = "new";
+    expect((await ask("alice"))[1]).toEqual(original);
+    resume.resolve();
+    await older;
+    await Promise.all(retained);
+    media.settings.pictureLookDigest = "old";
+    expect((await ask("alice"))[1]).toEqual(original);
+    expect(await charged()).toBe("584000");
+    const brought = personal("b", ["brought.photo"]);
+    await ask("bob", scope, brought);
+    expect(await count("'brought.photo'=ANY(things)")).toBe("1");
+    await sql(`INSERT INTO clockgrove.media_forgettings(tenant_id,world_id,object_id)
+      VALUES ('${tenantId}','${worldId}','brought.photo')`);
+    expect(await count("'brought.photo'=ANY(things)")).toBe("0");
+    expect((await ask("bob", scope, brought)).some((block) => block.type === "image")).toBe(false);
+    expect(await charged()).toBe("628000");
   });
 });

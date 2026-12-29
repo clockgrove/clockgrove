@@ -35,7 +35,7 @@ ALTER TABLE clockgrove.media_shelf FORCE ROW LEVEL SECURITY;
 
 CREATE FUNCTION clockgrove.begin_media_shelf(t text,w text,player text,m text,
   job uuid,allowance bigint,reserve bigint,details jsonb)
-RETURNS TABLE(status text,result bytea,attempt uuid)
+RETURNS TABLE(status text,result bytea,failure_reason text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   town text := clockgrove.governing_world(t,w);
@@ -59,7 +59,7 @@ BEGIN
        OR EXISTS (SELECT FROM clockgrove.journal_events
                   WHERE tenant_id=t AND world_id=w AND event_type='visitor.withdrawn'
                     AND payload->>'objectId'=ANY(shown)) THEN
-      RETURN QUERY SELECT 'refused'::text,NULL::bytea,NULL::uuid;
+      RETURN QUERY SELECT 'refused'::text,NULL::bytea,NULL::text;
       RETURN;
     END IF;
   END IF;
@@ -69,7 +69,6 @@ BEGIN
     ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
   SELECT * INTO prior FROM clockgrove.media_shelf
     WHERE tenant_id=t AND world_id=shelf AND kind='painting' AND key=m FOR UPDATE;
-  attempt := prior.dispatch;
   IF FOUND AND prior.holder IS DISTINCT FROM owner_id THEN
     status := 'refused';
   ELSIF prior.state='kept' THEN
@@ -82,6 +81,7 @@ BEGIN
     UPDATE clockgrove.media_shelf SET told=array_append(told,player)
       WHERE tenant_id=t AND dispatch=prior.dispatch;
     status := 'failed';
+    failure_reason := prior.failure;
   ELSE
     UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+reserve
       WHERE tenant_id=t AND world_id=town AND purpose='media'
@@ -96,10 +96,18 @@ BEGIN
         CASE WHEN personal THEN details->>'persona' END,visitors,shown,
         details#>>'{scene,place}',details#>>'{scene,light}',details->'scene');
       status := 'reserved';
-      attempt := job;
     ELSE
       status := 'spent';
     END IF;
+  END IF;
+  -- Different things or visitors can have identical visible names and artwork.
+  -- Retain every depicted id so erasing any of them removes this private frame.
+  IF personal AND status IN ('kept','pending')
+     AND (NOT prior.things @> shown OR NOT prior.personas @> visitors) THEN
+    UPDATE clockgrove.media_shelf
+      SET things=ARRAY(SELECT DISTINCT id FROM unnest(prior.things || shown) id ORDER BY id),
+          personas=ARRAY(SELECT DISTINCT id FROM unnest(prior.personas || visitors) id ORDER BY id)
+      WHERE tenant_id=t AND dispatch=prior.dispatch;
   END IF;
   RETURN NEXT;
 END $$;
