@@ -251,8 +251,12 @@ export function departTo(
         player: { as: player.as, memberSpaceId: player.memberSpaceId, exit: player.exit },
       }),
       ...(along.length > 0 && { along }),
+      ...(input.residentExit && { residentExit: input.residentExit }),
       ...(isCharacter(traveller) &&
-        residentTracks(input.ground, state, traveller, room.spaceId, along, "departs")),
+        residentTracks(input.ground, state, traveller, room.spaceId, along, {
+          crossing: "departs",
+          exit: input.residentExit,
+        })),
       ...(input.recall && { recall: true }),
       ...(wearer && { wornBy: visitorKey(wearer) }),
       fromPlaceId: state.place!.placeId,
@@ -409,14 +413,10 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
         ...answers,
         ...(actor &&
           isCharacter(actor) &&
-          residentTracks(
-            input.ground,
-            state,
-            actor,
-            departure.toSpaceId,
-            departure.along ?? [],
-            "arrives",
-          )),
+          residentTracks(input.ground, state, actor, departure.toSpaceId, departure.along ?? [], {
+            crossing: "arrives",
+            exit: departure.residentExit,
+          })),
         departedAt,
         fromPlaceId,
         fromSpaceId,

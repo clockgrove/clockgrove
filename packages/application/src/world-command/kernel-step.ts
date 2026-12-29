@@ -29,12 +29,12 @@ import {
   declaredActors,
   emptyVisitorSenses,
   executeWorldKernel,
-  goingAlong,
   type LiveWorld,
   liftingPersonas,
   outsideRoom,
   type PlaceSeeds,
   type RelationshipPolicy,
+  residentJourney,
   resolveLiveDecision,
   restoreNamedRandomState,
   serializeNamedRandomState,
@@ -142,8 +142,8 @@ function alongWith(
   thing: ThingLookup,
   /** The world, or the place of it these seeds name. */
   read: (seeds: PlaceSeeds) => WorldState,
-  possessions: Parameters<typeof goingAlong>[1]["possessions"],
-  policy: Parameters<typeof goingAlong>[0],
+  possessions: Parameters<typeof residentJourney>[1]["possessions"],
+  policy: Parameters<typeof residentJourney>[0],
   amounts: WorldBehaviorPack["policy"]["amounts"],
 ) {
   const { objectId, toSpaceId } = payload as Readonly<Record<string, unknown>>;
@@ -151,7 +151,7 @@ function alongWith(
   const goer = sent ? objectId : attribution.effectiveActorId;
   const character = typeof goer === "string" ? thing(goer) : undefined;
   // The kernel says why nobody goes, or nowhere.
-  if (character === undefined || typeof toSpaceId !== "string") return [];
+  if (character === undefined || typeof toSpaceId !== "string") return { along: [] };
   // The room, and what anyone in it holds, wherever that is kept.
   const held = possessions.flatMap(({ objectId, holder }) =>
     holder.kind === "character" && thing(holder.objectId)?.spaceId === character.spaceId
@@ -161,7 +161,7 @@ function alongWith(
   const state = read({ things: [character.objectId], named: held });
   // What it holds may be an amount, which weighs by its units, or one an act made.
   const map = { ...policy, ...withAmounts(policy, amounts, state) };
-  return goingAlong(map, { state, possessions }, character, toSpaceId as SpaceId, sent);
+  return residentJourney(map, { state, possessions }, character, toSpaceId as SpaceId, sent);
 }
 
 export function runKernel(
@@ -565,7 +565,7 @@ export function runKernel(
           map,
           behavior.policy.amounts,
         )
-      : [];
+      : { along: [] };
   if (going === undefined)
     return {
       outcome: "rejected",
@@ -578,7 +578,8 @@ export function runKernel(
     };
   const input = {
     ...inputOf(kernelCommand, state),
-    ...(going.length > 0 && { along: going }),
+    ...(going.along.length > 0 && { along: going.along }),
+    ...("residentExit" in going && { residentExit: going.residentExit }),
     ...(people && { people }),
   };
   const outside =

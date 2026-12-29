@@ -1,6 +1,6 @@
-import type { SpaceId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { passageHeld } from "./fastenings.js";
+import { residentWay } from "./characters.js";
 import { walkMarks } from "./footprints.js";
 import { bodyKind, type CarryingMap } from "./loads.js";
 
@@ -10,25 +10,26 @@ export function residentTracks(
   state: WorldState,
   actor: WorldEntity | undefined,
   spaceId: SpaceId,
-  inventory: readonly string[],
-  crossing?: "departs" | "arrives",
+  inventory: readonly ObjectId[],
+  { crossing, exit }: { crossing?: "departs" | "arrives"; exit?: string | undefined } = {},
 ) {
   if (!policy?.facts || !actor) return {};
   const fromSpaceId = actor.spaceId;
-  const way = policy.spaces
-    .find((room) => room.id === fromSpaceId)
-    ?.exits.find(
-      (exit) =>
-        exit.to === spaceId &&
-        !exit.way?.high &&
-        !exit.way?.steady &&
-        (crossing === "arrives" || !passageHeld(policy, state, fromSpaceId, exit.name)),
-    );
+  const way =
+    exit ??
+    residentWay(
+      policy,
+      state,
+      actor,
+      spaceId,
+      [{ body: actor, cargo: inventory.filter((id) => id !== actor.objectId) }],
+      { arriving: crossing === "arrives" },
+    )?.name;
   return way
     ? walkMarks(
         policy,
         state,
-        { kind: "moved", fromSpaceId, spaceId, exit: way.name, ...(crossing && { crossing }) },
+        { kind: "moved", fromSpaceId, spaceId, exit: way, ...(crossing && { crossing }) },
         bodyKind(actor),
         inventory,
       )

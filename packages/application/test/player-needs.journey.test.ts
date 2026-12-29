@@ -39,6 +39,7 @@ import {
   type WorldCommandAppend,
   type WorldCommandStep,
   withoutBeliefs,
+  witnessedVisit,
 } from "../src/index.js";
 import { damageReceipt } from "../src/visitor/damage.js";
 import { bindPhysicalContacts, settlePlayerClock } from "../src/world-command/player-clock.js";
@@ -1221,13 +1222,19 @@ it("compensates denied arrivals and charges imported health only on first entry 
     }
     return { departureEventId: "left", departedAt: event.simulationTime, departure: event.payload };
   };
+  const ground = {
+    ...map,
+    facts: [{ subject: "zone", fact: "footing", value: "soft" }],
+    spaces: [
+      { ...policy.spaces[0]!, exits: [{ name: "down", to: "pool" }] },
+      { id: "pool", name: "Pool", description: "Pool", exits: [{ name: "up", to: "zone" }] },
+    ],
+  };
   const finish = (state: WorldState, crossing: "returns" | "arrives") => {
     const body = state.visitors!.find((b) => b.principalId === player.principalId)!;
     const returning = crossing === "returns";
     expect(body.spaceId).toBe(returning ? "pool" : "zone");
-    const placed = placeBody(
-      state,
-      body,
+    const transition = witnessedVisit(
       {
         kind: "moved",
         crossing,
@@ -1235,9 +1242,14 @@ it("compensates denied arrivals and charges imported health only on first entry 
         fromSpaceId: body.spaceId!,
         spaceId: (returning ? "zone" : "pool") as never,
       },
-      "moved" as never,
-      map,
+      state,
+      { ...body, policy: ground, perception: undefined },
     );
+    if (returning)
+      expect(transition.tracks).toEqual([
+        { spaceId: "zone", direction: "from", exit: "down", size: "medium" },
+      ]);
+    const placed = placeBody(state, body, transition, "moved" as never, map);
     return visitorsOf(placed).body(body)!;
   };
   const outside = join(place("outside", "pool", true), local, "pool");
