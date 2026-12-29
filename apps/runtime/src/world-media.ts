@@ -322,15 +322,24 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
 
 /** Captions have already arrived. This separate request can wait for the bounded
  * factory command without cutting it off at the interactive turn deadline. */
-export async function paintWhy(factory: WorldMedia, visitor: Pick<Turn, "scope" | "holder" | "grant">, moments: readonly object[]) {
-  const work = render(factory, {...visitor, answer:{}, presents:"pictures", automatic:false,
-    story: async () => moments}, "strip", new AbortController());
+export async function paintWhy(
+  factory: WorldMedia,
+  visitor: Pick<Turn, "scope" | "holder" | "grant">,
+  moments: readonly object[],
+) {
+  const work = render(
+    factory,
+    { ...visitor, answer: {}, presents: "pictures", automatic: false, story: async () => moments },
+    "strip",
+    new AbortController(),
+  );
   factory.retain(work);
   const content = await work;
-  const image = content.find(part => part.type === "image");
-  const words = content.find(part => part.type === "text")?.text;
-  return image && words ? {madeBy:"ai", image, alt:words.replace(/^Picture description: /u,"")} :
-    {reason:words ?? "The strip is unavailable."};
+  const image = content.find((part) => part.type === "image");
+  const words = content.find((part) => part.type === "text")?.text;
+  return image && words
+    ? { madeBy: "ai", image, alt: words.replace(/^Picture description: /u, "") }
+    : { reason: words ?? "The strip is unavailable." };
 }
 
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */

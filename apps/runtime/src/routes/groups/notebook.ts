@@ -45,8 +45,12 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
           name: "notebook",
           scopeApart: true,
           ask: async (read, scope, context, { about, before, thing, damage, why }) => {
-            if (why !== undefined && (thing === undefined || before !== undefined ||
-              (why !== true && (typeof why !== "string" || !/^[0-9a-f]{64}$/u.test(why)))))
+            if (
+              why !== undefined &&
+              (thing === undefined ||
+                before !== undefined ||
+                (why !== true && (typeof why !== "string" || !/^[0-9a-f]{64}$/u.test(why))))
+            )
               throw new ContractDecodeError("why", "expected a thing and true or its strip key");
             if (
               damage !== undefined &&
@@ -80,10 +84,14 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
               ...(place && { before: place }),
             });
             if (why !== undefined && !("ok" in answer))
-              return { ok:true, answer: await whyComic(answer,why,server.bindings.worldMedia,{
-                scope, holder: JSON.stringify([context.principalId, context.personaId]),
-                grant: () => server.mediaGrant(scope,context),
-              }) };
+              return {
+                ok: true,
+                answer: await whyComic(answer, why, server.bindings.worldMedia, {
+                  scope,
+                  holder: JSON.stringify([context.principalId, context.personaId]),
+                  grant: () => server.mediaGrant(scope, context),
+                }),
+              };
             return { answer, ok: !("ok" in answer) };
           },
         }),

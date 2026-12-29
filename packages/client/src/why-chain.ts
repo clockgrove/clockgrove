@@ -56,6 +56,6 @@ export const decodeWhyCaptions = comic(
 
 export function decodeWhyStrip(value: unknown) {
   return "reason" in record(value, "strip")
-    ? comic({reason:string})(value)
-    : comic({madeBy:choice("ai"),alt:string,image})(value);
+    ? comic({ reason: string })(value)
+    : comic({ madeBy: choice("ai"), alt: string, image })(value);
 }

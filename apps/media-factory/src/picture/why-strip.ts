@@ -226,7 +226,12 @@ function stripSource(value: unknown) {
     if (thing !== undefined && typeof thing !== "string") throw new Error("Invalid thing");
     if (typeof caption !== "string" || (speaker !== undefined && typeof speaker !== "string"))
       throw new Error("Invalid perception");
-    return { caption, people: speaker ? [speaker] : [], things: thing ? [thing] : [], missed: false };
+    return {
+      caption,
+      people: speaker ? [speaker] : [],
+      things: thing ? [thing] : [],
+      missed: false,
+    };
   });
   return { identity: ["living", world, visitor, "moments"], panels };
 }

@@ -399,9 +399,9 @@ export async function readNotebook(
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
-    const starter = !firsthand && await withClientTransaction(client, { authorization }, () =>
-      mayRestore(client, scope, []),
-    );
+    const starter =
+      !firsthand &&
+      (await withClientTransaction(client, { authorization }, () => mayRestore(client, scope, [])));
     const facts = await reader.installedFacts(authorization, scope, installed);
     const history = new DamageHistory(
       { ...map, facts, ...(behavior?.amounts && { amounts: behavior.amounts }) },
