@@ -3,6 +3,7 @@
 // chooses what goes in; Assetgrove's library speaks, checks and mixes. The place's sound can also
 // play alone.
 import { createHash } from "node:crypto";
+import { doorSoundKey } from "@clockgrove/application";
 import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { Look, LookRadio } from "../picture/look.js";
 import { MIXES_AT_ONCE } from "../picture/sounds.js";
@@ -188,6 +189,20 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
   return standing;
 }
 
+// Picture commands share the look parser. Only radio needs the application lookup keys.
+const heardDoors = new WeakMap<LookRadio, ReadonlyMap<string, string | null>>();
+
+function heardDoorEffect(radio: LookRadio, lookup: string) {
+  const known = heardDoors.get(radio);
+  if (known) return known.get(lookup);
+  const effects = new Map<string, string | null>();
+  for (const kind of ["fasten", "unfasten", "force", "bar"])
+    for (const [target, effect] of radio.acts.get(kind) ?? [])
+      effects.set(doorSoundKey(kind, target), effect);
+  heardDoors.set(radio, effects);
+  return effects.get(lookup);
+}
+
 /**
  * The sounds of a place and turn: the place's own sound, each standing sound while it is heard, and,
  * when the turn has them, footsteps on arriving, a door that opened or shut, and each thing dropped.
@@ -223,7 +238,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
     if (!doorSound) continue;
     const effect =
       doorSound.lookup !== undefined
-        ? radio.heardDoors.get(doorSound.lookup)
+        ? heardDoorEffect(radio, doorSound.lookup)
         : doorSound.target === undefined
           ? undefined
           : radio.acts.get(doorSound.kind)?.get(doorSound.target);
