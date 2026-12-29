@@ -1048,6 +1048,9 @@ export async function runLocalWorld(
               (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             playerConnection = adminConnection(fixture.environment);
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
+            const recover = async () => {
+              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+            };
             if (options.onGuestFixture) {
               const open = (url: string) => {
                 const client = new HyperdrivePostgreSqlClient(url);
@@ -1055,9 +1058,7 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
-                scheduled: async () => {
-                  await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
-                },
+                scheduled: recover,
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
@@ -1141,9 +1142,6 @@ export async function runLocalWorld(
             // Keep draining earlier uploads even when this session takes no files.
             // Skip a tick if the previous pass is still using the Worker.
             let syncing: Promise<void> | undefined;
-            const recover = async () => {
-              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
-            };
             const catchUp = setInterval(() => {
               syncing ??= recover()
                 .catch(() => undefined)

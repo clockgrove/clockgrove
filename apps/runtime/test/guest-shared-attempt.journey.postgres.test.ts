@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 4.8
 // test-claim: A shared guest's attempt commits the referee's mark or no-effect ruling and is
-//   refused when the referee is over budget, unavailable or returns an invalid target
+//   refused when the referee is over budget, unavailable or returns an invalid target.
+//   Erasing one player receipt removes only that attempt’s private words.
 
 import { expect, it } from "vitest";
 import { adminSql } from "./admin-sql.js";
@@ -64,16 +65,17 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
   const attempt = await call("play_act", { token: a.token, words: gold });
   expect(attempt.value.outcome.code).toBe("no-effect");
   const sql = (query: string) => adminSql(fixture!.environment, query);
-  const words = () =>
-    sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}'`);
-  expect(await words()).toBe("2");
+  const latest = async () => (await call("play_recap", { token: a.token })).value.attempts.at(-1);
+  expect((await latest()).words).toBe(gold);
   expect(
     await sql(
       `DELETE FROM clockgrove.player_history WHERE act_id='${attempt.value.refusalId}' AND summary->>'kind'='attempt'`,
     ),
   ).toBe("DELETE 1");
-  expect(await words()).toBe("1");
-  expect((await call("play_recap", { token: a.token })).value.attempts.at(-1).words).toBeNull();
+  expect((await latest()).words).toBeNull();
+  // The earlier attempt with identical wording still belongs to its own decision.
+  expect(await sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}' AND command_id <> '${attempt.value.refusalId}'`)).toBe("1");
+  expect(await sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE command_id='${attempt.value.refusalId}'`)).toBe("0");
   expect(
     await sql(`SELECT count(*) FROM clockgrove.command_receipts r
     JOIN clockgrove.authority_decisions d USING (tenant_id,command_id)
