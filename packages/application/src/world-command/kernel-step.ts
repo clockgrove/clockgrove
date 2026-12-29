@@ -61,6 +61,7 @@ import {
 } from "../partition-state.js";
 import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { fuelChanges } from "../visitor/lights.js";
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -753,16 +754,7 @@ export function runKernel(
 
   const fuel =
     placementPolicy && perception?.policy.actors.length
-      ? result.events.flatMap((event) => {
-          const id =
-            event.type === "amount.settled" && event.payload.change === "use"
-              ? event.payload.objectId
-              : event.type === "amount.joined" || event.type === "resource.transferred"
-                ? event.payload.fromObjectId
-                : undefined;
-          const lamp = id && thingsOf(basis)(id);
-          return lamp?.burning ? [lamp.objectId] : [];
-        })
+      ? fuelChanges(recorded, thingsOf(basis), () => result.place ?? basis.state())
       : [];
   const sensory =
     placementPolicy &&
@@ -772,14 +764,13 @@ export function runKernel(
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
-          ...(fuel.length
-            ? { beforePlacement: result.place ?? basis.state() }
-            : beforePlacement && { beforePlacement }),
+          ...(beforePlacement && { beforePlacement }),
+          fuel,
           senses:
             locked.visitorSenses ??
             (placed?.burning
               ? { ...emptyVisitorSenses, burning: [placed.objectId] }
-              : { ...emptyVisitorSenses, burning: fuel }),
+              : emptyVisitorSenses),
           listeners: locked.visitorListeners ?? [],
           ...(perception && { perceivers: perception.policy }),
           occupants: (room) =>

@@ -1,14 +1,22 @@
 import type { ObjectId, PerceivedEvent } from "@clockgrove/contracts";
-import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
+import {
+  findEntity,
+  isCharacter,
+  reduceWorldEvent,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   actingHolder,
   burningSpaces,
   handlingAudience,
   knownVisitorItem,
   perceiveVisitorSpeech,
+  type ThingLookup,
   type VisitorSenses,
   visitorItemById,
   visitorsOf,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -29,6 +37,45 @@ export interface LightSeen {
 }
 
 type Input = Parameters<typeof settleVisitorSenses>[0] | Parameters<typeof settlePhysicalSounds>[0];
+
+export function fuelChange(prior: WorldEntity | undefined, now: WorldEntity | undefined) {
+  if (!prior?.burning || !prior.resource?.quantity) return;
+  if (!now?.burning && now?.resource?.quantity === 0) return "go out";
+  if (!prior.resource.lowReported && now?.resource?.lowReported) return "run low";
+}
+
+function fuelSource(event: WorldSemanticEvent) {
+  if (event.type === "amount.settled" && event.payload.change === "use")
+    return event.payload.objectId;
+  if (event.type === "amount.joined" || event.type === "resource.transferred")
+    return event.payload.fromObjectId;
+  return undefined;
+}
+
+/** One advance may cross both thresholds, with different witnesses at each one. */
+export function fuelChanges(
+  events: readonly WorldSemanticEvent[],
+  things: ThingLookup,
+  initial: () => WorldState,
+) {
+  const changes: { before: WorldState; id: ObjectId; action: "run low" | "go out" }[] = [];
+  const last = events.findLastIndex((event) => {
+    const id = fuelSource(event);
+    return !!id && !!things(id)?.burning;
+  });
+  if (last < 0) return changes;
+  let state = initial();
+  for (const event of events.slice(0, last + 1)) {
+    const before = state;
+    state = reduceWorldEvent(before, event);
+    const id = fuelSource(event);
+    if (!id) continue;
+    const prior = findEntity(before.entities, id);
+    const action = fuelChange(prior, findEntity(state.entities, id));
+    if (action && prior) changes.push({ before, id: prior.objectId, action });
+  }
+  return changes;
+}
 
 /** Use the lit side of the action, even when it puts out the only light. */
 export function witnessedLight(

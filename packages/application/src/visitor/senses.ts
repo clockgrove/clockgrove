@@ -44,7 +44,13 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
 import type { VisitorFactEvent } from "./family.js";
-import { isLightSeen, type LightSeen, witnessedLight } from "./lights.js";
+import {
+  fuelChange,
+  type fuelChanges,
+  isLightSeen,
+  type LightSeen,
+  witnessedLight,
+} from "./lights.js";
 import { isRecord } from "./reading.js";
 
 type SenseAction = Parameters<typeof decideLivingSense>[3];
@@ -151,6 +157,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
     readonly beforePlacement?: WorldState;
+    readonly fuel?: ReturnType<typeof fuelChanges>;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
   };
 
@@ -286,27 +293,30 @@ function settle(input: Settlement | PhysicalSettlement) {
     );
     if (seen) append(VISITOR_SENSE, seen);
   }
-  if ("after" in action && input.senses.burning.length) {
+  if ("fuel" in input && input.fuel) {
+    for (const { before, id, action } of input.fuel) {
+      const seen = witnessedLight(input, id, action, { ...input.senses, burning: [id] }, before);
+      if (seen) append(VISITOR_SENSE, seen);
+    }
+  } else if (action.kind === "use" && typeof before !== "function" && typeof after !== "function") {
     const spent = new Set<ObjectId>();
     for (const id of input.senses.burning) {
-      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
-      if (!prior?.burning || !prior.resource?.quantity) continue;
-      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
-      const out = !now?.burning && now?.resource?.quantity === 0;
-      if (out) spent.add(id);
-      if (!out && (prior.resource.lowReported || !now?.resource?.lowReported)) continue;
-      const seen = witnessedLight(input, id, out ? "go out" : "run low", input.senses);
+      const change = fuelChange(findEntity(before.entities, id), findEntity(after.entities, id));
+      if (!change) continue;
+      if (change === "go out") spent.add(id);
+      const seen = witnessedLight(input, id, change, input.senses);
       if (seen) append(VISITOR_SENSE, seen);
     }
     if (spent.size) senses = { ...senses, burning: senses.burning.filter((id) => !spent.has(id)) };
   }
   if (
     input.perceivers?.actors.length &&
-    (action.kind === "placeInContainer" || (action.kind === "use" && policy.fastenings))
+    (action.kind === "placeInContainer" ||
+      (action.kind === "use" && before.fastenings !== after.fastenings))
   ) {
     for (const id of input.senses.burning) {
       const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
-      if (!now?.containment?.containerId) continue;
+      if (!now?.containment?.containerId || !now.burning) continue;
       const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
       if (
         !prior ||

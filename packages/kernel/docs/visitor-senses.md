@@ -13,8 +13,10 @@ route never teaches a visitor a different route between the same rooms.
 
 `decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
 A resident with full sight of the doer and the light remembers lighting it,
-putting it out or covering it in a container. Judge sight on the lit side of the
-change. When a resident acts on request, witnesses see that resident as the doer.
+putting it out or covering it, including ignition by contact and dousing by pouring.
+An open lid leaves a light visible until someone shuts it. Judge sight on the lit
+side of the change. A resident acting on request or taking a turn is the doer.
+Witnesses remember a visible lamp running low or going out as its fuel is used.
 Private `light-seen` evidence fixes the witnesses for recovery. A physical
 placement without an attributed persona names no doer.
 
@@ -79,7 +81,7 @@ Living settlement sets `trackSource` to compare a moving source’s old and new 
 A visitor crossing with it or a resident moving with it hears no restart while it
 remains audible. A stop uses
 the last audible bearing, a return the new one. A broken, consumed, dead or absent
-source is silent. Exposed material fires count alongside lamps, including during
+source is silent. Living sources also fall silent at zero quantity or when reduced to ash. Exposed material fires count alongside lamps, including during
 contact, pouring and timed spread.
 
 ## What is in view
