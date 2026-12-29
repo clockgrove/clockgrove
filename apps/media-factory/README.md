@@ -45,6 +45,8 @@ A clip needs the style's sounds. A play or `ambience` needs its radio settings. 
 
 In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
 
+For a drop in darkness, set the floor by place handle in `radio.places`, for example `"beacon.gallery": {"floor": "stone"}`. The clip uses the carried thing’s material and says “Something” without naming the room. The usual place name still selects the floor in light.
+
 Use JSON `null` for a silent act. For example, `"ways": {"north": null}` in `radio` silences footsteps going north. `"acts": {"unfasten": {"east": null}, "drop": {"beacon.lamp": null}}` silences that latch and the lamp’s impact. A sound key in `drop` replaces the floor sound, including when bracing with a carried object. Omit a mapping to keep the usual sound. Speech and background sounds continue.
 
 ## Uploads and filter report

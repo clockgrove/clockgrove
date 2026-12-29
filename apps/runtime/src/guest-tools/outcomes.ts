@@ -17,8 +17,11 @@ export function plain(code: unknown, reason: unknown) {
 const receipts = new WeakMap<Fields, Fields>();
 
 export function performedOf(command: GuestCommand | undefined, sent: SentCommand, outcome: Fields) {
+  return performedFromReceipt(command, sent, receipts.get(outcome) ?? {});
+}
+
+export function performedFromReceipt(command: GuestCommand | undefined, sent: SentCommand, receipt: Fields) {
   if (!command) return;
-  const receipt = receipts.get(outcome) ?? {};
   const underlying = command.underlying?.(sent, receipt);
   if (underlying)
     return guestCommands
@@ -75,7 +78,7 @@ export function waitingOutcome(id: unknown, { status: _status, ...waiting }: Fie
 /** One of a look's `acts`, told as its call would have been had it not waited. */
 export function lookedAct({ commandId: id, act, status, value, events, ...rest }: Fields): Fields {
   if (status === "committed")
-    return { id, act, ...committedOutcome(message(value) ?? {}, list(events)) };
+    return { id, act, ...rest, ...committedOutcome(message(value) ?? {}, list(events)) };
   if (status !== "refused") return { id, act, status, ...rest };
   return {
     id,

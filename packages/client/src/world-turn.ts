@@ -23,6 +23,21 @@ import {
 } from "./visitor-commands.js";
 
 const fields = fieldsAt("worldTurn");
+const decodePerformed = fields({
+      kind: choice(
+        "move",
+        "pickup",
+        "put",
+        "light",
+        "extinguish",
+        "drop",
+        "fasten",
+        "unfasten",
+        "force",
+        "bar",
+      ),
+      target: string,
+    });
 const soundChange = choice("sound-stopped", "sound-returned");
 
 /** Decodes the named fields and leaves out any other: a look carries more than a client needs. */
@@ -126,6 +141,7 @@ const look = lenient(
         { commandId: string, act: string, status: choice("waiting", "committed", "refused") },
         {
           startsAt: string,
+          performed: decodePerformed,
           /** Why one was refused: `reason` in the world's words, when it gives any. */
           code: string,
           reason: (value: unknown, path: string) => (value === null ? null : string(value, path)),
@@ -269,21 +285,8 @@ export const decodeWorldTurnRecord = fields(
   },
   {
     people: list(string),
-    performed: fields({
-      kind: choice(
-        "move",
-        "pickup",
-        "put",
-        "light",
-        "extinguish",
-        "drop",
-        "fasten",
-        "unfasten",
-        "force",
-        "bar",
-      ),
-      target: string,
-    }),
+    performed: decodePerformed,
+    completed: list(decodePerformed),
     withoutHearing: yes,
   },
 );
@@ -392,9 +395,15 @@ export function worldTurnRecord(
   if (before !== undefined)
     for (const [eventId, line] of changes)
       if (!earlier.has(eventId) && !cited.has(eventId)) lines.push(line);
+  const previous = new Set(before?.look.acts?.filter(act => act.status === "committed").map(act => act.commandId));
+  const completed = look.withoutHearing ? [] : (look.acts ?? []).flatMap(act =>
+    act.status === "committed" && act.performed && !previous.has(act.commandId) &&
+    !(command?.result.status === "committed" && command.result.commandId === act.commandId)
+      ? [act.performed] : []);
   const performed = look.withoutHearing ? undefined : performedAct(command, look.spaceId);
   return {
     ...(performed && { performed }),
+    ...(completed.length && { completed }),
     place: {
       id: look.spaceId,
       name: display(look.name, "Somewhere"),

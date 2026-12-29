@@ -218,8 +218,9 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: span.from === undefined ? 0 : { line: span.from },
       ...(span.until === undefined ? {} : { until: { line: span.until } }),
     });
-  const floor = place?.floor;
-  const act = turn.performed;
+  const floor = turn.dark && turn.placeId ? radio.places.get(turn.placeId)?.floor : place?.floor;
+  for (const action of [...(turn.completed ?? []), turn]) {
+  const act = action.performed;
   const effect =
     act?.kind === "move"
       ? radio.ways.get(act.target)
@@ -233,7 +234,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       role: "effect",
       from: 0,
     });
-  } else if (turn.moved && effect === undefined) {
+  } else if (action.moved && effect === undefined) {
     const surface = turn.fromDark ? undefined : floor;
     const key =
       turn.dark || turn.fromDark
@@ -250,7 +251,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: 0,
     });
   }
-  if (turn.door && effect === undefined)
+  if (action.door && effect === undefined)
     wants.push({
       key: "door",
       kind: "sound-effect",
@@ -260,7 +261,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       from: 0,
     });
   if (floor !== undefined) {
-    for (const thing of turn.dropped) {
+    for (const thing of action.dropped) {
       if (act?.kind === "drop" && act.target === thing.id && effect !== undefined) continue;
       const material = radio.things.get(thing.id);
       if (material === undefined) continue;
@@ -273,6 +274,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
         from: 0,
       });
     }
+  }
   }
   return wants;
 }
