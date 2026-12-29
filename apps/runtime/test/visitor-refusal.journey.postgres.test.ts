@@ -1,12 +1,12 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A refusal and a preview explain the perceived change that blocked the visitor since their look.
+// test-claim: A refusal and a preview explain the perceived change that blocked the visitor, even after another look.
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds } from "./guest-shared-world.js";
 
-it("explains a newly blocked way until the next look", async ({ onTestFinished }) => {
+it("explains a newly blocked way before and after the next look", async ({ onTestFinished }) => {
   const { call, world } = await (await guestWorlds(onTestFinished))("refusal", true, undefined, {
     time: "play",
     policy: {
@@ -53,10 +53,7 @@ it("explains a newly blocked way until the next look", async ({ onTestFinished }
   });
   expect(await client.moveVisitor(access, "north")).toMatchObject(blocked);
   await look();
-  expect(await preview()).toMatchObject({
-    status: "refused",
-    refusal: { code: "fastened", reason: expect.not.stringContaining("Bo") },
-  });
+  expect(await preview()).toEqual(blocked);
   expect((await call("play_look", { token })).value.perceived).toContain("Bo takes Hammer.");
 });
 
