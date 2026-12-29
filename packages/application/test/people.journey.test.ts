@@ -853,7 +853,11 @@ it("limits resident accounts of shared loads and silent gestures to their senses
         return {
           ...map,
           games: [climbGame()],
-          spaces: map.spaces.map((room) => (mode === "dark" ? { ...room, dark: true } : room)),
+          spaces: map.spaces.map((room) =>
+            mode === "dark"
+              ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
+              : room,
+          ),
         };
       },
       [...CARRIED, ...facts],
