@@ -97,16 +97,14 @@ BEGIN
   ELSIF prior.state='making' AND prior.reserved_at > clock_timestamp() - interval '5 minutes' THEN
     -- Same factory deadline, startup and settlement window as begin_world_media.
     status := 'pending';
-  ELSIF prior.state='failed' AND NOT player=ANY(prior.told) THEN
+  ELSIF prior.state='failed' AND prior.failure<>'provider' AND NOT player=ANY(prior.told) THEN
     UPDATE clockgrove.media_shelf SET told=array_append(told,player)
       WHERE tenant_id=t AND dispatch=prior.dispatch;
     status := 'failed';
     failure_reason := prior.failure;
   ELSE
-    UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd+reserve
-      WHERE tenant_id=t AND world_id=town AND purpose='media'
-        AND reserve>0 AND reserve<=limit_microusd-charged_microusd;
-    IF FOUND THEN
+    status := clockgrove.reserve_making(t,town,job,reserve);
+    IF status='reserved' THEN
       -- Replacing a lost dispatch leaves its whole reserve charged. Its late
       -- response can no longer match a job, even on a retry of the same scene.
       DELETE FROM clockgrove.media_shelf WHERE tenant_id=t AND dispatch=prior.dispatch;
@@ -115,11 +113,8 @@ BEGIN
       VALUES(t,shelf,'painting',m,job,w,town,'making',reserve,owner_id,
         CASE WHEN personal THEN details->>'persona' END,visitors,shown,
         details#>>'{scene,place}',details#>>'{scene,light}',details->'scene');
-      status := 'reserved';
       qualified := EXISTS (SELECT FROM clockgrove.media_shelf
         WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=details->>'readerKey');
-    ELSE
-      status := 'spent';
     END IF;
   END IF;
   -- Different things or visitors can have identical visible names and artwork.
@@ -137,7 +132,7 @@ REVOKE ALL ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,big
 GRANT EXECUTE ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,bigint,bigint,jsonb) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.finish_media_shelf(t text,w text,job uuid,cost bigint,answer bytea,reason text,
-  reader_key text,qualified boolean)
+  reader_key text,qualified boolean,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text; refund bigint;
 BEGIN
@@ -158,7 +153,8 @@ BEGIN
     UPDATE clockgrove.media_shelf
       SET spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
           state=CASE WHEN answer IS NULL THEN 'failed' ELSE 'kept' END, frame=answer,
-          failure=CASE WHEN answer IS NULL THEN coalesce(reason,'failed') END
+          failure=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN 'provider'
+                       WHEN answer IS NULL THEN coalesce(reason,'failed') END
       WHERE tenant_id=t AND origin_world=w AND dispatch=job AND state='making'
       RETURNING ceiling-spent INTO refund;
   END IF;
@@ -172,12 +168,11 @@ BEGIN
     DELETE FROM clockgrove.media_shelf
       WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=reader_key;
   END IF;
-  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-refund
-    WHERE tenant_id=t AND world_id=town AND purpose='media';
+  PERFORM clockgrove.settle_making(t,town,job,refund,refusal,answer IS NOT NULL);
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean,text) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.tell_media_failure(t text,w text,job uuid,player text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

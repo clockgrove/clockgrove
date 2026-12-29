@@ -4,6 +4,8 @@ For pictures and sound made from a turn, use [the world’s settings](settings.m
 
 A world may turn on the optional [media desk](../../apps/media-desk/docs/media-desk.md), a service its owner runs beside it that checks, cleans and keeps a photo or recording a member sends. The world signs what it asks of the desk, accepts only what the desk passed, and keeps an item's id, kind and words. It never keeps the file: it only passes it through, from the player who [sends it](#sending-a-file) to the desk, and to a player who may [open it](#opening-it).
 
+The media owner can read the latest making refusal in `providerRefusal` on the existing `POST /v1/runtime/media/owner` report (`{"version":1,"op":"report"}`). Only fixed guidance appears there. A credit or key refusal pauses new paid submissions across the governing world for five minutes, the lost-job window. The next request tries once. A successful result clears the notice. Saved work and free drawings remain available.
+
 ## Turning it on
 
 Three Worker settings, published by the deploy when the environment's optional `mediaDesk` block turns the desk on, from the keys and address it makes for the desk ([running a world's desk](../runbooks/media-desk-deploy.md)):

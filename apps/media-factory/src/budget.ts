@@ -1,3 +1,4 @@
+import type { GatewayBill } from "./adapters/assetgrove.js";
 import { type Paid, Refused, within } from "./calls.js";
 import { ConfigError } from "./settings.js";
 
@@ -32,5 +33,6 @@ export function budget(limit: unknown) {
         pending--;
       }
     });
-  return { paid, spent: () => (pending || unknown ? "unknown" : charged) };
+  const bill: GatewayBill = {};
+  return { paid, bill, spent: () => (pending || unknown ? "unknown" : charged) };
 }

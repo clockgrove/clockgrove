@@ -145,3 +145,25 @@ export function decodeMediaEntitlements(value: unknown, path: string): MediaEnti
     >,
   );
 }
+
+/** Only fixed gateway categories cross the factory boundary. */
+export type MediaProviderRefusal = "credit" | "key" | "rate";
+
+/** Discard unexpected values without retaining gateway data. */
+export function mediaProviderRefusal(value: unknown): MediaProviderRefusal | undefined {
+  return value === "credit" || value === "key" || value === "rate" ? value : undefined;
+}
+
+/** Owner and author guidance. Never interpolate provider response text. */
+export function mediaProviderMessage(value: unknown) {
+  switch (mediaProviderRefusal(value)) {
+    case "credit":
+      return "Vercel AI Gateway has no credit. Add credit to resume making media.";
+    case "key":
+      return "Vercel AI Gateway refused the key. Check its permissions or replace it.";
+    case "rate":
+      return "Vercel AI Gateway reached its rate limit. Wait a while before trying again.";
+    case undefined:
+      return undefined;
+  }
+}

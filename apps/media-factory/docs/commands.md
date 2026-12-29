@@ -33,6 +33,8 @@ PY
 
 Set only the listed environment variables for each run. The caller supplies trusted policy, prices and a whole `limitMicrousd` in millionths of a US dollar. Reserve that limit outside the process. Charge the returned `spentMicrousd` or keep the reservation for `"unknown"` or a lost answer. Examples below use illustrative routes and prices. Check them before spending.
 
+The optional `providerRefusal` header field records a Vercel AI Gateway submission refusal. For `credit` (402), add credit. For `key` (401 or 403), check the gateway key and permissions. For `rate` (429), try again later. Only the refused submission is free. Use `spentMicrousd` for the whole command. Keep this field private to the owner and maker.
+
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
