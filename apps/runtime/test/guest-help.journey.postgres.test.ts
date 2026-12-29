@@ -13,6 +13,7 @@ async function player(world: World, name: string) {
   const { token, personaId } = (await world.call("play_join", { name })).value;
   return {
     id: personaId,
+    play: async (action: object) => (await world.call("play_act", { token, action })).value,
     look: async () => (await world.call("shared_look", { token })).value,
     act: async (action: object) => (await world.call("shared_commons", { token, ...action })).value,
     go: async (exit: string) => (await world.call("shared_go", { token, exit })).value,
@@ -114,6 +115,19 @@ it("shows both sides, visible requests and answers, and ends help on release, mo
   const down = await ada.look();
   expect(down.lifts).toBeUndefined();
   expect(down.perceived).toContain("Bo leaves, and Chest is set down.");
+  await ada.act({ ...lift, personId: cy.id });
+  expect((await cy.play({ kind: "decline", personId: ada.id })).outcome.status).toBe("committed");
+  expect((await ada.look()).lifts).toBeUndefined();
+  await ada.act({ ...steady, personId: cy.id });
+  await di.go("south");
+  await di.act({ ...lift, personId: cy.id });
+  expect((await cy.play({ kind: "accept" })).outcome).toMatchObject({
+    status: "refused",
+    code: "request-unclear",
+  });
+  const agreed = await cy.play({ kind: "accept", personId: ada.id });
+  expect(agreed.outcome.status).toBe("committed");
+  expect(agreed.look.wayHelp[0]).toMatchObject({ exit: "rope", actions: [release] });
   await journalOf(world).replays();
 });
 
@@ -154,4 +168,25 @@ it("answers a remembered way in darkness without teaching its name to the helper
     actions: [release],
   });
   expect((await cy.look()).perceived ?? []).toEqual([]);
+});
+
+it("greets a visible resident without a topic", async ({ onTestFinished }) => {
+  const world = await (await guestWorlds(onTestFinished))("greet", true, undefined, {
+    tellDeeds: true,
+    policy: { carrying: true },
+  });
+  const ada = await player(world, "Ada");
+  const bo = await player(world, "Bo");
+  const greeting = await ada.play({ kind: "talk", personId: "beacon.master" });
+  expect(greeting.outcome).toMatchObject({ status: "committed", talkId: expect.any(String) });
+  expect((await bo.look()).speech).toContainEqual(expect.objectContaining({ text: "Hello." }));
+
+  const hammer = "beacon.hammer";
+  const carry = (act: string) =>
+    ada.play({ kind: "carry", act, thingId: hammer, ...(act === "give" && { toId: bo.id }) });
+  expect((await carry("pickup")).outcome.status).toBe("committed");
+  await ada.play({ kind: "ask-hold", objectId: hammer, personId: bo.id });
+  expect((await bo.play({ kind: "decline" })).outcome.status).toBe("committed");
+  expect((await carry("give")).outcome.status).toBe("committed");
+  expect((await bo.play({ kind: "accept", personId: ada.id })).look.inventory).toContain(hammer);
 });

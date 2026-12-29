@@ -8,7 +8,7 @@ import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fasten
 import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
 import type { Examined } from "../lift-readings.js";
-import { burningSpaces, visitorDark } from "../light.js";
+import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
 import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
@@ -141,11 +141,11 @@ function surroundings(
   sense?: ExaminationSense,
 ) {
   const { spaceId, personaId } = visitor;
-  const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
+  const { visible, unseenName } = visitorRoomSight(policy, spaceId, current.state, visitor.senses);
   const bodySenses = visitorBodySenses(policy);
-  const visible = lit && bodySenses.includes("sight");
+
   const available = selected(
-    bodySenses.filter((by) => lit || by !== "sight"),
+    bodySenses.filter((by) => visible || by !== "sight"),
     sense,
   );
   const answer = (
@@ -189,7 +189,7 @@ function surroundings(
       : "";
     return answer(
       spaceId,
-      visible ? room.name : "Darkness",
+      visible ? room.name : unseenName,
       [
         ...declaredFacts(policy, spaceId, PLACE, available),
         ...placeElementFacts(policy, current.state, spaceId, available),

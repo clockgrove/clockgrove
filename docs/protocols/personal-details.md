@@ -110,6 +110,10 @@ players admitted by invitation can play. A town or a world with entry `anyone` s
 when only friends are present. The pack's `sharedGuests` cannot decide this. Its visitor policy
 supplies the world's own names and places.
 
+A line left after a game ending can reach later worlds that anyone may enter. The runtime checks
+it as open before publication, even in an invited game. Tickets for local speech and for these
+writings are separate, so confirming a detail among friends cannot publish it to strangers.
+
 ### Judge settings
 `PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
 passwords and government ids. With models off for this check (no gateway key, no judge configured

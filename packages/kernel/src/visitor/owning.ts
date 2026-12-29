@@ -12,9 +12,8 @@ import {
   withheldFromDoers,
 } from "@clockgrove/domain";
 import { screenedByCover } from "../world/pursuit.js";
-import { visitorBodySenses } from "./body-senses.js";
 import type { VisitorSenses } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import { capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { containerOpen } from "./possessions.js";
@@ -96,11 +95,7 @@ export function ownerInWords(
 ): string {
   if (owner.kind === "side") return "a side in a game";
   if (owner.kind === "persona") {
-    if (
-      nameVisiblePlayer &&
-      visitorBodySenses(policy).includes("sight") &&
-      !visitorDark(policy, taker.spaceId, state, taker.senses)
-    ) {
+    if (nameVisiblePlayer && visitorRoomSight(policy, taker.spaceId, state, taker.senses).visible) {
       const body = state.visitors?.find(
         (v) =>
           v.personaId === owner.personaId &&
@@ -130,8 +125,7 @@ const unseenProperty = {
 function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
   return (
     !!visitorItemById(policy, id) &&
-    visitorBodySenses(policy).includes("sight") &&
-    !visitorDark(policy, taker.spaceId, state, taker.senses) &&
+    visitorRoomSight(policy, taker.spaceId, state, taker.senses).visible &&
     state.entities.some((thing) => thing.objectId === id && thing.spaceId === taker.spaceId) &&
     !hidden(policy, state, taker, id)
   );

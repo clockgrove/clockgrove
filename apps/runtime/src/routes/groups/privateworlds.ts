@@ -70,7 +70,10 @@ async function privateWorld(
       const refused =
         (await server.sensitiveText([text], body.scope, context, note)) ??
         server.freeTextSafety(context, note) ??
-        (await server.personalDetails([text], body.scope, context, note, request));
+        // Every later birth from this pack can receive the writing, including entry by anyone.
+        (await server.personalDetails([text], body.scope, context, note, request, {
+          audience: "open",
+        }));
       if (refused) return refused;
     }
     const port = server.bindings.privateWorlds;

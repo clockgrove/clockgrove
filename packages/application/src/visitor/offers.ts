@@ -10,11 +10,10 @@ import {
   UNSEEN,
   type VisitorMap,
   type VisitorObserver,
-  visitorBodySenses,
-  visitorDark,
   visitorInView,
   visitorItem,
   visitorItemById,
+  visitorRoomSight,
   waysToTry,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
@@ -138,10 +137,7 @@ export function visitorSight(
   state: WorldState,
   { spaceId, senses }: VisitorObserver & { readonly spaceId: SpaceId | null },
 ) {
-  const lit =
-    spaceId !== null &&
-    visitorBodySenses(policy).includes("sight") &&
-    !visitorDark(policy, spaceId, state, senses);
+  const lit = spaceId !== null && visitorRoomSight(policy, spaceId, state, senses).visible;
   const describe = (thing: Pick<SceneThing, "description">) => (lit ? thing.description : UNSEEN);
   return {
     lit,

@@ -34,10 +34,9 @@ import { gestatingCount } from "../world/things.js";
 import { withAmounts } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
-import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { fitDenial, isAmount } from "./loads.js";
 import type { InstalledMap, MobilityState } from "./possessions.js";
@@ -55,8 +54,7 @@ export function restoreTargets(
   const targets = new Map<string, { id: ObjectId; name: string; loss?: OutstandingBreak }>();
   if (
     policy.allowRestore === false ||
-    !visitorBodySenses(policy).includes("sight") ||
-    visitorDark(policy, spaceId, state, who.senses)
+    !visitorRoomSight(policy, spaceId, state, who.senses).visible
   )
     return targets;
   const shown = (id: string) => {

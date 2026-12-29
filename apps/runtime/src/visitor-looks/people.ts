@@ -3,9 +3,9 @@ import {
   nameReading,
   screenedByCover,
   visitorBodySenses,
-  visitorDark,
   visitorHandle,
   visitorItemById,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
@@ -20,10 +20,7 @@ import {
 import type { Look, SightedRead } from "./family.js";
 
 function withoutSight({ sight, view, state }: Look) {
-  return (
-    visitorDark(sight.policy, view.spaceId, state, sight.observer.senses) ||
-    !visitorBodySenses(sight.policy).includes("sight")
-  );
+  return !visitorRoomSight(sight.policy, view.spaceId, state, sight.observer.senses).visible;
 }
 
 /** Only direct holdings of people this look already recognises by sight. */

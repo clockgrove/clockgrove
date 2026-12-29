@@ -65,7 +65,7 @@ import {
 } from "./damage-matter.js";
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
-import { visitorDark } from "./light.js";
+import { visitorDark, visitorRoomSight } from "./light.js";
 import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
@@ -408,19 +408,17 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       undefined,
       thing.spaceId,
     )?.has(id);
-    const seenBy =
-      visitorBodySenses(policy).includes("sight") &&
-      !visitorDark(policy, thing.spaceId, state, visitor?.senses)
-        ? state.visitors
-            ?.filter(
-              (body) =>
-                body.spaceId === thing.spaceId &&
-                !body.steppedOut &&
-                (visibleToRoom ||
-                  visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
-            )
-            .map(visitorKey)
-        : undefined;
+    const seenBy = visitorRoomSight(policy, thing.spaceId, state, visitor?.senses).visible
+      ? state.visitors
+          ?.filter(
+            (body) =>
+              body.spaceId === thing.spaceId &&
+              !body.steppedOut &&
+              (visibleToRoom ||
+                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
+          )
+          .map(visitorKey)
+      : undefined;
     wrecks.push({
       ...(seenBy?.length && { seenBy }),
       cause,
