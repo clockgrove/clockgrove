@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { paintingScene } from "@clockgrove/contracts";
 import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
 import {
   compare,
@@ -13,7 +14,7 @@ import {
   factsPrompt,
   readRequest,
 } from "@clockgrove/media-factory/picture/paint.js";
-import { buildView, decodeAnswer } from "@clockgrove/media-factory/picture/view.js";
+import { decodeAnswer } from "@clockgrove/media-factory/picture/view.js";
 import { expect, it } from "vitest";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -184,7 +185,7 @@ it("gives every held thing its line on the plain map, past the box's room too", 
 it("asks for and checks a held thing's holder in a painting, so a move into one is another painting", () => {
   const facts = (entities: Thing[]) => {
     const answer = decodeAnswer(answerWith(entities));
-    return factsOf(buildView(answer)!, answer);
+    return factsOf(paintingScene(answer)!);
   };
   const loose = facts([thing("Chest"), thing("Hammer")]);
   const held = facts([thing("Chest"), thing("Hammer", "Chest")]);
