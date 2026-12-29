@@ -71,7 +71,9 @@ it("names the keeper acting during another player's pass", (ctx) =>
       };
     },
     async ({ light, move, act, memories, sql }) => {
+      await move("pickup", lamp);
       await light();
+      await move("drop", lamp);
       await act("second", "visitor.sense", { action: { kind: "light", target: other } });
       await move("placeInContainer", other);
       await act("start", "visitor.commons", { action: { kind: "game-start", game: "fire" } });
