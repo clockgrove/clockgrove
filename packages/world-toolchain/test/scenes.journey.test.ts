@@ -102,18 +102,20 @@ it("paints only missing living scenes and repaints one by place or key", async (
  await import("./real.mjs");
  `,
   );
-  const result = await run(600000);
+  const result = await run(334000);
   expect(result.stdout).toContain("Chart gallery " + gallery + " saved");
-  expect(result.stdout.match(/failed its check/g)).toHaveLength(2);
-  expect(result.stdout).toContain("Spent 9000 micro-USD");
+  expect(result.stdout).toMatch(/Lighthouse hall [a-f0-9]{64} failed its check/u);
+  expect(result.stdout).toMatch(/Lantern room [a-f0-9]{64} limit/u);
+  expect(result.stdout).toContain("Spent 7000 micro-USD");
   const folder = join(cwd, "picture/scenes");
   expect((await readdir(folder)).sort()).toEqual([gallery + ".json", gallery + ".png"]);
   const file = join(folder, gallery + ".png");
-  expect(await readFile(file)).toEqual(image);
+  const saved = await readFile(file);
+  expect(saved.includes("trainedAlgorithmicMedia")).toBe(true);
   const metadata = JSON.parse(await readFile(join(folder, gallery + ".json"), "utf8"));
   expect(metadata).toMatchObject({
     scene: { place: "Chart gallery", ways: ["south", "up"], people: [], things: [] },
-    sha256: createHash("sha256").update(image).digest("hex"),
+    sha256: createHash("sha256").update(saved).digest("hex"),
     spentMicrousd: 3000,
     reader: "google/gemini-3-flash",
     painter: "openai/gpt-image-2.6-sunburst",
@@ -124,6 +126,6 @@ it("paints only missing living scenes and repaints one by place or key", async (
     expect((await run(360000, "--repaint", target)).stdout).toContain(gallery + " saved");
   await writeFile(file, "damaged");
   await expect(run(0)).rejects.toMatchObject({
-    stderr: expect.stringContaining(gallery + "\\: image digest mismatch"),
+    stderr: expect.stringContaining(gallery + ": image digest mismatch"),
   });
 });

@@ -7,21 +7,25 @@ import { PAINTING_RECIPE, paintingKey } from "../../contracts/src/painting.ts";
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const name = z.string().min(1);
 const sidecar = z.strictObject({
-  scene: z.strictObject({
-    place: name,
-    light: z.enum(["daylight", "lantern"]),
-    ways: z.array(name),
-    things: z.array(
-      z.strictObject({
-        name,
-        lit: z.boolean().optional(),
-        holder: name.optional(),
-        piece: name,
-        count: z.number().int().positive().optional(),
-      }),
+  scene: z
+    .strictObject({
+      place: name,
+      light: z.enum(["daylight", "lantern"]),
+      ways: z.array(name),
+      things: z.array(
+        z.strictObject({
+          name,
+          lit: z.boolean().optional(),
+          holder: name.optional(),
+          piece: name,
+          count: z.number().int().positive().optional(),
+        }),
+      ),
+      people: z.array(z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]) })),
+    })
+    .transform(
+      (scene) => /** @type {import("../../contracts/src/painting.ts").PaintingScene} */ (scene),
     ),
-    people: z.array(z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]) })),
-  }),
   recipe: z.number().int().positive(),
   pictureLookDigest: digest,
   painter: name,

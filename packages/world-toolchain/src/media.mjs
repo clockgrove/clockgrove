@@ -51,8 +51,7 @@ async function style(file, scenes = false) {
   const raw = scenes && !file && process.env.WORLD_MEDIA;
   if (!path && !raw) return {};
   const input = JSON.parse(raw || (await readFile(String(path), "utf8")));
-  if (scenes && (raw || input.look || input.paid || input.files))
-    return factorySettings.parse(input);
+  if (scenes && (raw || input.look || input.paid || input.files)) return input;
   if (!path) return {};
   // create-clockgrove also keeps an Assetgrove design brief at the root.
   if (!file && path === "look.json" && input.perspectiveDescription && !input.kind) return {};
@@ -88,7 +87,7 @@ export async function media(args) {
         "Provide --limit-microusd (whole millionths of a US dollar). Spent 0 micro-USD.",
       );
     const pack = values.pack ?? (existsSync("manifest.json") ? "." : "pack");
-    const { paid, ...art } = await style(values["media-file"], true);
+    const { paid, ...art } = factorySettings.parse(await style(values["media-file"], true));
     return paintScenes(
       pack,
       Number(raw),
