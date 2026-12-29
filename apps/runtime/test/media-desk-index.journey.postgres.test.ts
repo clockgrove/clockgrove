@@ -33,7 +33,7 @@ it("withdraws the deleted item alone, immediately or on recovery", async () => {
             tenantId,
             principalId: BRINGER,
             privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-          } as RuntimeAuthorizationContext,
+          } as unknown as RuntimeAuthorizationContext,
           kind,
           "file",
           Buffer.from(kind),

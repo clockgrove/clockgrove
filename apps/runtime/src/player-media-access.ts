@@ -14,10 +14,10 @@ export interface PlayerMediaEnvironment {
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
   MEDIA_CHECK_CONTAINERS?: DurableObjectNamespace<Slot>;
-  MEDIA_CHECK_SLOT?: Slot;
+  MEDIA_CHECK_SLOT?: Slot | undefined;
   PLAYER_MEDIA_BUCKET?: Bucket;
-  PLAYER_MEDIA_ASSET?: Slot;
-  LOCAL_PLAYER_FILES?: Slot;
+  PLAYER_MEDIA_ASSET?: Slot | undefined;
+  LOCAL_PLAYER_FILES?: Slot | undefined;
 }
 
 // Miniflare's service boundary for a Node-supplied local bucket.

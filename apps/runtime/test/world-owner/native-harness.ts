@@ -809,7 +809,7 @@ export async function withNativeWorldOwner(
       | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
     mediaOwner = undefined as string | undefined,
-    /** Turns the media desk on: `MEDIA_DESK` and the world's signing key. */
+    /** Enables player files with the supplied checking policy. */
     playerMedia = undefined as { settings: object; cap?: object } | undefined,
     /** Disable provider transport for every route through the real gateway. */
     modelRoutes = true,

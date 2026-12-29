@@ -16,6 +16,7 @@ import {
   decodePrivateGamePerceptions,
 } from "../../../packages/client/src/private-games.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
+// @ts-expect-error -- repository-local database runner has no declarations.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { openPrivateGames } from "../local/private-games.js";
 import { createTestIssuer } from "../local/test-issuer.js";
@@ -546,7 +547,7 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     });
     const { token, answer } = await hosted("", undefined, {});
     const id = `/${answer.gameId}`;
-    const item = await brought(hosted, id, token);
+    await brought(hosted, id, token);
     const superseded = new PrivateGameHost({ storage }, settings);
     offset = 16 * DAY;
     desk.state.down = true;
