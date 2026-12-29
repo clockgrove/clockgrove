@@ -4,10 +4,19 @@ import { freshPrints, returnExit, type Track, type WorldState } from "@clockgrov
 import type { VisitorTransition } from "./knowledge.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 
+type Walk = Extract<VisitorTransition, { kind: "moved" }>;
+
+/** A refused crossing brings the walker back through the exit they left by. */
+export function arrivalExit(policy: CarryingMap, move: Walk) {
+  return move.crossing === "returns"
+    ? move.exit
+    : returnExit(policy.spaces, move.fromSpaceId, move.exit);
+}
+
 export function walkMarks(
   policy: CarryingMap,
   state: WorldState,
-  move: Extract<VisitorTransition, { kind: "moved" }>,
+  move: Walk,
   body = VISITOR_BODY_KIND,
   inventory: readonly string[] = [],
 ) {
@@ -35,7 +44,7 @@ export function walkMarks(
   }
   if (!move.crossing || move.crossing === "departs") mark(move.fromSpaceId, "toward", move.exit);
   if (move.crossing !== "departs" && (move.crossing || move.spaceId !== move.fromSpaceId))
-    mark(move.spaceId, "from", returnExit(policy.spaces, move.fromSpaceId, move.exit));
+    mark(move.spaceId, "from", arrivalExit(policy, move));
   return tracks.length ? { tracks } : {};
 }
 

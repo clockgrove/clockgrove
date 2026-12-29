@@ -488,6 +488,8 @@ export interface PlaceDeparture {
   /** The traveller, when a player goes: their body is in the cargo, and what they take goes along. */
   readonly player?: PlayerCrossing;
   readonly along?: readonly ObjectId[];
+  /** The passage selected for a resident walking under its own power. */
+  readonly residentExit?: string;
   readonly fromPlaceId: string;
   readonly fromSpaceId: SpaceId;
   readonly toPlaceId: string;
