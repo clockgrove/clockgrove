@@ -6,6 +6,7 @@
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
 //   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
 
+import { decodePerceptionRecorded, describePerception } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
 import { decideVisitorAction, knownTo } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -866,8 +867,8 @@ it("limits resident accounts of shared loads and silent gestures to their senses
     await world.join("bo");
     const look = await world.act("ada", "visitor.examine", { target: "here" });
     expect(look.types).toContain("visitor.examined");
-    const gesture = (type: string) => (mode === "lit" ? [["beacon.master", type, undefined]] : []);
-    expect(look.perceived).toEqual(gesture("visitor.examined"));
+    const witnesses = mode === "lit" ? ["beacon.master"] : [];
+    expect(look.perceived).toEqual(witnesses.map((id) => [id, "visitor.examined", undefined]));
     await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "climb" } });
     const miss = await world.act("ada", "visitor.try", {
       gameId: "game-1",
@@ -876,7 +877,12 @@ it("limits resident accounts of shared loads and silent gestures to their senses
       action: { exit: "north" },
     });
     expect(miss).toMatchObject({ skill: { happens: false } });
-    expect(miss.perceived).toEqual(gesture("visitor.commons"));
+    // A game can defer the perception fold. Recovery reads the witnesses from the miss.
+    expect(miss.events).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({ miss: expect.objectContaining({ witnesses }) }),
+      }),
+    );
     const { ask, accept, north, letGo } = LIFT_PLAYTEST;
     expect((await world.play(ask)).types).toContain("lift.asked");
     const observe = async (
@@ -895,6 +901,19 @@ it("limits resident accounts of shared loads and silent gestures to their senses
         expected.map((id) => [id, type, mode === "lit" ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
       );
       if (mode !== "lit") {
+        for (const { draft } of records) {
+          const heard = decodePerceptionRecorded(draft.payload);
+          if (!heard.perceived || heard.detailLevel !== "reduced")
+            throw new Error("expected a noise");
+          expect(
+            describePerception(undefined, {
+              ...heard.perceived,
+              type: heard.sourceEventType,
+              modality: heard.modality,
+              detailLevel: heard.detailLevel,
+            }),
+          ).toBe("You hear an indistinct noise.");
+        }
         expect(records.map(({ draft }) => draft.payload)).toEqual(
           expected.map((_, i) =>
             expect.objectContaining({
@@ -902,7 +921,7 @@ it("limits resident accounts of shared loads and silent gestures to their senses
               modality: "sound",
               detailLevel: "reduced",
               perceived: {
-                spaceId: "beacon." + rooms[i],
+                spaceId: `beacon.${rooms[i]}`,
                 regionIds: [],
                 simulationTime: expect.any(Number),
               },
