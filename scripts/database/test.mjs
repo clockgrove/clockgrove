@@ -900,6 +900,8 @@ if (writeReport) await mkdir(path.dirname(wave2Report), { recursive: true });
 const tierRun = selectedTiers() !== undefined;
 // Runs the named runtime files in one vitest process, which runs them side by side.
 function runVitest(named, report) {
+  // Quality already names edited runtime files in its runtime shares.
+  if (process.argv.includes("--database-only")) return Promise.resolve();
   const files = tierRun
     ? named.filter((file) => tierEntry(path.join(root, file))?.tier === 0)
     : named;

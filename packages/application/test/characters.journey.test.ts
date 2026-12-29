@@ -1026,11 +1026,18 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
     stone: ["bead", 9],
     rope: ["bead", 2],
   };
+  const settings = {
+    capacity: 3,
+    lightNotices: { lowAt: 3, low: "Low", out: "Empty" },
+    lowReported: true,
+  };
   const stocked = createWorldState({
     ...world,
     entities: world.entities.map((e) => {
       const [name, quantity] = counts[e.objectId] ?? [];
-      return name ? { ...e, resource: { kind: name, quantity } } : e;
+      return name
+        ? { ...e, resource: { kind: name, quantity, ...(e.objectId === "ham" && settings) } }
+        : e;
     }),
   } as never);
   const act = (type: string, payload: object, state = stocked, carries = HELD, map = policy) =>
@@ -1042,8 +1049,24 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   const feed = { toolId: "ham", targetId: "dog", use: "feed" };
   const fed = await act("visitor.use", feed);
   expect(fed.of("dog")?.needs?.hunger).toBe(2000);
-  expect(fed.of("ham")).toMatchObject({ resource: { kind: "ham", quantity: 2 } });
+  expect(fed.of("ham")?.resource).toEqual({ kind: "ham", quantity: 2, ...settings });
   expect(fed.of("ham")?.useCondition).toBeUndefined();
+  const refilled = await act(
+    "visitor.commons",
+    {
+      action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" },
+    },
+    fed.state,
+    ["ham", "glass"],
+  );
+  expect(refilled.refusal).toBeUndefined();
+  expect(refilled.of("ham")?.resource).toEqual({
+    kind: "ham",
+    quantity: 3,
+    capacity: 3,
+    lightNotices: settings.lightNotices,
+  });
+  expect(refilled.of("glass")?.resource?.quantity).toBe(3);
 
   // A part has no facts of its own, and is the food its kind is.
   const divide = { action: { kind: "amount-divide", objectId: "ham", quantity: 1 } };

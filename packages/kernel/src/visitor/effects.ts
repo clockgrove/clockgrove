@@ -12,6 +12,7 @@ import {
   validateWorldState,
   type WorldEntity,
   type WorldState,
+  withResourceQuantity,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "./amounts.js";
 import { sealed } from "./damage-matter.js";
@@ -120,7 +121,10 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
   const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
     if (thing.resource?.kind !== kind || thing.resource.quantity < quantity)
       throw new Error("Missing units a recorded use took.");
-    return { ...thing, resource: { kind, quantity: thing.resource.quantity - quantity } };
+    return {
+      ...thing,
+      resource: withResourceQuantity(thing.resource, thing.resource.quantity - quantity),
+    };
   };
   const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
     after ? { ...thing, useCondition: after } : thing;

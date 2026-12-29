@@ -217,7 +217,7 @@ async function stockedChair(made: boolean) {
   const stocked = {
     ...thing,
     ...(made && { made }),
-    resource: { kind: made ? "seat" : "food", quantity: 3 },
+    resource: { kind: made ? "seat" : "food", quantity: 3, ...(!made && { capacity: 4 }) },
   };
   return {
     ...before,
@@ -264,6 +264,6 @@ it("recovers only the stores left on a descendant of the first fragment", async 
   });
   const again = breakWood({ ...broken, state }, first);
   const back = restore(again, chair, broken.effects.losses![0]!);
-  expect(back.effect.thing.resource).toEqual({ kind: "food", quantity: 2 });
+  expect(back.effect.thing.resource).toEqual({ kind: "food", quantity: 2, capacity: 4 });
   expect(back.state.entities.filter((t) => t.damage?.piece)).toEqual([]);
 });
