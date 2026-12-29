@@ -142,7 +142,7 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
   const read = async (sense: string) =>
     (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
   expect((await read("look")).text).toBe(
-    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There are marks of force on something.",
+    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There is a way north. There are marks of force on something.",
   );
   expect((await read("touch")).facts).toEqual([
     {

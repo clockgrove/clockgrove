@@ -5,7 +5,8 @@ import { sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
-import { forceMarks, livingDoor, thingFasteningHold } from "../fastenings.js";
+import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fastenings.js";
+import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
 import { burningSpaces, visitorDark } from "../light.js";
 import {
@@ -179,8 +180,8 @@ function surroundings(
       facts,
       text:
         [
-          ...(sense === "look" && description ? [description] : []),
-          ...(sense === "listen" ? sounds : []),
+          ...((!sense || sense === "look") && description ? [description] : []),
+          ...(!sense || sense === "listen" ? sounds : []),
           ...facts.map(({ words }) => words),
         ].join(" ") || "You notice nothing more about it.",
     },
@@ -188,6 +189,20 @@ function surroundings(
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
+    const description = available.includes("sight")
+      ? [
+          room.description,
+          describePrints(current.state, spaceId).trim(),
+          ...room.exits.map(({ name }) => {
+            const hold = livingDoor(policy, current.state, spaceId, name);
+            return hold && holdsFast(hold)
+              ? `The way ${name} is held shut.`
+              : `There is a way ${name}.`;
+          }),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
     return answer(
       spaceId,
       visible ? room.name : "Darkness",
@@ -196,7 +211,7 @@ function surroundings(
         ...placeElementFacts(policy, current.state, spaceId, available),
         ...localMarks(policy, current, visitor, available),
       ],
-      visible ? room.description : "",
+      description,
       soundsAt(policy, current.state, visitor, available),
     );
   }
@@ -242,43 +257,57 @@ export function feltOnLift(
   current: MobilityState,
   visitor: Here,
   id: ObjectId,
+  contact: "pickup" | "contained" | "guided" = "pickup",
 ): Examined | undefined {
   if (!visitorBodySenses(policy).includes("touch")) return;
   const hidden = THING_FACTS_SENSED.touch.filter(
     (fact) => visitorFactRecord(policy, id, fact)?.secret,
   );
   if (!hidden.length) return;
-  const reached = visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
-  if (!reached?.loose || reached.held) return;
+  // A confirmed bearer has a hand on the load even when guided to an unnamed thing.
+  const reached =
+    contact === "guided"
+      ? undefined
+      : visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
+  const entity =
+    contact === "guided"
+      ? current.state.entities.find(
+          (thing) => thing.objectId === id && thing.spaceId === visitor.spaceId,
+        )
+      : reached && !reached.held && (reached.loose || contact === "contained")
+        ? reached.entity
+        : undefined;
+  if (!entity) return;
   const item = visitorItemById(policy, id);
   const view =
-    item &&
-    visitorItem(
-      policy,
-      visitor,
-      item,
-      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
-    );
+    contact === "guided"
+      ? { id: "pending-lift", name: "something" }
+      : item &&
+        visitorItem(
+          policy,
+          visitor,
+          item,
+          !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+        );
   if (!view) return;
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
     if (current.state.elements?.things[id]?.ash && fact !== "mass") continue;
-    const injury =
-      fact === "condition" ? visibleInjury(policy, reached.entity, true).injury : undefined;
+    const injury = fact === "condition" ? visibleInjury(policy, entity, true).injury : undefined;
     const value = injury ?? visitorFact(policy, id, fact);
     if (value === undefined) continue;
     if (
       fact === "condition" &&
       !injury &&
-      useConditions(reached.entity.useCondition).some((change) => ALTERED.has(change.value))
+      useConditions(entity.useCondition).some((change) => ALTERED.has(change.value))
     )
       continue;
     const felt =
       fact === "mass"
         ? feltMass(policy, current.state, id, true)
         : fact === "material"
-          ? (reached.entity.physics?.material ?? value)
+          ? (entity.physics?.material ?? value)
           : value;
     if (felt !== undefined)
       facts.push({ fact, senses: ["touch"], ...factInWords(fact, felt as FactValue, strength) });

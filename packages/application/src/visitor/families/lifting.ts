@@ -6,6 +6,7 @@ import {
   decideLiftAccept,
   decideLiftAsk,
   decideLiftDecline,
+  feltOnLift,
   type Lifter,
   mannerOf,
   PENDING_LIFT,
@@ -236,7 +237,19 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
               pending ? PENDING_LIFT : undefined,
             )
           : decideLiftDecline(state, lifter.person, found.first, other);
+    const felt = () =>
+      feltOnLift(map, current, act, found.first, anonymous ? "guided" : "contained");
     if (!decided.ok) {
+      if (
+        lifting.kind !== "decline" &&
+        (decided.code === "too-much" || decided.code === "anchored")
+      ) {
+        const reading = felt();
+        if (reading) {
+          const reason = anonymous ? "You cannot help lift that now." : decided.reason;
+          return refused({ code: decided.code, reason: `${reason} ${reading.text}` });
+        }
+      }
       if (anonymous)
         return refused({ code: decided.code, reason: "You cannot help lift that now." });
       if (lifting.kind === "lift" && decided.code === "cannot-help")
@@ -265,6 +278,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       const joint = advanceLift(act, asked);
       if (joint) return joint;
     }
-    return recordTold(act, decided.events);
+    const examined = decided.events.some((event) => event.type === "lift.raised") && felt();
+    return recordTold(act, decided.events, examined ? { receipt: { examined } } : {});
   },
 };

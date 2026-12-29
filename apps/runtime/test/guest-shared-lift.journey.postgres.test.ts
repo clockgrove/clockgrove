@@ -28,9 +28,10 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
       },
     }),
     facts: [
-      { subject: chest, fact: "mass", value: 20_000 },
+      { subject: chest, fact: "mass", value: 20_000, secret: true },
       { subject: chest, fact: "people", value: 2 },
       { subject: chest, fact: "size", value: "two-person" },
+      { subject: "beacon.hammer", fact: "mass", value: 1800, secret: true },
     ],
   });
   const join = async () => (await world.call("shared_join")).value;
@@ -45,11 +46,33 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
   const perceived = async (who: { token: string }): Promise<string[]> =>
     (await world.call("shared_look", { token: who.token })).value.perceived ?? [];
 
+  const play = async (action: object) =>
+    (await world.call("play_act", { token: ada.token, action })).value.outcome;
+  const hammer = "beacon.hammer";
+  const inside = { objectId: hammer, containerId: chest };
+  expect(await play({ kind: "carry", act: "pickup", thingId: chest })).toMatchObject({
+    status: "refused",
+    code: "too-much",
+    reason: expect.stringContaining("It is heavy."),
+  });
+  expect(await play({ kind: "carry", act: "pickup", thingId: hammer })).toMatchObject({
+    status: "committed",
+  });
+  expect(await play({ kind: "put", ...inside })).toMatchObject({ status: "committed" });
+  expect(await play({ kind: "take-out", ...inside })).toMatchObject({
+    status: "committed",
+    examined: { text: "It has some weight to it." },
+  });
+  expect(await play({ kind: "carry", act: "drop", thingId: hammer })).toMatchObject({
+    status: "committed",
+  });
+  expect((await perceived(cy)).join(" ")).not.toMatch(/some weight|It is heavy/);
   await go(di, "north");
   for (const who of [ada, bo, cy, di]) await perceived(who);
 
   const asked = await commons(ada, "lift", { objectId: chest, personId: bo.personaId });
   expect(asked.outcome).toMatchObject({ status: "committed" });
+  expect(asked.outcome.examined).toBeUndefined();
   const look = (await world.call("shared_look", { token: bo.token })).value;
   expect(look.lifts).toMatchObject([{ state: "asked", people: 2 }]);
   expect(await perceived(cy)).toEqual([`${name(ada)} asks ${name(bo)} to help lift Chest.`]);
@@ -60,6 +83,8 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
     objectId: chest,
   });
   expect(lifted.outcome).toMatchObject({ status: "committed" });
+  expect(lifted.outcome.examined).toMatchObject({ text: "It is heavy." });
+  expect(await perceived(ada)).toContain(`You and ${name(bo)} lift Chest together. It is heavy.`);
   const both = `${name(ada)} and ${name(bo)}`;
   expect(await perceived(cy)).toEqual([
     `${name(bo)} agrees to help ${name(ada)} lift Chest.`,

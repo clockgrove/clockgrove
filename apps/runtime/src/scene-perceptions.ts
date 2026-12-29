@@ -86,6 +86,7 @@ import {
   elementOutcomes,
   emptyVisitorSenses,
   FACT_SENSES,
+  feltOnLift,
   hasFullDetail,
   holdingPiece,
   identifiableItem,
@@ -2920,6 +2921,17 @@ export async function readScenePerceptions(
             .filter(seenPerson)
             .map((one) => (one.kind === "persona" ? one.personaId : shown(one.objectId)?.id)),
         ]);
+      // Earlier bearers receive no command receipt. Read the load before it left its support.
+      const touch =
+        kernelEvent.type === "lift.raised" && bears && map && placeIn(entry.before) === spaceId
+          ? feltOnLift(
+              { ...map, facts: await factsOf() },
+              { state: entry.before, possessions: [] },
+              { spaceId, personaId, senses: visitor?.senses ?? emptyVisitorSenses },
+              kernelEvent.payload.objectId,
+              "guided",
+            )
+          : undefined;
       await emit(
         event.partitionSequence,
         event,
@@ -2934,7 +2946,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: light ? text + " " + light : text,
+          description: [text, light, touch?.text].filter(Boolean).join(" "),
           ...(targetId && { targetId }),
         },
         undefined,
