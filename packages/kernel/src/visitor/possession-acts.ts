@@ -33,23 +33,12 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
-import { closedAround, holdView, visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, outermostOf, restsInRoom, visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
 const doerOf = ({ asked, personaId }: Visitor): Holder =>
   asked ? characterHolder(personaId as string as ObjectId) : personaHolder(personaId);
-
-/** The outermost thing `id` is in, or itself. */
-function outermostOf(entities: ReadonlyMap<string, WorldEntity>, id: string): string {
-  const seen = new Set<string>();
-  let at = id;
-  while (!seen.has(at)) {
-    seen.add(at);
-    at = entities.get(at)?.containment?.containerId ?? at;
-  }
-  return at;
-}
 
 /**
  * What every act that moves things in or out of a visitor's hands is refused for, whichever
@@ -212,13 +201,10 @@ function begin(
       if (reason) return refuse("inaccessible", reason);
     }
     if (tie) {
-      const root = container && entities.get(outermostOf(entities, container.objectId) as ObjectId);
       if (
         action.kind !== "placeInContainer" ||
-        !root ||
-        held.has(root.objectId) ||
-        root.heldBy ||
-        root.movement?.status === "active"
+        !container ||
+        !restsInRoom(state, entities, held, container.objectId)
       )
         return refuse(
           "fastened",

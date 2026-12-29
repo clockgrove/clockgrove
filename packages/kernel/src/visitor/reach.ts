@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { findEntity, isBorne, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { visitorBodySenses } from "./body-senses.js";
@@ -301,6 +301,34 @@ export function holdView(
   return { name, shut, openFirst, tie, barWords };
 }
 
+/** The outermost thing `id` is in, or itself. */
+export function outermostOf(entities: ReadonlyMap<string, WorldEntity>, id: string): string {
+  const seen = new Set<string>();
+  let at = id;
+  while (!seen.has(at)) {
+    seen.add(at);
+    at = entities.get(at)?.containment?.containerId ?? at;
+  }
+  return at;
+}
+
+/** A tie can reach into a container only while the whole load rests in the room. */
+export function restsInRoom(
+  state: WorldState,
+  entities: ReadonlyMap<string, WorldEntity>,
+  held: HolderLookup,
+  id: string,
+) {
+  const root = entities.get(outermostOf(entities, id));
+  return (
+    !!root &&
+    !held.has(root.objectId) &&
+    !root.heldBy &&
+    root.movement?.status !== "active" &&
+    !isBorne(state, root.objectId)
+  );
+}
+
 /** Start at the outermost container so an inner one cannot give away its name. */
 export function closedAround(
   policy: VisitorMap,
@@ -394,6 +422,13 @@ function reachable(
   const local = new Map<string, WorldEntity>();
   for (const [id, { entity, loose }] of view) if (includeContents || loose) local.set(id, entity);
   return local;
+}
+
+/** Both ends must be reachable through open lids and out of anyone's hands. */
+export function tieReach(policy: VisitorMap, current: MobilityState, visitor: Here) {
+  const local = reachable(policy, current, visitor, true);
+  const held = holdersOf(current.possessions);
+  return (id: string) => !!local && restsInRoom(current.state, local, held, id);
 }
 
 export const unknown = {

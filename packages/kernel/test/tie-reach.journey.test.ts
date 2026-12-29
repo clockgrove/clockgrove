@@ -37,7 +37,7 @@ const policy = {
         policyVersion: "1",
         scopeType: "world",
         scopeId: "fixture",
-        rules: { pickup: "allow", removeFromContainer: "allow" },
+        rules: { moveWithinSpace: "allow", pickup: "allow", removeFromContainer: "allow" },
       },
     ],
   },
@@ -55,12 +55,12 @@ const policy = {
 } as const;
 async function room() {
   const { partition } = await spatialFixture([
-    mover("post", [0n, 0n], { containment: { kind: "object", capacity: 0 } }),
+    mover("post", [0n, 0n], { containment: { kind: "object", capacity: 1 } }),
     mover(chest, [0n, 0n], {
       archetypeId: "chest@1",
       containment: { kind: "object", capacity: 3 },
     }),
-    mover(bell, [0n, 0n], { containment: { kind: "object", capacity: 0, containerId: chest } }),
+    mover(bell, [0n, 0n], { containment: { kind: "object", capacity: 1, containerId: chest } }),
   ]);
   return { state: partition.state, possessions: [] };
 }

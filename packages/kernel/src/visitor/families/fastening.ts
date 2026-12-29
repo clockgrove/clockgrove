@@ -38,7 +38,15 @@ import {
   type MobilityState,
   resolve,
 } from "../possessions.js";
-import { type Here, holdView, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
+import {
+  closedAround,
+  type Here,
+  holdView,
+  resolveVisitorTarget,
+  tieReach,
+  unknown,
+  visitorInView,
+} from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
 import { decideVisitorAction, fasteningAttempts, fasteningSense, heldWords } from "../ways.js";
@@ -384,17 +392,17 @@ export function decideFastening(
       ...(!result.ok && { explanation: explanation(pry) }),
     } as const;
   }
-  const local = hold.fastening?.to ? visitorInView(policy, current, visitor, spaceId) : undefined;
   const result = changeFastening(hold, action.kind, {
     carries,
-    liesHere(key) {
-      const thing = local?.get(key);
-      return !!thing?.loose && !thing.held;
-    },
+    liesHere: hold.fastening?.to ? tieReach(policy, current, visitor) : () => false,
   });
   if (!result.ok) {
     if (result.code === "broken") return no(result.code, "It is broken.");
-    if (result.code === "apart") return no(result.code, "Both ends must lie here first.");
+    if (result.code === "apart") {
+      const to = hold.fastening?.to;
+      const reason = to && closedAround(policy, current, visitor, to);
+      return no(result.code, reason || "Both ends must lie here first.");
+    }
     if (hold.condition === "fastened") return no(result.code, explanation());
     if (hold.fastening && action.kind === "fasten")
       return no(result.code, openingClue(hold.fastening, sensing, hold.inside));
