@@ -296,7 +296,7 @@ export function takingTime(
       append,
       now,
       clockPolicy,
-      reportPlay(next, now, players, player, visitorActKind(act.type, act.payload)),
+      reportPlay(next, now, players, player, visitorActKind(act.type, act.payload), skip?.resting),
     );
   if (skip) return finish(skip.next);
   const length = free ? 0 : visitorActLength(policy, visitorActKind(act.type, act.payload));

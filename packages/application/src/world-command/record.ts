@@ -138,7 +138,13 @@ export function appendControl(
 ): WorldCommandAppend {
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
-  const { reports: _reports, skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
+  const {
+    agreement: _agreement,
+    reports: _reports,
+    skip: _private,
+    shared: _busy,
+    ...visibleClock
+  } = clockPolicy ?? {};
   const { simulationTime = headOf(locked).simulationTime } = record;
   let lifecycle = record.lifecycle ?? [];
   const route = request.route;

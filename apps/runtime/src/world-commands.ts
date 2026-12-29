@@ -889,6 +889,7 @@ type UntoldClock =
   | "catchUpCapMs"
   | "forkPauseBoundMs"
   | "wait"
+  | "agreement"
   | "slowestSpeedPercent"
   | "slowed"
   // A player is told their own of these, as `clockChanges`.
@@ -1471,6 +1472,7 @@ export class PostgreSqlCommandOwner {
     if (!view.ok) return view;
 
     const fields = await lookFields({
+      waits: this,
       play,
       client: this.client,
       authorization,
@@ -3510,6 +3512,7 @@ export class PostgreSqlCommandOwner {
       scope,
       commandId,
       clock.simulationAnchor,
+      clock.wait?.commandId,
     );
     const endings = [];
     const scoreChanges = [];
