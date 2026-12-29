@@ -8,7 +8,7 @@ Supply `play_join`’s `{token}`, an [older game's](older-tools.md) `{token,game
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-play.md#for-one-player-alone).
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Conditions/exits.
-- `visitor.outcome` — a player’s private `{outcome}` per game, `won` for their win or `ended` otherwise.
+- `visitor.outcome` — a player’s private `{outcome}` per [game](../../world-and-play.md#game), `won` for their win or `ended` otherwise.
 
 Resume either living stream from its last acknowledged cursor, even with a crossing’s new token. Neither consumes the next look.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
