@@ -74,6 +74,7 @@ async function save(
 
 it("checks local pairs and serves only matching scenes from the selected release", async () => {
   const { factory, inputs } = recordedFactory();
+  const bucket = "lighthouse-scene-assets";
   const objects = new Map<string, Buffer>();
   const plans: Body[] = [];
   for (const version of ["local", "new", "rollback"]) {
@@ -207,7 +208,8 @@ it("checks local pairs and serves only matching scenes from the selected release
               await deploy.publishFactoryAssets(
                 deployment,
                 async (_name: string, _bin: string, args: string[]) => {
-                  const name = args[3]!.slice("assets/".length);
+                  expect(args[3]!.startsWith(bucket + "/")).toBe(true);
+                  const name = args[3]!.slice(bucket.length + 1);
                   const data = await readFile(args[5]!);
                   expect(name.replace(/\.json$/u, "")).toBe(
                     "scenes/" + createHash("sha256").update(data).digest("hex"),
@@ -215,7 +217,7 @@ it("checks local pairs and serves only matching scenes from the selected release
                   objects.set(name, data);
                 },
                 "wrangler",
-                "assets",
+                bucket,
                 pack,
               );
             }
