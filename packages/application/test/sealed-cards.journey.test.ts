@@ -118,7 +118,7 @@ it("settles a sealed discard before the other player draws it", async () => {
     [
       { kind: "lay", result: "done" },
       { kind: "take", result: "done" },
-      { kind: "strike", result: "done" },
+      { kind: "strike", result: "refused", why: "This will permanently break Glass." },
     ],
     [{ kind: "draw-card", result: "done" }],
   ]);

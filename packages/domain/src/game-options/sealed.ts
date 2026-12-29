@@ -527,7 +527,7 @@ export function readSealed(
       if (kind === "play")
         fail(CODE, where, "media play cannot be sealed; use play-piece for a private piece");
       if (kind.startsWith("game-") || NOT_ORDERED.has(kind))
-        fail(CODE, where, "expected an act a player can order");
+        fail(CODE, where, `${kind} requires a direct command and cannot be sealed`);
       return kind;
     });
     distinct(kinds, `${at}.kinds`);
