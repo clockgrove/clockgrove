@@ -85,7 +85,7 @@ export function lookedAct({ commandId: id, act, status, value, events, ...rest }
     return {
       id,
       act,
-      ...(rest.performed && { performed: rest.performed }),
+      ...(rest.performed !== undefined && { performed: rest.performed }),
       ...committedOutcome(message(value) ?? {}, list(events)),
     };
   if (status !== "refused") return { id, act, status, ...rest };

@@ -5,7 +5,8 @@
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
 import { RADIO } from "../../media-desk/test/radio-desk.js";
-import { guestScope, guestWorlds, journalOf, poster } from "./guest-shared-world.js";
+import { adminSql } from "./admin-sql.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 import { controlClock } from "./wickerfold-world.js";
 
@@ -54,12 +55,13 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
     expect(await pass.json()).toMatchObject({ complete: true });
   }
   await advance();
-  const { read } = journalOf({ world, fixture });
   // Wait for the owner without consuming a look.
-  const settled = async () =>
-    (await read("SELECT command_id FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL"))
-      .length;
-  await expect.poll(settled).toBe(1);
+  const settled = () =>
+    adminSql(
+      fixture!.environment,
+      "SELECT count(*) FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL",
+    );
+  await expect.poll(settled).toBe("1");
   async function listen(player: string, action?: object) {
     const from = mixes.length;
     const { value } = await call(action ? "play_act" : "play_look", {
@@ -96,7 +98,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const before = { look: await look() };
   expect((await act({ kind: "go", exit: "south" })).outcome).toMatchObject({ status: "waiting" });
   await advance();
-  await expect.poll(settled).toBe(2);
+  await expect.poll(settled).toBe("2");
   const arrival = { look: await look() };
   expect(worldTurnRecord(arrival, before).completed).toEqual([{ kind: "move", target: "south" }]);
   expect(worldTurnRecord({ look: await look() }, arrival).completed).toBeUndefined();
