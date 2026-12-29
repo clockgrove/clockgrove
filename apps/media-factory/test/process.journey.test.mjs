@@ -237,7 +237,7 @@ const cases = [
       );
       const line = await invoke(
         "sound",
-        { kind: "line", words: "Rock.", voice: "fable", ...paid },
+        { kind: "line", words: "Rock.", voice: "luna", ...paid },
         undefined,
         "clear",
       );
