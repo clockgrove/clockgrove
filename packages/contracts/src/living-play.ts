@@ -52,7 +52,12 @@ export interface LivingInputs {
     allowSkip?: boolean;
   };
   play_worlds: { token?: string };
-  play_invite: Player & { kind?: "play" | "watch"; withdraw?: boolean };
+  play_invite: Player & {
+    kind?: "play" | "watch";
+    withdraw?: boolean;
+    singleUse?: boolean;
+    personId?: string;
+  };
   play_remove: Player & { personId: string };
   play_leave: Player & { permanent?: boolean; stepOut?: boolean; peer?: string; follow?: string };
   play_look: Player & {
@@ -212,6 +217,8 @@ const view = {
   token: maybe(string),
 };
 const joined = {
+  over: maybe(string),
+  gameOver: maybe(string),
   ...view,
   token: string,
   personaId: maybe(string),

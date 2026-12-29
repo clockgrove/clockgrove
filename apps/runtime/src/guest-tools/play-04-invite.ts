@@ -5,8 +5,14 @@ import { kind, text } from "./schema.js";
 definePlayTool({
   name: "play_invite",
   description:
-    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Whoever has its words may enter, with play_join. Use withdraw: true to end the invitation of that kind without replacing it.",
-  properties: { token: text, kind: kind("play", "watch"), withdraw: { type: "boolean" } },
-  optional: ["kind", "withdraw"],
+    "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
+  properties: {
+    token: text,
+    kind: kind("play", "watch"),
+    withdraw: { type: "boolean" },
+    singleUse: { type: "boolean" },
+    personId: text,
+  },
+  optional: ["kind", "withdraw", "singleUse", "personId"],
   run: sharedRun("invite_to_world"),
 });

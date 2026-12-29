@@ -31,6 +31,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import type { RuntimeScope } from "./types.js";
+import { visitorPolicyOf } from "./visitors.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 // Three spoken words from the stable world identity. Names are labels, never credentials.
@@ -116,7 +117,9 @@ export interface PrivateWorldsPort {
     worldId: string,
     kind: EnteredWorld["as"],
     invitation: string | null,
-  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
+    scope: RuntimeScope,
+    options?: { singleUse?: boolean; personId?: string; starting?: boolean },
+  ): Promise<string>;
   configure(context: TrustedExecutionContext, worldId: string, rule: WorldStartRule): Promise<void>;
 }
 
@@ -293,8 +296,22 @@ export function privateWorldsPort(
       if (timelineId.startsWith("branch:")) return;
       if (await letIn(context, { worldId })) await liveThrough(scope, context);
     },
-    invite: (context, worldId, kind, invitation) =>
-      store((kept) => kept.invite(worldAuthorization(context), worldId, kind, invitation)),
+    invite: (context, worldId, kind, invitation, scope, options) =>
+      withClient(async (client) => {
+        const capacity =
+          invitation && kind === "play"
+            ? visitorPolicyOf(
+                await new PostgreSqlCommandOwner(client).installedPolicies(scope, context),
+              )?.maximumPlayers
+            : undefined;
+        return new PostgreSqlKeptWorldStore(client).invite(
+          worldAuthorization(context),
+          worldId,
+          kind,
+          invitation,
+          { ...options, ...(capacity !== undefined && { capacity }) },
+        );
+      }),
     configure: (context, worldId, rule) =>
       store((kept) => kept.configure(worldAuthorization(context), worldId, rule)),
   };
@@ -311,16 +328,13 @@ function newInvitation(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 }
 
-const validUntil =
-  "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
-
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   list: [],
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
-  invite: ["kind", "withdraw"],
+  invite: ["kind", "withdraw", "singleUse", "personId"],
   rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
 };
 
@@ -447,7 +461,10 @@ export async function privateWorldAnswer(
       }
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
-      if ((await port.invite(context, entered.worldId, "play", invitation)) !== "invited")
+      const validUntil = await port.invite(context, entered.worldId, "play", invitation, scope, {
+        starting: true,
+      });
+      if (validUntil === "refused" || validUntil === "world-full" || validUntil === "world-over")
         return answer(200, inside(entered));
       return answer(200, { ...inside(entered), invitation, validUntil });
     } catch (error) {
@@ -498,13 +515,24 @@ export async function privateWorldAnswer(
     if (fields.withdraw !== undefined && typeof fields.withdraw !== "boolean")
       throw new ContractDecodeError("withdraw", "expected a boolean");
     const invitation = fields.withdraw ? null : newInvitation();
-    const invited = await port.invite(context, scope.worldId, kind, invitation);
+    if (fields.singleUse !== undefined && typeof fields.singleUse !== "boolean")
+      throw new ContractDecodeError("singleUse", "expected a boolean");
+    if (fields.personId !== undefined && kind !== "play")
+      throw new ContractDecodeError("personId", "expected a play invitation");
+    const invited = await port.invite(context, scope.worldId, kind, invitation, scope, {
+      singleUse: fields.singleUse === true,
+      ...(fields.personId !== undefined && { personId: words(fields.personId, "personId") }),
+    });
+    if (invited === "world-full")
+      return refuse(409, invited, "This world has no room for another player.");
+    if (invited === "world-over")
+      return refuse(409, invited, "This world's game has ended, and the world with it.");
     if (invited === "refused") return leaderRefusal("not-yours", "You cannot invite others here.");
     if (invited === "one")
       return refuse(409, "one-person", "This world was started for one person alone.");
     return invited === "withdrawn"
       ? answer(200, { kind, withdrawn: true })
-      : answer(200, { kind, invitation, validUntil });
+      : answer(200, { kind, invitation, validUntil: invited });
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),

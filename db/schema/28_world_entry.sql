@@ -8,15 +8,19 @@ ALTER TABLE clockgrove_birth.kept_worlds ADD COLUMN town_world_id text;
 ALTER TABLE clockgrove_birth.kept_worlds ADD COLUMN entry text NOT NULL DEFAULT 'invited'
   CONSTRAINT kept_worlds_entry_check CHECK (entry IN ('anyone', 'invited', 'one'));
 
--- The world's current invitation to play and its current one to watch, by the digest of their words. A
--- new one takes the last one's row, so the last stops working. They go with the world.
+-- Only digests are stored. A single-use play invitation stays reserved until visitor.join settles.
+ALTER TABLE clockgrove.world_memberships ADD COLUMN pending_entry jsonb;
 CREATE TABLE clockgrove_birth.world_invitations (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
   kind text NOT NULL CONSTRAINT world_invitations_kind_check CHECK (kind IN ('play', 'watch')),
   digest text NOT NULL CONSTRAINT world_invitations_digest_check CHECK (digest ~ '^[0-9a-f]{64}$'),
   issued_at timestamptz NOT NULL DEFAULT '-infinity',
-  PRIMARY KEY (tenant_id, world_id, kind),
+  single_use boolean NOT NULL DEFAULT false,
+  recipient text,
+  reserved_by text,
+  from_start boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (tenant_id, world_id, digest),
   UNIQUE (tenant_id, digest),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove_birth.kept_worlds ON DELETE CASCADE
 );
@@ -132,6 +136,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   person text := clockgrove.runtime_principal_id();
   recorded text;
+  prior jsonb;
+  provisional boolean;
   invited clockgrove_birth.world_invitations;
   kept clockgrove_birth.kept_worlds;
 BEGIN
@@ -143,23 +149,35 @@ BEGIN
   SELECT * INTO kept FROM clockgrove_birth.kept_worlds k
    WHERE k.tenant_id = t AND k.world_id = coalesce(invited.world_id, asked) AND NOT k.surrendered FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
-  -- Recheck the invitation after waiting for any concurrent replacement or removal.
-  IF words IS NOT NULL AND NOT EXISTS (
-    SELECT FROM clockgrove_birth.world_invitations i
-     WHERE i.tenant_id = t AND i.world_id = kept.world_id AND i.digest = words
-  ) THEN RETURN; END IF;
+  -- Re-read after waiting for any concurrent use, replacement or removal.
+  IF words IS NOT NULL THEN
+    SELECT * INTO invited FROM clockgrove_birth.world_invitations i
+      WHERE i.tenant_id=t AND i.world_id=kept.world_id AND i.digest=words
+        AND i.reserved_by IS NULL AND i.issued_at + interval '24 hours' > clock_timestamp()
+      FOR UPDATE;
+    IF NOT FOUND THEN RETURN; END IF;
+  END IF;
+  IF invited.kind = 'play' OR (words IS NULL AND kept.entry = 'anyone') THEN
+    -- Keep prior watcher, overseer or departure rights for a rejected join.
+    SELECT jsonb_object_agg(m.space_id,to_jsonb(m)),
+           NOT coalesce(bool_or(clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants)),false)
+      INTO prior, provisional
+      FROM clockgrove.world_memberships m JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+      WHERE m.tenant_id=t AND m.world_id=kept.world_id AND m.principal_id=person
+        AND clockgrove.membership_in_force(m,true) AND l.kind='live' AND l.state='active';
+  END IF;
   IF invited.kind = 'play' THEN
-    -- Removal clears invitations. Someone who left for good needs a later invitation,
-    -- even though others may still use the outstanding one. Other bans stay in force.
     -- Replace rights, but keep the persona that keys the player's recorded body.
     SELECT m.persona_id INTO recorded FROM clockgrove.world_memberships m
       JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
      WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
        AND clockgrove.membership_in_force(m, true) AND l.kind = 'live' AND l.state = 'active'
      ORDER BY m.space_id COLLATE "C" LIMIT 1;
+    IF invited.recipient IS NOT NULL AND invited.recipient IS DISTINCT FROM recorded THEN RETURN; END IF;
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
-      AND m.banned_at IS NOT NULL AND ('player-removed' = ANY (m.roles)
+      AND m.banned_at IS NOT NULL AND (('player-removed' = ANY (m.roles)
+        AND invited.recipient = m.persona_id AND m.revoked_at < invited.issued_at)
         OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at));
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
@@ -198,6 +216,19 @@ BEGIN
     END IF;
     RETURN;
   END IF;
+  IF provisional THEN
+    UPDATE clockgrove.world_memberships m
+      SET pending_entry=jsonb_build_object('previous',prior->m.space_id,'digest',words)
+      WHERE m.tenant_id=t AND m.world_id=kept.world_id AND m.principal_id=person
+        AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants);
+  END IF;
+  IF invited.single_use THEN
+    IF provisional THEN
+      UPDATE clockgrove_birth.world_invitations SET reserved_by=person WHERE tenant_id=t AND digest=words;
+    ELSE
+      DELETE FROM clockgrove_birth.world_invitations WHERE tenant_id=t AND digest=words;
+    END IF;
+  END IF;
   -- An owner looking in keeps nobody's world from its expiry.
   UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
    WHERE k.tenant_id = t AND k.world_id = kept.world_id AND EXISTS (
@@ -207,6 +238,47 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.enter_world(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.enter_world(text,text,text) TO clockgrove_runtime;
+
+-- Called in the same transaction as the visitor.join receipt. Never undo an established stay.
+CREATE FUNCTION clockgrove.settle_entry(t text,w text,tl text,accepted boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  person text := clockgrove.runtime_principal_id();
+  pending jsonb;
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN; END IF;
+  FOR pending IN
+    SELECT m.pending_entry FROM clockgrove.world_memberships m
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+        AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL FOR UPDATE
+  LOOP
+    IF accepted THEN
+      DELETE FROM clockgrove_birth.world_invitations i
+        WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
+    ELSE
+      UPDATE clockgrove_birth.world_invitations i SET reserved_by=NULL
+        WHERE i.tenant_id=t AND i.world_id=w AND i.digest=pending->>'digest' AND i.reserved_by=person;
+    END IF;
+  END LOOP;
+  IF pending IS NULL THEN RETURN; END IF;
+  IF accepted THEN
+    UPDATE clockgrove.world_memberships m SET pending_entry=NULL
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+        AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL;
+  ELSE
+    WITH undone AS (
+      DELETE FROM clockgrove.world_memberships m
+       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
+         AND clockgrove.membership_in_force(m) AND m.pending_entry IS NOT NULL
+       RETURNING m.pending_entry->'previous' AS previous
+    )
+    INSERT INTO clockgrove.world_memberships
+      SELECT (jsonb_populate_record(NULL::clockgrove.world_memberships,previous)).*
+      FROM undone WHERE jsonb_typeof(previous)='object';
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.settle_entry(text,text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.settle_entry(text,text,text,boolean) TO clockgrove_runtime;
 
 -- The current stay starts at the last actual join, across all places. Moving,
 -- stepping out and resuming do not start a stay. As in player_worlds, permission
@@ -284,35 +356,48 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.world_leader(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.world_leader(text,text,text) TO clockgrove_runtime;
 
--- The leader replaces the invitation under the same lock as entry and removal.
-CREATE FUNCTION clockgrove.invite_to_world(t text, w text, invitation_kind text, words text) RETURNS text
+-- The leader issues invitations under the same lock as entry and removal.
+CREATE FUNCTION clockgrove.invite_to_world(t text, w text, invitation_kind text, words text,
+  once_only boolean, target text, starting boolean, capacity integer) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   who text;
+  tl text;
+  issued timestamptz;
 BEGIN
   SELECT k.entry INTO who FROM clockgrove_birth.kept_worlds k
    WHERE clockgrove.has_runtime_context(t) AND k.tenant_id = t AND k.world_id = w
      AND NOT k.surrendered
    FOR UPDATE;
-  IF NOT FOUND OR NOT EXISTS (
-    SELECT FROM clockgrove.timelines l
+  IF NOT FOUND THEN RETURN 'refused'; END IF;
+  SELECT l.timeline_id INTO tl FROM clockgrove.timelines l
     CROSS JOIN LATERAL clockgrove.world_leader(t,w,l.timeline_id) leader
-    WHERE l.tenant_id=t AND l.world_id=w AND l.kind='live' AND leader.self
-  ) THEN RETURN 'refused'; END IF;
+    WHERE l.tenant_id=t AND l.world_id=w AND l.kind='live' AND leader.self;
+  IF NOT FOUND THEN RETURN 'refused'; END IF;
   IF who = 'one' THEN RETURN 'one'; END IF;
   IF words IS NULL THEN
     DELETE FROM clockgrove_birth.world_invitations i
       WHERE i.tenant_id=t AND i.world_id=w AND i.kind=invitation_kind;
     RETURN 'withdrawn';
   END IF;
-  INSERT INTO clockgrove_birth.world_invitations (tenant_id, world_id, kind, digest, issued_at)
-    VALUES (t, w, invitation_kind, words, clock_timestamp())
-    ON CONFLICT ON CONSTRAINT world_invitations_pkey DO UPDATE
-      SET digest = excluded.digest, issued_at = excluded.issued_at;
-  RETURN 'invited';
+  IF EXISTS (
+    SELECT FROM clockgrove.partition_states p WHERE (p.tenant_id,p.world_id,p.timeline_id)=(t,w,tl)
+      AND jsonb_path_exists(p.document,'strict $[1][*] ? (@[0] == "header")[1][1][*]
+        ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*] ? (@[0] == "over" && @[1][0] == "string")')
+  ) THEN RETURN 'world-over'; END IF;
+  IF invitation_kind='play' AND capacity IS NOT NULL AND
+     (SELECT count(*) FROM clockgrove.world_leader_candidates(t,w,tl)) >= capacity
+    THEN RETURN 'world-full'; END IF;
+  issued := date_trunc('milliseconds',clock_timestamp());
+  DELETE FROM clockgrove_birth.world_invitations i WHERE i.tenant_id=t AND i.world_id=w
+    AND (i.issued_at + interval '24 hours' <= issued OR (starting AND i.from_start));
+  INSERT INTO clockgrove_birth.world_invitations
+    (tenant_id,world_id,kind,digest,issued_at,single_use,recipient,from_start)
+    VALUES (t,w,invitation_kind,words,issued,once_only OR target IS NOT NULL,target,starting);
+  RETURN to_char((issued + interval '24 hours') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.invite_to_world(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.invite_to_world(text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.invite_to_world(text,text,text,text,boolean,text,boolean,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.invite_to_world(text,text,text,text,boolean,text,boolean,integer) TO clockgrove_runtime;
 
 -- The starter and play invitees are the only possible players unless anyone can enter.
 -- A caller outside the world learns nothing about its entry or even whether it exists.

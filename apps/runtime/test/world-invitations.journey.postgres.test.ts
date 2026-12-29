@@ -21,13 +21,12 @@ it("withdraws one invitation and requires a new one after leaving an open world 
   ).toBe("refused");
   await ok("play_look", { token: solo.token });
 
-  const validUntil =
-    "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
+  const validUntil = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
   const host = await ok("play_start", { entry: "anyone" });
-  expect(host.validUntil).toBe(validUntil);
+  expect(host.validUntil).toMatch(validUntil);
   const leader = { token: host.token };
   const watch = await ok("play_invite", { ...leader, kind: "watch" });
-  expect(watch.validUntil).toBe(validUntil);
+  expect(watch.validUntil).toMatch(validUntil);
   const friend = await ok("play_join", { invitation: host.invitation });
   const token = friend.token;
   expect((await call("play_invite", { token, withdraw: true })).value.error).toBe("not-yours");
