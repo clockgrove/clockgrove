@@ -42,8 +42,12 @@ import {
   visitorSight,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import { visitorDark } from "../visitor/light.js";
+import type { CarryingMap } from "../visitor/loads.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { visitorSoundComesBy } from "../visitor/sounds.js";
+import { residentUses } from "../visitor/witnesses.js";
 import {
   agreedTransfers,
   audibleDeed,
@@ -90,6 +94,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 /** A world's installed perception declaration. */
 // package-export
 export interface WorldPerceptionPolicy {
+  readonly liftMap?: CarryingMap;
   readonly soundMap?: Pick<VisitorMap, "spaces">;
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
@@ -168,7 +173,7 @@ export function perceptionPolicyOf(
   // Installed resources have already passed the pack validator.
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
-  )?.value as Pick<VisitorMap, "spaces" | "standingSounds"> | undefined;
+  )?.value as CarryingMap | undefined;
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -181,7 +186,11 @@ export function perceptionPolicyOf(
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
-    ...(visitors && { soundMap: { spaces: visitors.spaces }, ...passageSenses(visitors) }),
+    ...(visitors && {
+      liftMap: visitors,
+      soundMap: { spaces: visitors.spaces },
+      ...passageSenses(visitors),
+    }),
     ...(visitors?.spaces.some((room) => room.exits.some((exit) => exit.way?.covers)) && {
       coveredMap: { spaces: visitors.spaces },
     }),
@@ -415,6 +424,43 @@ export interface UseSource {
 /** An episode, with what its owner could tell of each deed it is about. */
 export interface PerceivedEpisode extends RecordedPerception {
   readonly deeds?: readonly ObservedDeed[];
+}
+
+/** A shared load sounds in the room. Only an independent view can identify the bearers. */
+function liftAudience(
+  state: WorldState,
+  event: { readonly spaceId: string; readonly modality: string },
+  policy: WorldPerceptionPolicy,
+  resolved: readonly AudienceReason[],
+) {
+  const map = policy.liftMap;
+  const { spaceId } = event;
+  const uses = (id: string, sense: "sight" | "hearing") => {
+    const body = findEntity(state.entities, id);
+    return body && (!map || residentUses(map, body, sense));
+  };
+  const by = (modality: "sight" | "sound") => {
+    if (modality === event.modality) return resolved;
+    const other = resolveDelivery({ ...event, modality }, state, policy.policy);
+    return other.ok ? other.value.reasons : [];
+  };
+  const dark = map && visitorDark(map, spaceId, state, sensesOf(visitorsOf(state), undefined));
+  const seen = new Map<string, AudienceReason>();
+  if (!dark)
+    for (const reason of by("sight"))
+      if (reason.outcome === "included" && uses(reason.observerId, "sight"))
+        seen.set(reason.observerId, reason);
+  const audience = new Map(event.modality === "sight" ? seen : []);
+  for (const reason of by("sound")) {
+    const { observerId, heardIn } = reason;
+    if (reason.outcome !== "included" || !uses(observerId, "hearing")) continue;
+    if (heardIn === undefined && seen.has(observerId)) {
+      audience.set(observerId, seen.get(observerId)!);
+    } else if (!audience.has(observerId)) {
+      audience.set(observerId, { ...reason, heardIn: heardIn ?? spaceId, detailLevel: "reduced" });
+    }
+  }
+  return [...audience.values()];
 }
 
 /** Everyone who lifts, carries or sets a thing down together, each as an observer knows them. */
@@ -728,7 +774,10 @@ function ordinaryObservations(
     !state.entities.some((one) => one.objectId === first.doerId)
       ? visitorSight(state, spaceId, first.doerId, policy.policy)
       : undefined;
-  const reasons = [...outcome.value.reasons]
+  const audience = bearers
+    ? liftAudience(state, event, policy, outcome.value.reasons)
+    : outcome.value.reasons;
+  const reasons = [...audience]
     .filter(
       (reason) =>
         (recipientId === undefined || reason.observerId === recipientId) &&
@@ -767,7 +816,7 @@ function ordinaryObservations(
       )
         continue;
     }
-    const sense = reason.heardIn === undefined ? modality : "sound";
+    const sense = reason.heardIn !== undefined ? "sound" : bearers ? "sight" : modality;
     const effect =
       sense === "sound" && first && audibleDeed(first.kind, reason.heardIn !== undefined);
     const bearing =
@@ -829,7 +878,7 @@ function ordinaryObservations(
               regionIds: [],
               actorId: null,
               targetId: null,
-              ...(knows(reason) && { recognizedId: sounded! }),
+              ...(!bearers && knows(reason) && { recognizedId: sounded! }),
             }
           : first === undefined
             ? whole

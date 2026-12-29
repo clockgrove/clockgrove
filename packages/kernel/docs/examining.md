@@ -70,7 +70,7 @@ what they learned to another player.
 ## Who sees it
 
 `examiningWitnesses` gives the living characters who see the visitor look, those with needs alone included: by sight,
-in the same room, and nobody in the dark. The
+in the same room, excluding bodies without sight. Neither a close look nor a failed gesture has a witness in darkness. The
 [event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
 
 

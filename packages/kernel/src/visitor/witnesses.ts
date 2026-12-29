@@ -39,11 +39,17 @@ export function examiningWitnesses(
   personaId: WorldPersonaId,
   dark: boolean,
   perceivers: WorldPerceptionPolicy | undefined,
+  map?: CarryingMap,
 ): readonly string[] {
   if (dark) return [];
   // Every living character there, those with needs alone included.
   const here = state.entities
-    .filter((entity) => entity.spaceId === spaceId && isCharacter(entity))
+    .filter(
+      (entity) =>
+        entity.spaceId === spaceId &&
+        isCharacter(entity) &&
+        (!map || residentUses(map, entity, "sight")),
+    )
     .map(({ objectId }): string => objectId)
     .sort();
   if (!perceivers) return here;

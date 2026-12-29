@@ -837,3 +837,78 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
   expect(released.types).toContain("person.worked");
   expect(world.body("ada")?.tiredUntil).toBe(world.now());
 });
+
+it("limits resident accounts of shared loads and silent gestures to their senses", async () => {
+  for (const mode of ["blind", "dark", "deafblind", "lit"]) {
+    const facts = ["beacon.keeper-kind", "beacon.pilot-kind"].map((subject) => ({
+      subject,
+      fact: "senses",
+      status: "confirmed",
+      value:
+        mode === "blind" ? ["hearing"] : mode === "deafblind" ? ["touch"] : ["hearing", "sight"],
+    }));
+    const world = await living(
+      (policy) => {
+        const map = lifting(policy);
+        return {
+          ...map,
+          games: [climbGame()],
+          spaces: map.spaces.map((room) => (mode === "dark" ? { ...room, dark: true } : room)),
+        };
+      },
+      [...CARRIED, ...facts],
+    );
+    await world.join("ada");
+    await world.join("bo");
+    const look = await world.act("ada", "visitor.examine", { target: "here" });
+    expect(look.types).toContain("visitor.examined");
+    const gesture = (type: string) => (mode === "lit" ? [["beacon.master", type, undefined]] : []);
+    expect(look.perceived).toEqual(gesture("visitor.examined"));
+    await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "climb" } });
+    const miss = await world.act("ada", "visitor.try", {
+      gameId: "game-1",
+      result: "poor",
+      type: "visitor.move",
+      action: { exit: "north" },
+    });
+    expect(miss).toMatchObject({ skill: { happens: false } });
+    expect(miss.perceived).toEqual(gesture("visitor.commons"));
+    const { ask, accept, north, letGo } = LIFT_PLAYTEST;
+    expect((await world.play(ask)).types).toContain("lift.asked");
+    const observe = async (
+      act: typeof accept | typeof north | typeof letGo,
+      type: string,
+      rooms: string[],
+    ) => {
+      const result = await world.play(act);
+      expect(result.types).toContain(type);
+      const records = result.append.perceptions?.perceptions ?? [];
+      const expected =
+        mode === "deafblind"
+          ? []
+          : rooms.map((room) => (room === "hall" ? "beacon.master" : "beacon.pilot"));
+      expect(result.perceived).toEqual(
+        expected.map((id) => [id, type, mode === "lit" ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
+      );
+      if (mode !== "lit") {
+        expect(records.map(({ draft }) => draft.payload)).toEqual(
+          expected.map((_, i) =>
+            expect.objectContaining({
+              sourceEventType: type,
+              modality: "sound",
+              detailLevel: "reduced",
+              perceived: {
+                spaceId: "beacon." + rooms[i],
+                regionIds: [],
+                simulationTime: expect.any(Number),
+              },
+            }),
+          ),
+        );
+      }
+    };
+    await observe(accept, "lift.raised", ["hall"]);
+    await observe(north, "lift.carried", ["hall", "gallery"]);
+    await observe(letGo, "lift.set-down", ["gallery"]);
+  }
+});
