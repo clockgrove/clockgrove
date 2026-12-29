@@ -2,6 +2,7 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter } from "@clockgrove/domain";
 import {
   actingHolder,
+  canOfferMatter,
   type DamageAct,
   decideDamage,
   mendingMaterials,
@@ -101,7 +102,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
-        !act.state.elements?.things[objectId]?.ash && substance(map, entity),
+        !act.state.elements?.things[objectId]?.ash &&
+        canOfferMatter(map, entity) &&
+        substance(map, entity),
     );
     const visitor = damageVisitor(act);
     const tired = tooTired(act, actingHolder(act));
