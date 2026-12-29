@@ -10,11 +10,10 @@ import {
   validTimes,
   type WorldMode,
 } from "../../runtime/src/media-desk.js";
-import { now as wallClock } from "./clock.js";
+import { now as wallClock } from "../../runtime/src/clock.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
-const UPLOAD_LIFETIME_S = 600;
 const REQUEST_LIFETIME_S = 300;
 // A receipt carries the words, base64url-encoded, beside a few short claims.
 const MAX_RECEIPT_LENGTH = 4 * MAX_WORDS * 2;

@@ -403,8 +403,8 @@ export async function mediaNotice(
       ];
   const words = {
     seenBy: !files
-      ? `The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words.${changed}`
-      : `You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file while signed in to the world. Those in the room, characters too, learn its words.${changed}`,
+      ? `The world deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words.${changed}`
+      : `You, and the world's owner, whose world checks your file and keeps the clean copy in its own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file while signed in to the world. Those in the room, characters too, learn its words.${changed}`,
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
@@ -427,7 +427,7 @@ export async function mediaNotice(
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
         : []),
-      `Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too.${torn} Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.`,
+      `Erase anything you brought whenever you like (media erase): the world deletes the file and forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too.${torn} Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.`,
     ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));

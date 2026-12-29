@@ -161,6 +161,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const once = { token: ada.token, target: other.thing };
     const { outcome } = await tool("shared_tear", once);
     const torn = await tool("shared_tear", { ...once, confirm: outcome.confirm });
+    await catchUp();
     expect([torn.outcome.status, desk.files.has(other.item)]).toEqual(["committed", false]);
 
     // Deleting the photo leaves its answer whole, which names it no more.
@@ -198,6 +199,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await move(di.token, "pickup", door.thing, mine)).toBe(200);
     expect(await tear(di, door.thing, mine)).toBe(200);
     expect((await play(di, door.thing)).outcome.code).toBe("unplayable");
+    await catchUp();
     expect(desk.files.has(door.item)).toBe(false);
     const linked = ["answered", reel.thing];
     expect(await marks(di, door.thing)).toEqual(["brought", "left", "written", linked, "torn"]);

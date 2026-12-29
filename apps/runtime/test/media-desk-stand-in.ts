@@ -16,7 +16,7 @@ export function standInDesk(words: (kind: string) => string) {
     times: undefined as number[][] | undefined,
   };
   const slot = {
-    async fetch(request: Request) {
+    async fetch(request: Request):Promise<Response> {
       if (state.down) return new Response(null, { status: 503 });
       const intake = { policy: {} as Record<string, unknown>, bytes: Buffer.alloc(0) };
       intakes.push(intake);

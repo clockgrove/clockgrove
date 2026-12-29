@@ -1,3 +1,4 @@
+import {sweepPlayerMedia} from "../src/player-media-store.js";
 import { createHash } from "node:crypto";
 
 import { once } from "node:events";
@@ -50,6 +51,7 @@ async function lighthouse(bringing: object, mobility?: object): Promise<string> 
 }
 
 export interface MediaWorld {
+  cleanup():Promise<void>;
   readonly live: LocalWorldReady;
 
   readonly logs: readonly string[];
@@ -152,6 +154,7 @@ export async function mediaWorld(
         });
       };
       await journey({
+        async cleanup(){await sweepPlayerMedia(run=>withClient(fixture.environment,run),desk.playerMedia.bucket);},
         live,
         logs,
 

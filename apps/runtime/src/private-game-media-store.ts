@@ -22,7 +22,7 @@ const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
 /** What a deleted item's words leave behind in what a player's app reported of its model calls. */
 const ERASED_INPUT = "erased";
 
-interface Removal {
+export interface Removal {
   id: number;
   item: string;
   sender: string;

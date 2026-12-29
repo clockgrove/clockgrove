@@ -14,7 +14,7 @@ it("checks files under world rules and accepts an appeal from the sender", async
     photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
     filters: { hate: true, badLanguage: { words: ["drat", "Blast it"] } },
   };
-  await mediaWorld(desk, bringing, async ({ live, sql, media, send }) => {
+  await mediaWorld(desk, bringing, async ({ live, sql, media, send, cleanup }) => {
     const { principalId, credential } = live.player;
     const kept = () =>
       sql(
@@ -53,6 +53,7 @@ it("checks files under world rules and accepts an appeal from the sender", async
 
     const erased = { status: 200, body: { erased: true } };
     expect(await media(credential, "erase", { item })).toEqual(erased);
+    await cleanup();
     expect(desk.erased).toEqual([item]);
     expect(await kept()).toBe(`${item}|${principalId}|photo|erased`);
     expect((await file(credential)).status).toBe(404);
@@ -113,6 +114,7 @@ it("checks files under world rules and accepts an appeal from the sender", async
     expect(await stored()).toBe("kept|Mill. Noon.|[[5, 100, 800], [11, 3000, 4500]]");
     expect(await media(credential, "erase", { item: recording })).toEqual(erased);
     expect(await stored()).toBe("erased");
+    await cleanup();
 
     for (const times of [
       [[10, 0, 300]],
