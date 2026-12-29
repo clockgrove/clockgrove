@@ -1,9 +1,12 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
+import { decodeBelievedDeed } from "./deeds.js";
+import { decodeBeliefGuess } from "./guesses.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
   array,
   ContractDecodeError,
   exactKeys,
+  freeze,
   literal,
   literalVersion,
   nonNegativeInteger,
@@ -190,4 +193,100 @@ export function decodeResidentHistory(value: unknown): ResidentHistory {
     beforeSequence: v.beforeSequence === null ? null : decimal(v.beforeSequence, "beforeSequence"),
     archives,
   };
+}
+
+export type ResidentBeliefs = ReturnType<typeof decodeResidentBeliefs>;
+export function decodeResidentBeliefs(value: unknown) {
+  const path = "residentBeliefs";
+  const v = record(value, path);
+  exactKeys(v, ["version", ...scopeKeys, "actorId", "beliefs", "regard"], [], path);
+  literalVersion(v.version, 1, path);
+  const actorId = decodeOpaqueId(v.actorId, "ObjectId");
+  return freeze({
+    version: 1 as const,
+    ...scope(v),
+    actorId,
+    beliefs: array(v.beliefs, "beliefs", (item, p) => {
+      const b = record(item, p);
+      exactKeys(b, ["revision", "words", "perceptions"], [], p);
+      const r = record(b.revision, p);
+      exactKeys(
+        r,
+        [
+          "beliefId",
+          "revision",
+          "status",
+          "confidence",
+          "evidence",
+          "episodeId",
+          "proposition",
+          "acquisition",
+        ],
+        ["deed", "guess"],
+        p,
+      );
+      const prop = record(r.proposition, p);
+      const revision = {
+        beliefId: string(r.beliefId, p),
+        revision: nonNegativeInteger(r.revision, p),
+        confidence: nonNegativeInteger(r.confidence, p),
+        status: string(r.status, p),
+        evidence: literal(r.evidence, ["supports", "contradicts"] as const, p),
+        acquisition: string(r.acquisition, p),
+        episodeId: string(r.episodeId, p),
+        proposition: {
+          subject: string(prop.subject, p),
+          relation: string(prop.relation, p),
+          object: string(prop.object, p),
+        },
+        ...(r.deed !== undefined && { deed: decodeBelievedDeed(r.deed, p) }),
+        ...(r.guess !== undefined && { guess: decodeBeliefGuess(r.guess, p) }),
+      };
+      return {
+        revision,
+        words: string(b.words, p + ".words"),
+        perceptions: array(b.perceptions, p + ".perceptions", (item, key) => {
+          const source = record(item, key);
+          exactKeys(source, ["eventId", "eventType", "modality"], [], key);
+          return {
+            eventId: string(source.eventId, key),
+            eventType: string(source.eventType, key),
+            modality: string(source.modality, key),
+          };
+        }),
+      };
+    }),
+    regard: array(v.regard, "regard", (item, p) => {
+      const r = record(item, p);
+      exactKeys(
+        r,
+        [
+          "personId",
+          "name",
+          "trust",
+          "affection",
+          "fear",
+          "familiarity",
+          "distrust",
+          "response",
+          "wrongs",
+          "kindnesses",
+        ],
+        [],
+        p,
+      );
+      return {
+        personId: string(r.personId, p),
+        name: string(r.name, p),
+        trust: nonNegativeInteger(r.trust, p),
+        affection: nonNegativeInteger(r.affection, p),
+        fear: nonNegativeInteger(r.fear, p),
+        familiarity: nonNegativeInteger(r.familiarity, p),
+        distrust: nonNegativeInteger(r.distrust, p),
+        response: literal(r.response, ["welcome", "question", "avoid", "refuse"] as const, p),
+        wrongs: array(r.wrongs, p, string),
+        kindnesses: array(r.kindnesses, p, string),
+      };
+    }),
+  });
 }

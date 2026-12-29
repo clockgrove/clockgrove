@@ -122,7 +122,18 @@ export class PostgreSqlResidentBeliefsInspector {
         const episode = episodes.get(revision.episodeId);
         if (!episode) throw new Error("missing resident evidence");
         return {
-          revision,
+          revision: {
+            beliefId: revision.beliefId,
+            revision: revision.revision,
+            status: revision.status,
+            confidence: revision.confidence,
+            evidence: revision.evidence,
+            episodeId: revision.episodeId,
+            proposition: revision.proposition,
+            acquisition: revision.provenance.acquisition,
+            ...(revision.deed && { deed: revision.deed }),
+            ...(revision.guess && { guess: revision.guess }),
+          },
           words: beliefWords(revision, (id) => names.get(id) ?? id),
           perceptions: episode.perceptions.map(({ source, payload }) => ({
             eventId: source.eventId,
