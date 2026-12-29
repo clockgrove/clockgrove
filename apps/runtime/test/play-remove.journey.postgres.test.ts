@@ -5,8 +5,8 @@
 
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { truthOf } from "./world-fixture.js";
 import { eventClient, guestWorlds } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("removes a player through play tools and admits them again only by fresh invitation", async ({
   onTestFinished,

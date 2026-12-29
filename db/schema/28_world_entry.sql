@@ -55,14 +55,14 @@ REVOKE ALL ON FUNCTION clockgrove.governing_world(text,text) FROM PUBLIC;
 -- town whom nobody invited, keeps an owner's views and controls and no right to act as a player, and is
 -- marked `world-overseer`, as talking needs only the right to observe. A membership they already have
 -- there, a ban included, stays.
-CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, hold text) RETURNS void
+CREATE FUNCTION clockgrove.copy_town_membership(t text, w text, person text, hold text, recorded text DEFAULT NULL) RETURNS void
 LANGUAGE sql SET search_path TO pg_catalog AS $$
   INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id, principal_id,
       membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
     SELECT k.tenant_id, k.world_id, p.timeline_id, p.space_id, m.principal_id,
         'membership-' || left(encode(sha256(convert_to(k.world_id || E'\n' || m.principal_id, 'UTF8')), 'hex'), 16)
           || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
-        clockgrove.world_player_persona(t, w, person, 'world-guest' = ANY (m.roles)),
+        coalesce(recorded, clockgrove.world_player_persona(t, w, person, 'world-guest' = ANY (m.roles))),
         CASE WHEN hold = 'play' THEN m.roles WHEN hold = 'oversee' THEN array_append(m.roles, 'world-overseer')
           WHEN 'world-guest' = ANY (m.roles)
           THEN ARRAY['world-guest', 'world-watcher'] ELSE ARRAY['world-watcher'] END,
@@ -82,7 +82,7 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
        AND NOT ('actor' = ANY (m.roles))
     ON CONFLICT DO NOTHING
 $$;
-REVOKE ALL ON FUNCTION clockgrove.copy_town_membership(text,text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.copy_town_membership(text,text,text,text,text) FROM PUBLIC;
 
 -- Opens a world its caller has just started, in the birth's own transaction: its keeper enters, and
 -- the town's owners oversee it, or enter too where anyone may. False when the caller may not act in the
@@ -131,6 +131,7 @@ RETURNS TABLE(entered_world_id text, entered_timeline_id text, entered_space_id 
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   person text := clockgrove.runtime_principal_id();
+  recorded text;
   invited clockgrove_birth.world_invitations;
   kept clockgrove_birth.kept_worlds;
 BEGIN
@@ -150,13 +151,17 @@ BEGIN
   IF invited.kind = 'play' THEN
     -- Removal clears invitations. Someone who left for good needs a later invitation,
     -- even though others may still use the outstanding one. Other bans stay in force.
-    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
-      AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
-      AND m.banned_at IS NOT NULL AND ('player-removed' = ANY (m.roles)
-        OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at));
-    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
-      AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
-      AND clockgrove.membership_in_force(m);
+    -- Replace rights, but keep the persona that keys the player's recorded body.
+    WITH replaced AS (
+      DELETE FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
+         AND ((clockgrove.membership_in_force(m, true) AND m.banned_at IS NOT NULL
+               AND ('player-removed' = ANY (m.roles)
+                 OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at)))
+           OR (clockgrove.membership_in_force(m) AND NOT ('runtime:world-command' = ANY (m.grants))))
+      RETURNING m.persona_id, m.space_id
+    )
+    SELECT persona_id INTO recorded FROM replaced ORDER BY space_id COLLATE "C" LIMIT 1;
   ELSIF invited.kind = 'watch' THEN
     UPDATE clockgrove.world_memberships m SET roles = array_append(m.roles, 'world-watcher')
      WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
@@ -164,7 +169,7 @@ BEGIN
        AND clockgrove.membership_in_force(m);
   END IF;
   IF invited.world_id IS NOT NULL OR (words IS NULL AND kept.entry = 'anyone') THEN
-    PERFORM clockgrove.copy_town_membership(t, kept.world_id, person, coalesce(invited.kind, 'play'));
+    PERFORM clockgrove.copy_town_membership(t, kept.world_id, person, coalesce(invited.kind, 'play'), recorded);
   END IF;
   RETURN QUERY SELECT m.world_id, m.timeline_id, m.space_id,
         CASE WHEN 'world-watcher' = ANY (m.roles) THEN 'watch'
