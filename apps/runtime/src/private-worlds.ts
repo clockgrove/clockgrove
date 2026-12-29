@@ -105,8 +105,7 @@ export interface PrivateWorldsPort {
     text: string,
     operation?: string,
   ): Promise<boolean>;
-  removed(context: TrustedExecutionContext, worldId: string): Promise<boolean>;
-  enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
+  enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | "removed" | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
    * too much of it is left, `WorldCatchingUpError`.
@@ -283,18 +282,9 @@ export function privateWorldsPort(
       if (!("status" in entered)) await attended(town.tenantId, entered);
       return entered;
     },
-    removed: (context, worldId) =>
-      withClient((client) =>
-        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-          const { rows } = await client.query(
-            "SELECT clockgrove.removal_notice($1,$2,$3) AS removed",
-            [context.tenantId, context.worldId, worldId],
-          );
-          return (rows[0] as { removed: boolean }).removed;
-        }),
-      ),
     enter: async (context, way) => {
-      const entered = await letIn(context, way);
+      const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
+      if (entered === "removed") return entered;
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
     },
@@ -490,11 +480,7 @@ export async function privateWorldAnswer(
         ? { worldId: words(fields.privateWorldId, "privateWorldId") }
         : { invitation: words(fields.invitation, "invitation") },
     );
-    if (
-      !entered &&
-      typeof fields.privateWorldId === "string" &&
-      (await port.removed(context, fields.privateWorldId))
-    )
+    if (entered === "removed")
       return refuse(403, "player-removed", "You were removed from this world.");
     return entered === undefined
       ? refuse(403, "not-invited", "That invitation is not to a world you can enter now.")

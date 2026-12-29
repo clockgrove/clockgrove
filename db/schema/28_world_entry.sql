@@ -124,7 +124,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.open_world(text,text,text,text) TO clockgro
 
 -- Lets the caller into the world their invitation is to (`words`, its digest), or the one they name
 -- (`asked`) when it is open to anyone or they are in it already. No row: they may not enter, and why
--- is not said. An invitation to play makes a watcher or an overseer a player; one to watch lets an overseer
+-- is not said. A removed caller returning by id gets only the removal notice. An invitation to play makes a watcher or an overseer a player; one to watch lets an overseer
 -- watch and takes nothing from a player. `oversee`: an owner of the town whom nobody has let in.
 CREATE FUNCTION clockgrove.enter_world(t text, asked text, words text)
 RETURNS TABLE(entered_world_id text, entered_timeline_id text, entered_space_id text, entered_as text, world_entry text)
@@ -176,7 +176,21 @@ BEGIN
      AND clockgrove.membership_in_force(m) AND l.kind = 'live' AND l.state = 'active'
    -- Players enter a world of many places by its first, which begins with the least space.
    ORDER BY m.space_id COLLATE "C" LIMIT 1;
-  IF NOT FOUND THEN RETURN; END IF;
+  IF NOT FOUND THEN
+    -- A return by id may have no destination token. Only the caller's own
+    -- removal on the active timeline explains a denied return.
+    IF words IS NULL AND EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+      WHERE m.tenant_id=t AND m.world_id=kept.world_id AND m.principal_id=person
+        AND l.kind='live' AND l.state='active'
+        AND clockgrove.membership_in_force(m, true) AND m.banned_at IS NOT NULL
+        AND 'player-removed'=ANY(m.roles)
+    ) THEN
+      RETURN QUERY SELECT NULL::text, NULL::text, NULL::text, 'removed'::text, NULL::text;
+    END IF;
+    RETURN;
+  END IF;
   -- An owner looking in keeps nobody's world from its expiry.
   UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
    WHERE k.tenant_id = t AND k.world_id = kept.world_id AND EXISTS (
