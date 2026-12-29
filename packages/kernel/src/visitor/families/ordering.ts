@@ -50,6 +50,7 @@ import { decideVisitorMobility } from "../mobility.js";
 import { visitorMatches, visitorQuestion } from "../names.js";
 import type { InstalledMap, MobilityState, Visitor } from "../possessions.js";
 import { visitorHandle, visitorItemById } from "../things.js";
+import { exitDenial } from "../ways.js";
 
 /** What a visitor asks to have done; `objectId` is their word for the thing or person, id or name. */
 export type AskedTask =
@@ -124,8 +125,7 @@ function takesExit(
 ): boolean {
   // Nobody is there to give a carrier a leg up or a steady hand.
   if (passageHeld(policy, state, from, exit.name)) return false;
-  if (exit.way?.emptyHanded && held.length) return false;
-  if (exit.way?.high || exit.way?.steady || climbDenial(policy, body, exit)) return false;
+  if (exitDenial(state, from, exit, held) || climbDenial(policy, body, exit)) return false;
   const ways = { from: from as SpaceId, to: exit.to as SpaceId };
   const kind = bodyOf(policy, bodyKind(body));
   return !policy.carrying || !wayDenial(policy, state, kind, held, exit, ways, () => false);
