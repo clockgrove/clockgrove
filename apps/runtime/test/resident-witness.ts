@@ -40,6 +40,10 @@ export async function witness(
       await editVisitorPolicy(source, (p) => ({
         ...p,
         carrying: true,
+        mobility: {
+          ...p.mobility,
+          archetypes: [...p.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
+        },
         entities: p.entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
         ...policy,
       })),
