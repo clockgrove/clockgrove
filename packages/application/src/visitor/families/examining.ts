@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import {
+  actingHolder,
   EXAMINATION_SENSES,
   type ExaminationSense,
   examineThing,
@@ -106,7 +107,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
     ];
     const map = { ...policy, ...(act.installed.facts && { facts: act.installed.facts }) };
     const choices = targets.flatMap(({ id: target, name }) => {
-      const result = examineThing(map, act.current, act, target);
+      const result = examineThing(map, act.current, { ...act, person: actingHolder(act) }, target);
       if (!result.ok) return [];
       return result.choices.map((sense) => {
         const verb = sense === "look" ? "look at" : sense === "listen" ? "listen to" : sense;
@@ -153,7 +154,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
     const looked = examineThing(
       { ...policy, ...facts },
       current,
-      act,
+      { ...act, person: actingHolder(act) },
       examine.target,
       examine.sense,
     );

@@ -7,8 +7,7 @@ import { describeAmount } from "./amounts.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
 import { canCount } from "./body-senses.js";
 import { commonsVisitorMap } from "./commons-map.js";
-import { visibleInjury } from "./damage-matter.js";
-import { describeUseCondition } from "./effects.js";
+import { describeCondition, visitorCondition } from "./condition.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
@@ -26,7 +25,6 @@ import {
   visitorSpace,
 } from "./rooms.js";
 import {
-  ASH_DESCRIPTION,
   indexedItems,
   knownVisitorItem,
   nameReading,
@@ -219,9 +217,12 @@ function look(
         : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
     )
       local.set(id, seen.entity);
+  const named = (view: { name: string; article?: string }) =>
+    view.article ? `${view.article} ${view.name}` : view.name;
   const nameOf = (id: string) => {
     const item = visible?.has(id) && items.itemsOf(id)[0];
-    return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
+    const known = item && knownVisitorItem(policy, visitor, item);
+    return known ? named(known) : "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {
@@ -279,31 +280,28 @@ function look(
         groups.add(item.group);
         return [view];
       }
-      if (!sightless && state.elements?.things[item.id]?.ash)
-        return [{ ...view, description: ASH_DESCRIPTION }];
-      // Its article may count an amount, and its condition is told by sight.
+      // A made amount’s article can reveal a count. Keep only its proper name without sight.
       if (sightless)
         return [
           {
             id: view.id,
             name: view.name,
-            ...("proper" in view && view.proper ? { proper: true as const } : {}),
+            ...(entity.made ? item.proper && { proper: true as const } : nameReading(item)),
             description:
               UNSEEN + (canCount(policy, entity, false) ? describeAmount(policy, entity) : ""),
           },
         ];
-      const { condition, injury } = visibleInjury(policy, entity);
+      const status = visitorCondition(policy, state, entity);
+      if (status.ash) return [{ ...view, description: status.ash }];
+      const { condition, injury } = status;
       return [
         {
           ...view,
           description:
-            view.description +
-            describeAmount(policy, entity) +
-            (injury ? ` It is ${injury}.` : "") +
-            describeUseCondition(condition) +
+            describeCondition(view.description + describeAmount(policy, entity), status) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
-              view.name,
+              named(view),
               nameOf,
             ) +
             (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),

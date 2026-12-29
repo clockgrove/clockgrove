@@ -2,7 +2,7 @@
   "test/adapters.journey.test.ts": {
     "tier": 0,
     "seconds": 0.9,
-    "claim": "The Rekognition, Anthropic, OpenAI and gateway judge adapters map recorded answers offline to exact findings, words and costs, send the bytes under a neutral name, reject on abort, and stay replaceable behind their ports."
+    "claim": "The Rekognition, Anthropic, Deepgram and gateway judge adapters map recorded answers offline to exact findings, words and costs, send the bytes without player filenames, reject on abort, and stay replaceable behind their ports."
   },
   "test/cleaning.journey.test.ts": {
     "tier": 0,

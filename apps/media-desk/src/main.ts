@@ -22,6 +22,7 @@ import {
   type MakingConfig,
   price,
   readMaking,
+  transcriptionModel,
 } from "@clockgrove/media-factory/settings.js";
 import { readAuthored } from "./authored.js";
 import { createDesk, type Desk } from "./desk.js";
@@ -148,7 +149,6 @@ export function readConfig(env: Env): DeskConfig {
           anthropicKey: need("ANTHROPIC_API_KEY", "uploads"),
           describeModel: need("MEDIA_DESK_DESCRIBE_MODEL", "uploads"),
           describePrice: need("MEDIA_DESK_DESCRIBE_PRICE", "uploads"),
-          openaiKey: need("OPENAI_API_KEY", "uploads"),
           transcribeModel: need("MEDIA_DESK_TRANSCRIBE_MODEL", "uploads"),
           transcribeBilling: need("MEDIA_DESK_TRANSCRIBE_BILLING", "uploads"),
           judgeModel: need("MEDIA_DESK_JUDGE_MODEL", "uploads"),
@@ -215,7 +215,6 @@ export function readConfig(env: Env): DeskConfig {
             anthropicKey: names.anthropicKey ?? "",
             describeModel: names.describeModel ?? "",
             describePrice: names.describePrice ?? "",
-            openaiKey: names.openaiKey ?? "",
             transcribeModel: names.transcribeModel ?? "",
             transcribeBilling: names.transcribeBilling ?? "",
             gatewayKey: names.gatewayKey ?? "",
@@ -286,8 +285,8 @@ function uploadsConfig(env: Env, names: Readonly<Record<string, string>>): Uploa
       ),
     },
     transcribe: {
-      apiKey: value("openaiKey"),
-      model: value("transcribeModel"),
+      apiKey: value("gatewayKey"),
+      model: transcriptionModel(value("transcribeModel")),
       billing: billing(value("transcribeBilling")),
     },
     judge: {

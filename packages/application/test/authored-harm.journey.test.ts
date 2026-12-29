@@ -25,11 +25,13 @@ it("leaves the same glass and loose contents after an authored break or a blow",
           : t,
       ),
     }));
-    const broke = await world.act(
-      "ada",
-      "visitor.use",
-      authored ? strike(targetId) : { action: { kind: "hit", toolId, targetId } },
-    );
+    const use = authored ? strike(targetId) : { action: { kind: "hit", toolId, targetId } };
+    const warning = await world.act("ada", "visitor.use", use);
+    expect(warning.code).toBe("confirmation-required");
+    const broke = await world.act("ada", "visitor.use", {
+      ...use,
+      confirmCommandId: warning.commandId,
+    });
     expect(broke.refusal).toBeUndefined();
     expect(world.thing(targetId)).toBeUndefined();
     expect(
@@ -66,8 +68,12 @@ it("shows the worse injury and mends from it even after an earlier repair", asyn
     expect(examined.facts.filter((f) => f.fact === "condition").map((f) => f.value)).toEqual([
       value,
     ]);
+    const action = { kind: "mend", toolId, targetId, materialId };
+    const warning = await world.act("ada", "visitor.use", { action });
+    expect(warning.code).toBe("confirmation-required");
     const mend = await world.act("ada", "visitor.use", {
-      action: { kind: "mend", toolId, targetId, materialId },
+      action,
+      confirmCommandId: warning.commandId,
     });
     expect(mend.refusal).toBeUndefined();
     expect(world.thing(targetId)?.damage?.step).toBe("whole");

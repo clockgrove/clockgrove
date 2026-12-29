@@ -163,6 +163,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readEarlierPlaces,
   readMemberships,
   readTimelineClockPolicy,
   rememberVisitorLook,
@@ -1197,7 +1198,7 @@ export class PostgreSqlCommandOwner {
 
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
-    await requireVisitor(this.client, authorization, visitor);
+    const earlier = await readEarlierPlaces(this.client, authorization, visitor);
     const { principalId } = authorization;
     const visitors = visitorsOf(state.document.state);
     const body = visitors.body({ ...visitor, principalId });
@@ -1210,10 +1211,16 @@ export class PostgreSqlCommandOwner {
       body?.spaceId ?? undefined,
     );
     const senses = sensesOf(visitors, { ...visitor, principalId });
-    const places = visitorPlaces(policy, state.document.state, body, {
-      personaId: visitor.personaId,
-      senses,
-    });
+    const places = visitorPlaces(
+      policy,
+      state.document.state,
+      body,
+      {
+        personaId: visitor.personaId,
+        senses,
+      },
+      earlier,
+    );
     return { version: 1, ...scope, places };
   }
 

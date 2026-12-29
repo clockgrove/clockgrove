@@ -1,5 +1,5 @@
 {
-  "note": "Hand-recorded from each API's documented response shape (the SDK response types of @aws-sdk/client-rekognition 3.1195.0, @anthropic-ai/sdk and openai 7.80.0, and the @clockgrove/model-gateway DecisionOutcome), because no live key is used.",
+  "note": "Deepgram is the Vercel AI Gateway response for “Red lantern. Yellow cat.” with five seconds of silence between phrases, recorded 2026-12-28 without routing and cost metadata. Other responses are hand-written from documented API shapes.",
   "rekognition": {
     "RekognitionService.DetectModerationLabels": {
       "ModerationLabels": [
@@ -110,9 +110,17 @@
       "cache_read_input_tokens": 0
     }
   },
-  "openai": {
-    "text": "Meet me by the old mill at noon.",
-    "usage": { "type": "duration", "seconds": 12 }
+  "deepgram": {
+    "text": "red lantern yellow cat",
+    "segments": [
+      { "text": "red", "startSecond": 0.16, "endSecond": 0.79999995 },
+      { "text": "lantern", "startSecond": 0.79999995, "endSecond": 1.76 },
+      { "text": "yellow", "startSecond": 7.3599997, "endSecond": 7.9199996 },
+      { "text": "cat", "startSecond": 7.9199996, "endSecond": 8.4 }
+    ],
+    "language": "en",
+    "durationInSeconds": 8.68,
+    "warnings": []
   },
   "gateway": {
     "status": "completed",

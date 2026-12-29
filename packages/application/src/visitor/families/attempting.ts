@@ -9,10 +9,10 @@ import {
   type AmountLoss,
   createWorldState,
   type LifecyclePolicy,
-  personaHolder,
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideVisitorReferee,
   decideVisitorRefereeFound,
   lookAsVisitor,
@@ -776,8 +776,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
-        (referee.toolId ?? referee.targetId) !== undefined &&
-        tooTired(act, personaHolder(act.personaId));
+        (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
       return tired || prepare(act, context, referee);
     }
     const { answer } = decision;
@@ -826,7 +825,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         )
       : undefined;
     if (support && !support.ok) return { ...refused(support), referee: settled.evidence };
-    const person = personaHolder(act.personaId);
+    const person = actingHolder(act);
     if (transition) {
       const tired = tooTired(act, person);
       if (tired) return { ...tired, referee: settled.evidence };
@@ -835,7 +834,6 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         transition.condition,
         {
           use: "strike",
-          breaking: true,
           ...(transition.killed && { killed: true }),
         },
         support?.notices,

@@ -51,6 +51,11 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     );
   const led = onLead(state, spaceId, inventory);
   const self = visitor.asked && entities.get(visitor.personaId as string as ObjectId);
+  if (visitor.resident && self) {
+    if (staysInRoom(policy, self)) return refuse("space-only", "You cannot leave this room.");
+    const denied = exit && climbDenial(policy, self, exit);
+    if (denied) return refuse("will-not-climb", denied);
+  }
   const walkers = self ? [self, ...led] : led;
   const cargo = (walker: WorldEntity): readonly ObjectId[] => [
     ...(children.get(walker.objectId) ?? []),

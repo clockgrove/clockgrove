@@ -116,6 +116,7 @@ export {
   type MediaDeletionScope,
   passedAtDesk,
   presentVisitors,
+  readEarlierPlaces,
   readGameTable,
   requireAbsentVisitor,
   requireVisitor,

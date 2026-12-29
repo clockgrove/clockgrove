@@ -96,10 +96,22 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     await one.before?.(world, token);
     const before = (await events()).length;
     const from = passesTime === undefined ? 0 : await now();
-    const { structured } = await world.call("shared_attempt", { token, text: words });
-    expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
-      outcome: { status: "committed", ruling: { changed: true, disclosure } },
-    });
+    const { structured, value } = await world.call("shared_attempt", { token, text: words });
+    if (one.confirm) {
+      expect(structured).toMatchObject({
+        outcome: { status: "refused", code: "confirmation-required", confirm: expect.any(String) },
+      });
+      expect((await events()).length).toBe(before);
+      const accepted = await world.call(one.confirm.tool, {
+        token,
+        ...one.confirm.fields,
+        confirm: value.outcome.confirm,
+      });
+      expect(accepted.structured).toMatchObject({ outcome: { status: "committed" } });
+    } else
+      expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
+        outcome: { status: "committed", ruling: { changed: true, disclosure } },
+      });
     const since = (await events()).slice(before);
     // Choosing the act took nothing: only the act itself did.
     if (passesTime !== undefined) expect((await now()) - from, family).toBe(passesTime);
@@ -108,9 +120,10 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
       : since;
     expect(recorded, family).toMatchObject(records);
     if (picks.kind !== "act") continue;
-    expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });
+    if (!one.confirm)
+      expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });
     // The choice is kept with the attempt, whose own command recorded nothing in the world.
-    const command = String(recorded[0]!.command);
+    const command = one.confirm ? value.outcome.confirm : String(recorded[0]!.command);
     expect(command).toMatch(/:act$/u);
     const [kept] = await read(
       "SELECT inputs->'referee' AS referee FROM clockgrove.authority_decisions WHERE command_id=$1",

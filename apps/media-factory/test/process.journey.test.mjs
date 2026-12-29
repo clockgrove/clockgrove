@@ -15,7 +15,7 @@ import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
 
 const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 60000 },
-  reader: { maxMicrousd: 5000 },
+  reader: { maxMicrousd: 20000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
   check: { maxMicrousd: 544 },
@@ -37,7 +37,7 @@ const photo = {
 const sound = {
   ...policy,
   kind: "sound",
-  transcribe: "recorded",
+  transcribe: "deepgram/nova-3",
   billing: { kind: "duration", microusdPerMinute: 1000 },
 };
 async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
@@ -57,7 +57,6 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
         AWS_REGION: "us-east-1",
         ANTHROPIC_API_KEY: randomUUID(),
       });
-    if (body.kind === "sound") env.OPENAI_API_KEY = randomUUID();
   }
   const start = performance.now();
   const task = promisify(execFile)(command, [job], {

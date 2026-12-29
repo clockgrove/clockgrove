@@ -27,6 +27,7 @@ export interface Taker {
   readonly spaceId: SpaceId;
   readonly senses?: VisitorSenses;
   readonly asked?: { readonly by: WorldPersonaId };
+  readonly resident?: boolean;
   /** All who do it together, when it is one act of several. */
   readonly together?: readonly Holder[];
 }
@@ -48,14 +49,16 @@ export function withOwners<Map extends VisitorMap>(
  * Whoever does an act: all who do it together, else the visitor, or, when they asked a character, it
  * and the visitor both.
  */
-const doers = ({ personaId, asked, together }: Taker): readonly Holder[] =>
+const doers = ({ personaId, asked, together, resident }: Taker): readonly Holder[] =>
   together ??
-  (asked === undefined
-    ? [{ kind: "persona", personaId }]
-    : [
-        { kind: "character", objectId: personaId as string as ObjectId },
-        { kind: "persona", personaId: asked.by },
-      ]);
+  (resident
+    ? [{ kind: "character", objectId: personaId as string as ObjectId }]
+    : asked === undefined
+      ? [{ kind: "persona", personaId }]
+      : [
+          { kind: "character", objectId: personaId as string as ObjectId },
+          { kind: "persona", personaId: asked.by },
+        ]);
 
 /** Whether the visitor cannot tell `id` is there: it is unfound, or something shut holds it. */
 function hidden(

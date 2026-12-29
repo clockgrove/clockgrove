@@ -1044,17 +1044,19 @@ export async function runLocalWorld(
                   }),
               mcp: mcpFixtureEndpoints(),
             });
-            // A running local world looks once a minute, as its private games do: for its media desk, and
-            // for news to signal to a client it lists.
-            let syncing = Promise.resolve();
+            // Keep draining earlier uploads even when this session takes no files.
+            // Skip a tick if the previous pass is still using the Worker.
+            let syncing: Promise<void> | undefined;
+            const recover = async () => {
+              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+            };
             const catchUp = setInterval(() => {
-              syncing = syncing
-                .then(async () => {
-                  await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
-                })
-                .catch(() => undefined);
+              syncing ??= recover()
+                .catch(() => undefined)
+                .finally(() => {
+                  syncing = undefined;
+                });
             }, 60_000);
-            if (!options.mediaDesk && !options.clientOrigins?.length) clearInterval(catchUp);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

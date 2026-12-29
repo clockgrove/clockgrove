@@ -37,6 +37,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
   syncMediaDesk,
@@ -349,12 +350,15 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for the world's media desk and signals of news. */
+  /** Nothing fires a cron here: `world.ts` runs this for media recovery and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
-    const [desk, news] = await Promise.allSettled([syncMediaDesk(env), signalNews(env)]);
-    for (const { status, reason } of [desk, news] as PromiseRejectedResult[])
-      if (status === "rejected") throw reason;
+    const results = await Promise.allSettled([
+      recoverPlayerMedia(env),
+      syncMediaDesk(env),
+      signalNews(env),
+    ]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   },
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);

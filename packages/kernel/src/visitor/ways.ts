@@ -1,7 +1,7 @@
 // package-export: *
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
+import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial } from "../together.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
@@ -180,17 +180,15 @@ export function moveDenial(
   { policy, state, personaId, senses }: Walker & { readonly policy: CarryingMap },
   moved: Extract<VisitorTransition, { kind: "moved" }>,
   inventory: readonly string[],
+  person: Holder = personaHolder(personaId),
 ) {
   const exit = policy.spaces
     .find(({ id }) => id === moved.fromSpaceId)
     ?.exits.find(({ name }) => name === moved.exit);
   if (!exit) return;
-  if (
-    exit.way?.emptyHanded &&
-    (inventory.length || borneBy(state, personaHolder(personaId), moved.fromSpaceId))
-  )
+  if (exit.way?.emptyHanded && (inventory.length || borneBy(state, person, moved.fromSpaceId)))
     return { code: "state-condition", reason: "You must carry nothing to go that way." };
-  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, person);
   if (denied) return denied;
   if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
     return { code: "state-condition", reason: exit.requires.reason };

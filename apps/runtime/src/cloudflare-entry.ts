@@ -233,7 +233,7 @@ import { storeLivingReport } from "./living-reports.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
-import { containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
+import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import {
   carriesAsset,
   type MediaDeskPort,
@@ -292,6 +292,7 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
+import { sweepPlayerMedia } from "./player-media-store.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -597,6 +598,31 @@ function mediaStore(
     );
 }
 
+export class MediaCheckDO extends DurableObject<RuntimeEnvironment> {
+  private readonly handle;
+  constructor(state: { container: FactoryState["container"] }, env: RuntimeEnvironment) {
+    super(state, env);
+    const credentials: Record<string, string> = {};
+    for (const name of [
+      "ANTHROPIC_API_KEY",
+      "OPENAI_API_KEY",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_REGION",
+      "AWS_SESSION_TOKEN",
+    ] as const) {
+      const value = env[name];
+      if (value) credentials[name] = value;
+    }
+    if (env.VERCEL_AI_GATEWAY_API_KEY)
+      credentials.AI_GATEWAY_API_KEY = env.VERCEL_AI_GATEWAY_API_KEY;
+    this.handle = checkSlot(state.container, credentials);
+  }
+  fetch(request: Request) {
+    return this.handle(request);
+  }
+}
+
 export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
   private readonly handle;
   constructor(
@@ -790,6 +816,16 @@ async function deleteErasedObjects(
   for (const key of keys) await workersR2Eraser(bucket).delete(key);
   await withClientTransaction(client, authorization ? { authorization } : {}, () =>
     erasedObjectsDeleted(client, keys),
+  );
+}
+
+/** Recovery continues even after uploads are disabled or the originating world is gone. */
+export async function recoverPlayerMedia(env: RuntimeEnvironment) {
+  const connection = env.HYPERDRIVE?.connectionString;
+  if (!connection) return;
+  const storage = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+  await withHyperdrivePostgreSqlClient(connection, (client) =>
+    sweepPlayerMedia((run) => run(client), storage),
   );
 }
 
@@ -2547,6 +2583,14 @@ export interface RuntimeEnvironment {
   /** Private one-job command binding and world-owned policy. */
   readonly MEDIA_FACTORY?: { fetch: typeof fetch };
   readonly WORLD_MEDIA?: string;
+  readonly MEDIA_CHECK_CONTAINERS?: DurableObjectNamespace<{
+    fetch(request: Request): Promise<Response>;
+  }>;
+  readonly OPENAI_API_KEY?: string;
+  readonly AWS_ACCESS_KEY_ID?: string;
+  readonly AWS_SECRET_ACCESS_KEY?: string;
+  readonly AWS_REGION?: string;
+  readonly AWS_SESSION_TOKEN?: string;
   readonly MEDIA_CONTAINERS?: DurableObjectNamespace<{
     fetch(request: Request): Promise<Response>;
   }>;
@@ -5296,6 +5340,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings,
     moderationRetention,
     deletedMedia,
+    playerMedia,
     expiredWorlds,
     mediaDesk,
     searchSweep,
@@ -5310,6 +5355,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
     sweepDeletedMedia(env),
+    recoverPlayerMedia(env),
     expireKeptWorlds(env),
     syncMediaDesk(env),
     syncMediaSearch(env),
@@ -5324,6 +5370,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
+  if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (mediaDesk.status === "rejected") throw mediaDesk.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;

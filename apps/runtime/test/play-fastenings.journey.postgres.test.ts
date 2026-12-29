@@ -83,7 +83,10 @@ it("lists and performs plain fastening and damage acts without a model", async (
     targetId: desk,
     materialId: "beacon.axe-01",
   });
-  const repaired = await play({ kind: "mend", ...tools, materialId: "beacon.axe-01" });
+  const mend = { kind: "mend", ...tools, materialId: "beacon.axe-01" };
+  const warning = (await call("play_act", { token, action: mend })).value.outcome;
+  expect(warning.code).toBe("confirmation-required");
+  const repaired = await play({ ...mend, confirm: warning.confirm });
   expect(repaired.may.act).not.toContainEqual({
     kind: "mend",
     toolId: hammer,

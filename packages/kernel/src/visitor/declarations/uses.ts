@@ -4,6 +4,7 @@ declare module "../map.js" {
     readonly heldToolUses?: readonly ObjectUse[];
     readonly targetUses?: readonly ObjectUse[];
     readonly visitorUses?: readonly ObjectUse[];
+    readonly protected?: boolean;
     readonly irreversible?: boolean;
     readonly irreversibleUses?: readonly ObjectUse[];
   }

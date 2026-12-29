@@ -16,6 +16,8 @@ declare module "../family.js" {
     readonly place: {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly description: unknown;
     };
     readonly withoutHearing?: true;
@@ -23,11 +25,15 @@ declare module "../family.js" {
     readonly things: readonly {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly description: unknown;
     }[];
     readonly people: readonly {
       readonly id: unknown;
       readonly name: unknown;
+      readonly article?: unknown;
+      readonly proper?: unknown;
       readonly kind: unknown;
       readonly carrying?: readonly unknown[];
     }[];
@@ -51,7 +57,12 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
     },
   },
   answered({ value }) {
-    const found = list(value.found).map(({ id, name }) => ({ id, name }));
+    const found = list(value.found).map(({ id, name, proper, article }) => ({
+      id,
+      name,
+      proper,
+      article,
+    }));
     return {
       ...(found.length && { found }),
       ...(value.lightChanged === true && { lightChanged: true }),
@@ -78,7 +89,13 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       light: { order: 11, value: (seen) => seen.light },
       place: {
         order: 10,
-        value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
+        value: ({ spaceId, name, description, proper, article }) => ({
+          id: spaceId,
+          name,
+          description,
+          proper,
+          article,
+        }),
       },
       withoutHearing: {
         order: 16,
@@ -92,9 +109,11 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       things: {
         order: 30,
         value: (seen) =>
-          list(seen.entities).map(({ id, name, description, container, lit }) => ({
+          list(seen.entities).map(({ id, name, proper, article, description, container, lit }) => ({
             id,
             name,
+            proper,
+            article,
             description,
             container,
             lit,
@@ -104,9 +123,11 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       people: {
         order: 60,
         value: (seen) =>
-          list(seen.people).map(({ id, name, kind, carrying }) => ({
+          list(seen.people).map(({ id, name, proper, article, kind, carrying }) => ({
             id,
             name,
+            proper,
+            article,
             kind,
             ...(Array.isArray(carrying) && { carrying }),
           })),
