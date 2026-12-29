@@ -44,18 +44,22 @@ async function play(end: "strike" | "drop") {
   const next = await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } });
   expect(next.refusal).toBeUndefined();
   expect(world.thing(objectId)?.heldBy).toEqual({ kind: "persona", personaId: "visitor-person-1" });
-  return turn.types.filter((type) => type === "visitor.mobility" || type === "visitor.commons");
+  return turn.events.flatMap(({ type, payload }) => {
+    if (type === "visitor.mobility") return [type];
+    const { fact } = payload as { fact?: { action: string; personaId: string } };
+    return type === "visitor.commons" && fact?.action === "game-pass" ? [fact.personaId] : [];
+  });
 }
 
 it("passes after exhausting moves and lets the player take the hammer", async () => {
   expect(await play("strike")).toEqual([
-    "visitor.commons",
+    "visitor-person-1",
     "visitor.mobility",
     "visitor.mobility",
-    "visitor.commons",
+    "beacon.master",
   ]);
 });
 
 it("prepares a legal drop by picking up the hammer first", async () => {
-  expect(await play("drop")).toEqual(["visitor.commons", "visitor.mobility", "visitor.mobility"]);
+  expect(await play("drop")).toEqual(["visitor-person-1", "visitor.mobility", "visitor.mobility"]);
 });
