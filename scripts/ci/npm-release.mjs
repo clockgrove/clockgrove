@@ -13,11 +13,13 @@ import { basename, join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const client = "@clockgrove/client";
+const factory = "@clockgrove/media-factory";
 const tools = "clockgrove";
 const generator = "create-clockgrove";
 /** Release order: the generator embeds the toolchain, so the toolchain is decided first. */
 const PACKAGES = [
   [client, "packages/client"],
+  [factory, "apps/media-factory"],
   [tools, "packages/world-toolchain"],
   [generator, "packages/create-clockgrove"],
 ];
@@ -128,7 +130,7 @@ async function files(directory) {
  * and the toolchain's source revision in the top manifest. Nested archives compare by contents,
  * since npm versions order their entries differently. Exported for its regression test.
  */
-export async function sameContents(left, right, scratch, stamped = true) {
+export async function sameContents(left, right, scratch, stamped = true, paired = false) {
   const trees = [];
   for (const archive of [left, right]) {
     const directory = await mkdtemp(join(scratch, "contents-"));
@@ -147,6 +149,8 @@ export async function sameContents(left, right, scratch, stamped = true) {
     if (stamped && path === "package/package.json") {
       const [m, n] = [p, q].map((text) => {
         const { version, clockgroveRevision, ...rest } = JSON.parse(text);
+        // Only disregard the pin when both the current and previous pairs were checked.
+        if (paired) delete rest.clockgroveMediaVersion;
         return JSON.stringify(rest);
       });
       if (m !== n) return false;
@@ -166,12 +170,27 @@ async function stamp(directory, version) {
 function pack(name, directory, output, toolchain) {
   execFileSync(
     process.execPath,
-    [join(directory, "release/pack.mjs"), output, ...(name === generator ? [toolchain] : [])],
+    [
+      name === factory ? "scripts/ci/media-factory-pack.mjs" : join(directory, "release/pack.mjs"),
+      output,
+      ...(name === generator ? [toolchain] : []),
+    ],
     { stdio: "inherit" },
   );
 }
 
-async function verify(file, name, version, toolchain) {
+function matchesFactory(cli, media) {
+  const { clockgroveRevision, clockgroveMediaVersion } = manifestOf(cli);
+  const manifest = manifestOf(media);
+  return (
+    manifest.name === factory &&
+    manifest.version === clockgroveMediaVersion &&
+    /^[0-9a-f]{40}$/u.test(clockgroveRevision) &&
+    manifest.clockgroveRevision === clockgroveRevision
+  );
+}
+
+async function verify(file, name, version, toolchain, media) {
   const checksum = `${await digest(file)}  ${basename(file)}\n`;
   assert.equal(await readFile(`${file}.sha256`, "utf8"), checksum);
   const manifest = manifestOf(file);
@@ -179,6 +198,8 @@ async function verify(file, name, version, toolchain) {
   assert.equal(manifest.version, version);
   assert.equal(manifest.private, undefined);
   assert.equal(manifest.repository.url, "git+https://github.com/clockgrove/clockgrove.git");
+  if (name === tools)
+    assert.ok(media && matchesFactory(file, media), "The toolchain requires its engine's factory");
   if (name === generator) {
     assert.equal(manifest.dependencies[tools], manifestOf(toolchain).version);
     assert.equal(
@@ -215,6 +236,7 @@ function npmPublish(file, preview) {
 
 async function dryRun(output) {
   let toolchain;
+  let media;
   for (const [name, directory] of PACKAGES) {
     const { version } = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
     const file = join(output, archiveName(name, version));
@@ -225,11 +247,12 @@ async function dryRun(output) {
       execFileSync(process.execPath, ["packages/client/release/verify.mjs", file], {
         stdio: "inherit",
       });
-    const manifest = await verify(file, name, version, toolchain);
+    const manifest = await verify(file, name, version, toolchain, media);
     // The publish job receives only the verified archives and installs no dependencies.
     const { checkPage } = await import("./npm-page.mjs");
     checkPage(file, manifest, directory);
     if (name === client) execFileSync("node_modules/.bin/attw", [file], { stdio: "inherit" });
+    if (name === factory) media = file;
     if (name === tools) toolchain = file;
     npmPublish(file, true);
   }
@@ -237,7 +260,9 @@ async function dryRun(output) {
 
 async function build(output, scratch) {
   const staged = [];
+  let previousMedia;
   let toolchain;
+  let media;
   for (const [name, directory] of PACKAGES) {
     const versions = await publishedVersions(name);
     const latest = latestRelease(versions);
@@ -248,14 +273,38 @@ async function build(output, scratch) {
     if (name === generator)
       await writeFile(`${file}.sha256`, `${await digest(file)}  ${basename(file)}\n`);
     const previous = latest && (await publishedArchive(name, latest, scratch));
-    if (previous && (await sameContents(file, previous, scratch))) {
-      console.log(`${name}@${latest} on npm already holds this build`);
-      await stamp(directory, latest);
-      await rm(file);
-      await rm(`${file}.sha256`);
-      if (name === tools) toolchain = previous;
+    // Decide the factory and CLI together. A change in either needs both stamped
+    // from this HEAD, even when the two npm version sequences differ.
+    if (name === factory) {
+      await verify(file, name, version, toolchain, media);
+      media = file;
+      previousMedia = previous;
       continue;
     }
+    const pair = name === tools;
+    const unchanged =
+      previous &&
+      (!pair ||
+        (previousMedia &&
+          matchesFactory(previous, previousMedia) &&
+          matchesFactory(file, media) &&
+          (await sameContents(media, previousMedia, scratch)))) &&
+      (await sameContents(file, previous, scratch, true, pair));
+    if (unchanged) {
+      console.log(`${name}@${latest} on npm already holds this build`);
+      await stamp(directory, latest);
+      if (pair) {
+        toolchain = previous;
+        await stamp("apps/media-factory", manifestOf(previousMedia).version);
+      }
+      for (const unused of pair ? [file, media] : [file]) {
+        await rm(unused);
+        await rm(`${unused}.sha256`);
+      }
+      continue;
+    }
+    if (pair)
+      staged.push({ name: factory, version: manifestOf(media).version, file: basename(media) });
     if (name === client) {
       execFileSync(process.execPath, ["packages/client/release/verify.mjs", file], {
         stdio: "inherit",
@@ -264,7 +313,7 @@ async function build(output, scratch) {
         stdio: "inherit",
       });
     }
-    await verify(file, name, version, toolchain);
+    await verify(file, name, version, toolchain, media);
     if (name === tools) toolchain = file;
     console.log(`${name}@${version} will be published (npm's latest is ${latest ?? "none"})`);
     staged.push({ name, version, file: basename(file) });
@@ -277,6 +326,7 @@ async function publish(output, scratch) {
   const staged = JSON.parse(await readFile(join(output, "release.json"), "utf8"));
   assert.ok(staged.length > 0);
   let toolchain;
+  let media;
   for (const { name, version, file: archive } of staged) {
     assert.ok(
       PACKAGES.some(([known]) => known === name),
@@ -285,7 +335,7 @@ async function publish(output, scratch) {
     const file = join(output, archive);
     if (name === generator)
       toolchain ??= await publishedArchive(tools, manifestOf(file).dependencies[tools], scratch);
-    await verify(file, name, version, toolchain);
+    await verify(file, name, version, toolchain, media);
     assert.ok(
       isNewRelease(version, await publishedVersions(name)),
       `${name}@${version} is not new`,
@@ -295,6 +345,7 @@ async function publish(output, scratch) {
         stdio: "inherit",
       });
     npmPublish(file, false);
+    if (name === factory) media = file;
     if (name === tools) toolchain = file;
   }
   // The next run's build reads npm; hold this run's concurrency group until npm serves every
