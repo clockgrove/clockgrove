@@ -104,8 +104,16 @@ export function floatingLevels(state: WorldState, policy: Pick<WorldBehaviorPoli
 }
 
 /** A displaced post leaves its bearing point behind even after it comes ashore. */
-export function* driftingSupports(state: WorldState, afloat: (id: string) => boolean) {
-  if (!state.elements?.waters || !state.structure) return;
+export function* driftingSupports(
+  state: WorldState,
+  policy: Pick<WorldBehaviorPolicy, "amounts">,
+  afloat?: (id: string) => boolean,
+) {
+  if (!state.elements?.waters || !state.structure?.length) return;
+  if (!afloat) {
+    const levels = floatingLevels(state, policy);
+    afloat = (id) => !!levels?.has(id);
+  }
   const waters = new Set(state.elements.waters.map((body) => body.spaceId));
   for (const { id, standingAt, build } of state.structure) {
     const thing = findEntity(state.entities, id);

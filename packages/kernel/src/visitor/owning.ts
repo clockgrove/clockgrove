@@ -121,7 +121,7 @@ const unseenProperty = {
     "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
 } as const;
 
-function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
+export function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
   return (
     !!visitorItemById(policy, id) &&
     visitorRoomSight(policy, taker.spaceId, state, taker.senses).visible &&

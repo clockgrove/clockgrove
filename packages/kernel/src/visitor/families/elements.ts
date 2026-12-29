@@ -16,7 +16,7 @@ import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
-import { consentDenial, fireDenial } from "../owning.js";
+import { consentDenial, fireDenial, visible } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -83,7 +83,12 @@ export function decideVisitorElement(
         protectedLoad = plan;
         return true;
       }
-      if (plan?.ok) forecast = plan.changes.map((change) => ({ change }));
+      if (plan?.ok && plan.changes.length) {
+        // A visible load may have another support burning out of sight.
+        const known = alight.filter((key) => visible(policy, state, visitor, key));
+        const seen = known.length === alight.length ? plan : endangered(map, current, id, known);
+        if (seen?.ok) forecast = seen.changes.map((change) => ({ change }));
+      }
       if (!policy.consent) return false;
       protectedLoad = fireDenial(
         policy,

@@ -9,6 +9,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { ElementWorld } from "../elements.js";
+import { settlingOrder } from "../structures.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { settleExposure } from "../visitor/damage.js";
@@ -131,9 +132,19 @@ export function structuralExposure(
   }
   // Settle flotation before burn-through so a simultaneous fire cannot take
   // credit for the loss. Shallow water can already lift a loose support.
-  for (const id of driftingSupports(state, (id) => scene.where.get(id)?.floatingAt !== undefined)) {
-    absent.add(id);
-    if (!accept(id, "water")) absent.delete(id);
+  const floating = new Set(
+    driftingSupports(state, policy, (id) => scene.where.get(id)?.floatingAt !== undefined),
+  );
+  if (floating.size) {
+    // A load that is itself afloat cannot fall when its post lifts.
+    const supporting = new Set(
+      state.structure.flatMap((part) => [...part.restsOn, ...part.joinedTo]),
+    );
+    for (const { id } of settlingOrder(state.structure).reverse()) {
+      if (!floating.has(id)) continue;
+      absent.add(id);
+      if (supporting.has(id) && !accept(id, "water")) absent.delete(id);
+    }
   }
   return {
     scene: {

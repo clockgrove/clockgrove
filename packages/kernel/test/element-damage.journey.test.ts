@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Each lost support settles its own load at exposure, with consent, witnesses, replay and undo.
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
@@ -15,6 +15,7 @@ import { executeWorldKernel, LiveWorld } from "../src/index.js";
 import { visitorsOf } from "../src/visitor/bodies.js";
 import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
+import { decideRestore } from "../src/visitor/restore.js";
 import { initialWorldElements } from "../src/world/elements.js";
 import { advanceInput, environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 import { movementInput, startPayload } from "./spatial.scenario.js";
@@ -363,6 +364,15 @@ it.each(["afloat", "displaced"])(
     });
     expect(findEntity(run.world.state.entities, "post")?.damage).toBeUndefined();
     expect(run.events.reduce(reduceWorldEvent, state)).toEqual(run.world.state);
+    expect(
+      decideRestore(
+        map,
+        { state: run.world.state, possessions: [] },
+        "ann" as WorldPersonaId,
+        "deck" as ObjectId,
+        "restore" as EventId,
+      ),
+    ).toMatchObject({ ok: false, code: "missing-support", supports: ["post"] });
   },
 );
 
