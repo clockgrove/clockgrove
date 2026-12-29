@@ -52,7 +52,6 @@ export function registerPlayerActs() {
           };
         await accepted(response);
       }
-      await claim?.held();
       const outcome = response.ok
         ? { status: "committed", text: "Writing left." }
         : shared.refused(response.status, await parsed(response));
