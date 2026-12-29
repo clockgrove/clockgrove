@@ -58,6 +58,30 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
+### Preview your media
+
+Run these from the folder containing `pack/` and `picture/look.json`. Substitute a place name or id
+from your visitor policy. Use `--pack DIR` or `--media-file picture/style.json` for other paths.
+
+```sh
+npx clockgrove media draw "Chart gallery" --out gallery.png
+npx clockgrove media sound "Chart gallery"
+npx clockgrove media check gallery.png
+npx clockgrove media check voice-memo.m4a
+npx clockgrove media paint "Chart gallery" --limit-microusd 100000
+npx clockgrove media line "Welcome home." --limit-microusd 10000
+```
+
+![Chart gallery in ink, between the hall and lantern room](lighthouse.png)
+
+The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
+
+Paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.10 and $0.01 above). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
+Keep the full limit reserved if spending is unknown. A refused painting can return the drawing.
+Check prints the open-world refusal or accepted words using your pack’s filters.
+It defaults to zero budget. To send M4A audio to providers, supply the same key and limit. Photos default to off. Also pass `--allow-unmatched-photos` and set `ANTHROPIC_API_KEY`, `AWS_REGION`,
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+
 ### Playtest a world
 
 With Claude Code on PATH and `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` set, run

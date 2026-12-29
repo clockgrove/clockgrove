@@ -1,0 +1,89 @@
+// test-tier: 1
+// test-seconds: 23
+// test-claim: An installed author can follow the illustrated media guide with a real pack and capped spending.
+// test-reason: Install both release archives and exercise native drawing, mixing and upload checks through npx.
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { expect, it, onTestFinished } from "vitest";
+import { installToolchain } from "./installed-runtime.js";
+import { mediaRegistry } from "./media-registry.js";
+
+it("previews the Chart gallery and reports player refusals and spending from the packed guide", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "media-guide-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const root = resolve(import.meta.dirname, "../../..");
+  const fixtures = join(root, "apps/media-desk/test/fixtures");
+  const [registry] = await Promise.all([
+    mediaRegistry(cwd),
+    installToolchain(cwd),
+    cp(join(root, "examples/world-packs/shared-lighthouse"), join(cwd, "pack"), {
+      recursive: true,
+    }),
+    cp(join(fixtures, "pictures/ink/picture"), join(cwd, "picture"), { recursive: true }),
+    cp(join(fixtures, "voice-memo.m4a"), join(cwd, "voice-memo.m4a")),
+  ]);
+  const installed = join(cwd, "node_modules/clockgrove");
+  const guide = await readFile(join(installed, "README.md"), "utf8");
+  function run(args: string[], key = "") {
+    const command = [
+      "npx",
+      "clockgrove",
+      "media",
+      ...args.map((a) => (a.includes(" ") ? JSON.stringify(a) : a)),
+    ].join(" ");
+    if (!key) expect(guide.split("\n")).toContain(command);
+    return promisify(execFile)("npx", ["clockgrove", "media", ...args], {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: cwd, ...registry, AI_GATEWAY_API_KEY: key },
+      encoding: "utf8",
+    });
+  }
+  const place = "Chart gallery";
+  const here = "You are in Chart gallery, in daylight.";
+  expect(guide).toContain("](lighthouse.png)");
+  expect((await run(["draw", place, "--out", "gallery.png"])).stdout).toBe(
+    here +
+      " Ways out: south to Lighthouse hall, up to Lantern room. Here: nothing you can see. You carry: nothing. With you: no one.\nSaved gallery.png\n",
+  );
+  const picture = await readFile(join(cwd, "gallery.png"));
+  expect(picture.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  expect(picture).toEqual(await readFile(join(installed, "lighthouse.png")));
+  expect((await run(["sound", place])).stdout).toBe(here + "\nSaved sound.mp3\n");
+  const audio = await readFile(join(cwd, "sound.mp3"));
+  expect(audio.subarray(0, 3).toString()).toBe("ID3");
+  expect(audio.length).toBeGreaterThan(100000);
+  const zero = "Spent 0 micro-USD\n";
+  expect((await run(["check", "gallery.png"])).stdout).toBe(
+    zero + "Photos can't be accepted right now, so nothing was kept.\n",
+  );
+  expect((await run(["check", "voice-memo.m4a"])).stdout).toBe(
+    zero + "This world has used up its budget for files, so nothing was kept.\n",
+  );
+  for (const [action, subject, limit] of [
+    ["paint", place, "100000"],
+    ["line", "Welcome home.", "10000"],
+  ] as const) {
+    const args = [action, subject];
+    await expect(run([...args, "--limit-microusd", limit])).rejects.toMatchObject({
+      stderr: expect.stringContaining("Provide AI_GATEWAY_API_KEY. Spent 0 micro-USD."),
+    });
+    await expect(run(args, "unused")).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Provide --limit-microusd (whole millionths of a US dollar). Spent 0 micro-USD.",
+      ),
+    });
+    // The factory cannot reserve even one call. No provider or simulated response.
+    const capped = run([...args, "--limit-microusd", "1"], "unused");
+    if (action === "paint") {
+      expect((await capped).stdout).toContain(zero + "Showing drawing instead: budget");
+      expect(await readFile(join(cwd, "paint.png"))).toEqual(picture);
+    } else
+      await expect(capped).rejects.toMatchObject({
+        stdout: zero,
+        stderr: expect.stringContaining("clockgrove media: budget"),
+      });
+  }
+});
