@@ -44,7 +44,7 @@ export async function answerMediaOwner(
   secret: string | undefined,
   connect: Parameters<typeof playerMediaStore>[0],
   finish: (item: string) => Promise<unknown>,
-) {
+): Promise<Response> {
   const reply = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
   const scope = account(secret, request);

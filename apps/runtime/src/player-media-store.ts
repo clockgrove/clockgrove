@@ -21,6 +21,7 @@ interface Report {
     at: string;
     status: Status;
   }[];
+  withdrawals: { item: string; attempts: number; next_at: string }[];
   removals: { job: string; attempts: number; next_at: string }[];
 }
 

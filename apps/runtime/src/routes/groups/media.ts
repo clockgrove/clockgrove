@@ -46,14 +46,14 @@ declare module "../group.js" {
   }
 }
 
-/** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
+const memberRoutes: Readonly<Record<string, MemberMediaPath>> = {
+  ...MEDIA_ROUTES,
+  "/v1/runtime/media/appeal": "appeal",
+  "/v1/runtime/media/appeal-status": "appeal-status",
+};
 export const mediaRoutes: RouteGroup<"media"> = {
   id: "media",
-  routes: Object.entries({
-    ...MEDIA_ROUTES,
-    "/v1/runtime/media/appeal": "appeal",
-    "/v1/runtime/media/appeal-status": "appeal-status",
-  } as Readonly<Record<string, MemberMediaPath>>).map(([path, kind]) =>
+  routes: Object.entries(memberRoutes).map(([path, kind]) =>
     route({
       path,
       logs: "scene_observation_answered",

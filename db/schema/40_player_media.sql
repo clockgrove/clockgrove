@@ -207,6 +207,11 @@ BEGIN
     'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'sender',sender,'category',category,
       'mode',mode,'at',appealed_at,'status',appeal) ORDER BY appealed_at DESC,job)
       FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w AND appeal IS NOT NULL),'[]'),
+    -- Show the same page size as the withdrawal worker, including requests
+    -- that have not yet reached object cleanup.
+    'withdrawals',coalesce((SELECT jsonb_agg(page) FROM (
+      SELECT item_id AS item,tries AS attempts,next_at FROM clockgrove.media_desk_gone
+        WHERE tenant_id=t AND world_id=w ORDER BY next_at,item_id LIMIT 20) page),'[]'),
     'removals',coalesce((SELECT jsonb_agg(page) FROM (
       SELECT job,attempts,next_at FROM clockgrove.player_media_removals
         WHERE tenant_id=t AND digest=clockgrove.media_world_digest(t,w)

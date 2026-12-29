@@ -35,7 +35,7 @@ export interface MediaGonePorts {
 /** Really deletes one queued item; false while something of it is left, for a later pass. */
 async function finish(ports: MediaGonePorts, gone: GoneMedia): Promise<boolean> {
   if (gone.held) {
-    // Whatever the desk still has goes first, a page upload's kept answer included.
+    // A world-owned item queues storage cleanup when its words are erased.
     if (
       !(await ports.attached(gone)) &&
       (!ports.desk || !(await deskErase(ports.desk, gone, gone.sender, gone.item)))

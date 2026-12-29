@@ -135,6 +135,10 @@ it("keeps appeals with their sender and reserves review and deletion for the med
       const keys = async () => (await owner.request("/artifacts", { op: "keys" })).body;
       expect(await keys()).toContain(key);
       expect((await manage({ op: "erase", item: appealToken })).status).toBe(404);
+      expect(await store.queue(item)).toBe(true);
+      expect(await manage({ op: "report" })).toMatchObject({
+        body: { withdrawals: [{ item, attempts: 0 }] },
+      });
       expect(await manage({ op: "erase", item })).toEqual({ status: 202, body: { queued: true } });
       expect(
         await owner.sql(
@@ -142,7 +146,7 @@ it("keeps appeals with their sender and reserves review and deletion for the med
         ),
       ).toBe("erased");
       expect(await manage({ op: "report" })).toMatchObject({
-        body: { removals: [{ job: item, attempts: 0 }] },
+        body: { withdrawals: [], removals: [{ job: item, attempts: 0 }] },
       });
       await owner.reconcileDispatches();
       expect(await keys()).not.toContain(key);
