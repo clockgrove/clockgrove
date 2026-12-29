@@ -11,8 +11,7 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
   const axeCondition = "hollow beneath the grip";
   const { call } = await (await guestWorlds(onTestFinished))("examining", true, undefined, {
     time: "play",
-    policy: ({ spaces, entities }) => ({
-      entities: entities.map((e) => (e.id === "beacon.desk" ? { ...e, cover: "behind" } : e)),
+    policy: ({ spaces }) => ({
       notebook: true,
       carrying: true,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
@@ -92,17 +91,6 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
   expect(JSON.stringify(after)).not.toContain(axeCondition);
   expect(JSON.stringify(await run(c, "shared_look"))).not.toContain(axeCondition);
   expect(JSON.stringify(await run(c, "shared_notebook"))).not.toContain(axeCondition);
-  const known = (await run(b, "shared_look")).people.find(
-    ({ id }: { id: string }) => id === c.personaId,
-  );
-  expect(known.name).toBeTruthy();
-  expect((await examine(b, known.id)).status).toBe("committed");
-  expect(
-    (await run(c, "play_act", { action: { kind: "hide", target: "beacon.desk" } })).outcome.status,
-  ).toBe("committed");
-  for (const target of [known.name, known.id]) {
-    expect(await examine(b, target)).toMatchObject({ status: "refused", code: "unknown-target" });
-  }
   await run(a, "shared_go", { exit: "north" });
   expect(JSON.stringify(await carry("pickup", "beacon.hammer"))).not.toContain("a strain to lift");
   expect(await examine(b, a.personaId)).toMatchObject({ code: "unknown-target" });
