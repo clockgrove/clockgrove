@@ -26,7 +26,16 @@ export const peopleDeclaration: VisitorDeclaration<"people"> = {
   id: "people",
   entity: { oneLessonPerRead: { read: flag } },
   policy: {
-    knowHow: { order: 162, read: (value, at, { entityIds }) => parseKnowHow(value, at, entityIds) },
+    knowHow: {
+      order: 162,
+      read: (value, at, { entityIds, policy }) =>
+        parseKnowHow(
+          value,
+          at,
+          entityIds,
+          new Set(policy.standingSounds?.map((sound) => sound.id)),
+        ),
+    },
     tiredness: {
       order: 164,
       read: (value, at, { spaceIds }) => parseTiredness(value, at, spaceIds),

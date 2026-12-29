@@ -190,7 +190,7 @@ it("asks for and checks a held thing's holder in a painting, so a move into one 
   const held = facts([thing("Chest"), thing("Hammer", "Chest")]);
   // The painting's name is made from the facts, so the loose hammer's is never sent for the held.
   expect(held).not.toEqual(loose);
-  expect(factsPrompt(held)).toContain("«Hammer», in or on the piece «Chest»");
+  expect(factsPrompt(held)).toContain('"Hammer", in or on the piece "Chest"');
   const read = (hammer: object) =>
     readRequest({ bytes: new Uint8Array(), mediaType: "image/png" }).decode({
       light: "daylight",

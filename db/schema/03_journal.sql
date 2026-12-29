@@ -613,6 +613,29 @@ BEGIN
       RAISE EXCEPTION 'referee dispatch pending' USING ERRCODE = '55P03';
     END IF;
   END IF;
+  IF stored_receipt.character_dispatch IS NOT NULL THEN
+    IF NOT v_aggregate OR v_outcome <> 'allow'
+       OR (NOT v_visitor AND (v_command_id NOT LIKE 'trusted:game:%'
+           OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || v_world))
+       OR stored_receipt.attribution IS DISTINCT FROM v_attribution
+       OR stored_receipt.character_dispatch->'route' IS DISTINCT FROM p_request->'route'
+       OR stored_receipt.character_dispatch->>'authorityDecisionId' IS DISTINCT FROM v_decision_id
+       OR stored_receipt.character_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+      RAISE EXCEPTION 'character dispatch scope mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF stored_receipt.character_answer IS NULL THEN
+      IF v_visitor THEN
+        RAISE EXCEPTION 'character dispatch pending' USING ERRCODE = '55P03';
+      END IF;
+      -- The clock retries the same deadline ID after a lost answer. Under the receipt lock,
+      -- settle with the seats' fallbacks instead of spending another model call.
+      UPDATE clockgrove.command_receipts AS receipt
+         SET character_answer = jsonb_build_object(
+           'revision', p_request#>>'{expected,partitionRevision}', 'gameCharacters', '[]'::jsonb)
+       WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
+       RETURNING receipt.* INTO STRICT stored_receipt;
+    END IF;
+  END IF;
   IF stored_receipt.status = 'failed' THEN
     RAISE EXCEPTION 'command receipt failed' USING ERRCODE = 'CG008';
   END IF;
@@ -632,8 +655,8 @@ BEGIN
   END IF;
 
   -- The destination policy depends on the visitor anchor read under the partition lock.
-  -- A utility claim committed the original authority decision before inference.
-  IF stored_receipt.utility_dispatch IS NULL AND (NOT v_visitor OR v_outcome = 'deny') THEN
+  -- A utility or deadline character claim committed the original authority decision before inference.
+  IF stored_receipt.utility_dispatch IS NULL AND stored_receipt.character_dispatch IS NULL AND (NOT v_visitor OR v_outcome = 'deny') THEN
     INSERT INTO clockgrove.authority_decisions (
       tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id, action_id,
       attribution, inputs, reason_code
@@ -749,7 +772,8 @@ BEGIN
       DETAIL = (p_request#>>'{expected,streamSequence}') || ':' || actual_stream;
   END IF;
   -- A paid answer must settle even on a changed scene. The kernel then records a no-op.
-  IF stored_receipt.referee_dispatch IS NULL AND p_request#>'{expected,partitionRevision}' IS NOT NULL
+  IF stored_receipt.referee_dispatch IS NULL AND (NOT v_visitor OR stored_receipt.character_dispatch IS NULL)
+     AND p_request#>'{expected,partitionRevision}' IS NOT NULL
      AND (p_request#>>'{expected,partitionRevision}')::bigint IS DISTINCT FROM actual_revision THEN
     RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
       DETAIL = (p_request#>>'{expected,partitionRevision}') || ':' || actual_revision;
@@ -769,6 +793,7 @@ BEGIN
   )::text, true);
   RETURN jsonb_build_object('status', 'begun', 'aggregate', aggregate,
     'utilityAnswer', stored_receipt.utility_answer,
+    'characterAnswer', stored_receipt.character_answer,
     'referee', CASE WHEN stored_receipt.referee_dispatch IS NOT NULL THEN
       jsonb_build_object('prepared', stored_receipt.referee_dispatch->'prepared', 'answer', stored_receipt.referee_answer)
     END);
@@ -779,7 +804,8 @@ $$;
 CREATE FUNCTION clockgrove.visitor_denial_known(p_denial text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
-  SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','not-yours','unavailable','anchored','space-only',
+  SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','not-yours','unavailable',
+    'referee-off','referee-budget','referee-unavailable','anchored','space-only',
     'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
     'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
     'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
@@ -1611,6 +1637,10 @@ BEGIN
      OR (OLD.referee_answer IS NOT NULL AND NEW.referee_answer IS DISTINCT FROM OLD.referee_answer) THEN
     RAISE EXCEPTION 'referee evidence is immutable' USING ERRCODE = 'CG006';
   END IF;
+  IF (OLD.character_dispatch IS NOT NULL AND NEW.character_dispatch IS DISTINCT FROM OLD.character_dispatch)
+     OR (OLD.character_answer IS NOT NULL AND NEW.character_answer IS DISTINCT FROM OLD.character_answer) THEN
+    RAISE EXCEPTION 'character evidence is immutable' USING ERRCODE = 'CG006';
+  END IF;
   IF OLD.status <> 'pending' THEN
     RAISE EXCEPTION 'command receipt is terminal' USING ERRCODE = 'CG006';
   END IF;
@@ -1880,6 +1910,8 @@ CREATE TABLE clockgrove.command_receipts (
     authority_decision_id text,
     failed_at timestamp with time zone,
     routed_space_id text,
+    character_dispatch jsonb,
+    character_answer jsonb,
     CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
     CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
     CONSTRAINT command_receipts_provenance_check CHECK ((provenance = ANY (ARRAY['attributed'::text, 'legacy-wave0'::text]))),

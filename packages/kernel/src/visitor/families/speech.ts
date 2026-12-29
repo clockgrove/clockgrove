@@ -1,3 +1,4 @@
+import { FIXED_ACT_LENGTHS } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -8,6 +9,6 @@ declare module "../family.js" {
 
 export const speechFamily: VisitorFamily<"speech"> = {
   id: "speech",
-  timeless: ["say", "emote", "whisper", "answer"],
+  timeless: Object.keys(FIXED_ACT_LENGTHS.speech),
   lengths: { say: 0, emote: 0, whisper: 0, answer: 0 },
 };

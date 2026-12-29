@@ -159,6 +159,8 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     if (!target || !action) return indexed;
     if (actor)
       return `${indexed}. I saw ${seen?.lightActor === "resident" ? "resident" : "visitor"} ${actor} ${action} ${target}`;
+    if (action === "run low" || action === "go out")
+      return `${indexed}. I saw ${target} ${action}.`;
     return action === "cover" ? `${indexed}. I saw ${target} being covered` : indexed;
   }
   if (type === "visitor.hearing") {

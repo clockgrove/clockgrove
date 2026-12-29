@@ -66,7 +66,7 @@ export interface VisitorBody extends VisitorIdentity {
   };
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
-  readonly lessons?: readonly { readonly id: string; readonly source: LearningSource }[];
+  readonly lessons?: readonly z.infer<typeof lesson>[];
   readonly tiredUntil?: SimTimeMs;
   /** The declaring event. Only an out-of-play body needs its room saved for return. */
   readonly steppedOut?: {
@@ -149,6 +149,14 @@ export const holderSchema = z.discriminatedUnion("kind", [
 ]);
 
 const learningSource = z.enum(["shown", "read", "told", "worked-out"]);
+const lesson = z
+  .strictObject({
+    id,
+    source: learningSource,
+    teacher: holderSchema.optional(),
+    objectId: id.optional(),
+  })
+  .readonly();
 export type LearningSource = z.infer<typeof learningSource>;
 export const knowHowSchema = z
   .array(id)
@@ -317,7 +325,7 @@ const visitorBodySchema = z.strictObject({
   places: z.array(visitedPlace).optional(),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
-  lessons: z.array(z.strictObject({ id, source: learningSource })).optional(),
+  lessons: z.array(lesson).optional(),
   tiredUntil: tiredUntilSchema.optional(),
   needs: playerNeedsSchema.optional(),
   harmAgreement: z

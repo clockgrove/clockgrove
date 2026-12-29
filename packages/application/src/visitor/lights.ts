@@ -1,12 +1,22 @@
 import type { ObjectId, PerceivedEvent } from "@clockgrove/contracts";
-import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import {
+  findEntity,
+  isCharacter,
+  reduceWorldEvent,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  actingHolder,
+  burningSpaces,
   handlingAudience,
   knownVisitorItem,
   perceiveVisitorSpeech,
+  type ThingLookup,
   type VisitorSenses,
   visitorItemById,
   visitorsOf,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -28,30 +38,81 @@ export interface LightSeen {
 
 type Input = Parameters<typeof settleVisitorSenses>[0] | Parameters<typeof settlePhysicalSounds>[0];
 
+export function fuelChange(prior: WorldEntity | undefined, now: WorldEntity | undefined) {
+  if (!prior?.burning || !prior.resource?.quantity) return;
+  if (!now?.burning && now?.resource?.quantity === 0) return "go out";
+  if (!prior.resource.lowReported && now?.resource?.lowReported) return "run low";
+  return undefined;
+}
+
+function fuelSource(event: WorldSemanticEvent) {
+  if (event.type === "amount.settled" && event.payload.change === "use")
+    return event.payload.objectId;
+  if (event.type === "amount.joined" || event.type === "resource.transferred")
+    return event.payload.fromObjectId;
+  return undefined;
+}
+
+/** One advance may cross both thresholds, with different witnesses at each one. */
+export function fuelChanges(
+  events: readonly WorldSemanticEvent[],
+  things: ThingLookup,
+  initial: () => WorldState,
+) {
+  const changes: { before: WorldState; id: ObjectId; action: "run low" | "go out" }[] = [];
+  const last = events.findLastIndex((event) => {
+    const id = fuelSource(event);
+    return !!id && !!things(id)?.burning;
+  });
+  if (last < 0) return changes;
+  let state = initial();
+  for (const event of events.slice(0, last + 1)) {
+    const before = state;
+    state = reduceWorldEvent(before, event);
+    const id = fuelSource(event);
+    if (!id) continue;
+    const prior = findEntity(before.entities, id);
+    const action = fuelChange(prior, findEntity(state.entities, id));
+    if (action && prior) changes.push({ before, id: prior.objectId, action });
+  }
+  return changes;
+}
+
 /** Use the lit side of the action, even when it puts out the only light. */
 export function witnessedLight(
   input: Input,
-  objectId: ObjectId,
+  objectId: string,
   lightAction: LightSeen["lightAction"],
   senses: VisitorSenses,
+  litState?: WorldState,
 ): LightSeen | undefined {
   const { policy, perceivers, personaId, principalId, worldMembershipId } = input;
   if (!perceivers?.actors.length) return;
   const item = visitorItemById(policy, objectId);
-  if (!item?.light || !knownVisitorItem(policy, undefined, item)) return;
+  if (!item || policy.secretElements?.has(objectId) || !knownVisitorItem(policy, undefined, item))
+    return;
   const state: WorldState | undefined =
-    "current" in input ? input.current.state : input.beforePlacement;
+    litState ?? ("current" in input ? input.current.state : input.beforePlacement);
   if (!state) return;
   const thing = findEntity(state.entities, objectId);
-  if (!thing || thing.containment?.containerId) return;
+  if (
+    !thing ||
+    (thing.containment?.containerId && !burningSpaces(state, senses, policy, objectId).length)
+  )
+    return;
   const { spaceId } = thing;
-  const asked = "asked" in input ? input.asked : undefined;
+  const automatic = lightAction === "run low" || lightAction === "go out";
   const identity =
     personaId && worldMembershipId && principalId
       ? { personaId, principalId, worldMembershipId }
       : undefined;
+  const holder = identity && "current" in input && actingHolder(identity);
+  const asked = automatic
+    ? undefined
+    : (input.asked ?? (holder && holder.kind === "character" ? holder.objectId : undefined));
   // A world command can be issued from elsewhere. Its attribution alone is not sight.
   const visitor =
+    !automatic &&
     !asked &&
     identity &&
     ("current" in input || visitorsOf(state).body(identity)?.spaceId === spaceId)
@@ -92,15 +153,20 @@ export function perceiveLight(event: RecordedVisitorEvent) {
     throw new PartitionStateIntegrityError("malformed-document");
   const { observers, spaceId, targetId, lightAction, actorId, asked } = payload;
   if (
-    (asked !== undefined &&
-      (typeof asked !== "string" || actorId !== undefined || lightAction === "cover")) ||
+    (asked !== undefined && (typeof asked !== "string" || actorId !== undefined)) ||
     (actorId !== undefined &&
       (typeof actorId !== "string" || actorId !== event.attribution?.personaId)) ||
     !Array.isArray(observers) ||
     !observers.every((id) => typeof id === "string") ||
     typeof spaceId !== "string" ||
     typeof targetId !== "string" ||
-    (lightAction !== "light" && lightAction !== "put out" && lightAction !== "cover")
+    (lightAction !== "light" &&
+      lightAction !== "put out" &&
+      lightAction !== "cover" &&
+      lightAction !== "run low" &&
+      lightAction !== "go out") ||
+    ((lightAction === "run low" || lightAction === "go out") &&
+      (asked !== undefined || actorId !== undefined))
   )
     throw new PartitionStateIntegrityError("malformed-document");
   return atRecordedTime(event, (state, policy, options) => {

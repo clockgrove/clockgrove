@@ -25,10 +25,9 @@ import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
-import { visitorInventory } from "../visitor/possessions.js";
 import { visitorTargetDenial } from "../visitor/reach.js";
-import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
-import { handlingAudience, residentUses } from "../visitor/witnesses.js";
+import { decideVisitorAction } from "../visitor/ways.js";
+import { guardedTaking, handlingAudience, residentUses } from "../visitor/witnesses.js";
 import { roundDeadline } from "./idle.js";
 import type { WorldContext, WorldKernelInput, WorldKernelResult } from "./input.js";
 import { MAX_TIME } from "./limits.js";
@@ -194,16 +193,6 @@ function attempt(
       ).ok
     )
       return;
-    if (
-      exit.requires &&
-      !meetsExitRequirement(
-        state,
-        visitorInventory(theirs.possessions, self),
-        senses.burning,
-        exit.requires,
-      )
-    )
-      return;
     const walk = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
     return walk?.events.length
       ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations }
@@ -352,6 +341,22 @@ function attempt(
     !shared &&
     step.kind !== "drop" &&
     harmsAnother(state, context.input.pack.pack.policy, objectId, actorId)
+  )
+    return;
+  const search = context.input.search;
+  if (
+    step.kind !== "drop" &&
+    guardedTaking(
+      state,
+      map,
+      context.input.pack.pack.policy.ownership,
+      search?.guardsFor,
+      search?.perception,
+      visitor.spaceId,
+      senses,
+      objectId,
+      { residentId: actorId },
+    )
   )
     return;
   const payload = { actorId, spaceId, objectId };

@@ -25,16 +25,32 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
   const keeper = "beacon.master",
     pilot = "beacon.pilot",
     lamp = "beacon.lamp";
+  const axe = "beacon.axe-01",
+    chest = "beacon.chest";
   if (!isNativeWorldOwnerChild()) {
     const fixture = await buildVisitorWorldSource(true, false, true);
     const path = "policies/perception.json";
     const perception = decodeResource(fixture.resources[path]!, path) as Json;
     perception.policy.occlusions.push({ observerId: lamp, modality: "sight" });
     perception.policy.modalities[1].range = 20000;
+    const visitors = "policies/visitors.json",
+      behavior = "policies/behavior.json";
+    const mobility = decodeResource(fixture.resources[visitors]!, visitors) as Json;
+    mobility.carrying = true;
+    mobility.mobility.archetypes.find((kind: Json) => kind.id === "beacon.chest-kind").mobility =
+      "world";
+    const rules = decodeResource(fixture.resources[behavior]!, behavior) as Json;
+    rules.policy.ownership = {
+      schemaVersion: 1,
+      open: ["beacon.hall"],
+      belongings: [{ objectId: axe, owner: { kind: "character", objectId: keeper } }],
+    };
     const deeds = "policies/deeds.json";
     fixture.manifest.policies.push({ id: "beacon.deeds", path: deeds, version: 1 });
     for (const [file, policy] of [
       [path, perception],
+      [visitors, mobility],
+      [behavior, rules],
       [deeds, { type: "clockgrove.deed-policy", schemaVersion: 1, encounters: ["warn"] }],
     ] as const) {
       const bytes = encodeResource(policy);
@@ -82,6 +98,10 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         return result.body;
       };
       await act("join", "visitor.join", { name: "Ada" });
+      await act("take", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      });
+      await act("axe", "visitor.mobility", { action: { kind: "pickup", objectId: axe } });
       await act("north", "visitor.move", { exit: "north" });
       await scene();
       const question = "Where is the moonstone?";
@@ -106,6 +126,17 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       ).toBe("0");
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
+      await act("gift", "visitor.mobility", {
+        action: {
+          kind: "give",
+          objectId: "beacon.hammer",
+          recipient: { kind: "character", objectId: keeper },
+        },
+      });
+      await act("pack", "visitor.mobility", {
+        action: { kind: "placeInContainer", objectId: axe, containerId: chest },
+      });
+      await act("chest", "visitor.mobility", { action: { kind: "pickup", objectId: chest } });
       await act("gone", "visitor.leave");
       await scene();
       await expectHistoryReplayInert(owner);
@@ -135,7 +166,10 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           memory(id, "gone", id === lamp ? "sound" : "sight"),
         ]),
       );
-      const recall = async (actorId: string) => {
+      const recall = async (
+        actorId: string,
+        text = "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
+      ) => {
         const { sessionId } = (await post("conversations/create", { actorId })) as {
           sessionId: string;
         };
@@ -143,17 +177,24 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           (await post("talk", {
             sessionId,
             messageId: "remember",
-            text: "Who asked about the moonstone, answered, whispered or asked for silence?",
+            text,
           })) as TalkReceipt
         ).reply.text;
       };
+      expect(
+        await sql(
+          "SELECT actor_id FROM clockgrove.actor_beliefs WHERE payload#>>'{deed,doer,personId}'='persona-runtime' AND payload->'proposition'->>'relation'='gave' ORDER BY actor_id",
+        ),
+      ).toBe("beacon.master\nbeacon.pilot");
       const own = await recall(keeper);
+      expect(own).not.toMatch(/hammer|gave something/iu);
       expect(own).toContain('"Ada" speak to me');
       expect(own).toContain("I answered");
       expect(own).toContain(JSON.stringify(reply.text));
       expect(own).toContain("ask me to keep quiet");
       expect(own).toContain("The saffron seal.");
       const seen = await recall(pilot);
+      expect(seen).toContain("persona-runtime gave beacon.hammer");
       expect(seen).toContain('"Ada" speak to Keeper');
       expect(seen).toContain(question);
       expect(seen).toContain("Keeper answer");
@@ -161,6 +202,14 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(seen).toContain("ask Keeper to keep quiet");
       expect(seen).toContain("whisper to Keeper and caught no words");
       expect(seen).not.toContain("saffron");
+      expect(
+        await sql(
+          `SELECT actor_id FROM clockgrove.cognitive_events WHERE command_id='chest' AND event_type='BeliefRevised' AND payload#>>'{deed,doer,personId}'='persona-runtime' AND payload#>>'{proposition,relation}'='took' ORDER BY actor_id`,
+        ),
+      ).toBe("beacon.master\nbeacon.pilot");
+      // Search for the handling alone. The deed names only the axe inside.
+      expect(await recall(pilot, "Who picked up Chest?")).toContain("picked up something");
+      expect(await recall(keeper, "Who picked up Chest?")).not.toContain("picked up something");
       const heard = await recall(lamp);
       expect(heard).toContain(question);
       expect(heard).toContain(JSON.stringify(reply.text));

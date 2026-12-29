@@ -44,6 +44,15 @@ opens it by hand from the declared side at handover. An open latch needs no
 action. On the wrong side or with a broken latch, the resident declines the
 exchange and the player keeps the gift. Braces remain in place.
 
+## Required residents
+
+Give each resident a visible, individual entity. This includes the other resident
+named in `trusts`, even when they have no manner of their own. The same checks
+apply to visitor entities named as stance characters, shop speakers, character
+owners or household members. Omit `discoverBy`, `group`, tools, lights, media,
+containers, visitor uses, consumption and resources. Residents can travel under
+their own power. A visitor must never be able to carry them off.
+
 ## Before the story
 
 Each field is optional on a resident's `manner`.

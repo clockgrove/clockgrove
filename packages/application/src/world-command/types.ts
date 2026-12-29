@@ -40,6 +40,7 @@ import {
   type HoldingsRead,
   MAX_EVENTS_PER_CALL,
   type RelationshipPolicy,
+  type resolveLiveDecision,
   type UtilityDecisionResolution,
   type VisitorRoles,
   type WorldKernelInput,
@@ -364,7 +365,7 @@ export interface WorldCommandAppend {
   readonly visitorDenial?: string;
   /** Event IDs retained in the journal but omitted from the triggering command's receipt. */
   readonly privateResponses?: readonly string[];
-  readonly referee?: RefereeEvidence;
+  readonly referee?: RefereeEvidence | { readonly talk: "budget" | "invalid" | "unavailable" };
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
@@ -513,7 +514,7 @@ export interface WorldPerceptionSource {
 export type RecordedUtilityDecisions = ReturnType<typeof decodeUtilityDecisions>;
 
 export interface UtilityPick {
-  (subject: UtilityDecisionResolution): Promise<string | null | undefined>;
+  (subject: UtilityDecisionResolution): Promise<Parameters<typeof resolveLiveDecision>[1]>;
   /**
    * The step is on the record, with these decisions as its input. Only a pick that answers with what
    * was held before the step, and so spends nothing in it, has this.

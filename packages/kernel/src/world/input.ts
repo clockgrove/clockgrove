@@ -171,6 +171,7 @@ export interface WorldKernelInput
   readonly orderFacts?: OrderFacts;
   readonly search?: {
     readonly map: InstalledMap;
+    readonly guardsFor?: (owners: readonly string[]) => ReadonlySet<string>;
     readonly perception?: import("../cognition/perceptions.js").WorldPerceptionPolicy | undefined;
   };
 }

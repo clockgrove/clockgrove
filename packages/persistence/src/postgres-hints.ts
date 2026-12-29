@@ -86,6 +86,31 @@ export function recordHint(
   });
 }
 
+// Keep the precise screen ruling alongside its model outcome, including on reuse.
+function hintModelStatus(ruling: string) {
+  switch (ruling) {
+    case "cleared":
+      return "picked";
+    case "known":
+    case "unknown-name":
+    case "referee-off":
+      return "off";
+    case "referee-budget":
+      return "budget";
+    case "invalid":
+    case "spoiler":
+    case "uncertain":
+      return "invalid";
+    case "failed":
+    case "pending":
+    case "unavailable":
+    case "referee-unavailable":
+      return "unavailable";
+    default:
+      return "not-asked";
+  }
+}
+
 /** The database applies the caller's current membership and owner visibility. */
 export function hintHistory(
   client: PostgreSqlClient,
@@ -111,7 +136,10 @@ export function hintHistory(
       ],
     );
     // SQL reads one beyond the 50-entry page to distinguish the last page.
-    const history = rows.slice(0, 50);
+    const history = (rows.slice(0, 50) as { position: string; ruling: string }[]).map((row) => ({
+      ...row,
+      modelStatus: hintModelStatus(row.ruling),
+    }));
     return {
       history,
       ...(rows.length > history.length && {

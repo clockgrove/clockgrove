@@ -45,7 +45,7 @@ import {
   settlingGone,
   settlingWhoLeft,
 } from "../mobility.js";
-import { carriedFinds, movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
+import { carriedFinds, movable, namedApart, offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { worked } from "../working.js";
 
@@ -208,11 +208,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const lit = !visitorDark(policy, spaceId, current.state, act.senses);
     const map = { ...installedMap(act.installed), spaces: policy.spaces };
     const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
-    const movable = movableKinds(policy);
     const loose = things.filter((thing) => thing.loose && !thing.held);
-    const lying = loose.filter(
-      ({ entity }) => movable.has(entity.archetypeId.split("@")[0]!) && !isCharacter(entity),
-    );
+    const lying = loose.filter(({ entity }) => movable(policy, entity) && !isCharacter(entity));
     // One who heeds no asking of a kind answers all of it alike, so only what they heed is listed.
     return things.flatMap((character) => {
       const heeds = character.item.manner?.heeds;
@@ -358,6 +355,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
     if (!decided.ok) return answeredNo(act, asked.characterId, decided);
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
+      if (denial) return denial;
+    }
+    if (decided.outcome === "used" && decided.transition.use === "consume") {
+      const denial = guardedPickup(act, decided.transition.targetId, characterId);
       if (denial) return denial;
     }
     if (decided.outcome === "switch") {

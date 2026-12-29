@@ -935,8 +935,9 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     }`;
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
+    const aloud = spokenSession(session) || isGuestPrincipal(participant.principalId);
     const system =
-      `${actorSystem(grants, scene && { ...scene, digest: mask(scene.digest) }, deps.configuration, spokenSession(session) || isGuestPrincipal(participant.principalId))}\n\n${SOURCE_INSTRUCTIONS}` +
+      `${actorSystem(grants, scene && { ...scene, digest: mask(scene.digest) }, deps.configuration, aloud)}\n\n${SOURCE_INSTRUCTIONS}` +
       mask(talkPolicyInstructions(disclosure, steering, participant.personaId));
     const { memories, ownAnswerKeys } = promptReplyMemories(prompt);
     const sourced: ReplyContext = {
@@ -1036,6 +1037,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
           sourced,
           players,
           turn?.judge,
+          aloud,
           async (record, answer = null) => {
             if (turn === undefined) return;
             try {
@@ -1158,6 +1160,7 @@ async function sendActorStep(
   sourced: ReplyContext,
   players: ReturnType<typeof modelPlayers>,
   judge: ShadowDecider | undefined,
+  aloud: boolean,
   recordEvidence: (record: ModelCallRecord, answer?: unknown) => Promise<void>,
 ): Promise<ConversationResponse> {
   let fallbackRefused = false;
@@ -1186,6 +1189,19 @@ async function sendActorStep(
       };
     // A provider block is never routed around or retried: the turn ends here and opens a case.
     const blocked = outcome.code === "refused" ? { providerBlocked: true as const } : {};
+    if (aloud)
+      return {
+        text: "Model unavailable. I could not finish this turn.",
+        outcomeCode: "model_unavailable",
+        plainReason:
+          outcome.code === "budget_exceeded" || outcome.code === "spend-cap-reached"
+            ? "budget spent"
+            : outcome.code === "invalid_output" || outcome.code === "refused"
+              ? "answer not allowed"
+              : "call failed",
+        usage: callUsage(outcome.record),
+        ...blocked,
+      };
     if (!deps.researchEnabled) {
       if (outcome.retryable) throw new Error(`model_${outcome.code}`);
       return {

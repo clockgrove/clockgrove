@@ -22,6 +22,8 @@ export interface StandingSound {
 }
 
 type SoundMap = Pick<VisitorMap, "spaces"> & {
+  /** Set by the living runtime, never by a pack or a private turn game. */
+  readonly livingSounds?: boolean;
   readonly standingSounds?: readonly StandingSound[];
 };
 
@@ -34,7 +36,11 @@ export interface SoundHearing {
   readonly text: string;
 }
 
-function source(sound: StandingSound, things?: WorldState | ThingLookup) {
+function source(
+  sound: StandingSound,
+  things: WorldState | ThingLookup | undefined,
+  living: boolean | undefined,
+) {
   const { entityId } = sound;
   if (entityId === undefined) return sound.spaceId;
   const entity =
@@ -43,6 +49,8 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   if (entity?.useCondition?.broken || entity?.useCondition?.consumed) return undefined;
+  if (living && (things?.elements?.things[entityId]?.ash || entity?.resource?.quantity === 0))
+    return undefined;
   return entity?.spaceId;
 }
 
@@ -79,7 +87,7 @@ export function standingSoundActive(
 ) {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   if (!sound) return false;
-  const origin = source(sound, state);
+  const origin = source(sound, state, policy.livingSounds);
   return origin !== undefined && !silent(openings(policy, state), sound, origin, burning);
 }
 
@@ -106,7 +114,7 @@ export function heardStandingSounds(
   policy = openings(policy, state);
   const rooms = openRooms(policy);
   return sounds.flatMap((sound) => {
-    const origin = source(sound, state);
+    const origin = source(sound, state, policy.livingSounds);
     if (!origin || silent(policy, sound, origin, burning)) return [];
     const route = routes(rooms, origin, sound.radius).get(spaceId);
     if (!route) return [];
@@ -153,7 +161,7 @@ export function standingSoundHeard(
   state?: WorldState | ThingLookup,
 ): HeardSound | undefined {
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
-  const origin = sound && source(sound, state);
+  const origin = sound && source(sound, state, policy.livingSounds);
   if (!sound || !origin) return undefined;
   const rooms = openRooms(openings(policy, state));
   const route = routes(rooms, origin, sound.radius).get(spaceId);
@@ -191,8 +199,8 @@ export function standingSoundChanges(
   const oldRooms = states?.trackSource && prior !== next ? openRooms(prior) : newRooms;
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
-    const previous = source(sound, states?.before);
-    const origin = source(sound, states?.after);
+    const previous = source(sound, states?.before, states?.trackSource);
+    const origin = source(sound, states?.after, states?.trackSource);
     // Turn games compare silence at the source and deliver at its final position.
     if (!states?.trackSource && (!previous || !origin)) continue;
     const was =

@@ -159,6 +159,7 @@ it("keeps a resident's reason private and replays the escape without inference",
       point: "welcome",
       choice: "bluff",
       reason: "No model requested",
+      modelStatus: "off",
     });
     expect(
       JSON.stringify((await read(before)).frames, (_, v) =>
@@ -167,9 +168,27 @@ it("keeps a resident's reason private and replays the escape without inference",
     ).toContain("Help is coming.");
     expect(calls).toHaveLength(0);
     expect(await acts()).toEqual([action]);
+    choose = driver.character!(scope, async () => ({
+      admitted: false,
+      cause: "usage_budget_exhausted",
+    }));
+    expect(await inspect(await corner("spent"))).toMatchObject({
+      choice: "hide",
+      modelStatus: "budget",
+    });
+    choose = driver.character!(scope, async () => {
+      throw new Error("admission failed");
+    });
+    expect(await inspect(await corner("failed"))).toMatchObject({
+      choice: "hide",
+      modelStatus: "unavailable",
+    });
+    expect(calls).toHaveLength(0);
+    choose = driver.character!(scope, async () => ({ admitted: true }));
     expect(await inspect(await corner("bad"))).toMatchObject({
       choice: "hide",
       reason: "No usable model answer",
+      modelStatus: "invalid",
     });
     const cursor = (await read("")).cursor ?? "";
     const fled = await corner("escape");
@@ -178,6 +197,7 @@ it("keeps a resident's reason private and replays the escape without inference",
       point: "corner",
       choice: "escape",
       reason: "Avoid danger",
+      modelStatus: "picked",
     });
     expect(fled.events.map((event) => event.type)).toEqual(["VisitorSpeech"]);
     expect(await acts()).toEqual([]);

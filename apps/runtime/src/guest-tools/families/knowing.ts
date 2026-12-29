@@ -12,6 +12,7 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly writing?: unknown;
       readonly source?: unknown;
+      readonly by?: unknown;
     }[];
     readonly tiredness?: { readonly level: unknown; readonly limit: unknown };
   }
@@ -25,10 +26,11 @@ export const knowingGuestFamily: GuestFamily<"knowing"> = {
         order: 37,
         value: ({ knowHow }) =>
           Array.isArray(knowHow)
-            ? list(knowHow).map(({ id, name, source, writing }) => ({
+            ? list(knowHow).map(({ id, name, source, writing, by }) => ({
                 id,
                 name,
                 ...(writing !== undefined && { writing }),
+                ...(by !== undefined && { by }),
                 ...(source !== undefined && { source }),
               }))
             : undefined,

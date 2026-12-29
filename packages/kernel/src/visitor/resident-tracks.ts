@@ -1,5 +1,6 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { wayHelpDenial } from "../together.js";
 import { passageHeld } from "./fastenings.js";
 import { walkMarks } from "./footprints.js";
 import { bodyKind, type CarryingMap } from "./loads.js";
@@ -20,8 +21,7 @@ export function residentTracks(
     ?.exits.find(
       (exit) =>
         exit.to === spaceId &&
-        !exit.way?.high &&
-        !exit.way?.steady &&
+        !wayHelpDenial(exit) &&
         (crossing === "arrives" || !passageHeld(policy, state, fromSpaceId, exit.name)),
     );
   return way

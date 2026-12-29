@@ -281,7 +281,9 @@ export interface RefereeEvidence {
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
-  readonly receipt: Receipt;
+  readonly modelStatus: "picked" | "off" | "budget" | "unavailable" | "invalid" | "not-asked";
+  readonly refusal?: { readonly code: string; readonly reason?: string };
+  readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
   readonly operandsReceipt?: Receipt;
 }
@@ -295,7 +297,7 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
 }
 
 /** What the evidence keeps of the words and of the calls they took. */
-function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
+function askedOf({ request: { action, menu } }: Prepared, reply: Reply): RefereeEvidence {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
   const apart = picked
@@ -303,6 +305,14 @@ function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
     : reply.status === "failed" && menu?.acts.some(takesApart);
   return {
     ...(!apart && { action }),
+    modelStatus:
+      reply.status === "completed"
+        ? "picked"
+        : reply.code === "invalid_output" || reply.code === "refused"
+          ? "invalid"
+          : reply.code === "budget_exceeded" || reply.code === "spend-cap-reached"
+            ? "budget"
+            : "unavailable",
     receipt: record,
     ...(operandsRecord && { operandsReceipt: operandsRecord }),
   };
@@ -425,7 +435,7 @@ export function settleVisitorReferee(
   const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
     ({
       state,
-      evidence,
+      evidence: code ? { ...evidence, refusal: { code, reason } } : evidence,
       ...(takesNoTime && { takesNoTime: true as const }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
@@ -702,6 +712,7 @@ function refereeDeathEvents(
   ]);
 }
 
+const off = { code: "referee-off", reason: "The referee is off for this game." };
 const unavailable = {
   code: "unavailable",
   reason: "The referee is unavailable for this action.",
@@ -719,12 +730,12 @@ function prepare(
   const target = targetId && resolve(targetId);
   if (target && !target.ok && target.code === "group") return refused(target);
   if (tool && !tool.ok && tool.code === "group") return refused(tool);
-  if (!act.referee) return refused(unavailable);
+  if (!act.referee) return refused(toolId || targetId ? unavailable : off);
   if (tool && !tool.ok) return refused(tool);
   if (target && !target.ok) return refused(target);
   const { alias, words } = act.referee;
   const alone = toolId === undefined && targetId === undefined;
-  if (alone && !words) return refused(unavailable);
+  if (alone && !words) return refused(off);
   const scene = alone && words && visitorScene(act, action, words.around);
   const prepared = prepareVisitorReferee(
     context,
@@ -811,7 +822,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       visitor: act,
     };
     const action = named.action ?? act.referee?.words?.held;
-    if (action === undefined) return refused(unavailable);
+    if (action === undefined) return refused(act.referee?.words ? unavailable : off);
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);
@@ -827,8 +838,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (!answer.ok)
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
-        // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
-        visitorDenial: "unavailable",
+        visitorDenial: answer.code ?? "unavailable",
       };
     const { reply } = answer;
     const { request } = decision.prepared;

@@ -56,6 +56,8 @@ export interface WorldPackPorts {
   readonly commandCatalog?: readonly { type: string; version: number }[];
   /** Kinds of visitor act a visitor policy may give a length; without it any kind is let through. */
   readonly visitorActs?: readonly string[];
+  /** Full visitor catalog, including acts whose length is fixed. */
+  readonly visitorActKinds?: readonly string[];
   /** World events a visitor policy may mark as rousing; without it any event is let through. */
   readonly eventCatalog?: readonly string[];
   /** Size bounds the world's owner raises above DEFAULT_WORLD_PACK_LIMITS; never lowered. */

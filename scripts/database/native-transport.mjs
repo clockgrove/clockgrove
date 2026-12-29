@@ -15,7 +15,9 @@ const TERMINATE = Buffer.from("X\0\0\0\x04", "latin1");
  * `reuseSessions`, a session a client ends cleanly (Terminate, idle, nothing in flight) is reset
  * with `DISCARD ALL` and handed to the next client with the same startup packet, as a pooler such
  * as Hyperdrive or PgBouncer does, so the next connection starts no PostgreSQL backend. Without it
- * the bridge only copies bytes, and every connection is a new session.
+ * the bridge only copies bytes, and every connection is a new session. Either way it serves
+ * `connections` clients at a time and the next one waits for its turn, as a pooler's does: the
+ * runtime opens a connection per operation, and a refused one fails whatever work drew it.
  * See docs/adr/clockgrove-adr-test-session-reuse.md.
  */
 // Called only by the active disposable fixture's closure, never from discovered connection data.
@@ -166,7 +168,6 @@ export async function withOwnedPostgresWireBridge(
     }
   };
   const serve = (incoming) => {
-    track(incoming);
     let received = Buffer.alloc(0);
     const startup = (chunk) => {
       received = Buffer.concat([received, chunk]);
@@ -199,14 +200,39 @@ export async function withOwnedPostgresWireBridge(
     incoming.on("data", startup);
     incoming.on("error", () => incoming.destroy());
   };
+  /** The clients past `connections`, oldest first: each begins once one before it has left. */
+  const waiting = [];
+  let admitted = 0;
+  const admit = (incoming) => {
+    admitted += 1;
+    incoming.once("close", () => {
+      admitted -= 1;
+      waiting.shift()?.();
+    });
+    if (reuseSessions) serve(incoming);
+    else copy(incoming, track(net.createConnection(socketPath)));
+  };
   const server = net.createServer((incoming) => {
-    if (reuseSessions) {
-      serve(incoming);
+    track(incoming);
+    if (admitted < connections) {
+      admit(incoming);
       return;
     }
-    copy(track(incoming), track(net.createConnection(socketPath)));
+    // Nothing of it is read until then: its startup packet waits in the socket.
+    const begin = () => {
+      incoming.off("close", leave);
+      incoming.off("error", fail);
+      admit(incoming);
+    };
+    const leave = () => {
+      const at = waiting.indexOf(begin);
+      if (at >= 0) waiting.splice(at, 1);
+    };
+    const fail = () => incoming.destroy();
+    incoming.on("close", leave);
+    incoming.on("error", fail);
+    waiting.push(begin);
   });
-  server.maxConnections = connections;
   try {
     await /** @type {Promise<void>} */ (
       new Promise((resolve, reject) => {

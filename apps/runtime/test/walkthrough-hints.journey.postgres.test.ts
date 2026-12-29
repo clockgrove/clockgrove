@@ -24,9 +24,12 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       hintFallback: "Think again.",
     };
   }
+  const chest = "beacon.chest";
   const routes = await start("routes", true, undefined, {
     time: "play",
     refereeScript: {
+      "Go through the “chute” exit.": cleared,
+      "Go through the “north” exit.": cleared,
       "Look for a way out.": cleared,
       "Consider the way marked “stairs”.": cleared,
       "Go through the “stairs” exit.": cleared,
@@ -38,13 +41,26 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       "Feel around here.": cleared,
       "Pick up Axe.": cleared,
     },
+    facts: [
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
     policy: (policy) => ({
+      carrying: true,
+      mobility: {
+        ...policy.mobility,
+        archetypes: policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      },
       entities: policy.entities.map((item) =>
         item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
       ),
       games: [
         game("hidden", { is: "player-holds", thing: "beacon.axe-01" }),
         game("race", atTower),
+        game("detour", { is: "player-in", space: "beacon.store" }),
         game("patience", { is: "elapsed", ms: 300000 }),
         game("limited", atTower, 1),
         game("fetch", { is: "all", of: [atTower, { is: "player-holds", thing: "beacon.hammer" }] }),
@@ -56,6 +72,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
             ? [
                 { name: "north", to: "beacon.gallery" },
                 { name: "stairs", to: "beacon.tower" },
+                { name: "chute", to: "beacon.store", way: { emptyHanded: true } },
               ]
             : space.id === "beacon.gallery"
               ? [
@@ -68,11 +85,12 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   });
   const { call } = routes;
   async function play(game: string, { call } = routes) {
-    const { token } = (await call("play_join")).value;
+    const { token, personaId } = (await call("play_join")).value;
     const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
     return {
       token,
+      personaId,
       async ask(level = "answer") {
         const result = await call("play_hint", { token, level });
         return result.value.hint?.text ?? result.text;
@@ -108,6 +126,21 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   const felt = await call("play_act", { token: hidden.token, action: { kind: "touch" } });
   expect(felt.value.outcome, felt.text).toMatchObject({ status: "committed" });
   expect(await hidden.ask()).toBe("Pick up Axe.");
+
+  const bearer = await play("detour");
+  expect(await bearer.ask()).toBe("Go through the “chute” exit.");
+  const friend = (await call("play_join")).value;
+  const offer = await call("play_act", {
+    token: friend.token,
+    action: { kind: "lift", objectId: chest, personId: bearer.personaId },
+  });
+  expect(offer.value.outcome, offer.text).toMatchObject({ status: "committed" });
+  const accepted = await call("play_act", {
+    token: bearer.token,
+    action: { kind: "accept", help: "lift", objectId: chest, personId: friend.personaId },
+  });
+  expect(accepted.value.outcome, accepted.text).toMatchObject({ status: "committed" });
+  expect(await bearer.ask()).toBe("Go through the “north” exit.");
 
   const objects = await start("objects", true, undefined, {
     time: "play",

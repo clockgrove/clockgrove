@@ -5,6 +5,8 @@ import { type Fields, list, message } from "./schema.js";
 
 /** A player reads the world's words, never how it rules (a referee, its model or budget). */
 export function plain(code: unknown, reason: unknown) {
+  if (code === "budget_exceeded" || code === "spend-cap-reached")
+    return refereeWord("referee-budget");
   return (
     refereeWord(code) ??
     (typeof reason === "string" && /\b(referee|budget|model)s?\b/iu.test(reason)

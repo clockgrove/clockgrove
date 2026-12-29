@@ -53,7 +53,7 @@ import { pursuedBy } from "../visitor/pursuit.js";
 import { actionOf } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
-import { afterPractice, afterRest } from "../visitor/working.js";
+import { afterPractice, afterRest, soundPractice } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
@@ -463,6 +463,11 @@ export function runVisit(
                 ? afterPractice(act, timed, visitorActKind(timed.type, timed.payload), record)
                 : record,
             ),
+            ...(performed &&
+              record.settlement &&
+              policy.knowHow?.some(
+                (skill) => skill.workedOutBy && "soundId" in skill.workedOutBy,
+              ) && { onHearing: soundPractice(act) }),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
               agreementChanged ||=
@@ -541,6 +546,18 @@ export function visitorAnswer(
   locked: LockedPartitionState,
   answer: WorldCommandAppend,
 ): WorldCommandAppend {
+  if (request.command.type === "visitor.referee" && answer.outcome === "rejected") {
+    const { refusal } = answer.stableResult as { refusal: { code: string; reason?: string } };
+    const modelStatus =
+      refusal.code === "referee-off"
+        ? "off"
+        : refusal.code === "referee-budget"
+          ? "budget"
+          : locked.refereeDecision
+            ? "unavailable"
+            : "not-asked";
+    answer = { ...answer, referee: { modelStatus, ...answer.referee, refusal } };
+  }
   const player = actingPlayer(request);
   if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
   const key = visitorKey(player);

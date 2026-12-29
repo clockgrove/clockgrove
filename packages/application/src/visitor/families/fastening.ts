@@ -268,6 +268,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           sound: {
             kind: "noise" as const,
             forcing: true,
+            // A crash can reach a listener on a different feed page from the handling.
+            doorTarget: fastening.target,
             spaceId,
             carries: FORCING_RANGE,
             lengthMs: VISITOR_SOUNDS.noise.lengthMs,

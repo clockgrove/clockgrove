@@ -12,6 +12,7 @@
 - `world_start`, `world_enter`, `world_invite` start, enter and share a [private world](../private-worlds.md).
 - `play_remove` ends another player’s membership by `personId` for the world leader or town owner.
 - `media_status`, `media_collect`, app-only `media_send` [send files](../media-desk.md#sending-a-file).
+- `media_appeal` and `media_appeal_status` submit and follow a refusal with the sender’s `scope` and `appealToken`.
 - `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.
 
 Only successful single-world reads include owner-only same-origin `debugger` paths under

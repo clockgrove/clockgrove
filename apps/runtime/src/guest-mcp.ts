@@ -115,10 +115,14 @@ export async function handleGuestMcpRequest(
     parsed = JSON.parse(body);
   } catch {}
   const input = message(parsed);
+  // A stateless call needs only its own module. Discovery still registers the full catalog.
+  let tools = guestTools;
   if (input?.method === "tools/call") {
     const name = message(input.params)?.name;
-    if (!(GUEST_MCP_TOOLS as readonly unknown[]).includes(name))
+    const tool = guestTools.find(({ names }) => typeof name === "string" && names.includes(name));
+    if (!tool)
       return new Request(request.url, { method: request.method, headers: request.headers, body });
+    tools = [tool];
   }
   const credential = request.headers.get(PROGRAM_HEADER);
   const { games } = guest;
@@ -186,7 +190,7 @@ export async function handleGuestMcpRequest(
         sent,
         ...privateAnswers(fail),
       };
-      for (const tool of guestTools) tool.register(context);
+      for (const tool of tools) tool.register(context);
     },
     {
       name: "clockgrove-world-guest",
