@@ -11,10 +11,13 @@ import {
   bodyOf,
   carriedLoad,
   followBinding,
+  sensesOf,
   standingResponse,
   VISITOR_BODY_KIND,
   type VisitorTransition,
   visitorInventory,
+  visitorMatches,
+  visitorNames,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -22,7 +25,10 @@ import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { thingFields } from "../visitor/names.js";
 import { pursuedBy } from "../visitor/pursuit.js";
+import { isRecord } from "../visitor/reading.js";
+import { namedPersona } from "../visitor/recipients.js";
 import { witnessedVisit } from "../visitor/transitions.js";
 import { attributedTo, withActs } from "./acting.js";
 import { departingPlayers, type PlaceMessage } from "./place-message.js";
@@ -149,6 +155,28 @@ export function withPlayer(
         departure.cargo,
         state.simulationTime,
         source.eventId,
+        (payload) => {
+          // Recipes select their ingredients from the worker's hands at each completion.
+          if (isRecord(payload.action) && payload.action.kind === "amount-make")
+            return crossingInventory.length > 0;
+          const operands = workThings(payload);
+          if (!operands.length) return false;
+          const visitors = visitorsOf(state);
+          const { choices } = visitorNames(
+            policy,
+            { state, possessions: visitors.held() },
+            { ...visitor, senses: sensesOf(visitors, visitor) },
+            to,
+          );
+          return operands.every((word) => {
+            const matches = visitorMatches(choices, word);
+            return (
+              matches.length === 1 &&
+              matches[0]!.held &&
+              crossingInventory.includes(matches[0]!.entity.objectId)
+            );
+          });
+        },
       );
       if (standing !== body.standing)
         add(
@@ -178,10 +206,22 @@ function continued(
   cargo: PlaceCargo,
   time: bigint,
   by: string,
+  carried: (payload: Record<string, unknown>) => boolean,
 ) {
   const { cause, instruction, leader } = standing;
-  if (instruction.kind === "work")
-    return { cause, ended: "You left the place where you were working.", by };
+  if (instruction.kind === "work") {
+    if (instruction.until !== undefined && time >= BigInt(instruction.until))
+      return { cause, ended: "The time you set for work has come.", by };
+    const { payload } = instruction;
+    if (!carried(payload))
+      return { cause, ended: "You did not bring what you need for that work.", by };
+    const target = namedPersona(payload);
+    if (!target) return standing;
+    const recipient = party.find(({ body }) => body.personaId === target.personaId);
+    if (!recipient || recipient.as.personaId === target.personaId) return standing;
+    const rebound = rebindRecipient(payload, recipient.as.personaId);
+    return { ...standing, instruction: { ...instruction, payload: rebound } };
+  }
   if (instruction.kind === "until") {
     const response = standingResponse(instruction, {
       time,
@@ -210,4 +250,30 @@ function continued(
     }
   }
   return { cause, ended: "You cannot continue that instruction here.", by };
+}
+
+function workThings(payload: Record<string, unknown>): string[] {
+  const action = isRecord(payload.action) ? payload.action : payload;
+  return Object.entries(action).flatMap(([field, value]) => {
+    if (field === "objectIds" && Array.isArray(value))
+      return value.filter((word): word is string => typeof word === "string");
+    if (typeof value !== "string") return [];
+    return thingFields.has(field) || field.endsWith("ObjectId") ? [value] : [];
+  });
+}
+
+function rebindRecipient(payload: Record<string, unknown>, personaId: string) {
+  const { action, recipient } = payload;
+  if (isRecord(action)) {
+    if (action.kind === "amount-give" || action.kind === "own-allow")
+      return { ...payload, action: { ...action, to: personaId } };
+    if (action.kind === "ask-hold")
+      return { ...payload, action: { ...action, personId: personaId } };
+    for (const field of ["recipient", "at"]) {
+      const target = action[field];
+      if (isRecord(target) && target.kind === "persona")
+        return { ...payload, action: { ...action, [field]: { ...target, personaId } } };
+    }
+  }
+  return isRecord(recipient) ? { ...payload, recipient: { ...recipient, personaId } } : payload;
 }

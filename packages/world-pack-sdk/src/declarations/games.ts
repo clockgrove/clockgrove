@@ -31,6 +31,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           policy.holdings,
           new Set(policy.standingSounds?.map((sound) => sound.id)),
           report,
+          new Set(policy.spaces.flatMap((room) => room.exits.map((exit) => exit.name))),
         ),
     },
   },

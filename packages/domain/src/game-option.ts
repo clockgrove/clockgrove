@@ -115,6 +115,7 @@ export interface GameReader {
   readonly space: (value: unknown, path: string) => string;
   readonly thing: (value: unknown, path: string) => string;
   readonly spaces: ReadonlySet<string>;
+  readonly ways?: ReadonlySet<string>;
   readonly sounds?: ReadonlySet<string>;
   readonly things: ReadonlySet<string>;
   /** The private pieces dealt to the players of a game, by the game's id. */

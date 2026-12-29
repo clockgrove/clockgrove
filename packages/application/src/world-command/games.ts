@@ -58,7 +58,7 @@ import {
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { attributedTo } from "./acting.js";
 import { GameTableForgottenError } from "./errors.js";
-import { listenerEvidence } from "./game-evidence.js";
+import { jointEvidence, listenerEvidence } from "./game-evidence.js";
 import { dealHands } from "./holdings.js";
 import { commandPerceptions } from "./perceive.js";
 import { visitorActKind } from "./play-time.js";
@@ -229,7 +229,7 @@ export function withGames(
   criticalHealth?: number,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, gameMoves, gameEvidence, ...act } = append;
+  const { tried, responseTries, gameMoves, gameEvidence, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -313,7 +313,11 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...hearings],
+      evidence: [
+        ...(gameEvidence ?? []),
+        ...jointEvidence(recent, visitors, (id) => thing(id)?.spaceId),
+        ...hearings,
+      ],
       eventSequence(id) {
         const index = events.findIndex((event) => event.eventId === id);
         return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();
@@ -338,6 +342,7 @@ export function withGames(
       visitors,
       holds,
       ...(tried && { tried: tried.fact }),
+      ...(responseTries?.length && { responseTries: responseTries.map(({ fact }) => fact) }),
       restored: events.some(
         (e) => e.type === "visitor.use" && !!(e.payload as { restoration?: unknown }).restoration,
       ),
@@ -407,19 +412,27 @@ export function withGames(
   let injured: WorldState | undefined;
   for (const fact of settled.facts) {
     revision = commonsRevision(revision, fact);
+    const causedBy = fact.action === "game-try" && responseTries?.find((one) => one.fact === fact);
+
     add(
       VISITOR_COMMONS,
       {
         revision: revision.toString(),
         simulationTime: time.toString(),
         fact,
-        ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
+        ...(fact === tried?.fact && tried.miss && { miss: tried.miss }),
       },
       {},
       // A miss has no deed event. It follows the event that handed over the turn.
-      fact.action === "game-try" && response
-        ? attributedTo(request, visitorOf(response.actor), (trigger ?? events[offset - 1]!).eventId)
-        : request,
+      causedBy
+        ? attributedTo(request, visitorOf(causedBy.fact), causedBy.cause)
+        : fact.action === "game-try" && response
+          ? attributedTo(
+              request,
+              visitorOf(response.actor),
+              (trigger ?? events[offset - 1]!).eventId,
+            )
+          : request,
     );
     if (
       fact.action !== "game-ended" ||

@@ -192,10 +192,10 @@ async function blocked(
   reason: string,
   type: string,
   payload: object,
-  choose?: Parameters<World["act"]>[5],
+  choose?: Parameters<World["act"]>[6],
 ) {
   const before = world.state();
-  let answer = await world.act("ada", type, payload, undefined, undefined, choose);
+  let answer = await world.act("ada", type, payload, undefined, undefined, undefined, choose);
   if (answer.code === "confirmation-required")
     answer = await world.act("ada", type, { ...payload, confirmCommandId: answer.commandId });
   expect(answer.refusal).toMatchObject({ code: "needs-piece", reason });

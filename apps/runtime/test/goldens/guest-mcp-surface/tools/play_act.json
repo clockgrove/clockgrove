@@ -1121,6 +1121,43 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "condition"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "injure"
+              },
+              "agree": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "const": "harm"
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "kind",
+              "agree"
+            ],
+            "additionalProperties": false,
+            "description": "Accept a reversible injury to yourself only with the player's explicit agreement."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "harm-agreement"
               },
               "choice": {

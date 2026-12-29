@@ -5,7 +5,7 @@ import {
   type VisitorBody,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { VISITOR_ACT_KINDS, visitorActLength } from "@clockgrove/kernel";
+import { canRepeatAct, visitorActLength } from "@clockgrove/kernel";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
@@ -39,9 +39,9 @@ export function jobOf(job: Job, { installed, behavior, locked, personaId }: Work
     return;
   const payload = { ...fields, schemaVersion: 1 };
   const kind = visitorActKind(type, payload);
-  if (!installed.policy.workActs?.includes(kind) || !VISITOR_ACT_KINDS.includes(kind)) return;
+  if (!installed.policy.workActs?.includes(kind) || !canRepeatAct(installed.policy, kind)) return;
   const takes =
-    locked.clockPolicy?.time === "play"
+    locked.clockPolicy?.time === "play" || kind === "read"
       ? BigInt(visitorActLength(installed.policy, kind))
       : ownDuration(installed.policy, kind, behavior.policy.utility?.work?.turnMs);
   if (!takes) return;

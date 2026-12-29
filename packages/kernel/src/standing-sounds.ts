@@ -180,6 +180,8 @@ export function standingSoundChanges(
     readonly after: WorldState | ThingLookup;
     /** Living commands also report a source entering or leaving earshot. */
     readonly trackSource?: boolean;
+    /** Actual silence at the source, independent of which listeners were in range. */
+    readonly stopped?: (sound: string) => void;
     readonly crossing?: { readonly personaId: WorldPersonaId; readonly fromSpaceId: SpaceId };
     /** Consult the room index only inside the sound's reach. Resolve a bearing only on demand. */
     readonly reached?: (
@@ -191,7 +193,8 @@ export function standingSoundChanges(
     ) => void;
   },
 ): readonly SoundHearing[] {
-  if (!policy.standingSounds?.length || (!listeners.size && !states?.reached)) return [];
+  if (!policy.standingSounds?.length || (!listeners.size && !states?.reached && !states?.stopped))
+    return [];
   const changes: SoundHearing[] = [];
   const prior = openings(policy, states?.before);
   const next = openings(policy, states?.after);
@@ -210,6 +213,7 @@ export function standingSoundChanges(
           : origin
         : undefined;
     const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
+    if (was && !now) states?.stopped?.(sound.id);
     if (was === now) continue;
     // Listeners who crossed with an audible source never lost it, even at radius zero.
     const continuousFrom = (room: string) => (room === now ? was : undefined);

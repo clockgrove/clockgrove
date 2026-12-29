@@ -309,11 +309,21 @@ export const option: GameOption = {
           }
           case "acted": {
             const row = fields(["act"], ["thing"]);
-            return {
-              is,
-              act: text(row.act, `${at}.act`, CODE),
-              ...(row.thing !== undefined && { thing: thing(row.thing, `${at}.thing`) }),
-            };
+            const act = text(row.act, `${at}.act`, CODE);
+            if (row.thing === undefined) return { is, act };
+            const subject = text(row.thing, `${at}.thing`, CODE);
+            if (
+              ["force", "pry", "fasten", "unfasten", "brace"].includes(act) &&
+              policy.ways?.has(subject)
+            )
+              return { is, act, thing: subject };
+            if (act === "examine" && policy.spaces.has(subject)) return { is, act, thing: subject };
+            if (
+              ["write", "play", "examine", "tear"].includes(act) &&
+              /^brought\.[0-9a-f]{32}$/u.test(subject)
+            )
+              return { is, act, thing: subject };
+            return { is, act, thing: thing(subject, `${at}.thing`) };
           }
           case "earned": {
             const point = text(fields(["point"]).point, `${at}.point`, CODE);

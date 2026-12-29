@@ -5,6 +5,7 @@
 import { withoutSealed } from "@clockgrove/domain";
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { createTimelineClockPolicy } from "../src/index.js";
@@ -31,7 +32,7 @@ const { orders: _orders, ...choosing } = night;
 const never = { is: "elapsed", ms: 1_000_000_000 };
 
 async function table(
-  phase: object,
+  phase: object | undefined,
   when: object = never,
   players = ["ada", "bo", "cal"],
   { game = {}, turns = {}, others = [], policy: more = {}, source } = {} as {
@@ -53,13 +54,15 @@ async function table(
           about: "One set of orders a day.",
           start: { on: "world" },
           players: { min: players.length, max: 3 },
-          turns: {
-            acts: ["drop", "take", "move"],
-            pieces: [HAMMER, AXE],
-            leaveOnExit: false,
-            phases: [phase].flat(),
-            ...turns,
-          },
+          ...(phase && {
+            turns: {
+              acts: ["drop", "take", "move"],
+              pieces: [HAMMER, AXE],
+              leaveOnExit: false,
+              phases: [phase].flat(),
+              ...turns,
+            },
+          }),
           endings: [
             { id: "end", name: "End", how: "Choose.", says: "It is settled.", when, result: "win" },
           ],
@@ -602,6 +605,75 @@ it("counts each settled order in another game's turns before the next is judged"
   expect(fair.told).toMatchObject([
     { payload: { fact: { beginsTurn: true, turn: { holder: { personaId: PLAYERS.bo } } } } },
   ]);
+});
+
+it("credits fair tests to each player under sealed orders, following and standing tasks", async () => {
+  const tests = [
+    { ...swingTest, id: "climb", act: { kind: "moved", spaceId: "beacon.gallery" } },
+    { ...swingTest, id: "ear", act: { kind: "sensed", sense: "listen" } },
+    { ...swingTest, id: "take", act: { kind: "pickup", objectId: HAMMER } },
+  ];
+  const points = tests.map(({ id }) => ({
+    id,
+    worth: 1,
+    when: { is: "tried", test: id, result: "fair" },
+  }));
+  for (const sealed of [true, false]) {
+    const { world, clock, act, give } = await table(
+      sealed ? night : undefined,
+      never,
+      ["ada", "bo", "cal"],
+      {
+        game: {
+          start: { on: "players" },
+          tests,
+          score: { name: "Trials", points },
+        },
+      },
+    );
+    const action = { kind: "game-start", game: "valleys" };
+    expect((await world.act("ada", "visitor.commons", { action }, clock)).refusal).toBeUndefined();
+    for (const who of ["bo", "cal"] as const) {
+      await act("ada", { kind: "game-invite", personaId: PLAYERS[who] });
+      expect((await act(who, { kind: "game-join" })).refusal).toBeUndefined();
+    }
+    if (sealed) {
+      await give("ada", [take(HAMMER), north]);
+      await give("bo", [north]);
+      await give("cal", []);
+    } else {
+      await world.act("bo", "visitor.stand", {
+        instruction: { kind: "follow", personaId: PLAYERS.ada },
+      });
+      await world.act("cal", "visitor.stand", { instruction: { kind: "task", task: "listen" } });
+    }
+    const result = sealed
+      ? await world.alarm(clock, NOW)
+      : await world.act("ada", north.type, north.payload);
+    const later = sealed
+      ? []
+      : (
+          await world.act("ada", "world.advance", {
+            targetTime: world.now() + 1n,
+            maxInputs: 64,
+            maxEvents: 1024,
+          })
+        ).events;
+    const earned = world.state().games!.open[0]!.players.map((p) => p.awarded);
+    expect(earned).toEqual(
+      sealed ? [["climb", "take"], ["climb"], []] : [["climb"], ["climb"], ["ear"]],
+    );
+    const tries = [...result.events, ...later].flatMap(({ payload, attribution }) => {
+      const { fact } = payload as {
+        fact?: { action: string; personaId: string; test: string; source: string };
+      };
+      return fact?.action === "game-try"
+        ? [[attribution.personaId, fact.personaId, fact.test, fact.source]]
+        : [];
+    });
+    expect(tries).toHaveLength(3);
+    expect(tries).toContainEqual([PLAYERS.bo, PLAYERS.bo, "climb", "fair-default"]);
+  }
 });
 
 it("names the player whose sealed pickup ended play", async () => {

@@ -26,6 +26,7 @@ import {
   FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
   isBuiltInKind,
+  ordinaryWorkKind,
   ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
@@ -1229,8 +1230,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       visitor.workActs?.forEach((kind, i) => {
         if (
           ports.visitorActs?.includes(kind) === false ||
-          visitor.actLengths?.[kind] === 0 ||
-          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
+          !(
+            ports.canRepeatAct?.(visitor, kind) ??
+            (ordinaryWorkKind(kind) && visitor.actLengths?.[kind] !== 0)
+          )
         )
           conflicts.report(
             "INVALID_POLICY",
@@ -1609,6 +1612,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
       );
   }
+  const actKinds =
+    ports.visitorActKinds ??
+    (ports.visitorActs && [
+      ...ports.visitorActs,
+      ...Object.values(FIXED_ACT_LENGTHS).flatMap(Object.keys),
+    ]);
   forEachEntry(games, (game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {
       if (!actorIds.has(actorId))
@@ -1619,16 +1628,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
     game.turns?.phases.forEach((phase, j) => {
-      const catalog =
-        ports.visitorActKinds ??
-        (ports.visitorActs && [
-          ...ports.visitorActs,
-          ...Object.values(FIXED_ACT_LENGTHS).flatMap(Object.keys),
-        ]);
-      if (phase.rule === "sealed" && catalog) {
+      if (phase.rule === "sealed" && actKinds) {
         const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
         // Waiting spends a step and has no entry in the length catalog.
-        const known = new Set(["wait", ...catalog, ...GAME_ACT_ALIASES.values(), ...uses]);
+        const known = new Set(["wait", ...actKinds, ...GAME_ACT_ALIASES.values(), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
           if (!known.has(kind))
             conflicts.report(
@@ -2186,6 +2189,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         conflicts.report,
         roleActors,
         behaviorPolicy ?? undefined,
+        actKinds,
       ),
     );
 

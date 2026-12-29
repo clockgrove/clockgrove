@@ -15,11 +15,9 @@ import { retryableCommands } from "../src/guest-tools/shared-play.js";
 // A new variant of a shared command must be checked even if it reuses an existing clock length.
 type Kinds<T> = T extends object ? Extract<T[keyof T], { kind: string }>["kind"] : never;
 type Variants = {
-  [F in keyof VisitorFamilies as F extends "care"
-    ? never
-    : Kinds<VisitorFamilies[F]> extends never
-      ? never
-      : F]: Kinds<VisitorFamilies[F]>;
+  [F in keyof VisitorFamilies as Kinds<VisitorFamilies[F]> extends never ? never : F]: Kinds<
+    VisitorFamilies[F]
+  >;
 };
 const variants = {
   amounts: [
@@ -29,6 +27,19 @@ const variants = {
     "amount-give",
     "amount-make",
     "amount-clash",
+  ],
+  care: [
+    "condition",
+    "drink",
+    "eat",
+    "fatal",
+    "harm-agreement",
+    "injure",
+    "lasting",
+    "observe",
+    "remove",
+    "treat",
+    "wear",
   ],
   carrying: ["pickup", "drop", "give", "accept-gift", "withdraw-gift", "decline-gift"],
   commons: [
@@ -107,10 +118,7 @@ const variants = {
 } as const;
 type Listed = { -readonly [F in keyof typeof variants]: (typeof variants)[F][number] };
 
-const exceptions = new Map([
-  ["answer", "The resident answers in its own voice."],
-  ["care", "Body care has its own issue, explicitly outside #2549."],
-]);
+const exceptions = new Map([["answer", "The resident answers in its own voice."]]);
 
 it("covers every application visitor command and act with a play tool", () => {
   expectTypeOf<Listed>().toEqualTypeOf<Variants>();
@@ -146,6 +154,9 @@ it("covers every application visitor command and act with a play tool", () => {
     "undo-save": "play_undo",
   }))
     if (tools.has(tool)) covered.add(name);
+  for (const kind of variants.care) expect(acts.has(kind), kind).toBe(true);
+  expect(choices("harm-agreement", "choice")).toEqual(["present", "including-away", "withdraw"]);
+  covered.add("care");
   const commands = new Set(visitorFamilies.flatMap((f) => f.commands));
   for (const type of commands) {
     const name = type.slice("visitor.".length);

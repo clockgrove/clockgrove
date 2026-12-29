@@ -178,7 +178,10 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     return append.outcome === "committed"
       ? perceivedSpeech(act, seen, {
           ...append,
-          gameEvidence: heardSoundIds.map((sound) => ({ ...personOf(act), is: "sensed", sound })),
+          gameEvidence: [
+            ...(append.gameEvidence ?? []),
+            ...heardSoundIds.map((sound) => ({ ...personOf(act), is: "sensed" as const, sound })),
+          ],
         })
       : append;
   },
