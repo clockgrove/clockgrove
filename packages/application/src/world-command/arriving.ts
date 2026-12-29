@@ -28,6 +28,7 @@ import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { thingFields } from "../visitor/names.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { isRecord } from "../visitor/reading.js";
+import { namedPersona } from "../visitor/recipients.js";
 import { witnessedVisit } from "../visitor/transitions.js";
 import { attributedTo, withActs } from "./acting.js";
 import { departingPlayers, type PlaceMessage } from "./place-message.js";
@@ -211,8 +212,15 @@ function continued(
   if (instruction.kind === "work") {
     if (instruction.until !== undefined && time >= BigInt(instruction.until))
       return { cause, ended: "The time you set for work has come.", by };
-    if (carried(instruction.payload)) return standing;
-    return { cause, ended: "You did not bring what you need for that work.", by };
+    const { payload } = instruction;
+    if (!carried(payload))
+      return { cause, ended: "You did not bring what you need for that work.", by };
+    const target = namedPersona(payload);
+    if (!target) return standing;
+    const recipient = party.find(({ body }) => body.personaId === target.personaId);
+    if (!recipient || recipient.as.personaId === target.personaId) return standing;
+    const rebound = rebindRecipient(payload, recipient.as.personaId);
+    return { ...standing, instruction: { ...instruction, payload: rebound } };
   }
   if (instruction.kind === "until") {
     const response = standingResponse(instruction, {
@@ -252,4 +260,20 @@ function workThings(payload: Record<string, unknown>): string[] {
     if (typeof value !== "string") return [];
     return thingFields.has(field) || field.endsWith("ObjectId") ? [value] : [];
   });
+}
+
+function rebindRecipient(payload: Record<string, unknown>, personaId: string) {
+  const { action, recipient } = payload;
+  if (isRecord(action)) {
+    if (action.kind === "amount-give" || action.kind === "own-allow")
+      return { ...payload, action: { ...action, to: personaId } };
+    if (action.kind === "ask-hold")
+      return { ...payload, action: { ...action, personId: personaId } };
+    for (const field of ["recipient", "at"]) {
+      const target = action[field];
+      if (isRecord(target) && target.kind === "persona")
+        return { ...payload, action: { ...action, [field]: { ...target, personaId } } };
+    }
+  }
+  return isRecord(recipient) ? { ...payload, recipient: { ...recipient, personaId } } : payload;
 }
