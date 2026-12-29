@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays.
+// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays, with no player's name.
 import { createHash } from "node:crypto";
 import { PAINTING_RECIPE, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { expect, test } from "vitest";
@@ -104,13 +104,29 @@ test("identity ignores the player and turn but follows every painted field", asy
     ),
     paintingScene(base, ["lamp"]),
     paintingScene({ ...base, light: "daylight" }),
-    ...[{ name: "Bo" }, { kind: "inhabitant" }].map((patch) =>
-      paintingScene({ ...base, people: [{ ...person, ...patch }] }),
-    ),
+    paintingScene({ ...base, people: [{ ...person, kind: "inhabitant" }] }),
+    paintingScene({ ...base, people: [person, { ...person, id: "bo", name: "Bo" }] }),
   ])
     expect(await key(variant)).not.toBe(id);
+  const crowd = [
+    person,
+    { ...person, id: "bo", name: "Bo" },
+    { ...person, id: "mara", name: "Visitor 1", kind: "inhabitant" },
+  ];
+  const met = paintingScene({ ...base, people: crowd });
+  const { prompt } = await paintRequest(met, look);
+  expect(prompt.match(/a person, named .*|Draw .* as a .*/gu)).toEqual([
+    'a person, named "Visitor 1"',
+    'a person, named "visitor 2"',
+    'a person, named "visitor 3"',
+    'Draw "Visitor 1" as a inhabitant.',
+    'Draw "visitor 2" as a visitor.',
+    'Draw "visitor 3" as a visitor.',
+  ]);
+  expect(JSON.stringify(met) + prompt).not.toMatch(/Ada|\bBo\b/u);
+  expect(await key(paintingScene({ ...base, people: [{ ...person, name: "Bo" }] }))).toBe(id);
   expect(await paintingKey(scene, pictureLookDigest, "other")).not.toBe(id);
-  expect(await paintingKey(scene, pictureLookDigest, "painter", 2)).not.toBe(id);
+  expect(await paintingKey(scene, pictureLookDigest, "painter", 1)).not.toBe(id);
   expect(
     pictureSettings({ ...ink, radio: { voices: {} }, sounds: {} }, files).pictureLookDigest,
   ).toBe(pictureLookDigest);
@@ -137,10 +153,10 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    1,
-    "eb1127cbbca40131471cb0096e8ada1497f236858c6f87935dd19799bb83ea81",
-    "5e54f0f59ffd68b822b2338252d4e1239496a3e235111016ca4a28ee4fded7f9",
-    "28753aa9c22641d3ae73fa9a2143d476201eb6b10b34e7aca2315162ba6ab50a",
+    2,
+    "6de0e06868f9ae54cdb760f8685aeb06f4bdeda7722dd0f321bb5288a0afa0d9",
+    "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
+    "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
   ]);
 });
 

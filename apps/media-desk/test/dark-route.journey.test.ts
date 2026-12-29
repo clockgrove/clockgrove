@@ -54,11 +54,11 @@ const carry = (lit: boolean) =>
 const ROUTE = [
   [
     { kind: "pickup", objectId: lantern },
-    `${where.hut} ${carry(false)} Since your last look: you took lantern.`,
+    `${where.hut} ${carry(false).replace("no one", "hermit (inhabitant)")} Since your last look: you took lantern.`,
   ],
   [
     go("mouth"),
-    `${where.dark} ${carry(false)} Since your last look: you came from hut, the light changed from in daylight to in the dark, no longer in view: shelf.`,
+    `${where.dark} ${carry(false)} Since your last look: you came from hut, the light changed from in daylight to in the dark, no longer in view: shelf, left: hermit.`,
   ],
   [
     { kind: "light", target: lantern },
@@ -75,7 +75,7 @@ const ROUTE = [
   ],
   [
     go("hut"),
-    `${where.hut} ${carry(false)} Since your last look: you moved, the light changed from in the dark to in daylight.`,
+    `${where.hut} ${carry(false).replace("no one", "hermit (inhabitant)")} Since your last look: you moved, the light changed from in the dark to in daylight.`,
   ],
 ] as const;
 
@@ -98,7 +98,7 @@ it("tells each turn of a dark route truly: a light change is no move, a dark mov
   let before = await turn();
   const first = await client.turn(before).picture;
   expect(first?.alt).toBe(
-    `${where.hut.replace("shelf", "lantern (not lit), shelf")} You carry: nothing. With you: no one.`,
+    `${where.hut.replace("shelf", "lantern (not lit), shelf")} You carry: nothing. With you: hermit (inhabitant).`,
   );
   for (const [action, alt] of ROUTE) {
     const answer = await turn(action);

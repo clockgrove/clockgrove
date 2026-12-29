@@ -181,7 +181,10 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
         .filter(Boolean)
         .join(" "),
     );
-    const people = scene.people.map((p) => `${p.name} (${p.kind})`);
+    // A world keeps this text with the painting, which is the same whoever the visitors are.
+    const people = scene.people.map(({ name, kind }) =>
+      kind === "visitor" ? name : `${name} (${kind})`,
+    );
     return {
       painted: true,
       madeBy: "ai",

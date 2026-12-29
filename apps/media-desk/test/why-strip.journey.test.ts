@@ -41,15 +41,21 @@ const person = (words: string) => ({ kind: "person", words });
 const thing = (words: string) => ({ kind: "thing", words });
 const seen = (caption: string, ...pieces: object[]) => ({ caption, mystery: false, pieces });
 const mystery = { caption: MISSED, mystery: true, pieces: "nothing" };
-const blow = [person("Ada"), thing("Hammer"), thing("Chair")];
+const blow = [person("visitor"), thing("Hammer"), thing("Chair")];
 /** What a reader that reads truly answers: the desk's own board, then the strips asked for. */
 const READ_BOARD = [
   seen("Ann hit the Jar with the Spoon.", person("Ann"), thing("Jar"), thing("Spoon")),
   mystery,
   seen("The Lid is here. It is marked.", thing("Lid")),
 ];
-const READ_WHOLE = [seen(CRACKED, ...blow), seen(BROKE, ...blow), seen(NOW, thing("board"))];
-const READ_MISSED = [mystery, seen(BROKE, ...blow), seen(NOW, thing("board"))];
+/** The strip calls Ada a visitor; only the words Bo reads name her. */
+const lettered = (caption: string) => caption.replace("Ada", "visitor");
+const READ_WHOLE = [
+  seen(lettered(CRACKED), ...blow),
+  seen(lettered(BROKE), ...blow),
+  seen(NOW, thing("board")),
+];
+const READ_MISSED = [mystery, seen(lettered(BROKE), ...blow), seen(NOW, thing("board"))];
 
 /** The lighthouse, where an iron hammer cracks an oak chair in one blow and breaks it in two. */
 async function lighthouse() {
@@ -134,12 +140,11 @@ async function whyDesk(queue: unknown[][], budgetMicrousd = Number.POSITIVE_INFI
   const client = new MediaDeskPictures({ deskUrl });
   client.useSettings({ media: { comic_strip: { allowed: true } }, mediaPass } as never);
   /** The desk's own answer, with why no strip came. */
-  const post = async (chain: PrivateGameWhyChain, pass = mediaPass) => {
-    const { gameId, guestId, thing, steps } = chain;
+  const post = async (chain: PrivateGameWhyChain | { moments: object[] }, pass = mediaPass) => {
     const response = await fetch(`${deskUrl}/why-strips`, {
       method: "POST",
       headers: { authorization: `Bearer ${pass}` },
-      body: JSON.stringify({ chain: { gameId, guestId, thing, steps } }),
+      body: JSON.stringify({ chain }),
     });
     return { status: response.status, body: await response.json() };
   };
@@ -186,7 +191,10 @@ it("draws a chain the player saw whole, and leaves a step they missed a mystery 
     `Made by AI. A comic strip of 3 panels. 1. ${MISSED} 2. ${BROKE} 3. ${NOW}`,
   );
   expect(operations(calls)).toEqual(["vision", "image", "vision", "image", "vision"]);
-  expect(calls[1]!.asked).toContain("The Chair cracked.");
+  expect(calls[1]!.asked).toContain(
+    '- caption \\"visitor hit the Chair with the Hammer. The Chair cracked.',
+  );
+  expect(calls.map(({ asked }) => asked).join()).not.toMatch(/\bAda\b/u);
   // The painter is never told what Bo missed, though Ada told Bo.
   expect(calls[3]!.asked).toContain("a mystery panel");
   expect(calls[3]!.asked).not.toContain("cracked");
@@ -197,6 +205,24 @@ it("draws a chain the player saw whole, and leaves a step they missed a mystery 
   expect(await client.showWhy(saw).strip).toEqual(strip);
   expect(calls).toHaveLength(5);
   expect(desk.counts().spentMicrousd).toBe(spent);
+});
+
+it("labels a living world's visitors in its strip and keeps its residents' names", async () => {
+  const moments = [
+    { caption: "Hello, Mara.", speaker: "Ada", kind: "visitor" },
+    { caption: "Mind the step, Ada.", speaker: "Mara", kind: "inhabitant" },
+    { caption: "Bo rings Adam's bell." },
+  ];
+  const read = [
+    seen("Hello, Mara.", person("visitor 1")),
+    seen("Mind the step, visitor 1.", person("Mara")),
+    seen("visitor 2 rings Adam's bell."),
+  ].map((panel) => ({ ...panel, pieces: panel.pieces.length ? panel.pieces : "nothing" }));
+  const { calls, post } = await whyDesk([READ_BOARD, read]);
+  const chain = { world: "w", visitor: "v", moments, visitors: ["Ada", "Bo"] };
+  const captions = moments.map(({ caption }) => caption);
+  expect((await post(chain)).body).toMatchObject({ painted: true, captions });
+  expect(calls[1]!.asked).not.toMatch(/\b(?:Ada|Bo)\b/u);
 });
 
 it("goes by what the player perceived, not by what they may read, and tells nothing of the unseen", async () => {
@@ -249,9 +275,9 @@ it("gives the same chain in words when a strip fails its check, the budget stops
 
   // A caption misread, a mystery shown for a seen step, and a thing too many each fail the strip.
   for (const wrong of [
-    [seen(CRACKED.replace("Hammer", "Hamner"), ...blow), ...READ_WHOLE.slice(1)],
+    [seen(lettered(CRACKED).replace("Hammer", "Hamner"), ...blow), ...READ_WHOLE.slice(1)],
     READ_MISSED,
-    [seen(CRACKED, ...blow, thing("Lamp")), ...READ_WHOLE.slice(1)],
+    [seen(lettered(CRACKED), ...blow, thing("Lamp")), ...READ_WHOLE.slice(1)],
   ])
     expect(await shown([READ_BOARD, wrong])).toMatchObject(words("mismatch"));
   expect(await shown([READ_MISSED])).toMatchObject(words("unqualified"));

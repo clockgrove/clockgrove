@@ -3,6 +3,7 @@
 import type { HeardSound, PrivateGameAnswer, WorldTurnRecord } from "@clockgrove/client";
 import { decodeWorldTurnRecord } from "@clockgrove/client";
 import { buildView, decodeAnswer } from "../picture/view.js";
+import { type Cast, castOf } from "../visitors.js";
 
 /** Words the visitor was given: who said them, or the standing sound they tell stopping or starting. */
 export interface TurnLine {
@@ -28,6 +29,8 @@ export interface HeardTurn {
   readonly dark: boolean;
   /** The turn's words in order. */
   readonly lines: readonly TurnLine[];
+  /** What the voices call the visitors in those lines. */
+  readonly cast: Cast;
   readonly heard: readonly HeardSound[];
   /** The standing sounds heard on the turn before. */
   readonly earlier: readonly HeardSound[];
@@ -120,6 +123,33 @@ function heardSince(answer: PrivateGameAnswer, before: PrivateGameAnswer | undef
   return (answer.heardSince ?? []).filter(({ position }) => position > last && !own.has(position));
 }
 
+function gameCast(answers: readonly PrivateGameAnswer[]) {
+  const people = answers.flatMap((answer) => [
+    ...answer.people,
+    ...(answer.speech ?? []).map(({ speaker }) => speaker),
+  ]);
+  const named = (kind: "visitor" | "inhabitant") =>
+    people.filter((person) => person.kind === kind).map(({ name }) => name);
+  const authored = answers.flatMap(({ look, inventory }) => [
+    ...inventory.map(({ name }) => name),
+    ...(look.ok ? [look.name, ...look.entities.map(({ name }) => name)] : []),
+  ]);
+  return castOf(named("visitor"), [...named("inhabitant"), ...authored]);
+}
+
+function worldCast(turns: readonly WorldTurnRecord[]) {
+  const speakers = turns.flatMap(({ lines }) => lines.flatMap(({ speaker }) => speaker ?? []));
+  const named = (kind: "visitor" | "inhabitant") =>
+    speakers.filter((speaker) => speaker.kind === kind).map(({ name }) => name);
+  return castOf(
+    [...turns.flatMap(({ people }) => people ?? []), ...named("visitor")],
+    [
+      ...named("inhabitant"),
+      ...turns.flatMap(({ place, things }) => [place.name, ...things.map(({ name }) => name)]),
+    ],
+  );
+}
+
 /**
  * A private game's turn: first what others' actions made the visitor hear since the answer before;
  * then a refusal's reason alone; else the place's description when the visitor
@@ -160,6 +190,7 @@ function gameTurn(
     place: view.place,
     dark: answer.light === DARK,
     lines,
+    cast: gameCast(before ? [answer, before] : [answer]),
     heard: answer.heard ?? [],
     earlier: before?.heard ?? [],
     // A light lit or put out changes the name a dark place is given, not where the visitor is.
@@ -244,6 +275,7 @@ function worldTurn(
       ...(before === undefined || moved || before.place.name !== place.name ? arrival(turn) : []),
       ...turn.lines,
     ],
+    cast: worldCast(before ? [turn, before] : [turn]),
     heard: turn.heard,
     earlier: before?.heard ?? [],
     moved: walked ? turn.performed?.kind === "move" : moved,

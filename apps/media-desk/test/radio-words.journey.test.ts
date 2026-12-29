@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 4
-// test-claim: The SDK's living turn speaks only perceived names and words in the final clip.
+// test-claim: The SDK's living turn speaks only perceived names and words in the final clip, and gives no voice a player's name.
 import { decodeWorldLook, decodeWorldPerceptions } from "@clockgrove/client";
 import { afterEach, expect, it } from "vitest";
 import { closeRadioDesks, radioDesk } from "./radio-desk.js";
@@ -8,7 +8,7 @@ import { closeRadioDesks, radioDesk } from "./radio-desk.js";
 afterEach(closeRadioDesks);
 
 it("speaks a place, refusal, turn notice and emote without their ids", async () => {
-  const { client, mixes } = await radioDesk();
+  const { calls, client, mixes } = await radioDesk();
   client.sound(true);
   const id = "visitor-object-12";
   const speaker = { id: "persona-guest-1234", name: "Ada", kind: "visitor" };
@@ -52,4 +52,7 @@ it("speaks a place, refusal, turn notice and emote without their ids", async () 
     "Ada opens Gate.",
     "Bring supplies, e.g. rope. Take Key.",
   ]);
+  const asked = calls.flatMap((call) => (call.kind === "speech" ? [call.prompt] : []));
+  expect(asked.slice(4, 6)).toEqual(["visitor points at Key.", "visitor opens Gate."]);
+  expect(JSON.stringify(calls)).not.toMatch(/\bAda\b/u);
 });
