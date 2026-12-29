@@ -3,7 +3,7 @@
 // test-claim: Points identify the perceived performer of a round, a standing response and a sealed order.
 // test-reason: Uses the live alarm, standing instructions, guest score view and recorded scene.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 import { gallery, hall, hammer, journey, keeper } from "./living-play.js";
 import { HOUR, nightTown } from "./night-town.js";
 import { roundsGame } from "./rounds-game.js";
@@ -31,25 +31,49 @@ function race(when: object) {
 }
 it("names the resident on rounds", async (ctx) => {
   const { act, run, ada, events } = await journey(ctx, {
+    bell: true,
     decisionAndTideIntervalMs: 600000n,
+    // Leave the keeper free for rounds instead of seeking food.
+    behavior: {
+      hungerWeight: 0,
+      utility: {
+        schemaVersion: 1,
+        scorer: "clockgrove.routine-utility",
+        scorerVersion: 1,
+        biteQuantity: 1,
+        expectationWeight: 0,
+        hungerReliefPerUnit: 1000,
+        perceptionRange: 5000n,
+        thirstReliefPerUnit: 1000,
+        thirstWeight: 0,
+        travelWeight: 2000,
+        unitsPerSecond: 1000n,
+      },
+    },
     policy: {
       livingOnly: true,
       carrying: true,
-      actLengths: { move: 10000 },
+      playerNeeds: {},
       residentRounds: [
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 100001,
+          intervalMs: 140000,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
       games: [race({ is: "thing-in", thing: keeper, space: gallery })],
     },
   });
-  await act({ kind: "go", exit: "north" });
-
-  expect((await events()).map((e) => e.type)).toContain("character.arrived");
+  await act({ kind: "rest", minutes: 1 });
+  const history = await events();
+  expect(
+    history.map((e) => e.type),
+    history.map((e) => e.type).join(","),
+  ).toContain("character.arrived");
+  expect(
+    history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact.credit,
+  ).toMatchObject({ source: { personaId: keeper } });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
@@ -111,7 +135,7 @@ it("uses the executed sealed order for the point and bonus", async ({ onTestFini
 
 it("names the pilot who comes by rule when the player rings", async (ctx) => {
   const pilot = "beacon.pilot";
-  const { call } = await (await guestWorlds(ctx.onTestFinished))("rulepoints", true, undefined, {
+  const world = await (await guestWorlds(ctx.onTestFinished))("rulepoints", true, undefined, {
     bell: true,
     time: "play",
     modelsOff: true,
@@ -129,6 +153,7 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
       games: [race({ is: "thing-in", thing: pilot, space: "beacon.tower" })],
     },
   });
+  const { call } = world;
   const run = async (name: string, args: object) => (await call(name, args)).value;
   const { token } = await run("play_join", { name: "Ada" });
   const act = async (action: object) =>
@@ -142,7 +167,12 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
     (await run("shared_use", { token, toolId: hammer, targetId: "beacon.bell", use: "strike" }))
       .outcome.status,
   ).toBe("committed");
-  await expect
-    .poll(async () => (await run("play_why", { token, gameId: "game-1" })).score.changes)
-    .toMatchObject([{ worth: 3, actor: { id: pilot }, act: "move" }]);
+  const { events } = journalOf(world);
+  const point = async () =>
+    (await events()).find((e) => e.payload.fact?.action === "game-points")?.payload.fact;
+  await expect.poll(point).toBeDefined();
+  expect((await point()).credit).toMatchObject({ source: { personaId: pilot } });
+  expect((await run("play_why", { token, gameId: "game-1" })).score.changes).toMatchObject([
+    { worth: 3, actor: { id: pilot }, act: "move" },
+  ]);
 });
