@@ -22,6 +22,11 @@
         ],
         "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
       },
+      "ticket": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
+      },
       "key": {
         "type": "string",
         "minLength": 1,
