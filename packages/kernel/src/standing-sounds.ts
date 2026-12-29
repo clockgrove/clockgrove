@@ -33,7 +33,7 @@ export interface SoundHearing {
   readonly text: string;
 }
 
-function source(sound: StandingSound, things?: WorldState | ThingLookup) {
+function source(sound: StandingSound, things?: WorldState | ThingLookup, living = false) {
   const { entityId } = sound;
   if (entityId === undefined) return sound.spaceId;
   const entity =
@@ -42,6 +42,8 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   if (entity?.useCondition?.broken || entity?.useCondition?.consumed) return undefined;
+  if (living && (things?.elements?.things[entityId]?.ash || entity?.resource?.quantity === 0))
+    return undefined;
   return entity?.spaceId;
 }
 
@@ -190,8 +192,8 @@ export function standingSoundChanges(
   const oldRooms = states?.trackSource && prior !== next ? openRooms(prior) : newRooms;
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
-    const previous = source(sound, states?.before);
-    const origin = source(sound, states?.after);
+    const previous = source(sound, states?.before, states?.trackSource);
+    const origin = source(sound, states?.after, states?.trackSource);
     // Turn games compare silence at the source and deliver at its final position.
     if (!states?.trackSource && (!previous || !origin)) continue;
     const was =

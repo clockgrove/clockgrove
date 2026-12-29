@@ -1,7 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
-import { withFastenings } from "./fastenings.js";
+import { fasteningCondition } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
@@ -14,7 +14,7 @@ export function exposed(entity: WorldEntity) {
   );
 }
 
-/** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
+/** The spaces lit by what burns. A lookup reads only flames and their containers. */
 // package-export
 export function burningSpaces(
   state: WorldState | ThingLookup,
@@ -22,6 +22,23 @@ export function burningSpaces(
   policy?: VisitorMap,
   sourceId?: string,
 ) {
+  const visible = (entity: WorldEntity) => {
+    if (exposed(entity)) return true;
+    const id = entity.containment?.containerId;
+    if (!id || (entity.lifecycle && entity.lifecycle.status !== "active")) return false;
+    // Only an explicit open lid exposes a contained flame. A bar overrides the latch.
+    const lid = policy?.fastenings?.find(
+      (item) => "entityId" in item.on && item.on.entityId === id && item.to === undefined,
+    );
+    if (
+      !lid ||
+      fasteningCondition(state.fastenings ?? {}, lid) === "fastened" ||
+      state.fastenings?.bars?.some((bar) => bar.targetId === id)
+    )
+      return false;
+    const box = typeof state === "function" ? state(id) : findEntity(state.entities, id);
+    return box && exposed(box);
+  };
   if (typeof state === "function") {
     const sources = new Set<string>(senses.burning);
     for (const { id } of state.elements?.fuels ?? [])
@@ -34,7 +51,7 @@ export function burningSpaces(
       return entity &&
         !state.elements?.things[id]?.ash &&
         (entity.burning || state.elements?.things[id]?.heat === "burning") &&
-        exposed(entity)
+        visible(entity)
         ? [entity.spaceId]
         : [];
     });
@@ -44,16 +61,6 @@ export function burningSpaces(
     visit();
     op(burning.add(id));
   }
-  // An explicit lid can uncover the flame without anyone removing it from the box.
-  const lids = policy?.fastenings && withFastenings(policy, state).mobility?.lids;
-  const open =
-    lids &&
-    new Set(
-      lids.flatMap((lid) => {
-        const box = lid.open && findEntity(state.entities, lid.objectId);
-        return box && exposed(box) ? [box.objectId] : [];
-      }),
-    );
   const spaces: SpaceId[] = [];
   const candidates = sourceId ? [findEntity(state.entities, sourceId)] : state.entities;
   for (const entity of candidates) {
@@ -63,10 +70,7 @@ export function burningSpaces(
       !state.elements?.things[entity.objectId]?.ash &&
       (op(burning.has(entity.objectId)) ||
         state.elements?.things[entity.objectId]?.heat === "burning") &&
-      (exposed(entity) ||
-        (entity.containment?.containerId &&
-          open?.has(entity.containment.containerId) &&
-          (!entity.lifecycle || entity.lifecycle.status === "active")))
+      visible(entity)
     )
       spaces.push(entity.spaceId);
   }

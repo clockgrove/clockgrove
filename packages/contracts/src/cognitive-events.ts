@@ -222,7 +222,7 @@ export interface PerceivedEvent {
     readonly name?: string;
   };
   readonly lightActor?: "resident";
-  readonly lightAction?: "light" | "put out" | "cover";
+  readonly lightAction?: "light" | "put out" | "cover" | "run low" | "go out";
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
@@ -330,7 +330,10 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(path, "expected a witnessed light change");
   if (
     perceived?.lightActor &&
-    (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
+    (!perceived.actorId ||
+      !perceived.lightAction ||
+      perceived.lightAction === "run low" ||
+      perceived.lightAction === "go out")
   )
     throw new ContractDecodeError(path, "expected a resident switching a light");
   if (
@@ -535,7 +538,7 @@ function decodePerceived(
       : {
           lightAction: literal(
             input.lightAction,
-            ["light", "put out", "cover"] as const,
+            ["light", "put out", "cover", "run low", "go out"] as const,
             `${path}.lightAction`,
           ),
         }),

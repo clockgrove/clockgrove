@@ -751,20 +751,35 @@ export function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
+  const fuel =
+    placementPolicy && perception?.policy.actors.length
+      ? result.events.flatMap((event) => {
+          const id =
+            event.type === "amount.settled" && event.payload.change === "use"
+              ? event.payload.objectId
+              : event.type === "amount.joined" || event.type === "resource.transferred"
+                ? event.payload.fromObjectId
+                : undefined;
+          const lamp = id && thingsOf(basis)(id);
+          return lamp?.burning ? [lamp.objectId] : [];
+        })
+      : [];
   const sensory =
     placementPolicy &&
-    (placementPolicy.standingSounds?.length || placed?.burning) &&
+    (placementPolicy.standingSounds?.length || placed?.burning || fuel.length) &&
     events.length &&
     (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
-          ...(beforePlacement && { beforePlacement }),
+          ...(fuel.length
+            ? { beforePlacement: result.place ?? basis.state() }
+            : beforePlacement && { beforePlacement }),
           senses:
             locked.visitorSenses ??
             (placed?.burning
               ? { ...emptyVisitorSenses, burning: [placed.objectId] }
-              : emptyVisitorSenses),
+              : { ...emptyVisitorSenses, burning: fuel }),
           listeners: locked.visitorListeners ?? [],
           ...(perception && { perceivers: perception.policy }),
           occupants: (room) =>

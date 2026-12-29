@@ -119,6 +119,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 
 type Settlement = Visitor & {
   readonly asked?: ObjectId;
+  readonly flame?: { readonly target: string; readonly burning: boolean };
   readonly perceivers?: WorldPerceptionPolicy;
   readonly processes?: WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
@@ -274,12 +275,45 @@ function settle(input: Settlement | PhysicalSettlement) {
         .filter((d) => d.personaId === input.personaId)
         .map((d) => d.objectId),
     };
-  if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
+  if (input.flame && typeof after !== "function" && typeof before !== "function") {
+    const { target, burning } = input.flame;
+    const seen = witnessedLight(
+      input,
+      target,
+      burning ? "light" : "put out",
+      senses,
+      burning ? after : before,
+    );
+    if (seen) append(VISITOR_SENSE, seen);
+  }
+  if ("after" in action && input.senses.burning.length) {
+    const spent = new Set<ObjectId>();
+    for (const id of input.senses.burning) {
+      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
+      if (!prior?.burning || !prior.resource?.quantity) continue;
+      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+      const out = !now?.burning && now?.resource?.quantity === 0;
+      if (out) spent.add(id);
+      if (!out && (prior.resource.lowReported || !now?.resource?.lowReported)) continue;
+      const seen = witnessedLight(input, id, out ? "go out" : "run low", input.senses);
+      if (seen) append(VISITOR_SENSE, seen);
+    }
+    if (spent.size) senses = { ...senses, burning: senses.burning.filter((id) => !spent.has(id)) };
+  }
+  if (
+    input.perceivers?.actors.length &&
+    (action.kind === "placeInContainer" || (action.kind === "use" && policy.fastenings))
+  ) {
     for (const id of input.senses.burning) {
       const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
       if (!now?.containment?.containerId) continue;
       const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
-      if (!prior || prior.containment?.containerId) continue;
+      if (
+        !prior ||
+        !burningSpaces(before, input.senses, policy, id).length ||
+        burningSpaces(after, senses, policy, id).length
+      )
+        continue;
       const seen = witnessedLight(input, id, "cover", input.senses);
       if (seen) append(VISITOR_SENSE, seen);
     }
