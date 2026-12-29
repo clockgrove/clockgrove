@@ -1204,10 +1204,10 @@ export function openPrivateGames(options: {
   }
 
   async function passActivity(world: GuestWorld | undefined, verified: IssuedToken) {
-    if (!world || world.worldId === options.scope.worldId) return;
+    if (!world || world.worldId === options.scope.worldId) return true;
     // Same principal as admit_world_guest. A token alone is not proof of a live player seat.
     const { issuer, subject } = verified;
-    await options.livingConnection?.()?.((client) =>
+    return options.livingConnection?.()?.((client) =>
       new PostgreSqlKeptWorldStore(client).markPlayed(
         {
           tenantId: decodeOpaqueId(options.scope.tenantId, "TenantId"),
@@ -1250,12 +1250,12 @@ export function openPrivateGames(options: {
     // For living play the pass subject is the guest in the world of the verified
     // token. Keep that identity together for the lifetime of the one-use pass.
     const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
+    if ((await passActivity(world, verified)) === false) return refusedPass();
     const issued = await store.issuePass(
       {
         viewer: await viewerId(verified),
         subject: passSubject,
         id: gameId,
-        world: world ? playDigest(world.worldId) : null,
       },
       { credential, expiresAt },
     );
@@ -1266,7 +1266,6 @@ export function openPrivateGames(options: {
             { code: "unknown-game", reason: "You are not playing a game with that id." },
             404,
           );
-    await passActivity(world, verified);
     return json({ ...issued, expiresAt: new Date(issued.expiresAt).toISOString() });
   }
 
@@ -1862,7 +1861,11 @@ export function openPrivateGames(options: {
         !digests.every((d) => typeof d === "string" && /^[a-f0-9]{64}$/u.test(d))
       )
         return json({ error: "invalid-body" }, 400);
-      store.retireWorlds(digests);
+      const retired = new Set(digests);
+      store.retireWorlds(digests, (subject) => {
+        const world = passGuest({ subject, id: null })?.world;
+        return world !== undefined && retired.has(playDigest(world.worldId));
+      });
       return new Response(null, { status: 204 });
     }
     if (
@@ -1917,7 +1920,7 @@ export function openPrivateGames(options: {
       const sensitive = await screenSensitiveText([key], authoredValues);
       if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
-      const at = (step: GuestActionStep) => store.guestAction(digest, owner, key, asked, step);
+      const at = (step: GuestActionStep) => store.guestAction(digest + ":" + owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {

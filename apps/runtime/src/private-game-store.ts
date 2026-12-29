@@ -270,11 +270,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     CREATE TABLE IF NOT EXISTS guest_actions (
       owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
       listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
-      world TEXT NOT NULL, PRIMARY KEY (owner, key)
+      PRIMARY KEY (owner, key)
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS guest_actions_world ON guest_actions(world);
-    CREATE TABLE IF NOT EXISTS retired_worlds (digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
-    CREATE INDEX IF NOT EXISTS retired_worlds_expiry ON retired_worlds(expires_at);
     CREATE INDEX IF NOT EXISTS guest_actions_created ON guest_actions(created_at);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
     CREATE TABLE IF NOT EXISTS game_members (
@@ -293,9 +290,8 @@ export function openGameStore(db: GameSql, now: () => number) {
     CREATE TABLE IF NOT EXISTS guest_passes (
       viewer TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
       game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
-      token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, world TEXT
+      token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS guest_passes_world ON guest_passes(world);
     CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
     CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
     CREATE TABLE IF NOT EXISTS ended_tokens (
@@ -412,7 +408,7 @@ export function openGameStore(db: GameSql, now: () => number) {
   );
   const lapsePasses = statement("DELETE FROM guest_passes WHERE expires_at <= ?");
   const forgetEnded = statement("DELETE FROM ended_tokens WHERE expires_at <= ?");
-  const keepPass = statement("INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const keepPass = statement("INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?)");
   const passOf = first("SELECT * FROM guest_passes WHERE digest = ?");
   const forgetPass = statement("DELETE FROM guest_passes WHERE digest = ?");
   const endToken = statement("INSERT OR IGNORE INTO ended_tokens VALUES (?, ?)");
@@ -485,10 +481,9 @@ export function openGameStore(db: GameSql, now: () => number) {
     }
     return response;
   }
-  const retired = first("SELECT 1 FROM retired_worlds WHERE digest = ?");
   const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
   const claimGuestAction = statement(`
-    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
     ON CONFLICT (owner, key) DO UPDATE SET holder = excluded.holder,
       claimed_until = excluded.claimed_until
   `);
@@ -498,7 +493,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND (bytes IS NULL OR bytes = '' OR bytes = ?)",
   );
   const answerGuestAction = statement(`
-    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?)
+    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)
     ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer, holder = NULL,
       claimed_until = NULL
   `);
@@ -691,20 +686,15 @@ export function openGameStore(db: GameSql, now: () => number) {
         JSON.stringify(position),
       );
     },
-    retireWorlds(digests: string[]) {
-      db.transaction(() => {
-        const time = now();
-        db.query("DELETE FROM retired_worlds WHERE expires_at <= ?", time);
+    /** Living keys start with their world digest. A living pass already names its destination. */
+    retireWorlds(digests: string[], belongs: (subject: string) => boolean) {
+      passAccess(() => {
         for (const digest of digests) {
-          db.query("DELETE FROM guest_actions WHERE world = ?", digest);
-          db.query("DELETE FROM guest_passes WHERE world = ?", digest);
-          // A late answer or an outstanding guest token must not recreate either row.
-          db.query(
-            "INSERT OR IGNORE INTO retired_worlds VALUES (?, ?)",
-            digest,
-            time + 365 * DAY_MS,
-          );
+          db.query("DELETE FROM guest_actions WHERE owner >= ? AND owner < ?", digest + ":", digest + ";");
         }
+        // The only candidates are unused living passes from the last ten minutes.
+        for (const row of db.query("SELECT subject, digest FROM guest_passes WHERE game_id IS NULL"))
+          if (belongs(String(row.subject))) forgetPass(String(row.digest));
       });
     },
     plays: (viewer: string) => access(() => !!plays(viewer)),
@@ -808,23 +798,18 @@ export function openGameStore(db: GameSql, now: () => number) {
      * instead. `answer` keeps the first answer and ends the claim; `release` ends the holder's claim
      * with none. With no step, the key is `running` while claimed, else `free`.
      */
-    guestAction(
-      world: string,
-      owner: string,
-      key: string,
-      request: string,
-      step: GuestActionStep = {},
-    ) {
+    guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
       return db.transaction((): GuestActionState => {
         const time = now();
-        if (retired(world)) return { state: "reused" };
         // A key binds for the guest token's whole 365-day lifetime, so it never acts twice.
         forgetGuestActions(time - 365 * DAY_MS);
         const row = guestAction(owner, key);
         if (row && String(row.request) !== request) return { state: "reused" };
         if (row && row.answer !== null) return { state: "answer", answer: String(row.answer) };
         if ("answer" in step) {
-          answerGuestAction(owner, key, request, step.answer, time, world);
+          // Expiry can remove a claim while its caller is away.
+          if (!row) return { state: "free" };
+          answerGuestAction(owner, key, request, step.answer, time);
           return { state: "answer", answer: step.answer };
         }
         const holder = row?.holder === null ? undefined : row?.holder;
@@ -838,15 +823,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         };
         if ("claim" in step) {
           if (running) return { state: "running" };
-          claimGuestAction(
-            owner,
-            key,
-            request,
-            step.claim,
-            time + GUEST_ACTION_CLAIM_MS,
-            time,
-            world,
-          );
+          claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time);
           return { state: "run", createdAt: Number(row?.created_at ?? time), ...kept() };
         }
         // The holder works only within its request lifetime, a margin before its claim expires.
@@ -1085,12 +1062,7 @@ export function openGameStore(db: GameSql, now: () => number) {
      * Undefined when they are not in that game, or their token ended meanwhile.
      */
     async issuePass(
-      {
-        viewer,
-        subject,
-        id,
-        world,
-      }: { viewer: string; subject: string; id: string | null; world: string | null },
+      { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
       token: { credential: string; expiresAt: number },
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
@@ -1099,13 +1071,13 @@ export function openGameStore(db: GameSql, now: () => number) {
         tokenDigest(token.credential),
       ]);
       return passAccess((time) => {
-        if (ended(asking) || (world !== null && retired(world))) return undefined;
+        if (ended(asking)) return undefined;
         if (id !== null) {
           const player = load(time, id, viewer);
           if (!player) return undefined;
         }
         const expiresAt = time + PASS_MS;
-        keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt, world);
+        keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt);
         return { pass, expiresAt };
       });
     },

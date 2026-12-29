@@ -574,14 +574,14 @@ it("settles unmodelled actions once, keeping the paid referee receipt private th
       expect(decodeRecordedWhy(why.body).visitorReferee).toEqual({ eventId, ...outcome });
       for (const secret of [action, toolId, "inputTokens"])
         expect(JSON.stringify(why.body)).not.toContain(secret);
-      expect(
-        JSON.parse(
-          await owner.sql(
-            "SELECT inputs->'referee' FROM clockgrove.authority_decisions WHERE command_id='drawer'",
-          ),
+      expect(await owner.sql("SELECT words FROM clockgrove.player_attempt_words WHERE command_id='drawer'")).toBe(action);
+      const evidence = JSON.parse(
+        await owner.sql(
+          "SELECT inputs->'referee' FROM clockgrove.authority_decisions WHERE command_id='drawer'",
         ),
-      ).toMatchObject({
-        action,
+      );
+      expect(evidence).not.toHaveProperty("action");
+      expect(evidence).toMatchObject({
         pair: { toolId, targetId },
         receipt: {
           callId: eventId,
