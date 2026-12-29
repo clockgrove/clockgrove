@@ -25,12 +25,18 @@ interface Report {
 }
 
 type Answer =
-  | { result: "refused"; reason: string; appealable: boolean }
+  | {
+      result: "refused";
+      reason: string;
+      appealable: boolean;
+      record?(client: PostgreSqlClient): Promise<void>;
+    }
   | {
       result: "file" | "words";
       /** Write checked content and attach the player's item in this transaction.
        * Throw on failure so cleanup retains the claim on any object written. */
-      record(client: PostgreSqlClient, key: string): Promise<void>;
+      // A live policy or capacity change can still prevent attachment.
+      record(client: PostgreSqlClient, key: string): Promise<void | "discard">;
     };
 
 function key(job: string) {
@@ -87,8 +93,9 @@ export function playerMediaStore(
           ))
         )
           return false;
-        if (!refused) {
-          await answer.record(client, key(job));
+        let discarded = false;
+        if (answer.record) {
+          discarded = (await answer.record(client, key(job))) === "discard";
           await installAuthorization(client, authorization);
         }
         const settled = await scalar<boolean>(
@@ -97,12 +104,16 @@ export function playerMediaStore(
           [
             ...scope,
             cost,
-            answer.result,
+            discarded ? "words" : answer.result,
             refused ? answer.reason : null,
             refused && answer.appealable,
           ],
         );
         if (!settled) throw new Error("Media check expired during settlement");
+        // Settle the actual check cost even when the live rules no longer
+        // permit an item. No object was written, so discard the words row too.
+        if (discarded)
+          await client.query("SELECT clockgrove.drop_player_media($1,$2,$3,$4)", scope);
         return true;
       });
     },

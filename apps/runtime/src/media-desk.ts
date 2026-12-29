@@ -128,7 +128,7 @@ export function mediaDeskConfig(
 
 type TranscriptTimes = readonly (readonly [offset: number, startMs: number, endMs: number])[];
 
-function validTimes(value: unknown, words: string): value is TranscriptTimes {
+export function validTimes(value: unknown, words: string): value is TranscriptTimes {
   if (!Array.isArray(value)) return false;
   let offset = 0;
   let previousStart = 0;
@@ -467,42 +467,53 @@ export class PostgreSqlMediaItems implements MediaItems {
     state: "kept" | "words",
     room?: { readonly limits: MediaLimits; readonly upload: string },
   ): Promise<MediaItemState | MediaSendRefusal> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      // The kind's lock before the item's, as everywhere, so the count and the insert are one step.
-      if (room !== undefined) await lockKind(this.client, scope, receipt.kind);
-      await this.lockItem(scope, receipt.item);
-      if (room !== undefined) {
-        const { rows } = await this.client.query(
-          "SELECT 1 AS held FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
-          [scope.tenantId, scope.worldId, receipt.item],
-        );
-        const refusal =
-          rows.length === 0
-            ? await noRoom(this.client, scope, receipt.kind, room.limits, room.upload)
-            : undefined;
-        if (refusal !== undefined) return refusal;
-      }
-      await this.client.query(
-        `INSERT INTO clockgrove.media_desk_items
-           (tenant_id,world_id,item_id,principal_id,kind,words,state,times)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          receipt.item,
-          authorization.principalId,
-          receipt.kind,
-          receipt.words,
-          state,
-          receipt.times ? JSON.stringify(receipt.times) : null,
-        ],
-      );
+    return withClientTransaction(this.client, { authorization }, () =>
+      this.keepInTransaction(authorization, scope, receipt, state, room),
+    );
+  }
+
+  /** Called inside the check settlement with the player's authorization installed. */
+  async keepInTransaction(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    receipt: MediaReceipt,
+    state: "kept" | "words",
+    room?: { readonly limits: MediaLimits; readonly upload: string },
+  ): Promise<MediaItemState | MediaSendRefusal> {
+    // The kind's lock before the item's, as everywhere, so the count and the insert are one step.
+    if (room !== undefined) await lockKind(this.client, scope, receipt.kind);
+    await this.lockItem(scope, receipt.item);
+    if (room !== undefined) {
       const { rows } = await this.client.query(
-        "SELECT state FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
+        "SELECT 1 AS held FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
         [scope.tenantId, scope.worldId, receipt.item],
       );
-      return (rows[0] as { state?: MediaItemState } | undefined)?.state ?? "erased";
-    });
+      const refusal =
+        rows.length === 0
+          ? await noRoom(this.client, scope, receipt.kind, room.limits, room.upload)
+          : undefined;
+      if (refusal !== undefined) return refusal;
+    }
+    await this.client.query(
+      `INSERT INTO clockgrove.media_desk_items
+           (tenant_id,world_id,item_id,principal_id,kind,words,state,times)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        receipt.item,
+        authorization.principalId,
+        receipt.kind,
+        receipt.words,
+        state,
+        receipt.times ? JSON.stringify(receipt.times) : null,
+      ],
+    );
+    const { rows } = await this.client.query(
+      "SELECT state FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
+      [scope.tenantId, scope.worldId, receipt.item],
+    );
+    return (rows[0] as { state?: MediaItemState } | undefined)?.state ?? "erased";
   }
 
   async find(
@@ -743,6 +754,13 @@ const OUTCOME_REASONS: Readonly<Record<string, string>> = {
   ...NOT_CHECKED,
   ...NOT_KEPT,
 };
+
+export function refusedUpload(category: string) {
+  const judged = Object.hasOwn(DESK_REFUSED, category);
+  const state = judged ? "refused" : "unchecked";
+  const outcome = judged || Object.hasOwn(NOT_CHECKED, category) ? category : "check-failed";
+  return { state, outcome } as const;
+}
 
 export type MediaUploadState = "checking" | "passed" | "refused" | "unchecked";
 
@@ -995,43 +1013,53 @@ export class PostgreSqlMediaUploads implements MediaUploads {
     id: string,
     answer: MediaUploadAnswer,
   ): Promise<MediaUploadRow | "used" | "mismatch" | undefined> {
+    return withClientTransaction(this.client, { authorization }, () =>
+      this.answerInTransaction(authorization, scope, id, answer),
+    );
+  }
+
+  /** Called inside the check settlement with the player's authorization installed. */
+  async answerInTransaction(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    id: string,
+    answer: MediaUploadAnswer,
+  ): Promise<MediaUploadRow | "used" | "mismatch" | undefined> {
     const key = [scope.tenantId, scope.worldId, id];
-    return withClientTransaction(this.client, { authorization }, async () => {
-      // Answers to one upload run one after another, so only the first is taken.
-      await this.client.query(
-        "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_ticket' || '/' || $1 || '/' || $2 || '/' || $3, 1929))",
-        key,
-      );
-      const { rows } = await this.client.query(
-        `SELECT ${UPLOAD_COLUMNS}, issued_at, expires_at FROM clockgrove.media_desk_tickets
+    // Answers to one upload run one after another, so only the first is taken.
+    await this.client.query(
+      "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_ticket' || '/' || $1 || '/' || $2 || '/' || $3, 1929))",
+      key,
+    );
+    const { rows } = await this.client.query(
+      `SELECT ${UPLOAD_COLUMNS}, issued_at, expires_at FROM clockgrove.media_desk_tickets
          WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3`,
-        key,
-      );
-      const row = rows[0] as (UploadRecord & { issued_at: Date; expires_at: Date }) | undefined;
-      if (row === undefined) return undefined;
-      const next = answerUpload(uploadRow(row), answer);
-      if (typeof next === "string") return next;
-      await this.client.query(
-        "DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3",
-        key,
-      );
-      await this.client.query(
-        `INSERT INTO clockgrove.media_desk_tickets
+      key,
+    );
+    const row = rows[0] as (UploadRecord & { issued_at: Date; expires_at: Date }) | undefined;
+    if (row === undefined) return undefined;
+    const next = answerUpload(uploadRow(row), answer);
+    if (typeof next === "string") return next;
+    await this.client.query(
+      "DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3",
+      key,
+    );
+    await this.client.query(
+      `INSERT INTO clockgrove.media_desk_tickets
            (tenant_id,world_id,ticket_id,principal_id,kind,state,outcome,item_id,issued_at,expires_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          ...key,
-          authorization.principalId,
-          next.kind,
-          next.state,
-          next.outcome ?? null,
-          next.item ?? null,
-          row.issued_at,
-          row.expires_at,
-        ],
-      );
-      return { ...next, expired: false };
-    });
+      [
+        ...key,
+        authorization.principalId,
+        next.kind,
+        next.state,
+        next.outcome ?? null,
+        next.item ?? null,
+        row.issued_at,
+        row.expires_at,
+      ],
+    );
+    return { ...next, expired: false };
   }
 }
 
@@ -1671,9 +1699,7 @@ async function settleUpload(
   } else if (verdict?.status === "refused") {
     // In the desk's own word; a category the world doesn't know wasn't judged.
     const { category } = verdict;
-    const judged = Object.hasOwn(DESK_REFUSED, category);
-    const state = judged ? "refused" : "unchecked";
-    const outcome = judged || Object.hasOwn(NOT_CHECKED, category) ? category : "check-failed";
+    const { state, outcome } = refusedUpload(category);
     await port.uploads((store) => store.answer(authorization, scope, uploadId, { state, outcome }));
   }
   const row = await port.uploads((store) => store.find(authorization, scope, uploadId));

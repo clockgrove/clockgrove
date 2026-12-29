@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 12
 // test-claim: A look file gives its narrator and characters any stock voice Assetgrove takes a delivery
-//  for, with words for how lines are said and more for the dark, beside the six styles; any other voice,
+//  for, with words for how lines are said and more for the dark, beside the four styles; any other voice,
 //  and a delivery its model takes none of, is refused when the file is read; such lines are checked,
 //  labelled, kept and charged as any are, and a changed voice or delivery is a new clip.
 import { afterEach, expect, it } from "vitest";
@@ -21,8 +21,8 @@ const VOICED = {
     Mara: { model: GEMINI, voice: "Kore" },
     Finn: { model: GEMINI, voice: "Puck", dark: "a whisper" },
     Wren: { model: GEMINI, voice: "Zephyr", delivery: "shouted over the wind" },
-    Tove: { model: "openai/tts-1", voice: "onyx" },
-    ...Object.fromEntries(["alloy", "echo", "fable", "nova", "shimmer"].map((id) => [id, id])),
+    Tove: { model: "deepgram/aura-2", voice: "apollo" },
+    ...Object.fromEntries(["luna", "orion", "thalia"].map((id) => [id, id])),
   },
 };
 const says = (name: string) => ({
@@ -44,17 +44,20 @@ it("speaks in every stock voice, each with its delivery, and another in the dark
   const speech = Object.keys(VOICED.voices).map(says);
   const lit = await post("/radio", { answer: answer(1, "Dry hall", { speech }) });
   expect(lit.body).toMatchObject({ sent: true, madeBy: "ai", label: "Made by AI." });
-  expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(10);
-  // Ten lines of 1,000 µUSD and ten checks of 200, all from the owner's budget.
-  expect(desk.counts().spentMicrousd).toBe(12_000);
+  expect(calls.filter(({ kind }) => kind === "transcribe")).toHaveLength(8);
+  // Eight lines of 1,000 µUSD and eight checks of 200, all from the owner's budget.
+  expect(desk.counts().spentMicrousd).toBe(9_600);
   expect(spoken()).toEqual([
+    ...["apollo", "luna", "orion", "thalia"].map((id) => [
+      "deepgram/aura-2",
+      id,
+      normal,
+      undefined,
+    ]),
     [GEMINI, "Charon", normal, FIRE],
     [GEMINI, "Kore", normal, undefined],
     [GEMINI, "Puck", normal, undefined],
     [GEMINI, "Zephyr", normal, "shouted over the wind"],
-    ...["alloy", "echo", "fable", "nova", "onyx", "shimmer"].map((id) => [
-      ...["openai/tts-1", id, normal, undefined],
-    ]),
   ]);
   const inDark = [
     [GEMINI, "Charon", normal, `${FIRE}, ${DARK}`],
@@ -81,17 +84,19 @@ it("speaks in every stock voice, each with its delivery, and another in the dark
 });
 
 it("refuses any voice that is no stock voice, and a delivery its model takes none of, saying why", async () => {
-  const styles =
-    'must be one of the voice styles: alloy, echo, fable, onyx, nova, shimmer; or a stock voice as { "model", "voice" }';
-  const none = `can't be given, because openai/tts-1 takes no delivery; ${GEMINI} does`;
-  const tts = { model: "openai/tts-1", voice: "fable" };
+  const choices =
+    "deepgram/aura-2: luna, thalia, orion, apollo; google/gemini-3.8-flash-tts: Charon, Kore, Puck, Zephyr";
+  const styles = `must be one of the voice styles of deepgram/aura-2 by name or { "model", "voice" }. Stock voices: ${choices}`;
+  const none = `can't be given, because deepgram/aura-2 takes no delivery; ${GEMINI} does`;
+  const tts = { model: "deepgram/aura-2", voice: "luna" };
   for (const [narrator, why] of [
+    ["unavailable", `: ${styles}`],
     ["Charon", `: ${styles}`],
     [{ sample: "mara.wav" }, ".sample: is not a look file field"],
     [{ ...CHARON, sample: "mara.wav" }, ".sample: is not a look file field"],
     [
       { model: "elevenlabs/clone", voice: "Mara" },
-      `.model: must be one of: openai/tts-1, ${GEMINI}`,
+      `.model: must be one of: deepgram/aura-2, ${GEMINI}. Stock voices: ${choices}`,
     ],
     [
       { ...CHARON, voice: "voice_clone_1" },
