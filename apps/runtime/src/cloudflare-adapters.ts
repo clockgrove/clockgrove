@@ -252,6 +252,9 @@ import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
+import { guestCommands } from "./guest-tools/listed-families.js";
+import { historyOutcome, lookedAct, performedFromReceipt } from "./guest-tools/outcomes.js";
+import { message } from "./guest-tools/schema.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -343,6 +346,7 @@ import type {
 } from "./types.js";
 import { RuntimeRouteKeyMismatchError } from "./types.js";
 import { type AdmissionAnswer, admitSpend, admittedShadowDecider } from "./usage-admission.js";
+import { waitedResult } from "./visitor-looks/families/waiting.js";
 import { refereeModel } from "./visitor-referee.js";
 import type { VisitorLease } from "./visitor-webhooks.js";
 import { WaitingActs } from "./waiting-acts.js";
@@ -3006,6 +3010,31 @@ export class SpaceDO extends OwnerAdapter {
       this.place?.journal.clockFacts(scope) ??
       (await this.withOwner((owner) => owner.reader.clockOwner(scope))),
     submit: (input, context, inLine) => this.submitAct(input, context, inLine),
+    remember: async ({ scope, command }, context, kind, result) => {
+      const id = result.commandId;
+      const settled = waitedResult(result.outcome, result);
+      const performed =
+        settled.status === "committed"
+          ? performedFromReceipt(
+              guestCommands.get(command.type),
+              { payload: message(command.payload), listener: undefined },
+              settled.value,
+            )
+          : undefined;
+      const outcome = historyOutcome(id, lookedAct({ commandId: id, ...settled, performed }, true));
+      try {
+        await this.withOwner((owner) =>
+          owner.visitorContext(scope, context, false, { save: { id, kind, outcome } }),
+        );
+      } catch (error) {
+        // Revoked players can no longer write history. Their line must still drain.
+        if (
+          !(error instanceof AuthorizationRefusedError) &&
+          (error as { code?: string }).code !== "42501"
+        )
+          throw error;
+      }
+    },
     stored: (input, context) => this.withOwner((owner) => owner.stored(input, context.principalId)),
     takesActs: async (input, context) => {
       const { mode } = await this.withOwner((owner) => owner.prepare(input, context.principalId));

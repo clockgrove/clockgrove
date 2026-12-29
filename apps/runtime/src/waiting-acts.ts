@@ -80,6 +80,12 @@ export interface WaitingActsOwner {
     context: TrustedExecutionContext,
     inLine?: InLine,
   ) => Promise<WorldCommandResult>;
+  readonly remember: (
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    kind: string,
+    result: WorldCommandResult,
+  ) => Promise<void>;
   /** The receipt the command already has. */
   readonly stored: (
     input: WorldCommandInput,
@@ -363,11 +369,12 @@ export class WaitingActs {
 
   /** Whether the line goes on: the act is settled, or must wait longer, as `line` then says. */
   private async giveTurn(scope: RuntimeScope, lines: Lines, line: Line, act: WaitingAct) {
+    let result: WorldCommandResult | undefined;
     let refusal: WaitingActRefusal | undefined;
     try {
       const { input, context } = sentAct(act);
       if (!(await this.owner.takesActs(input, context))) return this.tryLater(line);
-      await this.owner.submit(input, context, { turn: true });
+      result = await this.owner.submit(input, context, { turn: true });
     } catch (error) {
       if (error instanceof VisitorBusyError) {
         line.blocked = error.busy;
@@ -393,6 +400,13 @@ export class WaitingActs {
       }
     }
     try {
+      const { input, context } = sentAct(act);
+      await this.owner.remember(
+        input,
+        context,
+        act.act,
+        result ?? refusedResult({ ...act, refusal: refusal! }),
+      );
       await this.owner.store(scope, (store) => store.settle(act, refusal));
     } catch {
       // Submitted again, the command answers from its receipt.

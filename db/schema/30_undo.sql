@@ -187,7 +187,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       'actor_beliefs', 'actor_relationships', 'consolidation_jobs', 'consolidation_wake_inputs',
       'actor_activation_policies', 'actor_activations', 'graph_nodes', 'graph_edges', 'graph_evidence', 'graph_claims',
       'graph_proposals', 'graph_proposal_decisions', 'perception_cursors', 'rule_firings', 'rule_pass_cursors',
-      'media_writings', 'field_guide_operations', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
+      'media_writings', 'field_guide_operations', 'conversation_sessions', 'player_history']) WITH ORDINALITY AS named(store, place)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
 

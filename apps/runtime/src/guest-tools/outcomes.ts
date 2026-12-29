@@ -109,3 +109,11 @@ export function lookedAct(
     ...(rest.code === "confirmation-required" && { confirm: id }),
   };
 }
+
+/** Retain only the player-facing result of an immediate or queued act. */
+export function historyOutcome(id: string, outcome: Fields) {
+  const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;
+  return status === "refused"
+    ? { status, code, reason, refusalId: id }
+    : { status, placeId, performed, fastening, endings, scoreChanges };
+}

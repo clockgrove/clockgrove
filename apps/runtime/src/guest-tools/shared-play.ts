@@ -27,6 +27,7 @@ import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import {
   committedOutcome,
+  historyOutcome,
   lookedAct,
   performedOf,
   plain,
@@ -988,11 +989,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         ? sha256Hex(encoder.encode(args.retry))
         : crypto.randomUUID());
     const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
-    const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;
-    const summary =
-      status === "refused"
-        ? { status, code, reason, refusalId: id }
-        : { status, placeId, performed, fastening, endings, scoreChanges };
+    const { status } = outcome;
+    const summary = historyOutcome(id, outcome);
     try {
       const scope = await shared.authorizedScope(token);
       const saved = await shared.observe(
