@@ -138,7 +138,7 @@ export async function startWorld(
     mediaFactory?: LocalWorldOptions["mediaFactory"];
     mediaCommand?: LocalWorldOptions["mediaCommand"];
     spendCapMicrousd?: number;
-    mediaDesk?: LocalWorldOptions["mediaDesk"];
+    playerMedia?: LocalWorldOptions["playerMedia"];
     outbound?: LocalWorldOptions["outbound"];
   } = {},
 ) {
@@ -242,7 +242,7 @@ export async function startWorld(
         },
       }),
       workerScript,
-      mediaDesk: extra.mediaDesk,
+      playerMedia: extra.playerMedia,
       ...(extra.mediaFactory && {
         mediaFactory: extra.mediaFactory,
         mediaCommand: extra.mediaCommand,

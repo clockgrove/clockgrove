@@ -1,9 +1,9 @@
 // test-tier: 0
 // test-seconds: 6
-// test-claim: A player's own bring puts their desk-passed photo into their hands as a new thing,
+// test-claim: A player's own bring puts their checked photo into their hands as a new thing,
 //  once, which they then put down, pick up, hide in a container, take out and give; replay from
 //  birth holds it; and the journal records only its id, the media id, the bringer, the place and
-//  the words' SHA-256, so a photo and a recording sent through the desk, as sent and as the desk
+//  the words' SHA-256, so a photo and a recording sent through the checker, as sent and as the bucket
 //  keeps them, their words and a file name are in no table but the words' own row, no snapshot
 //  and no log.
 import { createHash } from "node:crypto";
@@ -27,19 +27,18 @@ import {
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { fixture as deskFile, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
-import { type MediaKind, mediaDeskSigner, PostgreSqlMediaItems } from "../src/media-desk.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { passFile, standInDesk } from "./media-desk-stand-in.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
-// What the desk passed, planted so that any copy of it outside the words' own row is found.
+// What the checker passed, planted so that any copy of it outside the words' own row is found.
 const description = "A shop sign reads PLANTED-DESCRIPTION-6153";
 const transcript = "PLANTED-TRANSCRIPT-2209 meet me by the lamp";
 const fileName = "PLANTED-FILENAME-IMG_4471.HEIC";
@@ -47,18 +46,6 @@ const pictureBytes = "PLANTED-PICTURE-BYTES-5310";
 const recordingBytes = "PLANTED-RECORDING-BYTES-8842";
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
-/** The photo with the marker in a JPEG comment right after its start marker. */
-const markedPhoto = async () => {
-  const jpeg = await smallPhoto();
-  const comment = Buffer.from([0xff, 0xfe, 0, 2 + pictureBytes.length]);
-  return Buffer.concat([jpeg.subarray(0, 2), comment, Buffer.from(pictureBytes), jpeg.subarray(2)]);
-};
-/** The voice memo with the marker in a `free` box after its last box. */
-const markedRecording = () => {
-  const size = Buffer.alloc(4);
-  size.writeUInt32BE(8 + recordingBytes.length);
-  return Buffer.concat([deskFile("voice-memo.m4a"), size, Buffer.from(`free${recordingBytes}`)]);
-};
 /** How bytes read inside a row or a log line: as text, as hex, or as base64 at any alignment. */
 const spellings = (bytes: Buffer, text?: string) => [
   ...(text === undefined ? [] : [text]),
@@ -91,57 +78,31 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
       SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
 
-    // The marked photo and recording go to the desk on the world's tickets, and its signed receipts
-    // come back to the world: the photo's words alone are kept, and the recording's file too.
-    const desk = await startDesk("clear", {
-      describer: {
-        maxCostMicrousd: () => 0,
-        describe: async () => ({ text: description, costMicrousd: 0 }),
-      },
-      transcriber: {
-        maxCostMicrousd: () => 0,
-        transcribe: async () => ({ text: transcript, costMicrousd: 0 }),
-      },
-    });
-    onTestFinished(() => desk.close());
-    const signer = mediaDeskSigner(
-      { url: desk.url, worldKey: desk.worldSigningKey, deskKey: desk.tickets.deskPublicKey },
-      "clockgrove-local",
+    const desk = standInDesk((kind) => (kind === "photo" ? description : transcript));
+    const uploadScope = { ...target, spaceId: route.spaceId };
+    const connect: Parameters<typeof passFile>[1] = (run) => withClient(fixture.environment, run);
+    const photoFile = Buffer.from(pictureBytes);
+    const soundFile = Buffer.from(recordingBytes);
+    const photo = await passFile(
+      desk,
+      connect,
+      uploadScope,
+      authorization,
+      "photo",
+      "words",
+      photoFile,
     );
-    const sender = identity.principalId;
-    const pass = async (kind: MediaKind, keep: "file" | "words", file: Buffer) => {
-      const filters = { violence: false, hate: false, words: null };
-      const id = crypto.randomUUID();
-      const request = await signer.intake(target, sender, kind, "invited", keep, filters, id);
-      const response = await fetch(`${desk.url}/intake`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${request}`,
-          "content-disposition": `attachment; filename="${fileName}"`,
-        },
-        body: new Uint8Array(file),
-      });
-      const answer = (await response.json()) as { status: string; receipt: string };
-      expect(answer).toMatchObject({ status: "passed", keep });
-      const receipt = await signer.receipt(target, answer.receipt, sender);
-      const state = keep === "file" ? "kept" : "words";
-      const kept = await withClient(fixture.environment, (client) =>
-        new PostgreSqlMediaItems(client).keep(
-          authorization,
-          { ...target, spaceId: route.spaceId },
-          receipt,
-          state,
-        ),
-      );
-      expect(kept).toBe(state);
-      return receipt.item;
-    };
-    const photoFile = await markedPhoto();
-    const soundFile = markedRecording();
-    const photo = await pass("photo", "words", photoFile);
-    const sound = await pass("sound", "file", soundFile);
-    // The desk's own copy is cleaned of the marker, so its own last bytes, random per file, stand for it.
-    const keptRecording = Buffer.from(desk.items.get(sound)!.bytes).subarray(-16);
+    const sound = await passFile(
+      desk,
+      connect,
+      uploadScope,
+      authorization,
+      "sound",
+      "file",
+      soundFile,
+    );
+    expect(desk.files.has(photo)).toBe(false);
+    const keptRecording = desk.files.get(sound)!.bytes;
     await submit("join");
     await submit("alice-join", undefined, null, alice);
     const bring = (key: string, item: string, actor = identity, extra = {}) =>

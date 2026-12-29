@@ -2,7 +2,7 @@
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
-//   which the residents it was between are told of
+//   which the residents it was between are told of. Trade and division count committed hands as pickup does.
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
@@ -28,6 +28,10 @@ import {
   type VisitorTradeDecision,
   worldPerceptions,
 } from "../src/index.js";
+import { possessionOf } from "../src/visitor/bodies.js";
+import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
+import { decideVisitorMobility } from "../src/visitor/mobility.js";
+import type { InstalledMap } from "../src/visitor/possessions.js";
 import { executeWorldKernel } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { advanceInput } from "./environment.scenario.js";
@@ -488,6 +492,51 @@ it("ends an offer of a store's food for a thing in a hand once the food runs sho
   expect(lapsed({ want: WATER, receiveObjectId: "ann-water" })).toBe(0);
 });
 
+it("trades plot water by kind or by can only while the can is in place", async () => {
+  const { state } = await roomOf(ADA, BEN);
+  const plot = {
+    id: "bed",
+    name: "Bed",
+    plantId: "plant",
+    waterObjectId: "can",
+    foodObjectId: "basket",
+  };
+  const rules = {
+    ...policy,
+    plots: { schemaVersion: 1 as const, wetnessPerWaterUnit: 1, entries: [plot] },
+  };
+  const offer = (give: string, placement: object) =>
+    decideVisitorTrade(
+      rules,
+      having(
+        state,
+        [
+          { ...near, objectId: "plant" },
+          { ...near, objectId: "basket", resource: { kind: "food", quantity: 0 } },
+          { ...near, objectId: "can", resource: { kind: "water", quantity: 3 }, ...placement },
+        ],
+        { plots: [{ plotId: "bed", grants: [], holderPersonaId: "ada" }] },
+      ),
+      { personaId: "ada", spaceId: body.spaceId },
+      { kind: "trade-offer", to: "ben", give, giveQuantity: 1, want: "hat" },
+    );
+  for (const give of ["can", "water"]) {
+    expect(offer(give, {})).toMatchObject({
+      ok: true,
+      fact: { offer: { give: { objectId: "can", kind: "water", quantity: 1 } } },
+    });
+    for (const placement of [
+      { containment: { kind: "object", capacity: 3, containerId: "subject" } },
+      { heldBy: ANN },
+    ]) {
+      expect(offer(give, placement)).toMatchObject({
+        ok: false,
+        code: give === "can" ? "short" : "no-plot",
+      });
+    }
+  }
+});
+
 it("lets a visitor name which of two piles they trade from", async () => {
   const room = await roomOf(ADA, BEN);
   const twigs = { objectId: "twigs", ...near, heldBy: ADA, resource: { kind: "log", quantity: 3 } };
@@ -599,3 +648,87 @@ it("teaches only the member who traded with a resident and records both recipien
     ]);
   }
 });
+
+it.each(["steady", "steady without carrying", "lift", "free"])(
+  "counts committed hands for pickup, division and trade (%s)",
+  async (help) => {
+    const room = await roomOf(ADA, BEN);
+    const map = {
+      ...CARRYING,
+      carrying: help !== "steady without carrying",
+      entities: [{ id: "cup", name: "Cup", description: "A cup" }],
+      facts: [{ subject: "beam", fact: "size", value: "armful" }],
+    } as unknown as InstalledMap;
+    const visitor = {
+      personaId: "ada" as WorldPersonaId,
+      spaceId: body.spaceId,
+      roles: [],
+      presentPersonas: [],
+    };
+    const loose = (objectId: string) => ({
+      ...near,
+      objectId,
+      containment: { kind: "object", capacity: 1 },
+    });
+    // Ada holds two small things. Steadying the gate or sharing the beam takes the other hand.
+    const state = having(room.state, [loose("beam"), loose("cup")], {
+      visitors: [
+        {
+          principalId: "first",
+          worldMembershipId: "member",
+          personaId: "ada",
+          spaceId: body.spaceId,
+          placedBy: "join",
+          turn: 1,
+          discoveries: [],
+          crossings: [],
+        },
+      ],
+      ...(help.startsWith("steady") && {
+        waySupport: [
+          {
+            spaceId: body.spaceId,
+            exit: "gate",
+            by: "ben",
+            helper: ADA,
+            help: "steady",
+            agreed: true,
+          },
+        ],
+      }),
+      ...(help === "lift" && {
+        lifts: [{ objectId: "beam", people: 2, bearers: [ADA, ANN], asked: [], up: true }],
+      }),
+    });
+    const current = { state, possessions: state.entities.flatMap(possessionOf) };
+    const pickup = decideVisitorMobility(map, current, visitor, {
+      kind: "pickup",
+      objectId: "cup" as ObjectId,
+    });
+    const ask = { kind: "amount-divide", objectId: "logs" } as const;
+    const divide = decideVisitorAmount(policy, map, current, visitor, { ...ask, quantity: 1 });
+    const accept = (made: ReturnType<typeof offered>, personaId: string) =>
+      decideVisitorTrade(
+        policy,
+        made.state!,
+        { personaId, spaceId: body.spaceId, policy: map },
+        { kind: "trade-accept", tradeId: made.state!.trades![0]!.tradeId },
+      );
+    const result = (decision: { ok: true } | { ok: false; code: string }) =>
+      decision.ok ? "ok" : decision.code;
+    const expected = help === "free" ? "ok" : "too-much";
+    expect({
+      pickup: result(pickup),
+      divide: result(divide),
+      offering: result(accept(offered({ ...room, state }, ADA, BEN, LOGS, HAT), "ben")),
+      accepting: result(accept(offered({ ...room, state }, BEN, ADA, HAT, LOGS), "ada")),
+      limit: mostVisitorAmount(policy, map, current, visitor, ask),
+    }).toEqual({
+      pickup: expected,
+      divide: expected,
+      offering: expected,
+      accepting: expected,
+      limit: help === "free" ? 19 : 0,
+    });
+  },
+);

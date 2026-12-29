@@ -2299,8 +2299,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
           };
         }
         if (command.type === VISITOR_SHOVE) {
-          const { characterId } = command.payload as { characterId: string };
-          const payload = { use: "shove", targetId: characterId };
+          const target = command.payload as { characterId: string } | { objectId: string };
+          const payload = {
+            use: "shove",
+            targetId: "characterId" in target ? target.characterId : target.objectId,
+          };
           return {
             ...event,
             policyVersions: {},

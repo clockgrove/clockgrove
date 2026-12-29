@@ -419,10 +419,10 @@ export function openPlotHolderInPlace(
     holder.spaceId !== entity(plot.plantId)?.spaceId
   )
     return false;
-  // Neither the holder itself nor anything holding it is an actor (an entity with needs).
+  // Neither the holder nor any enclosing container may be an actor or in someone’s hands.
   const seen = new Set<string>();
   for (let at: typeof holder | undefined = holder; at !== undefined && !seen.has(at.objectId); ) {
-    if (at.needs !== undefined) return false;
+    if (at.needs !== undefined || at.heldBy !== undefined) return false;
     seen.add(at.objectId);
     at = entity(at.containment?.containerId);
   }

@@ -48,10 +48,9 @@ allow. Compare light before and after the act, including a carried flame crossin
 A player who perceives only the change learns no name. A laden crossing sounds at both
 ends and carries from the destination like a noise. In darkness a guest look lists
 companions recognised by full local hearing so the guest can whisper to them.
-A refusal can quote the last unread change the guest saw to the same thing without
-advancing their checkpoint. The guest perceptions read with `changedThings` (public
-item handles) returns that description as `change` when present. These descriptions
-replay from the journal still in play.
+A refusal can quote a change the guest saw that prevented the act, even after a look.
+With `changedThings` (public item handles), a guest reads the last witnessed `change`
+from the journal still in play without advancing the checkpoint.
 
 When local handling is also heard, the resolver is `visitor-heard-fasten@1`,
 `visitor-heard-unfasten@1`, `visitor-heard-force@1` or `visitor-heard-bar@1`.

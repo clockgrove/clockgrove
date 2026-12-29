@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   bracesAfter,
+  canBeAmount,
   claimOn,
   claimsAfterDamage as claimsAfter,
   entitiesInside,
@@ -63,7 +64,7 @@ import {
 import { withFastenings } from "./fastenings.js";
 import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
-import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
 import {
@@ -331,6 +332,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     takenIds().add(id);
     return oneOf(policy, group, id);
   };
+  // Replay has no pack facts with which to distinguish a purse from a pile of coins.
+  const damageFrom = (thing: WorldEntity) => ({
+    ...thing.damage,
+    ...(canBeAmount(thing) && !isAmount(policy, thing) && { holder: true as const }),
+    cause,
+  });
+
   function strain(
     thing: WorldEntity,
     steps: number,
@@ -375,7 +383,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     }
     if (to !== "broken") {
       changes.push(change);
-      replace({ ...thing, damage: { ...damage, cause, step: to } });
+      replace({ ...thing, damage: { ...damageFrom(thing), step: to } });
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
@@ -643,7 +651,12 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           ...rest,
           ...(useCondition?.opened && { useCondition: { opened: true } }),
           ...(rest.physics && { physics: { ...rest.physics, mass } }),
-          damage: { ...rest.damage, cause, step: "whole", mended: true, mass },
+          damage: {
+            ...damageFrom(rest),
+            step: "whole",
+            mended: true,
+            mass,
+          },
         });
       }
     }
@@ -655,7 +668,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
     affected.add(tool.objectId);
-    const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
+    const worn = { ...tool, damage: { ...damageFrom(tool), uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
   }
@@ -783,7 +796,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       ...(on && { on }),
     });
     replace(
-      { ...falling, ...position, damage: { ...falling.damage, cause, fallen: cause } },
+      { ...falling, ...position, damage: { ...damageFrom(falling), fallen: cause } },
       ...contents.map((t) => ({ ...t, ...position })),
     );
     if (place.spaceId !== falling.spaceId) {

@@ -7,10 +7,11 @@ import {
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
-  guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  visitorSince,
 } from "@clockgrove/persistence";
+import { askedResident } from "./scene-friends.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
@@ -32,17 +33,20 @@ export function refusalHistory(
     if (!trial || !personaId || !worldMembershipId || context.callerKind !== "person") return;
     const [partitionId, through, possible] = trial;
     const authorization = worldAuthorization(context);
-    const { looked, consumed } = await guestScenePosition(client, authorization, {
+    const stored = await reader.hydrate(authorization, scope);
+    if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
+    const since = await visitorSince(client, authorization, {
       ...scope,
-      partitionId,
+      partitionId: stored.partitionId,
       personaId,
       worldMembershipId,
     });
-    const after = looked !== null && (consumed === null || looked > consumed) ? looked : consumed;
-    if (after === null || after >= through) return;
-    const stored = await reader.hydrate(authorization, scope);
-    if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
+    if (since === undefined || since >= through) return;
+    // A look advances delivery, but doesn't undo what made this act impossible.
+    const after = since - 1n;
     let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;
+    const own = (event: StoredEvent) =>
+      event.attribution.personaId === personaId && !askedResident(event);
     let cause: StoredEvent | undefined;
     let current: StoredEvent | undefined;
     let moved: string | undefined;
@@ -75,8 +79,7 @@ export function refusalHistory(
             if (remainsPossible || wasPossible) {
               words = undefined;
               moved = undefined;
-              cause =
-                event.attribution.personaId === personaId || remainsPossible ? undefined : event;
+              cause = own(event) || remainsPossible ? undefined : event;
             }
           },
           perceived(frame, sequence, _source, category) {
@@ -97,7 +100,7 @@ export function refusalHistory(
             if (
               cause === current ||
               completesLift ||
-              (moved && moved === object && current.attribution.personaId !== personaId)
+              (moved && moved === object && !own(current))
             ) {
               words = frame.description;
               moved = object;

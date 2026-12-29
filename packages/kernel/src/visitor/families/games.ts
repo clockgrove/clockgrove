@@ -351,6 +351,8 @@ const mayPlay = ({ players }: GameDeclaration, roles: readonly string[]) =>
   (players.roles === undefined || players.roles.some((role) => roles.includes(role)));
 const runningOf = (games: GamesState | undefined, id: string) =>
   games?.open.filter(({ game }) => game === id) ?? [];
+const alreadyPlays = (running: readonly OpenGame[], person: GamePerson) =>
+  running.some((game) => stillPlaying(game).some((player) => samePerson(player, person)));
 const nextGameId = (games: GamesState | undefined) =>
   `game-${(games?.started ?? []).reduce((sum, { count }) => sum + count, 1)}`;
 
@@ -386,15 +388,13 @@ export function decideGame(
 ): Refusal | { readonly ok: true; readonly says?: string; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
-  const alreadyPlays = (id: string) =>
-    runningOf(games, id).some((game) =>
-      stillPlaying(game).some((player) => samePerson(player, person)),
-    );
   if (action.kind === "game-start") {
     const game = declared?.find(({ id }) => id === action.game);
     if (game?.start.on !== "players") return no("unknown-game", "There is no such game to start.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
-    if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    const running = runningOf(games, game.id);
+    if (alreadyPlays(running, person))
+      return no("already-playing", "You are already playing this game.");
     const refused = admission(game, person, action.startId);
     if (refused) return refused;
     const side =
@@ -402,7 +402,6 @@ export function decideGame(
         ? game.sides?.[0]
         : game.sides?.find((one) => one.id === action.sideId);
     if (action.sideId !== undefined && !side) return no("not-allowed", "There is no such side.");
-    const running = runningOf(games, game.id);
     if (running.length >= game.atOnce && !running.some((one) => deserted(one, visitors)))
       return no("game-running", "This game is already being played.");
     return {
@@ -431,7 +430,8 @@ export function decideGame(
     if (!invitation)
       return no("not-invited", "Only someone its players invited can join this game.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
-    if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    if (alreadyPlays(runningOf(games, game.id), person))
+      return no("already-playing", "You are already playing this game.");
     const refused = admission(game, person, action.startId, open);
     if (refused) return refused;
     if (full || (open.sides && !seatFor(open, invitation.sideId)))
@@ -722,7 +722,7 @@ export function settleGames(
       const taken = world.visitors
         .filter(({ spaceId }) => space === undefined || spaceId === space)
         .map(personOf)
-        .filter((one) => !running.some((open) => plays(open, one)))
+        .filter((one) => !alreadyPlays(running, one))
         .sort(
           (one, two) =>
             Number(first(two)) - Number(first(one)) || (order(one) < order(two) ? -1 : 1),

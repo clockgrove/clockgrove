@@ -2,7 +2,8 @@
 // test-seconds: 1
 // test-claim: A game that starts with the world runs from the world's start, two people of one persona
 //  are two players, someone who leaves before play makes room, a carried score outlives the tables a
-//  state keeps, giving up and agreeing may stop the world, and players read what would end a game.
+//  state keeps, giving up and agreeing may stop the world, players read what would end a game,
+//  and only those who gave up can play at another table of the same game.
 import {
   applyGameFact,
   GAME_TABLES_KEPT,
@@ -51,7 +52,7 @@ function table(declared: GameDeclaration, here: readonly GamePerson[], mayStop =
   const visitors = here.map((one) => ({ ...one, spaceId: "room" }));
   let games: GamesState | undefined;
   const journal = new Map<string, GameTable>();
-  const settle = (time: number, arrived?: GamePerson) => {
+  const settle = (time: number, arrived?: GamePerson, startedBy?: GamePerson) => {
     const settled = settleGames(
       [declared],
       games,
@@ -59,7 +60,7 @@ function table(declared: GameDeclaration, here: readonly GamePerson[], mayStop =
       {
         from: 0n,
         ...(arrived && { arrived: { person: arrived, roles: [] } }),
-        happened: () => undefined,
+        happened: () => startedBy,
         mayStop,
       },
       (key) => journal.get(key),
@@ -113,6 +114,42 @@ it("tells two people who share a persona apart", () => {
     { id: "ada", name: "ada", you: true, status: "playing", agrees: false, score: 0 },
   ]);
   expect(view(bo).playing).toEqual([]);
+});
+
+it("seats only the player who gave up at the next table by hand or by event", () => {
+  for (const start of [{ on: "players" }, { on: "event", type: "VisitorSpeech" }] as const) {
+    const { act, settle, state } = table(game({ start }), [ada, bo]);
+    const begin = () =>
+      start.on === "event"
+        ? settle(0, undefined, ada)
+        : act(ada, { kind: "game-start", game: "g" });
+    const inviteBo = (gameId: string) => {
+      act(ada, { kind: "game-invite", gameId, personaId: bo.personaId });
+      return act(bo, { kind: "game-join", gameId });
+    };
+    begin();
+    if (start.on === "players") inviteBo("game-1");
+    act(ada, { kind: "game-give-up", gameId: "game-1" });
+    begin();
+    expect(state().open).toMatchObject([
+      {
+        gameId: "game-1",
+        since: 0n,
+        players: [
+          { ...ada, status: "gave-up" },
+          { ...bo, status: "playing" },
+        ],
+      },
+      { gameId: "game-2", since: 0n, players: [{ ...ada, status: "playing" }] },
+    ]);
+    expect(inviteBo("game-2")).toBe("already-playing");
+    if (start.on === "players") {
+      expect(act(bo, { kind: "game-start", game: "g" })).toBe("already-playing");
+    } else {
+      begin();
+      expect(state().open).toHaveLength(2);
+    }
+  }
 });
 
 it("gives the place of someone who leaves before play begins to another", () => {

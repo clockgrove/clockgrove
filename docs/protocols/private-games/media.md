@@ -30,7 +30,11 @@ brings their own photo or recording into their game. The desk's routes are the s
 `status`, `consent`, `send`, `collect`, `open`, `file` or `erase`, with the same fields without the
 four scope ids. A player in the game [sends a file](../media-desk.md#sending-a-file) with their own token.
 Over `/mcp` they are `game_media`, `game_media_send` (the app's alone), `game_media_bring` and
-`game_media_delete`. A world without a desk answers 503 `media_desk_off`. Caves and expeditions take nothing in.
+`game_media_delete`. A world without a desk answers 503 `media_uploads_off`. Caves and expeditions take nothing in.
+
+For a refused recording, send its `appealToken` with `version: 1` to `appeal` and read the
+decision with `appeal-status`. The corresponding tools are `game_media_appeal` and
+`game_media_appeal_status`. Only the sender in that game can use the token.
 
 The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
 game. The rules' `perVisitor` and `worldTotal` count within that game.
@@ -68,7 +72,7 @@ where, and the words' SHA-256.
 left the game, or the world's owner: in a deployed world the caller whose verified token's mapped
 `role` claim is `owner`, in `pnpm dev:world` its owner. Anyone else gets 404 `media_item_not_found`
 and nothing is erased. The desk erases the file first; if it doesn't confirm, the answer is 502
-`media_desk_unreachable` and all stays as it was. Then one transaction:
+`media_unavailable` and all stays as it was. Then one transaction:
 
 - erases the words;
 - takes the thing out of every turn, so no undo brings it back, takes no turn itself, and works in

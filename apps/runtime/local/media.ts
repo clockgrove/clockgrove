@@ -118,22 +118,35 @@ export function localMedia(
 }
 
 /** One independent process slot for the local world's player files. */
-export function localCheck(credentials: NodeJS.ProcessEnv) {
+export function localCheck(
+  credentials: NodeJS.ProcessEnv,
+  account?: { key: string; reserve(): ReturnType<ReturnType<typeof localSpend>["reserveMedia"]> },
+) {
   let busy = false;
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/check")
       return new Response(null, { status: 404 });
     if (!request.body) return new Response(null, { status: 400 });
     if (busy) return new Response(null, { status: 503 });
+    const settle = account?.reserve();
+    if (account && !settle) return new Response(null, { status: 402 });
     busy = true;
+    let input: Readable | undefined;
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
-      const input = Readable.fromWeb(
+      input = Readable.fromWeb(
         request.body as import("node:stream/web").ReadableStream<Uint8Array>,
       );
-      const output = await runCheck(input, credentials, signal);
+      const output = await runCheck(
+        input,
+        { ...credentials, AI_GATEWAY_API_KEY: account?.key },
+        signal,
+      );
+      const end = output.indexOf(10);
+      if (settle && end > 0) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
       return new Response(new Uint8Array(output), { headers: { "cache-control": "no-store" } });
     } catch {
+      if (!input?.readableEnded) settle?.(0);
       return new Response(null, { status: 502 });
     } finally {
       busy = false;
