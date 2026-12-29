@@ -1179,7 +1179,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                     fresh,
                   )
                 : opened;
+            // Joining already gives a first look, without asking for media.
+            if (name === "play_join" && result.look && typeof result.token === "string")
+              await visitorTurn(context.shared, result.token, result, {
+                fresh,
+                turnMedia: "available",
+                clip: undefined,
+              });
             const turn = await visitorTurn(context.shared, String(given.token), result, {
+              fresh,
               turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
               clip,
               presents,

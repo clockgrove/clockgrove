@@ -9,6 +9,7 @@ import {
   visitorBodySenses,
 } from "@clockgrove/kernel";
 
+import { latestDoorWitness } from "@clockgrove/persistence";
 import { radioRecord } from "./turn-radio.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -18,10 +19,15 @@ import { peopleHere } from "./visitor-looks/people.js";
  * The factory reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
  * world has no turn or score of its own to tell, and the factory draws neither.
  */
-export async function readVisitorTurn(
-  read: SightedRead,
-): Promise<
-  | { readonly ok: true; readonly answer: object; readonly radio: object }
+export async function readVisitorTurn(read: SightedRead): Promise<
+  | {
+      readonly ok: true;
+      readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
+      readonly radio: object;
+      readonly partitionId: string;
+      readonly doorSequence: string;
+      readonly hearing: boolean;
+    }
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
   const { visitor, state, sight } = read;
@@ -38,6 +44,10 @@ export async function readVisitorTurn(
   });
   const { policy, observer } = sight;
   const hearing = visitorBodySenses(policy).includes("hearing");
+  const doorSequence =
+    hearing && policy.fastenings?.length
+      ? await latestDoorWitness(read.client, read.authorization, visitor, read.head)
+      : "0";
   const visitors = people.map(read.person);
   const radio = radioRecord({
     place: {
@@ -65,6 +75,9 @@ export async function readVisitorTurn(
   });
   return {
     ok: true,
+    partitionId: visitor.partitionId,
+    doorSequence,
+    hearing,
     radio,
     answer: {
       gameId: visitor.worldId,

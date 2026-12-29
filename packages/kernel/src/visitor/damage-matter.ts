@@ -5,6 +5,7 @@ import {
   ownerOf,
   type WorldEntity,
   type WorldState,
+  withResourceQuantity,
   wornBy,
 } from "@clockgrove/domain";
 import { authoredStep, conditionValue, PIECE_ARCHETYPE, piecesOf } from "../breakage.js";
@@ -66,7 +67,7 @@ export function oneOf(policy: CarryingMap, group: WorldEntity, objectId: ObjectI
 /** The group once `oneOf` it is gone. */
 export const fewer = (group: WorldEntity): WorldEntity => ({
   ...group,
-  resource: { ...group.resource!, quantity: group.resource!.quantity - 1 },
+  resource: withResourceQuantity(group.resource!, group.resource!.quantity - 1),
 });
 
 /** The made thing that all its pieces are again once `mended` together. */

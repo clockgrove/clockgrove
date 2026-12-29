@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { passedShares } from "../../scripts/ci/nightly-tier1.mjs";
 import {
   allTierEntries,
   configTimeouts,
@@ -277,6 +278,7 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
         file: path.relative(root, path.join(directory, "shared.fixture.mjs")),
         seconds: durations.reduce((sum, row) => sum + row.milliseconds / 1000, 0),
         result: "failed",
+        failures: ["uses the project's outcome"],
       },
     ]);
     expect(artifact.complete).toBe(true);
@@ -285,17 +287,42 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
   }
 });
 
-it("runs every tier 1 runtime file in exactly one of the merge queue's shares, evenly by seconds", async () => {
-  const workflow = readFileSync(path.join(root, ".github/workflows/quality.yml"), "utf8");
+it("runs every tier 1 runtime file in exactly one of five shares, evenly by seconds", async () => {
+  const quality = readFileSync(path.join(root, ".github/workflows/quality.yml"), "utf8");
+  const qualification = readFileSync(
+    path.join(root, ".github/workflows/qualification.yml"),
+    "utf8",
+  );
+  // The protected workflow moves separately. Exactly one workflow owns the whole matrix.
+  const owners = [quality, qualification].filter((text) => text.includes("  tier1:\n"));
+  expect(owners).toHaveLength(1);
+  const [workflow] = owners;
   const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(workflow)[1]);
   expect(shares).toEqual([1, 2, 3, 4, 5]);
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
-  // The queue's required check waits for them.
-  expect(workflow).toContain("needs: [commands, node24, tier1]");
-  expect(workflow).toContain(
-    'if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi',
-  );
+  if (workflow === qualification) {
+    expect(quality).toContain("needs: [commands, node24]");
+    expect(quality).not.toContain("needs.tier1");
+    expect(workflow).toContain(
+      "github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1')",
+    );
+  } else {
+    expect(quality).toContain("needs: [commands, node24, tier1]");
+    expect(quality).toContain(
+      'if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi',
+    );
+  }
+  const candidate = "a".repeat(40);
+  const jobs = shares.map((index) => ({
+    name: `tier1 (${index}/5) ${candidate}`,
+    conclusion: "success",
+  }));
+  expect(passedShares(jobs, candidate)).toBe(true);
+  expect(passedShares(jobs, "b".repeat(40))).toBe(false);
+  expect(passedShares(jobs.slice(1), candidate)).toBe(false);
+  jobs[0].conclusion = "failure";
+  expect(passedShares(jobs, candidate)).toBe(false);
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
   const list = ["exec", "vitest", "list", "--filesOnly", "--json"];
