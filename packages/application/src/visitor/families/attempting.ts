@@ -43,6 +43,7 @@ import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
+import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
@@ -433,7 +434,20 @@ export function settleVisitorReferee(
         simulationTime: state.simulationTime.toString(),
       },
     }) as const;
-  if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
+  // A mark or find can be checked against this head. Keep the original fence for
+  // other proposals, in particular destructive ones.
+  const later = state.revision !== prepared.revision;
+  const proposed = reply.status === "completed" && reply.value.proposal;
+  if (
+    visitor.spaceId !== request.spaceId ||
+    (later &&
+      !(
+        proposed &&
+        typeof proposed === "object" &&
+        "kind" in proposed &&
+        (proposed.kind === "mark" || proposed.kind === "found")
+      ))
+  )
     return unchanged("The scene changed before the action could take effect.", undefined, true);
   const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
@@ -450,7 +464,17 @@ export function settleVisitorReferee(
   let { proposal } = reply.value;
   const discovery = decideVisitorRefereeFound(policy, current, visitor, proposal);
   if (discovery) {
-    if (!discovery.changed) return unchanged(discovery.reason, discovery.code);
+    if (!discovery.changed) {
+      if (
+        discovery.code === "no-effect" &&
+        proposal &&
+        typeof proposal === "object" &&
+        "thing" in proposal &&
+        request.offers?.some((offer) => offer.kind === "found" && offer.thing === proposal.thing)
+      )
+        return unchanged("That discovery is no longer available here.", "no-effect");
+      return unchanged(discovery.reason, discovery.code);
+    }
     if (pair) {
       const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
       if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
@@ -496,14 +520,35 @@ export function settleVisitorReferee(
     const items = candidates(context);
     const tool = items.find((item) => item.id === toolId);
     const target = items.find((item) => item.id === targetId);
-    if (!tool || !target) return notOffered();
+    if (!tool || !target) {
+      // A thing taken away may have dropped out of sight. Explain the same
+      // denial as a named use, without authorizing a substitute by name.
+      const found = findOperands(
+        { policy, current, ...visitor, spaceId: request.spaceId },
+        selected.toolId!,
+        selected.targetId!,
+      );
+      if (!found.ok) return unchanged(found.reason, found.code);
+      const check = decideVisitorReferee(
+        policy,
+        current,
+        visitor,
+        { toolId: found.first, targetId: found.other! },
+        eventId,
+        effect,
+        lifecycle,
+      );
+      if (!check.changed && check.code) return unchanged(check.reason, check.code);
+      return notOffered();
+    }
     pair = { toolId: tool.objectId, targetId: target.objectId };
     publicTargetId = target.id;
     evidence.pair = pair;
     proposal = effect;
   }
   const result = decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
-  if (!result.changed) return unchanged(result.reason, result.code);
+  if (!result.changed)
+    return unchanged(result.reason, result.code ?? (later ? "no-effect" : undefined));
   if (
     prepared.pair &&
     request.offers &&

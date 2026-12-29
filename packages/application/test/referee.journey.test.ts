@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.1
 // test-claim: Binds referee receipts to local actions, separates private evidence and replays
-//   recorded marks
+//   recorded marks. Rechecks marks and finds after another visitor acts.
 
 import type {
   CommandId,
@@ -151,6 +151,95 @@ it("checks a words-only selection against both the offered pairs and current per
   }
 });
 
+it("settles marks and finds after another visitor acts and names what prevents them", () => {
+  const room: VisitorMap = {
+    ...policy,
+    entities: [
+      ...policy.entities,
+      { id: "witness", name: "Bell", description: "Brass", discoverBy: "touch" },
+    ],
+    stateConditions: [
+      {
+        entityId: "witness",
+        state: "found",
+        dark: false,
+        actions: ["referee"],
+        reason: "You need light.",
+      },
+    ],
+  };
+  const here = { ...context, policy: room };
+  const prepared = prepareVisitorReferee(here, call);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const mark = { ...reply, value: { proposal: { kind: "mark", grade: 1, ...pair } } };
+  const find = { ...reply, value: { proposal: { kind: "found", thing: "hidden-3" } } };
+
+  const bob = {
+    ...here,
+    visitor: {
+      ...visitor,
+      principalId: "friend" as PrincipalId,
+      personaId: "bob" as WorldPersonaId,
+    },
+  };
+  const other = prepareVisitorReferee(bob, call, pair);
+  if (!other.ok) throw new Error(other.reason);
+  const blow = settleVisitorReferee(
+    bob,
+    other,
+    {
+      ...reply,
+      record: {
+        ...record,
+        attribution: { ...record.attribution, principalId: "friend", personaId: "bob" },
+      },
+    },
+    "friend-mark" as EventId,
+  );
+  expect(blow.state.revision).toBe(8n);
+  const after = { ...here, current: { ...here.current, state: blow.state } };
+  expect(settleVisitorReferee(after, prepared, find, eventId)).toMatchObject({
+    discovery: { kind: "discovered", personaId: "ada", objectId: "witness" },
+    effect: { transition: null, revision: "8" },
+  });
+  expect(settleVisitorReferee(after, prepared, mark, eventId)).toMatchObject({
+    takesNoTime: true,
+    outcome: {
+      changed: false,
+      code: "no-effect",
+      reason: "The existing mark is at least that strong.",
+    },
+  });
+
+  const later = createWorldState({ ...state, revision: 8n, weather: { rainIntensity: 1 } });
+  const rainy = { ...here, current: { ...here.current, state: later } };
+  expect(settleVisitorReferee(rainy, prepared, mark, eventId)).toMatchObject({
+    state: { revision: 9n, weather: { rainIntensity: 1 } },
+    effect: { transition: { ...pair, condition: { mark: 1, damageEventId: eventId } } },
+  });
+  const taken = {
+    ...rainy,
+    current: {
+      state: later,
+      possessions: [
+        {
+          objectId: pair.toolId,
+          holder: { kind: "persona" as const, personaId: bob.visitor.personaId },
+        },
+      ],
+    },
+  };
+  expect(settleVisitorReferee(taken, prepared, mark, eventId)).toMatchObject({
+    state: later,
+    takesNoTime: true,
+    outcome: {
+      changed: false,
+      code: "tool-unreachable",
+      reason: "You need to carry the tool or have it within reach.",
+    },
+  });
+});
+
 it("offers the public handles found by touch in darkness only to their discoverer", () => {
   const dark: VisitorMap = {
     ...policy,
@@ -213,7 +302,11 @@ it("checks the original offer and current light before recording a private disco
   }
   expect(offered.request.offers).toContainEqual(proposal);
   expect(withheld.request.offers).not.toContainEqual(proposal);
-  expect(settleVisitorReferee(lit, offered, answer, eventId).outcome).toMatchObject({
+  const relit = {
+    ...lit,
+    current: { ...lit.current, state: createWorldState({ ...state, revision: 8n }) },
+  };
+  expect(settleVisitorReferee(relit, offered, answer, eventId).outcome).toMatchObject({
     changed: false,
     code: "state-condition",
     reason,
