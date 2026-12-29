@@ -1,17 +1,39 @@
--- A watcher has no visitor body. Only the screening decision needs to know the entry
--- has an audience. A caller without command authority learns nothing, even of other worlds.
+-- Only a command member may ask. Match the scene anchor for observers without a
+-- body here. The owner checks standing visitors separately under the action lock.
 CREATE FUNCTION clockgrove.watched_entry(t text, w text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT clockgrove.has_runtime_context(t) AND EXISTS (
-    SELECT FROM clockgrove.world_memberships m
+  WITH bodies AS (
+    SELECT CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END AS identity, b.value
+    FROM clockgrove.timeline_partitions p
+    JOIN clockgrove.partition_state_rows b USING (tenant_id, timeline_id, partition_id)
+    WHERE (p.tenant_id, p.world_id, p.timeline_id, p.space_id) = (t, w, tl, s)
+      AND b.collection = 'visitor'
+  ), speaker AS (
+    SELECT field#>>'{1,1}' AS room
+    FROM clockgrove.world_memberships m
+    LEFT JOIN bodies b ON b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id)
+    LEFT JOIN LATERAL jsonb_array_elements(b.value->1) field ON field->>0 = 'spaceId'
     WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
         = (t, w, tl, s, clockgrove.runtime_principal_id())
       AND 'runtime:world-command' = ANY (m.grants) AND clockgrove.membership_in_force(m)
-  ) AND EXISTS (
-    SELECT FROM clockgrove.world_memberships m
-    WHERE (m.tenant_id, m.world_id, m.timeline_id) = (t, w, tl)
-      AND 'world-watcher' = ANY (m.roles) AND 'runtime:world-observe' = ANY (m.grants)
-      AND clockgrove.membership_in_force(m)
+  )
+  SELECT clockgrove.has_runtime_context(t) AND EXISTS (
+    SELECT FROM speaker, clockgrove.world_memberships m
+    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id) = (t, w, tl, s)
+      AND m.principal_id <> clockgrove.runtime_principal_id()
+      AND 'runtime:world-observe' = ANY (m.grants) AND clockgrove.membership_in_force(m)
+      AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+      AND NOT EXISTS (SELECT FROM bodies b
+        WHERE b.identity = jsonb_build_array(m.principal_id, m.membership_id, m.persona_id)
+          AND EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
+                      WHERE field->>0='spaceId' AND field->1->>0='string'))
+      AND (speaker.room IS NULL OR speaker.room = CASE WHEN 'world-watcher' = ANY (m.roles) THEN (
+        SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId'
+        FROM clockgrove_birth.pack_installations i
+        JOIN clockgrove_birth.pack_artifact_resources r USING (tenant_id, pack_id, pack_version)
+        WHERE i.tenant_id=t AND i.world_id=w AND r.resource_kind='policies'
+          AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'
+      ) ELSE s END)
   )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.watched_entry(text,text,text,text) FROM PUBLIC;

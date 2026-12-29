@@ -1252,7 +1252,7 @@ export class RuntimeWorker {
       ) {
         try {
           const result = await bindings.submitUnheard(
-            { ...input, unheardOnly: judgement?.watchedEntry ? "watched" : "players" },
+            { ...input, unheardOnly: judgement?.watchedEntry === false ? "players" : "watched" },
             context,
             prepared.placed,
           );

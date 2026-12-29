@@ -75,7 +75,7 @@ export type WorldActAnswer<TResult> =
       readonly place?: WorldOwnerRoute & { readonly revision: bigint };
       /** Only the starter and invitees may play. Asked for judged text. */
       readonly invitedPlayers?: boolean;
-      readonly watchedEntry?: true;
+      readonly watchedEntry?: boolean;
       /** The timeline's stored kind. */
       readonly timelineKind?: string;
       /** On a branch, the caller as `physical_branch_member` has it; absent, no member. */
@@ -146,8 +146,8 @@ export async function askForWorldAct<TResult>(
     ...(row.partition_id === null
       ? {}
       : { place: { ...routeOf(row), revision: BigInt(text(row, "revision")) } }),
-    // Until the upgrade supplies an answer, entry speech may have listeners.
-    ...(question.judgeCall !== undefined && row.watched_entry !== false && { watchedEntry: true }),
+    // Only an explicit negative rules out unjoined observers.
+    ...(question.judgeCall !== undefined && { watchedEntry: row.watched_entry !== false }),
     ...(typeof row.invited_players === "boolean" ? { invitedPlayers: row.invited_players } : {}),
     ...(typeof row.timeline_kind === "string" ? { timelineKind: row.timeline_kind } : {}),
     ...(row.branch_member === null ? {} : { branchMember: row.branch_member as BranchMember }),

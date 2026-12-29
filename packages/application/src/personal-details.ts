@@ -63,11 +63,10 @@ export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
       observerId,
     );
   });
-  // Watchers do not have bodies. They stand at the entry and never hear a whisper.
+  // Preparation matches bodyless observers to their scene anchor. They never hear whispers.
   const watching =
     watchedEntry &&
     !whisper &&
-    spaceId === policy.entrySpaceId &&
     !(emote && usesVisitorSenses(policy) && visitorDark(policy, spaceId, state));
   if (player || watching) throw new SpeechNeedsCheck(true);
   const { seen, heard } = visitorAudience(state, spaceId, act, perception?.policy);

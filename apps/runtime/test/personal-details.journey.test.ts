@@ -126,10 +126,14 @@ function visitorDoor(
   submit: unknown,
   port: Parameters<typeof runtime>[1] = {},
   submitUnheard?: unknown,
+  prepared = () => false,
 ) {
   const door = runtime("observer", port, {
     worldCommands: {
-      prepare: async () => ({ ready: true, tenantMember: true }),
+      prepare: async () => ({
+        ready: true, tenantMember: true,
+        ...(prepared() && { judgement: { watchedEntry: false, call: crypto.randomUUID(), world: () => ({names: [], places: [], open: false}) } }),
+      }),
       submit,
       submitUnheard,
     } as never,
@@ -941,6 +945,7 @@ describe("personal details at the runtime's doors", () => {
       personaId: "persona-1",
       spaceId: SCOPE.spaceId,
     };
+    let prepared = true;
     const visitors = [speaker];
     const retained: Promise<unknown>[] = [];
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -957,16 +962,17 @@ describe("personal details at the runtime's doors", () => {
     const door = visitorDoor(
       submit,
       { pick, retain: (work) => retained.push(work) },
-      async (input: { command: { commandId: string } }) => {
+      async (input: { command: { commandId: string }; unheardOnly: string }) => {
         checkSpeechAudience({
           ...speaker,
           locked: {},
           state: { ...definition.state, visitors },
           policy: definition.policy,
           request: input,
-        } as never);
+        } as never, input.unheardOnly === "watched");
         return submit(input);
       },
+      () => prepared,
     );
     const say = { kind: "say", text: PHONE } as const;
     const whisper = {
@@ -985,6 +991,9 @@ describe("personal details at the runtime's doors", () => {
       resolve();
     }
     await Promise.all(retained);
+    prepared = false;
+    expect((await send(say)).status).toBe(422);
+    prepared = true;
     visitors.push({
       ...speaker,
       principalId: "two",

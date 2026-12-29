@@ -1471,7 +1471,7 @@ BEGIN
     IF seen.answer IS DISTINCT FROM (CASE seen.asked
          WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active","invited_players":false}'::jsonb
          WHEN 'another''s identity' THEN own - 'standing'
-         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'watched_entry', false, 'admission',
+         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'watched_entry', true, 'admission',
            jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
          WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN

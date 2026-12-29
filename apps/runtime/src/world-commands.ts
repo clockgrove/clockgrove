@@ -634,7 +634,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
-            ...(asked.watchedEntry && { watchedEntry: true as const }),
+            watchedEntry: asked.watchedEntry !== false,
             ...(asked.players && { players: asked.players }),
             world: () =>
               judgedSpace(
