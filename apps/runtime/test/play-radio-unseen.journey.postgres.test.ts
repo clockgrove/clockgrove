@@ -55,6 +55,10 @@ it("matches silent and custom latch sounds without sight", async ({ onTestFinish
   expect(JSON.stringify(value.items)).toContain("You hear a latch move.");
   expect(JSON.stringify(value.items)).not.toContain("north");
   const cues = decodeWorldPerceptions(value).flatMap((item) => item.doorSound ?? []);
-  expect(cues).toEqual(Array(3).fill({ kind: "door", lookup: expect.any(String) }));
+  expect(cues).toEqual([
+    { kind: "door", effect: "wind" },
+    { kind: "door", effect: null },
+    { kind: "door", effect: null },
+  ]);
   expect(mixes.filter((p) => p.role === "effect").map((p) => p.name)).toEqual(["wind."]);
 }, 60_000);

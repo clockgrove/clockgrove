@@ -86,6 +86,9 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
     await play({ kind: "fasten", target: "north" });
     await play({ kind: "force", target: "north" });
     const distant = await listen(away, ["A door."]);
+    expect(decodeWorldPerceptions(distant).flatMap((item) => item.doorSound ?? [])).toEqual([
+      { kind: "door" },
+    ]);
     expect(JSON.stringify(distant.items)).not.toContain("beacon.chest");
   }
 }, 60_000);
