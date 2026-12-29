@@ -890,7 +890,10 @@ export async function readScenePerceptions(
   const acting =
     (request.notebook !== undefined || request.mediaHistory !== undefined) &&
     audience.timelineId.startsWith("branch:");
-  assertWorldCommandContext(context, audience, acting ? undefined : OBSERVE_GRANT);
+  // Only the player look folds introductions. The socket and ordinary guest feed
+  // still require observation, even when they supply other evidence callbacks.
+  const recognising = request.guestEvidence?.introduced !== undefined && !isWorldWatcher(context);
+  assertWorldCommandContext(context, audience, acting || recognising ? undefined : OBSERVE_GRANT);
   if (
     principalId !== attachment.principalId ||
     !context.privacyCeiling.allowedCategories.includes("public_scene")

@@ -7,8 +7,16 @@ import {
   visitorHandle,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { presentVisitors, visitorSince } from "@clockgrove/persistence";
-import { readScenePerceptions, recognisesVisitorsAt } from "../scene-perceptions.js";
+import {
+  PostgreSqlArtifactStore,
+  presentVisitors,
+  recognitionVisit,
+} from "@clockgrove/persistence";
+import {
+  readScenePerceptions,
+  recognisesVisitorsAt,
+  type SceneFeedStart,
+} from "../scene-perceptions.js";
 import type { Look, SightedRead } from "./family.js";
 
 function withoutSight({ sight, view, state }: Look) {
@@ -46,10 +54,16 @@ export function visiblePeople(look: Look, people: readonly string[]) {
 // Sensing and care use the same authorised roster within a single look.
 const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 
+// Keep enough starts for a small group to take turns, bounding retained world images.
+// An eviction only costs a reconstruction from a snapshot or the partition origin.
+const recentPlayers = 8;
+const remembered = new Map<string, { start: SceneFeedStart; names: ReadonlySet<string> }>();
+
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,
-  history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
+  history?: Pick<SightedRead, "reader" | "context" | "historyArtifacts"> &
+    Partial<Pick<SightedRead, "stored">>,
 ): Promise<T & Look> {
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
@@ -60,55 +74,84 @@ export async function recognisedLook<T extends Look>(
       history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
     const { reader, context, stored } = history;
-    const since = await visitorSince(client, authorization, visitor);
-    if (since !== undefined && since <= head) {
-      const { tenantId, worldId, timelineId, spaceId } = visitor;
+    const visit = await recognitionVisit(client, authorization, visitor, head);
+    if (visit && visit.after <= head) {
+      const { tenantId, worldId, timelineId, spaceId, partitionId, worldMembershipId, personaId } =
+        visitor;
+      const key = JSON.stringify([
+        tenantId,
+        worldId,
+        timelineId,
+        spaceId,
+        partitionId,
+        worldMembershipId,
+        personaId,
+        authorization.principalId,
+        look.resources.contentHash,
+        visit.entry,
+        visit.undone,
+      ]);
+      const previous = remembered.get(key);
+      const cached = previous && previous.start.sequence <= head ? previous : undefined;
+      if (cached) {
+        for (const name of cached.names) introductions.add(name);
+      }
       const senses = visitorBodySenses(sight.policy);
-      await readScenePerceptions(
-        client,
-        reader,
-        context,
-        {
-          principalId: authorization.principalId,
-          acknowledgedRevision: null,
-          connectionVersion: 1,
-          audience: {
-            tenantId,
-            worldId,
-            timelineId,
-            spaceId,
-            privacyClass: "public_scene",
-            interest: NO_SCENE_INTEREST,
-          },
-        },
-        {
-          ...(stored && { stored }),
-          after: since > 0n ? since - 1n : 0n,
-          describe: false,
-          cues: [],
-          guestEvidence: {
-            page: { through: head, complete: () => false },
-            introduced(id) {
-              introductions.add(id);
-            },
-            joined() {
-              introductions.clear();
-              introductions.add(visitor.personaId);
-            },
-            perceived(frame, _sequence, source, category, subject, _said, people) {
-              if (frame.detailLevel !== "full") return;
-              if (frame.modality === "sound" && !senses.includes("hearing")) return;
-              if ("speech" in frame && frame.speech && !source.residentSpeaker)
-                introductions.add(frame.speech.speakerPersonaId);
-              if (subject) introductions.add(subject.personId);
-              // Joint actions can give a helper an anonymous “Someone” even with a known load.
-              if (category === "together") return;
-              for (const one of people ?? [])
-                if (one.kind === "persona") introductions.add(one.personaId);
+      if (cached?.start.sequence !== head) {
+        const result = await readScenePerceptions(
+          client,
+          reader,
+          context,
+          {
+            principalId: authorization.principalId,
+            acknowledgedRevision: null,
+            connectionVersion: 1,
+            audience: {
+              tenantId,
+              worldId,
+              timelineId,
+              spaceId,
+              privacyClass: "public_scene",
+              interest: NO_SCENE_INTEREST,
             },
           },
-        },
-      );
+          {
+            ...(stored && { stored }),
+            artifacts: history.historyArtifacts?.(client) ?? new PostgreSqlArtifactStore(client),
+            after: cached?.start.sequence ?? visit.after,
+            ...(cached && { start: cached.start, cursor: cached.start.cursor }),
+            describe: false,
+            cues: [],
+            guestEvidence: {
+              page: { through: head, complete: () => false },
+              introduced(id) {
+                introductions.add(id);
+              },
+              joined() {
+                introductions.clear();
+                introductions.add(visitor.personaId);
+              },
+              perceived(frame, _sequence, source, category, subject, _said, people) {
+                if (frame.detailLevel !== "full") return;
+                if (frame.modality === "sound" && !senses.includes("hearing")) return;
+                if ("speech" in frame && frame.speech && !source.residentSpeaker)
+                  introductions.add(frame.speech.speakerPersonaId);
+                if (subject) introductions.add(subject.personId);
+                // Joint actions can give a helper an anonymous “Someone” even with a known load.
+                if (category === "together") return;
+                for (const one of people ?? [])
+                  if (one.kind === "persona") introductions.add(one.personaId);
+              },
+            },
+          },
+        );
+        // A glance can race a newer hydrated head. Only retain an exact, gap-free cut.
+        if (result.start?.sequence === head && result.frames.length === 0) {
+          remembered.delete(key);
+          remembered.set(key, { start: result.start, names: introductions });
+          if (remembered.size > recentPlayers) remembered.delete(remembered.keys().next().value!);
+        }
+      }
     }
   }
   return {

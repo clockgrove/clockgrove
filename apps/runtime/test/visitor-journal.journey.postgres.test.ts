@@ -503,11 +503,18 @@ it("settles private hearings with the act and replays each listener at the reque
     const alice = await addAlice(world);
     await submit("join");
     await submit("alice-join", undefined, null, alice);
+    const replayRanges: unknown[] = [];
     const guestLook = () =>
       withClient(fixture.environment, (client) => {
         const { tenantId, worldId, timelineId } = target;
         const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-        return new PostgreSqlCommandOwner(client).look(
+        return new PostgreSqlCommandOwner({
+          query(text, values) {
+            if (text.includes("SELECT partition_sequence, NULL, NULL, event_bytes"))
+              replayRanges.push(values?.slice(3));
+            return client.query(text, values);
+          },
+        }).look(
           scope,
           constructTrustedExecutionContext({
             version: 1,
@@ -525,6 +532,10 @@ it("settles private hearings with the act and replays each listener at the reque
         );
       });
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
+    expect(replayRanges.length).toBeGreaterThan(0);
+    replayRanges.length = 0;
+    expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
+    expect(replayRanges).toEqual([]);
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
     });
