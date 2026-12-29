@@ -33,7 +33,7 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const friend = (await call("start_world", { key: "trip" })).value;
+  const friend = (await call("start_world", {})).value;
   const helper = (await call("enter_world", { invitation: friend.invitation, allowSkip: true }))
     .value;
   const clock = async () =>

@@ -3,8 +3,11 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   amountKind,
+  borneBy,
   canBeAmount,
   findEntity,
+  type Holder,
+  handsOnWays,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -99,6 +102,32 @@ export const UNITS_PER_HAND = 4;
 export function freeHands(body: Body, steadying = 0): Body {
   return steadying ? { ...body, hands: Math.max(0, body.hands - steadying) } : body;
 }
+
+/** What someone bears with others, which their hands and strength count beside what they hold. */
+export function sharedBy(state: WorldState, person: Holder): readonly ObjectId[] {
+  const lift = borneBy(state, person);
+  return lift === undefined ? [] : [lift.objectId];
+}
+
+/** Pickup and changes of inventory use the same committed hands and share of a lift. */
+export function carryingFor(
+  policy: CarryingMap,
+  state: WorldState,
+  person: Holder,
+  kind = VISITOR_BODY_KIND,
+  reserved = handsOnWays(state, person),
+  shared = sharedBy(state, person),
+) {
+  const body = freeHands(bodyOf(policy, kind), reserved);
+  return {
+    body,
+    shared,
+    checked: Boolean(policy.carrying || (state.waySupport && reserved)),
+    load: (held: readonly ObjectId[], after = state) =>
+      carriedLoad(policy, after, body, held, shared),
+  };
+}
+
 const SIZE_UNITS: Readonly<Record<string, number>> = {
   palm: 1,
   hand: 2,

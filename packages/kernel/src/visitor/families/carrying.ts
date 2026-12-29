@@ -1,17 +1,17 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { handsOnWays } from "@clockgrove/domain";
+
 import { giftDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import {
   bodyKind,
   bodyOf,
   carriedLoad,
-  freeHands,
+  carryingFor,
   thingName,
   tooMuchWhy,
   VISITOR_BODY_KIND,
 } from "../loads.js";
-import { type PossessionAct, sharedBy } from "../possession-acts.js";
+import { type PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 import { visitorConditionDenial } from "../reach.js";
 import { visitorConditionsOf } from "../things.js";
@@ -70,10 +70,17 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
   if (parent || !inventory.includes(object.objectId))
     return refuse("not-held", "You are not carrying that object.");
   const recipient = action.recipient;
-  const reserved = action.recipientSteadying ?? handsOnWays(state, recipient);
-  if (policy.carrying || (state.waySupport && reserved)) {
-    const character = recipient.kind === "character" && entities.get(recipient.objectId);
-    const kind = character ? bodyKind(character) : VISITOR_BODY_KIND;
+  const character = recipient.kind === "character" && entities.get(recipient.objectId);
+  const kind = character ? bodyKind(character) : VISITOR_BODY_KIND;
+  const capacity = carryingFor(
+    policy,
+    state,
+    recipient,
+    kind,
+    action.recipientSteadying,
+    action.recipientShared,
+  );
+  if (capacity.checked) {
     const theirs = possessions.flatMap(({ objectId, holder }) =>
       (holder.kind === "persona" &&
         recipient.kind === "persona" &&
@@ -84,13 +91,7 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
         ? [objectId]
         : [],
     );
-    const load = carriedLoad(
-      policy,
-      state,
-      freeHands(bodyOf(policy, kind), reserved),
-      [...theirs, object.objectId],
-      action.recipientShared ?? sharedBy(state, recipient),
-    );
+    const load = capacity.load([...theirs, object.objectId]);
     if (load.band === "too-much" && recipient.kind === "persona" && action.acceptingGift) {
       const alone = carriedLoad(policy, state, bodyOf(policy, kind), [object.objectId]);
       return refuse("too-much", `You cannot accept the gift because ${tooMuchWhy(load, alone)}.`);

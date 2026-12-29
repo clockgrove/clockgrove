@@ -7,6 +7,9 @@ export class SharedRefusal extends Error {
   }
 }
 
+/** A receipt failure must escape the fallback for unavailable world observations. */
+export class ClaimCheckFailed extends Error {}
+
 /** Only these refusals decide the request itself and can be kept as its answer. */
 export function requestRefused(error: unknown): error is SharedRefusal {
   return error instanceof SharedRefusal && (error.body.status === 400 || error.body.status === 422);

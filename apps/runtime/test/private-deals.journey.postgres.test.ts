@@ -82,7 +82,8 @@ it("continues the deal across games and births and refuses ranked claims", async
     await act(token, { kind: "game-start", game: "lift" });
     return { gameId: (await ask("play_games", { token })).playing[0].id, cards: await hand(token) };
   };
-  const first = await ask("start_world", { key: "first" });
+  const guest = (await call("start_world", { key: "first" })).value.token;
+  const first = await ask("start_world", { token: guest, key: "first" });
   const one = await deal(first.token);
   const again = await ask("start_world", { token: first.token, key: "first" });
   expect(again.world).toEqual(first.world);
@@ -90,7 +91,7 @@ it("continues the deal across games and births and refuses ranked claims", async
   await act(again.token, { kind: "game-give-up", gameId: one.gameId });
   const two = await deal(again.token);
   expect(two.cards).not.toEqual(one.cards);
-  const second = await ask("start_world", { key: "second" });
+  const second = await ask("start_world", {});
   const { gameId, cards } = await deal(second.token);
   expect(cards).not.toEqual(one.cards);
   expect(cards).not.toEqual(two.cards);

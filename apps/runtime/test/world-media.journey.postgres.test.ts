@@ -168,7 +168,6 @@ it("plays in words with generation off even when file uploads are enabled", asyn
       token,
     );
     expect(await http.json()).toEqual({ version: 1, available: [], content: [] });
-    expect(desk.drawn).toEqual([]);
-    expect(desk.state.plays).toEqual([]);
+    expect(desk.intakes).toEqual([]);
   });
 });
