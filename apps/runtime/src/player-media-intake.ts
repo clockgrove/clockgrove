@@ -1,10 +1,10 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { record } from "@clockgrove/contracts";
-import { sha256Hex } from "@clockgrove/kernel";
 import {
   installAuthorization,
   type PostgreSqlClient,
   type R2BucketLike,
+  sha256Hex,
 } from "@clockgrove/persistence";
 import { checkUpload } from "./media-container.js";
 import {
@@ -120,7 +120,8 @@ export async function takePlayerMedia(intake: Intake, input: Upload) {
   if (result.status === "refused") {
     const outcome = refusedUpload(result.category);
     // As before, an unmatched photo has no clearance to appeal.
-    const appealable = kind === "sound" && outcome.outcome !== "budget";
+    const appealable =
+      kind === "sound" && !["too-large", "budget", "busy"].includes(outcome.outcome);
     const settled = await store.finish(job, sender, result.cost, {
       result: "refused",
       reason: outcome.outcome,
@@ -165,9 +166,10 @@ export async function takePlayerMedia(intake: Intake, input: Upload) {
       await answer(client, { state: "passed", kind, item: job });
       if (retain)
         await intake.bucket.put(key, result.bytes, {
-          sha256: sha256Hex(result.bytes),
+          sha256: await sha256Hex(result.bytes),
           httpMetadata: { contentType: result.contentType },
         });
+      return undefined;
     },
   });
   return {};

@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 12
+// test-seconds: 16
 // test-claim: The check command's clean recording, words, sender and charge commit together in the world.
 
 import { execFile } from "node:child_process";
@@ -61,11 +61,11 @@ it("keeps only the checked recording and charges the governing world's media all
     const root = await mkdtemp(join(tmpdir(), "player-intake-"));
     const directory = join(root, "player-media");
     const limits = { perVisitor: 5, worldTotal: 5 };
-    const allowanceMicrousd = 3830;
+    const allowanceMicrousd = 4660;
     const store = playerMediaStore(connect, scope, allowanceMicrousd);
     const source: Buffer = file("voice-memo.m4a");
     let starts = 0;
-    async function send(keep: "file" | "words", bytes: Buffer) {
+    async function send(keep: "file" | "words", bytes: Buffer, revoked = false) {
       const upload = randomUUID();
       expect(
         await connect((client) =>
@@ -109,7 +109,7 @@ it("keeps only the checked recording and charges the governing world's media all
           keep,
           upload,
           filters: { violence: false, hate: false, words: null },
-          current: async () => ({ keep, limits }),
+          current: async () => (revoked ? undefined : { keep, limits }),
           signal: new AbortController().signal,
           body: new Blob([new Uint8Array(bytes)]).stream(),
         },
@@ -140,12 +140,21 @@ it("keeps only the checked recording and charges the governing world's media all
       expect(await find(id, decodeOpaqueId("principal-runtime", "PrincipalId"))).toBeUndefined();
       const transcript = await send("words", source);
       expect(await find(transcript.item!)).toMatchObject({ words, state: "words" });
+      expect(await send("file", source, true)).toMatchObject({
+        state: "refused",
+        outcome: "not-allowed",
+      });
+      expect(
+        await owner.sql(
+          "SELECT count(*) FROM clockgrove.player_media_checks WHERE state IN ('file','words')",
+        ),
+      ).toBe("2");
       expect(await send("file", source)).toMatchObject({ state: "refused", outcome: "budget" });
-      expect(starts).toBe(3);
+      expect(starts).toBe(4);
       expect(await readdir(directory)).toEqual([id]);
       expect(await store.report()).toMatchObject({
-        chargedMicrousd: 1660,
-        counts: { held: 3, passed: 2, "unsupported-type": 1 },
+        chargedMicrousd: 2490,
+        counts: { held: 4, passed: 3, "unsupported-type": 1 },
       });
       expect(
         await worldMediaStore(
