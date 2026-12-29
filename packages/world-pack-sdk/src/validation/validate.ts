@@ -26,6 +26,7 @@ import {
   FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
   isBuiltInKind,
+  ordinaryWorkKind,
   ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
@@ -1227,8 +1228,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       visitor.workActs?.forEach((kind, i) => {
         if (
           ports.visitorActs?.includes(kind) === false ||
-          visitor.actLengths?.[kind] === 0 ||
-          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
+          !(
+            ports.canRepeatAct?.(visitor, kind) ??
+            (ordinaryWorkKind(kind) && visitor.actLengths?.[kind] !== 0)
+          )
         )
           conflicts.report(
             "INVALID_POLICY",

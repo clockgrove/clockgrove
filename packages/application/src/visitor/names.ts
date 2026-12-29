@@ -19,7 +19,7 @@ type Choice = { id: string; name: string };
 
 // Only operand fields of decoded acts. Never search the player's words, new labels,
 // confirmations, transition facts or a task about a different room.
-const things = new Set([
+export const thingFields = new Set([
   "objectId",
   "withObjectId",
   "sourceObjectId",
@@ -168,7 +168,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     )
       return word;
     const character = people.has(field) || (part.kind === "plot-allow" && field === "personaId");
-    if (!things.has(field) && !character) return word;
+    if (!thingFields.has(field) && !character) return word;
     if (field === "targetId" && part.kind === "strike") return word;
     view ??= visitorNames(policy, current, act, spaceId);
     const candidates = view.choices.filter(({ entity, held }) => {
