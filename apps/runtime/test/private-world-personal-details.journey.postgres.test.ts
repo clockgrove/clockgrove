@@ -41,6 +41,7 @@ function journey(name: string, run: (town: NativeWorldOwner) => Promise<void>, p
       // Only the external judge is scripted. Match its answers to the actual text sent.
       modelTransport: async (request) => {
         const body = await request.text();
+        if (body.includes("outage-example")) return new Response(null, {status:503});
         const { questions } = JSON.parse(body) as {
           questions: Record<string, { type: string; criteria?: object }>;
         };
@@ -164,3 +165,26 @@ journey(
   },
   "fixture+visitors",
 );
+
+journey("checks the locked audience before speaking or dropping unjudged words", async (town) => {
+  const {scope, act, post} = await startPrivateWorld(town,true);
+  await act("visitor.join", {});
+  const talk = () => post("guests/talk", {actorId:"beacon.master",messageId:crypto.randomUUID(),text:"outage-example"});
+  expect(await talk()).toMatchObject({status:200,body:{said:null,reply:{text:"I can't talk just now."}}});
+  await act("visitor.join", {}, PERSON);
+  expect(await talk()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
+  expect(await town.sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='outage-example'")).toBe("0");
+
+  await act("visitor.move", {exit:"east"});
+  const epoch = await town.sql(`SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`);
+  const speak = async () => {
+    const command = advanceCommand(town.world, crypto.randomUUID(),0n,null);
+    const {worldId,timelineId}=scope;
+    return town.submit({...command,target:{...command.target,worldId,timelineId,id:worldId} as typeof command.target,
+      type:"visitor.say",payload:{schemaVersion:1,text:phone}}, {...scope,routingEpoch:epoch,authorityEpoch:epoch});
+  };
+  expect((await speak()).status).toBe(200);
+  await act("visitor.move", {exit:"east"}, PERSON);
+  expect(await speak()).toMatchObject({status:422,body:{outcome:"confirm"}});
+  expect(await town.sql(`SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='${phone}'`)).toBe("1");
+});
