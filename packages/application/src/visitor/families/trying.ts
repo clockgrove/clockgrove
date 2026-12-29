@@ -26,7 +26,7 @@ declare module "../family.js" {
 }
 
 /** The commands whose acts a test of skill can cover. */
-const TRIED: ReadonlySet<unknown> = new Set([
+export const TRIED: ReadonlySet<unknown> = new Set([
   "visitor.move",
   VISITOR_MOBILITY,
   VISITOR_SENSE,

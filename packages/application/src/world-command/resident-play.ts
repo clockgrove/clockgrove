@@ -9,17 +9,26 @@ import {
   MAX_GAME_CONDITIONS,
   type OpenGame,
   samePerson,
+  TRY_RESULTS,
   turnRefusal,
   type VisitorIdentity,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes, characterSeat, holdingView, sha256Hex } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
-import { visitorScene } from "../visitor/offers.js";
+import {
+  TRIED,
+  VISITOR_TRY,
+  VISITOR_WRITE,
+  VISITOR_WRITTEN,
+  validWriting,
+} from "../visitor/families.list.js";
+import { type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
 import { type CharacterChoice, type CharacterModel, characterChoices } from "./game-character.js";
 import type { GameResponse } from "./games.js";
+import { bound, numbers, peopleHere, selectOperands, tableOffers } from "./resident-offers.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -72,12 +81,17 @@ function onPiece(turns: Turns, move: Move) {
   );
 }
 
+// Speech and sounds are free under playingGame. Allow one before
+// resuming the turn so a speech-only fallback cannot stall the table.
+const communication = new Set(["visitor.say", "visitor.whisper", "visitor.emote", "visitor.sound"]);
+
 function choicesFor(
   acting: Acting,
   step: WorldCommandAppend,
   game: GameDeclaration,
   open: OpenGame,
   seat: Seat,
+  communicated: boolean,
 ) {
   const after = step.after!;
   const { state } = after;
@@ -98,6 +112,19 @@ function choicesFor(
   const cause = step.events.at(-1)!.eventId;
   const body = residentBody(state, who);
   if (!body) return;
+  // The locked counts precede the initiating act and any earlier seats.
+  // Include their journal drafts when checking room for another writing.
+  let snapshot = acting;
+  if (game.turns?.acts.includes("write")) {
+    const written = new Map(acting.locked.marks?.written);
+    for (const { type, payload } of step.events) {
+      if (type !== VISITOR_WRITTEN || !isRecord(payload) || typeof payload.objectId !== "string")
+        continue;
+      written.set(payload.objectId, (written.get(payload.objectId) ?? 0) + 1);
+    }
+    const marks = { written, answering: acting.locked.marks?.answering ?? new Set<string>() };
+    snapshot = { ...acting, locked: { ...acting.locked, marks } };
+  }
   const attempt = (act: Move, inspect?: (act: VisitorAct) => void) => {
     const run = (warned: Acting, sent: Move) =>
       actFor(warned, after, step.events.length, {
@@ -107,14 +134,14 @@ function choicesFor(
         cause,
         ...(inspect && { inspect }),
       });
-    const done = run(acting, act);
+    const done = run(snapshot, act);
     const refusal = confirmationAsked(done);
     if (!refusal) return done;
     // Nobody can ask a resident again later, so its choice of a warned move confirms that move.
-    const { commandId: confirmCommandId } = acting.request.command;
-    const locked = { ...acting.locked, warningActHash: refusal.actHash };
+    const { commandId: confirmCommandId } = snapshot.request.command;
+    const locked = { ...snapshot.locked, warningActHash: refusal.actHash };
     const confirmed = run(
-      { ...acting, locked },
+      { ...snapshot, locked },
       { ...act, payload: { ...act.payload, confirmCommandId } },
     );
     return { ...confirmed, warning: refusal.reason };
@@ -130,13 +157,24 @@ function choicesFor(
     [],
   );
   const turns = game.turns!;
+  const offers = new Map<Move, VisitorOffer>();
+  const writings = new Map<Move, { id: string; words: string }>();
   const candidates: { move: Move; kind: string; says: string }[] = [];
   const add = (move: Move, says?: string) => {
-    const kind = orderKind(turns.acts, move.type, move.payload);
+    const kind =
+      move.type === VISITOR_TRY && typeof move.payload.type === "string"
+        ? orderKind(turns.acts, move.payload.type, move.payload.action)
+        : orderKind(turns.acts, move.type, move.payload);
     if (kind === "game-agree" && player.agrees) return;
     // An authored move can name a particular card, but cannot probe a hidden hand by ordering it.
     if (isRecord(move.payload.action)) {
-      const { pieceId, pieceIds } = move.payload.action;
+      const { pieceId, pieceIds, recipient } = move.payload.action;
+      if (
+        isRecord(recipient) &&
+        recipient.kind === "character" &&
+        recipient.objectId === body.personaId
+      )
+        return;
       const named = Array.isArray(pieceIds) ? pieceIds : pieceId ? [pieceId] : [];
       if (named.some((id) => !hand?.pieces.some((piece) => piece.id === id))) return;
     }
@@ -145,12 +183,17 @@ function choicesFor(
   };
   const submissions: typeof candidates = [];
   for (const { type, payload } of seat.moves ?? []) {
+    if (type === VISITOR_WRITE) continue; // Only a freshly held writing can be placed.
     const action = payload.action;
     const move = { type, payload: { schemaVersion: 1, ...payload } as Record<string, unknown> };
+    if (type === VISITOR_TRY) move.payload.gameId = gameId;
     if (type === "visitor.commons" && isRecord(action)) {
       const { kind } = action;
       if (kind === "game-orders" || kind === "game-choose") {
-        if (sealed)
+        if (
+          sealed &&
+          !(kind === "game-orders" && Array.isArray(action.orders) && !action.orders.length)
+        )
           submissions.push({
             move: commons(kind, { ...action, gameId, round }),
             kind,
@@ -166,24 +209,64 @@ function choicesFor(
     }
     add(move);
   }
-  const people = open.players
-    .filter(
-      (p) =>
-        !samePerson(p, who) &&
-        p.status === "playing" &&
-        acting.locked.visitorListeners?.some((v) => samePerson(v, p) && v.spaceId === body.spaceId),
-    )
-    .map((p) => ({ id: p.personaId, name: p.personaId }));
+  let people: ReturnType<typeof peopleHere> = [];
   let seen: unknown;
+  const phrases = new Set([game.name, game.about]);
   const passed = attempt(pass, (act) => {
+    people = peopleHere(act);
     const scene = visitorScene(act, "", { people, residents: [], passed: [] });
     if (!scene) return;
     seen = scene.things.map(({ name, description }) => ({ name, description }));
-    for (const offer of act.offers(scene))
-      if (!offer.asks && !offer.whole && !offer.act.kind.startsWith("game-"))
-        add({ type: offer.type, payload: offer.payload }, offer.says);
+    for (const thing of scene.things) phrases.add(thing.name);
+    for (const listed of tableOffers(scene)) {
+      if (communicated && communication.has(listed.type)) continue;
+      if (!orderKind(turns.acts, listed.type, listed.payload)) continue;
+      if (listed.act.kind.startsWith("game-") && listed.act.gameId !== gameId) continue;
+      // Public pack text can be spoken or held apart. Never copy a
+      // visitor's triggering sentence into another person's act.
+      const wordsToTry =
+        listed.whole || listed.type === VISITOR_WRITE
+          ? [game.name, game.about]
+          : Object.values(listed.asks ?? {}).some((ask) => ask.kind === "words")
+            ? phrases
+            : [game.name];
+      for (const words of wordsToTry) {
+        if (!words) continue;
+        for (const offer of bound(listed, words)) {
+          let move: Move = { type: offer.type, payload: offer.payload };
+          let says = offer.says;
+          if (offer.writes) {
+            const writing = words.slice(offer.writes.from, offer.writes.to);
+            if (!validWriting(writing)) continue;
+            const source = words === game.name ? "game title" : "game description";
+            const id = sha256Hex(canonicalBytes([cause, body.personaId, offer.payload, source]));
+            move = { type: offer.type, payload: { ...offer.payload, writing: id } };
+            writings.set(move, { id, words: writing });
+            says += " (" + source + ")";
+          }
+          if (listed.asks) offers.set(move, listed);
+          add(move, says);
+        }
+      }
+    }
   });
   if (!player.agrees) add(commons("game-agree", { gameId }), "Agree to end this game");
+  if (!sealed && game.tests?.length && !game.score?.ranks?.length) {
+    for (const { move, kind, says } of [...candidates]) {
+      const { type, payload } = move;
+      if (!TRIED.has(type)) continue;
+      const { schemaVersion: _, ...action } = payload;
+      for (const result of TRY_RESULTS)
+        candidates.push({
+          kind,
+          says: `Try ${says} (${result})`,
+          move: {
+            type: VISITOR_TRY,
+            payload: { schemaVersion: 1, gameId, result, type, action },
+          },
+        });
+    }
+  }
   for (const { id: pieceId, name } of hand?.pieces ?? []) {
     add(commons("play", { pieceId }), "Play " + name);
     for (const { id: personId } of people)
@@ -213,13 +296,15 @@ function choicesFor(
         );
     }
   if (sealed) {
+    if (phase.orders?.kinds.includes("wait"))
+      add({ type: "visitor.wait", payload: { schemaVersion: 1 } }, "Wait a step");
     const ordinary = candidates.splice(0);
     candidates.push(...submissions);
     ordinary.sort((a, b) => Number(onPiece(turns, b.move)) - Number(onPiece(turns, a.move)));
     if (phase.choose) {
       const options =
         phase.choose.by === "bid"
-          ? [0, phase.choose.most].map((n) => ({ id: String(n), name: String(n) }))
+          ? numbers(phase.choose.most, 0).map((n) => ({ id: String(n), name: String(n) }))
           : phase.choose.options;
       for (const { id: option, name } of options)
         candidates.push({
@@ -238,8 +323,10 @@ function choicesFor(
   }
   // Keep descriptions, never a world's worth of changed state per option.
   const legal = new Map<string, { move: Move; kind: string; says: string }>();
+
   const checked = new Set<string>();
   for (const { move, kind, says } of candidates) {
+    if (communicated && communication.has(move.type)) continue;
     // Stable across revalidation even if an earlier resident changed the other options.
     const label = "act_" + sha256Hex(canonicalBytes(move)).slice(0, 32);
     if (checked.has(label)) continue;
@@ -255,7 +342,7 @@ function choicesFor(
     if (
       done.outcome === "committed" &&
       done.after &&
-      (sealed || done.gameMoves?.some((m) => m.gameId === gameId))
+      (sealed || communication.has(move.type) || done.gameMoves?.some((m) => m.gameId === gameId))
     )
       legal.set(label, {
         move,
@@ -263,7 +350,7 @@ function choicesFor(
         says: "warning" in done ? `${says} ${done.warning}` : says,
       });
   }
-  if (passed.outcome === "committed" && passed.after)
+  if (!legal.size && passed.outcome === "committed" && passed.after)
     legal.set("game-pass", { move: pass, kind: "game-pass", says: "Pass this turn" });
   const entries = [...legal];
   const preferences = typeof seat.fallback === "string" ? [seat.fallback] : seat.fallback;
@@ -284,7 +371,16 @@ function choicesFor(
     hand,
     seen,
   });
-  return { options, context, legal, attempt, fallback: (preferred ?? entries[0])?.[0] };
+  return {
+    options,
+    context,
+    legal,
+    attempt,
+    offers,
+    writings,
+    phrases: [...phrases],
+    fallback: (preferred ?? entries[0])?.[0],
+  };
 }
 
 export function playResidents(
@@ -332,11 +428,12 @@ function* residentTurns(
         );
         if (!seat) break;
         remaining.delete(seat);
+        let communicated = false;
         // Bound chains even for free phases whose acts can create new operands.
         for (let n = 0; n < MAX_GAME_CONDITIONS; n++) {
           const now = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!now || gamePhase(game, now) !== phase) break;
-          const menu = choicesFor(acting, current, game, now, seat);
+          const menu = choicesFor(acting, current, game, now, seat, communicated);
           if (!menu?.fallback) break;
           const explore = acting.locked.exploreOutcome;
           const replies = Object.keys(menu.options).filter((key) => key !== menu.fallback);
@@ -355,9 +452,66 @@ function* residentTurns(
                 : undefined;
           const label = picked && Object.hasOwn(menu.options, picked) ? picked : menu.fallback;
           const { move, kind } = menu.legal.get(label)!;
-          const done = menu.attempt(move);
+          let done = menu.attempt(move);
+          const order = move.payload.action;
+          const inner =
+            isRecord(order) && order.kind === "game-orders" && Array.isArray(order.orders)
+              ? (order.orders[0] as Move | undefined)
+              : undefined;
+          const original = inner ?? move;
+          const offered = menu.offers.get(original);
+          if (offered && seat.model && picked === label) {
+            const fields = selectOperands(offered, original.payload, menu.phrases);
+            let next = fields.next();
+            let field = 0;
+            while (!next.done) {
+              const options = next.value;
+              const answer = explore
+                ? Object.keys(options)[explore("resident", Object.keys(options).length)]
+                : yield {
+                    seat,
+                    gameId: now.gameId,
+                    phase: phase.id,
+                    index: n,
+                    operand: label + "_" + field++,
+                    state: menu.context + "\n" + offered.says,
+                    options,
+                  };
+              next = fields.next(answer);
+            }
+            if (next.value !== original.payload) {
+              const chosen = { ...original, payload: next.value };
+              const result = menu.attempt(
+                inner ? commons("game-orders", { ...(order as object), orders: [chosen] }) : chosen,
+              );
+              if (
+                result.outcome === "committed" &&
+                result.after &&
+                (inner || result.gameMoves?.some((m) => m.gameId === now.gameId))
+              )
+                done = result;
+            }
+          }
+          communicated ||= communication.has(move.type);
+          const writing = menu.writings.get(move);
+          if (writing) {
+            // The media trigger matches the transaction principal. The
+            // attribution envelope still identifies the seat that wrote it.
+            done = {
+              ...done,
+              events: done.events.map((event) =>
+                event.type === VISITOR_WRITTEN
+                  ? { ...event, principalId: acting.request.authorization.principalId }
+                  : event,
+              ),
+            };
+            current = {
+              ...current,
+              residentWritings: [...(current.residentWritings ?? []), writing],
+            };
+          }
           current = settle(
-            withActs(acting, current, [done], {
+            withActs(acting, done.tried ? { ...current, tried: done.tried } : current, [done], {
               after: done.after!,
               state: done.state!,
               events: [
@@ -379,6 +533,7 @@ function* residentTurns(
             { actor: characterSeat(seat.actorId), kind, offset: current.events.length },
           );
           if (phase.rule === "sealed" || label === "game-pass") break;
+          if (communication.has(move.type)) continue;
           const next = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!next?.turn?.seats.some((s) => samePerson(s, characterSeat(seat.actorId)) && !s.done))
             break;

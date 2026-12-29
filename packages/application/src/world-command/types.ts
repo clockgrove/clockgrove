@@ -334,6 +334,8 @@ export interface ElsewhereInWorld {
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
+  /** Held only until the journal transaction places each resident writing. */
+  readonly residentWritings?: readonly HeldWords[];
   /** Players who performed a joint physical act, as decided by the kernel. */
   readonly jointPersonas?: readonly string[];
   readonly clockPolicy?: TimelineClockPolicy;
