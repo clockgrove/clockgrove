@@ -43,6 +43,7 @@ const JOURNALED = new Set([
   "eventCount",
   "stateHash",
   "refereeTargetId",
+  "refereeToolId",
   "clockPolicy",
 ]);
 
@@ -76,6 +77,15 @@ export function waitedResult(
       .filter(({ type }) => type === "visitor.referee" || type === "visitor.media")
       .map(({ type, eventId, payload }) => {
         const { outcome } = payload as { outcome?: unknown };
+        const { refereeTargetId, refereeToolId } = value;
+        if (type === "visitor.referee" && refereeTargetId && refereeToolId)
+          return {
+            type,
+            eventId,
+            payload: {
+              outcome: { ...message(outcome), targetId: refereeTargetId, toolId: refereeToolId },
+            },
+          };
         return { type, eventId, payload: outcome === undefined ? {} : { outcome } };
       }),
   };

@@ -11,6 +11,8 @@ CREATE TABLE clockgrove.undo_lines (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   line bigint DEFAULT 0 NOT NULL CHECK (line >= 0),
+  -- Ordered pairs of inclusive start and exclusive end for receipts without events.
+  out_of_play timestamptz[] DEFAULT '{}' NOT NULL,
   PRIMARY KEY (tenant_id, timeline_id),
   UNIQUE (tenant_id, world_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
@@ -889,7 +891,23 @@ DECLARE
   firing clockgrove.rule_firings;
   was jsonb;
   anew text;
+  bounds timestamptz[];
+  n integer;
+  rewind_from timestamptz := since;
 BEGIN
+  -- Eventless decisions follow waiting acts. A deeper rewind subsumes any later intervals.
+  SELECT l.out_of_play INTO bounds FROM clockgrove.undo_lines l
+    WHERE (l.tenant_id, l.timeline_id) = (t, tl);
+  n := cardinality(bounds);
+  WHILE n > 0 AND bounds[n] >= rewind_from LOOP
+    rewind_from := least(rewind_from, bounds[n - 1]);
+    n := n - 2;
+  END LOOP;
+  UPDATE clockgrove.undo_lines l
+    SET out_of_play = ARRAY(SELECT bounds[i] FROM generate_series(1, n) AS kept(i) ORDER BY i)
+                      || ARRAY[rewind_from, statement_timestamp()]
+    WHERE (l.tenant_id, l.timeline_id) = (t, tl);
+
   FOR firing IN SELECT f.* FROM clockgrove.rule_firings f JOIN clockgrove.command_receipts r ON (r.tenant_id, r.command_id) = (f.tenant_id, f.command_id)
      WHERE (f.tenant_id, f.timeline_id, f.disposition) = (t, tl, 'pending')
        AND CASE WHEN r.status = 'committed' AND r.canonical_event_ids <> '{}' THEN EXISTS (

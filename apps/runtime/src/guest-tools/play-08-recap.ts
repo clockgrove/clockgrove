@@ -28,6 +28,7 @@ definePlayTool({
     const {
       opening,
       items: latest,
+      attempts,
       acts,
       earlierAct,
       earlier,
@@ -37,7 +38,7 @@ definePlayTool({
       scope,
       {
         latest: RECAP_ITEMS,
-        ...(before !== undefined && { before }),
+        ...(before !== undefined ? { before } : { attempts: true }),
       },
       { recent: RECAP_ITEMS, ...(beforeAct !== undefined && { beforeAct }) },
     );
@@ -55,6 +56,7 @@ definePlayTool({
       latest,
       acts,
       ...(earlierAct !== undefined && { earlierAct }),
+      ...(Array.isArray(attempts) && { attempts }),
       ...(typeof earlier === "string" && { earlier }),
     };
   },

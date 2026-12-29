@@ -149,6 +149,7 @@ it(
           if (!key) {
             expect(outcome).toEqual({
               ...expected,
+              ...(expected.changed && pair),
               disclosure: { voiceMode: "interpreted", text: "AI decision" },
             });
             expect(receipt.costMicrousd).toBe(1400);
