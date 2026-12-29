@@ -206,6 +206,7 @@ export function checkLivingRoles(
 
   // The journal identifies uses by what the tool did, even when several share one clock length.
   const uses = policy.entities.flatMap((item) => item.toolUses ?? []);
+  if (policy.playerNeeds?.harmSteps?.blow) uses.push("strike");
   const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
   const directed = new Set([
     "pickup",
@@ -231,10 +232,14 @@ export function checkLivingRoles(
     "play",
     ...uses,
   ]);
-  function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
+  function checkAct(when: GameCondition, at: string) {
     switch (when.is) {
       case "not":
-        goal(when.of, at + ".of", ending, destination);
+        checkAct(when.of, at + ".of");
+        break;
+      case "all":
+      case "any":
+        when.of.forEach((part, i) => checkAct(part, at + ".of[" + i + "]"));
         break;
       case "acted":
         if (actKinds && (!acts.has(when.act) || when.act === "use"))
@@ -242,6 +247,10 @@ export function checkLivingRoles(
         if (
           when.thing !== undefined &&
           (!directed.has(when.act) ||
+            (when.act === "write" && !when.thing.startsWith("brought.")) ||
+            (when.act === "play" &&
+              !when.thing.startsWith("brought.") &&
+              !entities.get(when.thing)?.media) ||
             (when.act === "brace" &&
               !policy.spaces.some((room) => room.exits.some((exit) => exit.name === when.thing))) ||
             ((when.act === "light" || when.act === "extinguish") &&
@@ -249,6 +258,10 @@ export function checkLivingRoles(
         )
           report(code, at + ".thing", "this act cannot target that subject");
         break;
+    }
+  }
+  function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
+    switch (when.is) {
       case "all":
       case "any": {
         const room =
@@ -310,13 +323,18 @@ export function checkLivingRoles(
     }
   }
   forEachEntry(policy.games, ({ score, endings, actRules }, i) => {
-    actRules?.forEach(({ when }, j) =>
-      goal(when, `${path}.games[${i}].actRules[${j}].when`, false),
-    );
-    score?.points.forEach(({ when }, j) =>
-      goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
-    );
-    endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
+    const game = `${path}.games[${i}]`;
+    actRules?.forEach(({ when }, j) => checkAct(when, `${game}.actRules[${j}].when`));
+    score?.points.forEach(({ when }, j) => {
+      const at = `${game}.score.points[${j}].when`;
+      checkAct(when, at);
+      goal(when, at, false);
+    });
+    endings.forEach(({ when }, j) => {
+      const at = `${game}.endings[${j}].when`;
+      checkAct(when, at);
+      goal(when, at, true);
+    });
   });
   if (actors && policy.playerNeeds?.dangers)
     checkFuelSources(policy, path, report, actors, behavior?.processes ?? []);

@@ -16,7 +16,6 @@ import {
   VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_MEDIA,
-  VISITOR_REPLIED,
   VISITOR_WRITTEN,
 } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
@@ -51,7 +50,10 @@ export function withActEvidence(
     : fastening
       ? VISITOR_FASTENING
       : type;
-  const event = result.events.find((one) => one.type === recordedType) ?? result.events[0];
+  const event =
+    result.events.find((one) => one.type === recordedType) ??
+    (fastening ? result.events.find((one) => one.type === VISITOR_MOBILITY) : undefined) ??
+    result.events[0];
   const recorded = event?.payload;
   if (event && isRecord(recorded)) {
     if (
@@ -72,7 +74,7 @@ export function withActEvidence(
       if (act === "placeInContainer" && typeof recorded.action.containerId === "string")
         container = recorded.action.containerId;
     } else if (
-      [VISITOR_EXAMINED, VISITOR_MEDIA, VISITOR_WRITTEN, VISITOR_REPLIED].includes(event.type) &&
+      [VISITOR_EXAMINED, VISITOR_MEDIA, VISITOR_WRITTEN].includes(event.type) &&
       typeof recorded.objectId === "string"
     ) {
       thing = recorded.objectId;
@@ -126,7 +128,6 @@ export function withActEvidence(
       isRecord(payload.action) &&
       typeof payload.action.target === "string"
     ) {
-      // Lighting a lit lamp succeeds without a light-changed event.
       const target = resolveVisitorTarget(
         actor.policy,
         actor.current,

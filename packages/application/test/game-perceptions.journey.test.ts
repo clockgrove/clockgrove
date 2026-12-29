@@ -194,6 +194,7 @@ it("scores plain sight and arrival hearing, and a fresh examination of a previou
   await play("visitor.sense", { action: { kind: "touch" } });
   expect(awards()).toEqual(["seen", "felt"]);
   await play("visitor.move", { exit: "mouth" });
+  expect(awards()).toEqual(["seen", "felt"]);
   await play("visitor.move", { exit: "hut" });
   expect(awards()).toEqual(["seen", "felt", "heard"]);
 });
@@ -203,6 +204,8 @@ it("rejects impossible acts and subjects inside nested game conditions", async (
     [{ is: "acted", act: "invented" }, "act"],
     [{ is: "acted", act: "wait", thing: lamp }, "thing"],
     [{ is: "acted", act: "light", thing: shelf }, "thing"],
+    [{ is: "acted", act: "play", thing: shelf }, "thing"],
+    [{ is: "acted", act: "brace", thing: lamp }, "thing"],
   ] as const)
     await expect(pack([point("bad", { is: "not", of: when })])).rejects.toThrow("when.of." + field);
 });
