@@ -20,7 +20,7 @@ The bridge (`scripts/database/native-transport.mjs`) reuses sessions when the ca
 - the client's Terminate, which it holds back;
 - ReadyForQuery's status and the reset's CommandComplete.
 
-A session goes back to the pool only when its client sent Terminate with nothing in flight, outside a transaction, and `DISCARD ALL` (PgBouncer's reset) then completes. The next client with the same startup packet gets the session's own opening messages, replayed. A message to an idle session ends it. Idle sessions count against the bridge's connection limit, and the bridge terminates them before it closes.
+A session goes back to the pool only when its client sent Terminate with nothing in flight, outside a transaction, and `DISCARD ALL` (PgBouncer's reset) then completes. The next client with the same startup packet gets the session's own opening messages, replayed. A message to an idle session ends it. Idle sessions count against the bridge's connection limit, and the bridge terminates them before it closes. A client past that limit waits for its turn, as a pooler's does, and is never refused: the runtime opens a connection per operation, so a refusal fails whatever operation drew it (issue 3117).
 
 A file keeps a session per connection when a reused session would change what it tests: it counts every runtime session, refuses logins, terminates sessions or records load curves.
 
