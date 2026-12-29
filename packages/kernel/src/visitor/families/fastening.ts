@@ -392,17 +392,20 @@ export function decideFastening(
       ...(!result.ok && { explanation: explanation(pry) }),
     } as const;
   }
+  const liesHere = tieReach(policy, current, visitor);
+  let obstruction: string | undefined;
   const result = changeFastening(hold, action.kind, {
     carries,
-    liesHere: hold.fastening?.to ? tieReach(policy, current, visitor) : () => false,
+    liesHere(key) {
+      if (liesHere(key)) return true;
+      obstruction = closedAround(policy, current, visitor, key);
+      return false;
+    },
   });
   if (!result.ok) {
     if (result.code === "broken") return no(result.code, "It is broken.");
-    if (result.code === "apart") {
-      const to = hold.fastening?.to;
-      const reason = to && closedAround(policy, current, visitor, to);
-      return no(result.code, reason || "Both ends must lie here first.");
-    }
+    if (result.code === "apart")
+      return no(result.code, obstruction || "Both ends must lie here first.");
     if (hold.condition === "fastened") return no(result.code, explanation());
     if (hold.fastening && action.kind === "fasten")
       return no(result.code, openingClue(hold.fastening, sensing, hold.inside));

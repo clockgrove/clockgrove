@@ -426,9 +426,11 @@ function reachable(
 
 /** Both ends must be reachable through open lids and out of anyone's hands. */
 export function tieReach(policy: VisitorMap, current: MobilityState, visitor: Here) {
-  const local = reachable(policy, current, visitor, true);
-  const held = holdersOf(current.possessions);
-  return (id: string) => !!local && restsInRoom(current.state, local, held, id);
+  let local: ReturnType<typeof reachable>;
+  return (id: string) => {
+    local ??= reachable(policy, current, visitor, true);
+    return !!local && restsInRoom(current.state, local, holdersOf(current.possessions), id);
+  };
 }
 
 export const unknown = {

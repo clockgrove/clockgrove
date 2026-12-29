@@ -14,9 +14,11 @@ import { mover, spatialFixture } from "./spatial.scenario.js";
 const spaceId = "zone" as SpaceId;
 const chest = "chest" as ObjectId;
 const bell = "bell" as ObjectId;
+const personaId = "ada" as WorldPersonaId;
 const visitor = {
   spaceId,
-  personaId: "ada" as WorldPersonaId,
+  personaId,
+  presentPersonas: [personaId],
   roles: [],
   senses: emptyVisitorSenses,
 };
@@ -86,7 +88,7 @@ it("holds the bell and its chest when tied from either end", async () => {
     });
     const result = decideFastening(map, current, visitor, { ...tie, target });
     if (!result.ok || !result.change) throw Error(result.ok ? "No change" : result.reason);
-    expect(result.change.latch).toEqual({ id: "tie", condition: "fastened" });
+    expect(result.change).toEqual({ latch: { id: "tie", condition: "fastened" } });
     const tied = { ...current, state: afterFastening(current.state, result.change) };
     for (const act of [withdraw, lift]) {
       expect(decideVisitorMobility(map, tied, visitor, act)).toMatchObject({
@@ -107,6 +109,12 @@ it("explains the closed chest for fastening just as for withdrawal", async () =>
   expect(decideVisitorMobility(policy, shut, visitor, withdraw)).toMatchObject({
     ok: false,
     code: "inaccessible",
+    reason,
+  });
+  const known = { ...visitor, issued: new Map([["my-bell", bell]]) };
+  expect(decideFastening(policy, shut, known, { ...tie, target: "my-bell" })).toEqual({
+    ok: false,
+    code: "unknown-target",
     reason,
   });
   expect(decideFastening(policy, shut, visitor, tie)).toEqual({ ok: false, code: "apart", reason });
