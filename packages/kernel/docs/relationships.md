@@ -78,9 +78,9 @@ Default values:
 - `harm` follows `resource.consumed` at `seekingFood`, the observer's post-event
   `seek-food` target (null when seeking no food).
 
-When both seek the same food and arrive simultaneously, the fold excludes their
-arrivals and consumption there at that instant from relationship evidence. They
-still perceive each other. Processing order must not decide trust.
+When two residents seeking the same food arrive together, both still perceive
+each other's arrival and eating at that instant, but neither event counts as
+presence or harm between them for any relationship type.
 
 Evidence names the other actor (`toActorId`), cites the perception and event at
 the source revision, and takes the perceived time.
