@@ -237,9 +237,11 @@
     "reason": "Starts a world"
   },
   "test/conformance/external.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 7.2,
-    "claim": "Checks an external pack from its repository and rejects a changed golden"
+    "claim": "Checks an external pack from its repository and rejects a changed golden",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/merge.journey.test.ts": {
     "tier": 1,
@@ -274,9 +276,11 @@
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through seven full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },
   "test/decision-shadow.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 5,
-    "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
+    "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/fastenings.journey.test.ts": {
     "tier": 1,

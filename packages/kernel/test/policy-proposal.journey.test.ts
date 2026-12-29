@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.1
 // test-claim: Validates compiled-policy utility proposals and reuses seek and stop movement plans
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { characterHolder, createWorldState, reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";

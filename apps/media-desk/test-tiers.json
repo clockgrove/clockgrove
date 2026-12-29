@@ -5,11 +5,9 @@
     "claim": "The Rekognition, Anthropic, Deepgram and gateway judge adapters map recorded answers offline to exact findings, words and costs, send the bytes without player filenames, reject on abort, and stay replaceable behind their ports."
   },
   "test/cleaning.journey.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 4,
-    "claim": "Real iPhone HEIC and Voice Memos samples come out as fresh copies with no location, device, time, thumbnail, edit history or name, upright and in sRGB, and blurred boxes change only inside them.",
-    "limit": 30,
-    "reason": "Starts a server"
+    "claim": "Real iPhone HEIC and Voice Memos samples come out as fresh copies with no location, device, time, thumbnail, edit history or name, upright and in sRGB, and blurred boxes change only inside them."
   },
   "test/intake.journey.test.ts": {
     "tier": 1,
@@ -64,11 +62,9 @@
     "reason": "Starts a server"
   },
   "test/filters.journey.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 1.5,
-    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals.",
-    "limit": 30,
-    "reason": "Starts a server"
+    "claim": "With an author's filter on, a violent or hateful photo or recording, hate symbols, and a word of the author's own list in a transcript or a photo's text are refused with that filter's category, and pass with it off; the fixed checks answer the same whichever filters are on; and the made-up example set reports each filter's misses and wrong refusals."
   },
   "test/media-allowed.journey.test.ts": {
     "tier": 1,
@@ -85,11 +81,9 @@
     "reason": "Starts a server"
   },
   "test/making.journey.test.ts": {
-    "tier": 1,
+    "tier": 0,
     "seconds": 1.5,
-    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file.",
-    "limit": 30,
-    "reason": "Starts a server"
+    "claim": "The desk makes a picture and a sound and has a different model read the picture through Assetgrove's library on recorded answers; each call reserves from the one budget and keeps an unknown cost whole, a cancelled call's late result is dropped, a player's photo never reaches the library, and no prompt reaches a log or the finished file."
   },
   "test/painting.journey.test.ts": {
     "tier": 1,

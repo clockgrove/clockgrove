@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 3
 // test-claim: Declared kinds divide, join, are given, stored, made into things and sold by whole
 //   units, one leaves a group and joins it again, a group dies with its count told, and a month of rules settles as it is lived
 //   Refills rearm light notices and payment respects the receiving capacity.
+
 import {
   createWorldState,
   decodeWorldScenario,

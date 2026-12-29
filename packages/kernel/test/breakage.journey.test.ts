@@ -1,8 +1,8 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 3
 // test-claim: A visitor breaks and mends live things, including a made one, and cannot
 //   collapse another's structure without consent. Witnesses see or hear what falls.
+
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,

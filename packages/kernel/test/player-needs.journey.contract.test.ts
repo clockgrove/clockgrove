@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 3
 // test-claim: Player bodies use resident arithmetic, clothing, local flames, absence, visible illness and consent.
+
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,

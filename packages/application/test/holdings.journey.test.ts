@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 4
 // test-claim: A world deals a hand from its named random stream to whoever is in it and to a game's
 //  players, takes a leaver's back under the pile and puts an ended game's away, live or decoded; a

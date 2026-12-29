@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Visitors identify holds by perception, learn why an attempt failed and can stow a tied thing without carrying it away.
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

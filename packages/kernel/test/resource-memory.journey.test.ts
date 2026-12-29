@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.1
 // test-claim: A witnessed meal leaves a resource memory only after a salient model score
+
 import {
   decodeEpisodeRecorded,
   decodePerceptionRecorded,

@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 5
 // test-claim: A seeded town admits 12,800 households with needs, memories and scheduled lives and refuses overflow.
+
 import type { EventId, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   createWorldState,

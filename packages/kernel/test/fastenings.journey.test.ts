@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: A parsed latch, keyed lid and barred passage obey the same sides, keys and brace resistance through successive acts.
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createWorldState,

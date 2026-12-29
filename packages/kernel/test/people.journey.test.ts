@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.5
 // test-claim: What people know, how tired they are and how many a lift takes are one set of rules for
 //   visitors and characters: a use is refused until someone teaches it, work past the limit is refused
 //   until world time rests them, and a loom goes up with two people and a ridge beam only with four
+
 import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyWayFact,

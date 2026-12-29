@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.5
 // test-claim: A temporary handoff respects a resident's answer, ties, shared loads, hands and strength, and returns at current weight.
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

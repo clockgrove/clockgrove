@@ -824,7 +824,7 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
 
     // A package's tier 1 file is named to that package's test script, in the tests share.
     const scenario = edited("packages/simulator/test/cli/scenario.test.ts");
-    expect(commands("tests-toolchain", scenario.tier1)).toEqual([
+    expect(commands("tests-toolchain", scenario.tier1).slice(1)).toEqual([
       [
         "test-tier1-packages/simulator",
         ["pnpm", "--filter", "./packages/simulator", "run", "test", "test/cli/scenario.test.ts"],

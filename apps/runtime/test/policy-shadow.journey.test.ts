@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.5
 // test-claim: An omitted policy action stays out of a learned habit's retirement count, and the fresh answer is kept.
 import { decodeOpaqueId } from "@clockgrove/contracts";

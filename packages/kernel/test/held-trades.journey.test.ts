@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
 //   which the residents it was between are told of. Trade and division count committed hands as pickup does.
+
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,

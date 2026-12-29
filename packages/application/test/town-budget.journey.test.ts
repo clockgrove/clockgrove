@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: trusted and scenario advances can request the town event ceiling and the kernel refuses one more
 import { executeWorldKernel } from "@clockgrove/kernel";

@@ -204,8 +204,7 @@ export function shareOfFiles(files, { index, count }, tier1Directory) {
       selected.has(path.relative(root, path.join(tier1Directory, file.name)).replaceAll("\\", "/")),
     );
   }
-  const fallback = 0;
-  const weight = (file) => file.seconds || fallback;
+  const weight = (file) => file.seconds;
   const order = (a, b) => weight(b) - weight(a) || (a.name < b.name ? -1 : 1);
   for (const file of [...files].sort(order)) {
     const least = shares.reduce((a, b) => (b.seconds < a.seconds ? b : a));

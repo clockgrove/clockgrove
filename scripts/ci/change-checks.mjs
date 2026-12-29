@@ -84,7 +84,7 @@ export function changeScope(changed, directory = root) {
 const TIER1_COMMAND = "test-tier1-";
 
 // Keep the package as Turbo's cache unit. Include testkit's root suites in its weight.
-export const TEST_SHARES = ["tests", "tests-simulator"];
+export const TEST_SHARES = ["tests", "tests-simulator", "tests-toolchain"];
 export function unitPackages() {
   const packages = [];
   const units = (directory) =>
@@ -262,8 +262,12 @@ export function shareCommands(
           ]
         : []),
     ],
-    ...Object.fromEntries(TEST_SHARES.map((name) => [name, packageTests(name, packages)])),
-    "tests-toolchain": tier1Commands("tests-toolchain", tier1),
+    ...Object.fromEntries(
+      TEST_SHARES.map((name) => [
+        name,
+        [...packageTests(name, packages), ...tier1Commands(name, tier1)],
+      ]),
+    ),
     ...Object.fromEntries(
       RUNTIME_SHARES.map((name) => [
         name,

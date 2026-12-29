@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Burnout leaves dry inert ash, spills belongings, frees holds and puts out the light.
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

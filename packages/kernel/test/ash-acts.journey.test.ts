@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Burned groups, cans, keys, loads and recall containers lose their original uses together.
 import type {

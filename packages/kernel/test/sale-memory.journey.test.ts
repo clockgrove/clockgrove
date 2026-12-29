@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 2
 // test-claim: A resident sale leaves a replayable story with each witness, even across a place crossing.
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";

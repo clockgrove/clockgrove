@@ -1,8 +1,8 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Guest search sends only visible brought ids through 256 and rechecks even earlier
 //  matches after the index waits, including for room filters and world-wide searches.
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { broughtItem, emptyVisitorSenses } from "@clockgrove/kernel";

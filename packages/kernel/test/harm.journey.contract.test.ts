@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: External incidents require current agreement and apply private health changes before personal fatal confirmation.
+
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import { createWorldState, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";

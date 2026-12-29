@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.2
 // test-claim: The kernel executor never throws on malformed input and runs its goldens and fuzz on
 //   current payloads, and returns each event as its state was
 //   folded from it, and outside production finds a state the handler changed itself
+
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { worldEventRole } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";

@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: World weather wets, freezes and dries fuel. A hold lights it, time spreads fire and a pour quenches it without spending another interval.
+
 import {
   applyOwnershipConsent,
   createWorldState,

@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: A pack prices stock, pays the seller without a till and refuses invalid shop terms.
 import { decodeOpaqueId } from "@clockgrove/contracts";

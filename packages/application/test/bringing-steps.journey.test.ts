@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 4
 // test-claim: Bringing a photo reads the same live rows at 100 and 50,000 things and checks the id outside the room.
+
 import { createWorldState } from "@clockgrove/domain";
 import { broughtObjectId, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";

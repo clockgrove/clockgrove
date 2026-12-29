@@ -1,11 +1,11 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 4
 // test-claim: Over a long random run of guest acts the live world, its replay from birth, its replay
 //   from a snapshot and a timeline cut from any point hold the visitors, held things, flames and
 //   finds the per-visitor replay gave, and what a visitor changed reads the same to another visitor,
 //   to a character's act and to a rule, a pack's thing is never taken for a brought one, and who has died stays while any visitor knows of them.
 //   Same-room recalls respect movement bindings and restore the floor after a direct put.
+
 import type { ObjectId, TimelineId } from "@clockgrove/contracts";
 import { createWorldState, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import {

@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 12
 // test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do; what acts made is counted, and what a used-up heap held is put down, wherever it is; a resident a player talks with leaves its work until the talk ends
+
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
 import {

@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Full witnesses learn the current water mark once per source, with dry marks visible and reduced sound private.
 import {

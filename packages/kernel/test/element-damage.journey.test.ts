@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: Each lost support settles its own load at exposure, with consent, witnesses, replay and undo.
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";

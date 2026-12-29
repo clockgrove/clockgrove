@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: pack build asks a model once per new material for its element class, records it as a
 //   proposal it never touches again, matches no words, and names the materials no class sorts

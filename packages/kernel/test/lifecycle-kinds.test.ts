@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.2
 // test-claim: Kinds without a lifecycle skip aging and death, and single-kind policies and bad
 //   co-parents are refused

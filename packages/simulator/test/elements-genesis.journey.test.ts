@@ -1,7 +1,7 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: A pack seeds living material state from its facts, with fire off until explicitly enabled.
+
 import { buildWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts, seedGenesis } from "../src/index.js";

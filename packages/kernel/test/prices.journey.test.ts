@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: The seller explains a quote driven by supply, cost and its own effective belief.
 import { expect, it } from "vitest";

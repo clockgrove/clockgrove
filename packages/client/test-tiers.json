@@ -66,9 +66,11 @@
     "reason": "Starts a server"
   },
   "test/loopback.journey.contract.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.2,
-    "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle"
+    "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/reruns.journey.contract.test.ts": {
     "tier": 0,

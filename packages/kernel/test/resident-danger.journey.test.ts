@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.2
 // test-claim: Fatal place exposure settles health death at the boundary, even across continuations.
 import { reduceWorldEvent } from "@clockgrove/domain";

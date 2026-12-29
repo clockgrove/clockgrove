@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.1
 // test-claim: A visitor's sound is heard by loudness, distance, what is in the way and the rain, and
 //   only one who also sees its maker is counted as having seen them; a visitor next door hears it as a
 //   resident beside them does
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {

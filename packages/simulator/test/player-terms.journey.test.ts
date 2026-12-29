@@ -1,5 +1,4 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 1
 // test-claim: A pack binds player prices, named piecework and rent to real resident accounts.
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";

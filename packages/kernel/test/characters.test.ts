@@ -1,9 +1,9 @@
-// test-tier: 1 (30s)
-// test-reason: Starts a world
+// test-tier: 0
 // test-seconds: 0.5
 // test-claim: A character's own act needs it alive, its call reaches whoever is in earshot at that
 //   moment, whatever it perceives it perceives from where it has walked to, and its death ends its
 //   exchanges
+
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState, openExchanges, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
