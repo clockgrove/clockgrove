@@ -77,7 +77,13 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
           ...game("record", { is: "account-held" }),
           question: [{ ask: "Who arrived first?", event: "joined", answer: "person" }],
         },
-        game("discover", { is: "sensed", thing: "beacon.axe-01" }),
+        game("discover", {
+          is: "all",
+          of: [
+            { is: "sensed", thing: "beacon.axe-01" },
+            { is: "not", of: { is: "thing-state", thing: hammer, state: "gone" } },
+          ],
+        }),
       ],
     }),
   });
@@ -86,7 +92,7 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
     ["trace", "Pick up Hammer."],
     ["sound", "Listen here."],
     ["quiet", "Light Hammer."],
-    ["count", "Pick up Hammer."],
+    ["count", "Single one out from Hammer, to stand apart as an individual."],
     ["discover", "Feel around here."],
   ]) {
     const { token } = (await call("play_join")).value;
@@ -149,4 +155,135 @@ it("opens a latch and distinguishes a dead end from help outside the game", asyn
   await act(b.token, { kind: "go", exit: "east" });
   await act(friend.token, { kind: "go", exit: "east" });
   expect(await hint(b.token)).toBe("Ask Cy to steady the way at rope.");
+});
+
+it("plays a private piece and works out a sealed choice", async ({ onTestFinished }) => {
+  const { call } = await (await guestWorlds(onTestFinished))("table", true, undefined, {
+    modelsOff: true,
+    time: "play",
+    policy: {
+      holdings: [
+        {
+          id: "deck",
+          stream: "weather",
+          game: "cards",
+          deal: 1,
+          outside: "count",
+          pieces: [
+            { id: "red", name: "Ruby" },
+            { id: "blue", name: "Pearl" },
+          ],
+          piles: [{ id: "home", face: "up" }],
+        },
+      ],
+      games: [
+        {
+          ...game("cards", {
+            is: "any",
+            of: ["red", "blue"].map((piece) => ({ is: "player-laid", piece, pile: "home" })),
+          }),
+          turns: {
+            pieces: ["red", "blue"],
+            acts: ["lay"],
+            leaveOnExit: false,
+            phases: [{ id: "deal", rule: "ordered", end: { count: 1 } }],
+          },
+        },
+        {
+          ...game("pick", { is: "chosen", phase: "night", option: "red" }),
+          turns: {
+            acts: ["move"],
+            pieces: [hammer],
+            leaveOnExit: false,
+            phases: [
+              {
+                id: "night",
+                rule: "sealed",
+                from: "everyone",
+                conflicts: "none",
+                missing: "hold",
+                lengthMs: 200000,
+                advance: false,
+                choose: {
+                  by: "pick",
+                  options: [
+                    { id: "red", name: "Ruby" },
+                    { id: "blue", name: "Pearl" },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+  for (const id of ["cards", "pick"]) {
+    const { token } = (await call("play_join")).value;
+    const r = await call("play_act", { token, action: { kind: "game-start", game: id } });
+    expect(r.value.outcome, r.text).toMatchObject({ status: "committed" });
+    const hint = await call("play_hint", { token, level: "answer" });
+    expect
+      .soft(hint.value.hint?.text)
+      .toBe(
+        id === "cards"
+          ? "Lay " + r.value.look.holding.pieces[0].name + " on home."
+          : "Choose Ruby in secret in pick.",
+      );
+  }
+});
+
+it("uses the living menu for force, bar, brace, leg up, shared lift and gift", async ({
+  onTestFinished,
+}) => {
+  const chest = "beacon.chest";
+  const acts = ["force", "bar", "brace", "leg-up", "lift", "give"];
+  const { call } = await (await guestWorlds(onTestFinished))("acts", true, undefined, {
+    modelsOff: true,
+    time: "play",
+    facts: [
+      { subject: "beacon.chair", fact: "mass", value: 5000 },
+      { subject: "beacon.chair", fact: "material", value: "oak" },
+      { subject: "beacon.chair", fact: "size", value: "armful" },
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
+    policy: (p) => ({
+      carrying: true,
+      mobility: {
+        ...p.mobility,
+        archetypes: p.mobility!.archetypes.map((a) =>
+          a.id === "beacon.chest-kind" ? { ...a, mobility: "world" } : a,
+        ),
+      },
+      games: acts.map((act) => game(act, { is: "acted", act })),
+      fastenings: [
+        { id: "catch", kind: "latch", on: { spaceId: hall, exit: "north" }, withstands: 1 },
+      ],
+      spaces: p.spaces.map((r) =>
+        r.id === hall
+          ? {
+              ...r,
+              exits: [...r.exits, { name: "wall", to: "beacon.gallery", way: { high: true } }],
+            }
+          : r,
+      ),
+    }),
+  });
+  await call("play_join", { name: "Bo" });
+  for (const [id, expected] of [
+    ["force", "Force the way north."],
+    ["bar", "Bar Chest with Chair."],
+    ["leg-up", "Ask Bo to give you a leg up at wall."],
+    ["lift", "Ask Bo to lift Chest with you."],
+    ["brace", "Pick up Chair."],
+    ["give", "Pick up Chair."],
+  ]) {
+    const { token } = (await call("play_join")).value;
+    const r = await call("play_act", { token, action: { kind: "game-start", game: id } });
+    expect(r.value.outcome, r.text).toMatchObject({ status: "committed" });
+    const hint = await call("play_hint", { token, level: "answer" });
+    expect.soft(hint.value.hint?.text, id).toBe(expected);
+  }
 });
