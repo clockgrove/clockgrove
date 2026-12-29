@@ -73,7 +73,10 @@ export async function choices(
   if (!view.ok || state.games?.over) return undefined;
   const refusedSenses: Candidate["act"][] = [];
   const holdChoices: { act: VisitorOffer["act"]; says: string }[] = [];
-  const look: Look = await recognisedLook({ ...read, view, watching: false, clockPolicy: undefined }, read);
+  const look: Look = await recognisedLook(
+    { ...read, view, watching: false, clockPolicy: undefined },
+    read,
+  );
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
   const withheld = lighting.light === "dark" ? darkAttempts : [];
@@ -139,8 +142,12 @@ export async function choices(
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
     // A directed invitation supplies its own operands, even without a visible person or load.
-    if (type === "visitor.commons" && act.help === "lift" &&
-        (act.kind === "accept" || act.kind === "decline")) return true;
+    if (
+      type === "visitor.commons" &&
+      act.help === "lift" &&
+      (act.kind === "accept" || act.kind === "decline")
+    )
+      return true;
     if (
       typeof act.personId === "string" &&
       !nearby.has(act.personId) &&

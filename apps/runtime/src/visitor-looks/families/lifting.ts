@@ -158,7 +158,10 @@ export const liftingLookFamily = {
         const participant = (one: Holder): Participant | undefined => {
           if (one.kind === "persona") {
             const { id, name } = person(one.personaId);
-            return { id, name: recognise || isSelf(one) || introductions?.has(id) ? name : "Someone" };
+            return {
+              id,
+              name: recognise || isSelf(one) || introductions?.has(id) ? name : "Someone",
+            };
           }
           const character = identifiableItem(policy, observer, one.objectId, lit);
           return character && { id: character.id, name: character.name };
@@ -188,9 +191,12 @@ export const liftingLookFamily = {
         const lifts = openLifts(state).flatMap((lift) => {
           const { objectId, people, bearers, asked, up } = lift;
           const ask = invitation(lift, self);
-          const askedBy = ask && (participant(ask.by) ?? {
-            id: pendingLift(lift, self), name: "Someone",
-          });
+          const askedBy =
+            ask &&
+            (participant(ask.by) ?? {
+              id: pendingLift(lift, self),
+              name: "Someone",
+            });
           const unknown = !identifiableItem(policy, observer, objectId, lit);
           const thing = unknown
             ? { id: ask ? pendingLift(lift, self) : "shared-load", name: "something" }

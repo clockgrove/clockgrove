@@ -1716,14 +1716,20 @@ export async function readScenePerceptions(
           description: clipped(description),
         });
         request.guestEvidence?.introduced?.(hold.asker.personaId);
-        if (hold.helper.kind === "persona") request.guestEvidence?.introduced?.(hold.helper.personaId);
+        if (hold.helper.kind === "persona")
+          request.guestEvidence?.introduced?.(hold.helper.personaId);
       }
     }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
     const saw = request.guestEvidence?.introduced;
-    if (saw && !dark && placeIn(at) && (await sees()) &&
-        (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+    if (
+      saw &&
+      !dark &&
+      placeIn(at) &&
+      (await sees()) &&
+      (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+    ) {
       for (const body of at.visitors ?? [])
         if (body.spaceId === spaceId && !screenedByCover(at, spaceId, body.coverId))
           saw(body.personaId);
