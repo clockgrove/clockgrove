@@ -1410,6 +1410,10 @@ BEGIN
       RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
         DETAIL = jsonb_build_object('revision', v_act->>'basisRevision')::text;
     END IF;
+    -- Settle provisional entry under this visitor's identity, atomically with the join receipt.
+    IF v_act->>'commandType' = 'visitor.join' THEN
+      PERFORM clockgrove.settle_entry(v_tenant, v_world, v_timeline, v_act->>'outcome' = 'committed');
+    END IF;
     -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
     IF v_act ? 'bringing' THEN
       PERFORM pg_advisory_xact_lock_shared(hashtextextended(
