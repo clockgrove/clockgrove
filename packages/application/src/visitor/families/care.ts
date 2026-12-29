@@ -29,6 +29,7 @@ import {
   type Serving,
   sha256Hex,
   type VisitorMap,
+  visiblePlayerFacts,
   visitorAudience,
   visitorDark,
   visitorHandle,
@@ -483,12 +484,19 @@ export const careFamily: VisitorFamily<"care"> = {
     if (care.kind === "observe") {
       const target = localPlayer(state, act, care.personaId);
       const signs = target && observePlayer(state, policy, act, target);
-      if (!signs) return unavailable("unreachable");
+      if (!target || !signs) return unavailable("unreachable");
+      const observation = visiblePlayerFacts(state, policy, act, actingHolder(act), target)
+        .map(({ words }) => words)
+        .join(" ");
       const worn = signs.worn.flatMap((id) => {
         const item = visitorItemById(policy, id);
         return item ? [visitorHandle(policy, item)] : [];
       });
-      return act.append(CARE, { action: care }, { receipt: { signs: { ...signs, worn } } });
+      return act.append(
+        CARE,
+        { action: care },
+        { receipt: { signs: { ...signs, worn }, observation } },
+      );
     }
     if (care.kind === "condition") {
       return act.append(

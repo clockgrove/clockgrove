@@ -36,9 +36,11 @@ function injured(
       ...(health === 0 && { healthRemainder: 0n }),
       ...(!needs.injury?.lasting && { injury: { cause, lasting: false } }),
       ...(critical && !needs.illness && { illness: cause }),
-      ...((critical || fatal) && {
+      ...((critical || fatal || !needs.injury) && {
         thresholds: {
           ...needs.thresholds,
+          ...(!needs.injury && { hurt: crossing }),
+          ...(critical && !needs.illness && { ill: crossing }),
           ...(critical && { critical: crossing }),
           ...(fatal && { fatal: crossing }),
         },

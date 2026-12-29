@@ -102,6 +102,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     entered: true,
     at: expect.any(String),
   });
+  expect(hungry.look.condition.text).toContain("became ill.");
   expect(hungry.may.act, JSON.stringify({ personaId, care: hungry.look.care })).toEqual(
     expect.arrayContaining([
       { kind: "eat", objectId: food },
@@ -131,6 +132,14 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     dead: false,
     worn: [],
   });
+  await act("put on Axe");
+  const examine = async () =>
+    (await call("shared_examine", { token: ben.token, target: personaId, sense: "look" })).value
+      .outcome.examined.text;
+  const visible = await examine();
+  expect(visible).toContain("They wear Axe.");
+  expect(visible).toContain("They look ill.");
+  expect(visible).not.toContain("critical decline");
   const typed = async (action: object) =>
     (await call("play_act", { token: ben.token, action })).value.outcome;
   expect(await typed({ kind: "observe", personaId: "absent" })).toMatchObject({
@@ -141,11 +150,25 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   expect((await typed({ kind: "observe", personaId })).signs.causes).toEqual({
     illness: expect.any(String),
   });
+  const diagnosis = "The illness appears to have followed a critical decline in health.";
+  expect(await examine()).toContain(diagnosis);
+  const observed = await typed({ kind: "observe", personaId });
+  expect(observed.text).toContain(diagnosis);
+  expect(observed.text).toContain("There is no sign of treatment.");
   expect((await friend("treat Ada")).status).toBe("committed");
   expect((await send("play_look")).look.condition.ill).toBe(false);
   expect((await act({ kind: "injure", agree: ["harm"] })).look.condition.injured).toBe(true);
+  expect((await send("play_look")).look.condition.text).toContain("stopped being ill.");
+  const hurt = await examine();
+  expect(hurt).toContain("They look hurt.");
+  expect(hurt).toContain("The injury is treatable. Its cause is unclear.");
+  expect((await send("play_look")).look.condition.text).toContain("became hurt.");
   expect((await act({ kind: "condition" })).look.condition.injured).toBe(true);
   expect((await act({ kind: "treat", personaId })).look.condition.injured).toBe(false);
+  expect((await send("play_look")).look.condition.text).toContain("stopped being hurt.");
+  expect(await examine()).toContain(
+    "They show signs of treatment. Treatment has cleared the visible symptoms.",
+  );
   await act({ kind: "rest", minutes: 4 });
   expect((await friend("treat myself")).status).toBe("committed");
   const warning = await send("play_act", { words: "take the fatal step" });
@@ -160,4 +183,5 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   });
   expect(wrong.value.outcome.status).toBe("refused");
   await act("confirm fatal " + warning.outcome.confirm);
+  expect(await examine()).toContain("They appear dead.");
 });

@@ -4,6 +4,7 @@ import type { EventId, ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,
   DomainValidationError,
+  type PlayerNeeds,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -122,6 +123,12 @@ export function settlePlayerNeeds(
     const danger = bySpace?.get(body.spaceId);
     const fatalAt =
       danger && before.simulationTime + BigInt(danger.fatalAfterMs - (needs.exposureMs ?? 0));
+    const protectedFromCold = warm(body);
+    const initialCold = coldReading(
+      needs,
+      !protectedFromCold && needs.wetness >= environment.discomfortThreshold,
+      before.simulationTime,
+    );
     const result = integrateWellbeingWithCrossings(
       {
         objectId: visitorKey(body),
@@ -133,13 +140,13 @@ export function settlePlayerNeeds(
       },
       wellbeingSystemState({
         ...needs,
-        protection: warm(body) ? 10000 : 0,
+        protection: protectedFromCold ? 10000 : 0,
         rain: before.weather.rainIntensity,
         rainUntil: record.nextWeatherBoundary,
       }),
       before.simulationTime,
       through,
-      needs.thresholds ?? {},
+      { ...needs.thresholds, ...(initialCold && { cold: initialCold }) },
       fatalAt,
     );
     const exposureMs =
@@ -149,20 +156,31 @@ export function settlePlayerNeeds(
         (needs.exposureMs ?? 0) + Number(through - before.simulationTime),
       );
     const fatal = danger && exposureMs === danger.fatalAfterMs;
+    const thresholds = result.thresholds!;
+    const discomfort = thresholds.uncomfortable;
+    if (!protectedFromCold && discomfort && discomfort.at > before.simulationTime)
+      thresholds.cold = discomfort;
+    if (!needs.illness && (fatal || result.enteredCritical))
+      thresholds.ill = { entered: true, at: result.firstCritical ?? through };
     return {
       ...body,
       needs: {
         ...needs,
         ...wellbeingSnapshotOf(result.state),
         integratedAt: through,
-        ...(result.thresholds &&
-          Object.keys(result.thresholds).length && { thresholds: result.thresholds }),
+        ...(Object.keys(thresholds).length && { thresholds }),
         ...(exposureMs !== undefined && { exposureMs }),
         ...((fatal || result.enteredCritical) && !needs.illness && { illness: cause }),
       },
     };
   });
   return createWorldState({ ...after, visitors });
+}
+
+// Movement, fire and clothing can change warmth without advancing the clock.
+function coldReading(needs: PlayerNeeds, cold: boolean, at: bigint) {
+  const previous = needs.thresholds?.cold;
+  return cold === (previous?.entered ?? false) ? previous : { entered: cold, at };
 }
 
 export function playerCondition(
@@ -174,6 +192,8 @@ export function playerCondition(
   const needs = body?.needs;
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
   const warm = warmth(state)(body);
+  const cold = !warm && needs.wetness >= policy.environment.discomfortThreshold;
+  const crossing = coldReading(needs, cold, state.simulationTime);
   return {
     hunger: needs.hunger,
     thirst: needs.thirst,
@@ -186,11 +206,12 @@ export function playerCondition(
     critical: needs.health < policy.wellbeing.criticalHealth,
     ill: !!needs.illness,
     injured: !!needs.injury,
-    thresholds: Object.entries(needs.thresholds ?? {}).flatMap(([need, crossing]) =>
-      crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+    thresholds: Object.entries({ ...needs.thresholds, cold: crossing }).flatMap(
+      ([need, crossing]) =>
+        crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
     ),
     warm,
-    cold: !warm && needs.wetness >= policy.environment.discomfortThreshold,
+    cold,
     tired:
       (body.tiredUntil ?? 0n) > state.simulationTime ||
       needs.hunger >= policy.wellbeing.urgentHunger ||

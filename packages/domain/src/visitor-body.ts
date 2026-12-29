@@ -204,6 +204,9 @@ const vitals = z.strictObject({
       thirsty: crossing,
       wet: crossing,
       uncomfortable: crossing,
+      cold: crossing,
+      ill: crossing,
+      hurt: crossing,
       critical: crossing,
       fatal: crossing,
     })

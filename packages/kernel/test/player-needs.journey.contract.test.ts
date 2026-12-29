@@ -107,6 +107,18 @@ it("uses resident time and retains fractional needs across replay and weather", 
   expect(facts(rainy)).toEqual(facts(advance(end, 12000n)));
   expect(facts(rainy).wetness).toBe(6000);
   expect(playerCondition(rainy, policy, player)?.cold).toBe(true);
+  expect(playerCondition(rainy, policy, player)?.thresholds).toContainEqual({
+    need: "cold",
+    entered: true,
+    at: "12000",
+  });
+  const held = recordHolder(rainy, coat, { kind: "persona", personaId: player.personaId });
+  const warm = success(dressPlayer(held, map, player, coat, true));
+  expect(playerCondition(warm, policy, player)?.thresholds).toContainEqual({
+    need: "cold",
+    entered: false,
+    at: "12000",
+  });
   const dry = await setup(125);
   const recovered = facts(dry.advance(dry.state, 24000n));
   expect(recovered.health).toBeGreaterThan(5000);
@@ -114,6 +126,8 @@ it("uses resident time and retains fractional needs across replay and weather", 
   expect(recovered.thresholds).toMatchObject({
     wet: { entered: false },
     uncomfortable: { entered: false },
+    cold: { entered: false, at: 17001n },
+    ill: { entered: true, at: 15334n },
     critical: { entered: false },
   });
 });

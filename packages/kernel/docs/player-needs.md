@@ -54,7 +54,9 @@ place produces no separate sight or sound of leaving.
 The body keeps the latest entry or exit for each line in elapsed vitals. A condition reading
 reports these as `thresholds`, with `at` in world milliseconds as decimal text. Hunger and thirst
 use the urgent lines, wetness the wet and discomfort lines, health the critical line and zero.
-Illness and injury are flags. No other player's reading includes these private numbers.
+Cold follows discomfort while unprotected, including changes of warmth without elapsed time.
+Illness starts at the first critical crossing and persists until treatment. Injury begins with
+the first wound. Their lines are `cold`, `ill` and `hurt`. No other player's reading includes these private numbers.
 
 A serving uses the utility policy's relief per unit, defaulting to the plain feeding amount
 for both food and water. Rest uses elapsed time like any other wait. Declared [work relief](../../domain/docs/people.md#tiredness) also shortens the work deadline after a meal or warm rest.

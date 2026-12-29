@@ -3,8 +3,10 @@
 import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   findEntity,
+  type Holder,
   isCharacter,
   sha256Hex,
+  type VisitorBody,
   type VisitorIdentity,
   visitorKey,
   type WorldState,
@@ -16,9 +18,12 @@ import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { actingHolder } from "./game-turns.js";
 import { knownTo } from "./know-how.js";
+import type { VisitorObserver } from "./knowledge.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { recoverPlayer } from "./player-setback.js";
+import type { ExaminedFact } from "./sensed-facts.js";
+import { visitorItem, visitorItemById } from "./things.js";
 
 export { fallPossessions } from "./player-setback.js";
 
@@ -63,11 +68,21 @@ export function applyPlayerCare(
     const { illness, injury, ...rest } = needs;
     if (!illness && (!injury || injury.lasting))
       return { ok: false, code: "nothing-to-treat" } as const;
+    const cleared = { entered: false, at: state.simulationTime };
     return {
       ok: true,
       state: withBody(state, {
         ...body,
-        needs: { ...rest, ...(injury?.lasting && { injury }), treatedBy: cause },
+        needs: {
+          ...rest,
+          ...(injury?.lasting && { injury }),
+          treatedBy: cause,
+          thresholds: {
+            ...needs.thresholds,
+            ...(illness && { ill: cleared }),
+            ...(injury && !injury.lasting && { hurt: cleared }),
+          },
+        },
       }),
     } as const;
   }
@@ -126,7 +141,13 @@ export function applyPlayerCare(
     ok: true,
     state: withBody(state, {
       ...body,
-      needs: { ...needs, injury: { cause, lasting: action === "lasting" } },
+      needs: {
+        ...needs,
+        injury: { cause, lasting: action === "lasting" },
+        ...(!needs.injury && {
+          thresholds: { ...needs.thresholds, hurt: { entered: true, at: state.simulationTime } },
+        }),
+      },
     }),
   } as const;
 }
@@ -152,9 +173,7 @@ export function observePlayer(
     lighting(map, state, sensesOf(visitors, observer)).dark(here)
   )
     return undefined;
-  const diagnosis = map.playerNeeds.diagnosis;
-  const informed =
-    diagnosis && knownTo(map, state, actingHolder(observer)).some((k) => k.id === diagnosis);
+  const informed = canDiagnose(map, state, actingHolder(observer));
   return {
     worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
     injured: !!needs.injury,
@@ -170,4 +189,58 @@ export function observePlayer(
       },
     }),
   };
+}
+
+function canDiagnose(map: VisitorMap, state: WorldState, person: Holder) {
+  const diagnosis = map.playerNeeds?.diagnosis;
+  return diagnosis && knownTo(map, state, person).some((k) => k.id === diagnosis);
+}
+
+/** Sight only, after the caller has checked the body is visible. Never name an unseen incident. */
+export function visiblePlayerFacts(
+  state: WorldState,
+  map: VisitorMap,
+  observer: VisitorObserver,
+  person: Holder,
+  body: VisitorBody,
+): ExaminedFact[] {
+  const needs = body.needs;
+  if (!map.playerNeeds || !needs) return [];
+  const facts: ExaminedFact[] = [];
+  const tell = (fact: string, value: string, words: string) =>
+    facts.push({ fact, value, words, senses: ["sight"] });
+  for (const id of needs.worn) {
+    if (!heldAtBody(state, body, id)) continue;
+    const item = visitorItemById(map, id);
+    const view = item && visitorItem(map, observer, item, true);
+    if (view) tell("wears", view.name, `They wear ${view.name}.`);
+  }
+  const { injury, illness, diedBy, treatedBy } = needs;
+  if (diedBy) tell("condition", "dead", "They appear dead.");
+  if (injury) tell("condition", "hurt", "They look hurt.");
+  if (illness) tell("condition", "ill", "They look ill.");
+  if (!diedBy && !injury && !illness) tell("condition", "well", "They look well and unhurt.");
+  if (treatedBy) tell("condition", "treated", "They show signs of treatment.");
+  if (canDiagnose(map, state, person)) {
+    if (injury) {
+      const kind = injury.lasting ? "lasting" : "treatable";
+      tell("diagnosis", kind, `The injury is ${kind}. Its cause is unclear.`);
+    }
+    if (illness) {
+      const cause = injury?.cause === illness ? "the injury" : "a critical decline in health";
+      tell("diagnosis", cause, `The illness appears to have followed ${cause}.`);
+    }
+    if (diedBy) tell("diagnosis", "fatal", "Their health failed completely.");
+    if (injury || illness)
+      tell(
+        "diagnosis",
+        "untreated",
+        treatedBy
+          ? "Despite earlier treatment, the current condition remains unresolved."
+          : "There is no sign of treatment.",
+      );
+    else if (treatedBy)
+      tell("diagnosis", "resolved", "Treatment has cleared the visible symptoms.");
+  }
+  return facts;
 }
