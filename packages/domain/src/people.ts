@@ -26,6 +26,10 @@ import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
 export interface PersonFacts {
   /** The ids of the know-how they have, in order; absent while they have none. */
   readonly knowHow?: readonly string[];
+  readonly startingLessons?: readonly {
+    readonly id: string;
+    readonly cause: "taught" | "read" | "worked-out";
+  }[];
   readonly lessons?: NonNullable<VisitorBody["lessons"]>;
   /** When they will be wholly rested; at or before the world's time, they are. */
   readonly tiredUntil?: SimTimeMs;

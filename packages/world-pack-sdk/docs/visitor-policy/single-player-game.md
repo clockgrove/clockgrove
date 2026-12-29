@@ -332,7 +332,10 @@ Optionally name the message with a separate lesson such as
 Both lesson forms allow empty `opens` and track sources.
 
 Optional `knownBy` lists the characters who
-know it when a living world begins. [People](../../../domain/docs/people.md) says how it is taught there.
+know it when a living world begins. To give a character an origin for that knowledge,
+use `"learnedBy": [{"actorId": "beacon.pilot", "cause": "read"}]` on the lesson.
+Choose `taught`, `read` or `worked-out`. Name each character once across both lists.
+The origin describes earlier learning without implying a particular teacher or book. [People](../../../domain/docs/people.md) says how it is taught there.
 
 ```json
 {
