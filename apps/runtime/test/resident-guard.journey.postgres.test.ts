@@ -201,8 +201,9 @@ it("guards a loose item going into a carried chest but allows repacking a held i
     const unpack = { ...put, kind: "removeFromContainer" };
     expect((await submit("unpack", unpack, 3n)).value).toMatchObject({ status: "committed" });
     expect((await submit("pack", put, 4n)).value).toMatchObject({ status: "committed" });
-    expect((await submit("leave", { kind: "drop", objectId: containerId }, 5n)).value)
-      .toMatchObject({ status: "committed" });
+    expect(
+      (await submit("leave", { kind: "drop", objectId: containerId }, 5n)).value,
+    ).toMatchObject({ status: "committed" });
     const again = await submit("withdraw", unpack, 6n);
     expect(again.value).toMatchObject({ status: "refused", refusal: { code: "guarded" } });
     expect(again.events).toEqual([]);

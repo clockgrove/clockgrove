@@ -1,8 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   type AmountChange,
+  type Holder,
   isCharacter,
   type OwningFact,
+  ownerOf,
   type PerceivedAct,
   type VisitorAmountFact,
   type WorldState,
@@ -13,7 +15,10 @@ import {
   bodyLimits,
   containerOpen,
   type DoneDeed,
+  goesBack,
   heldByCharacter,
+  inventoryMove,
+  inventoryRoot,
   isSomeone,
   type MobilityAction,
   ownerToDoers,
@@ -166,13 +171,11 @@ export function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked?: 
       ? visitorInventory(holdings.possessions, act.personaId)
       : [asked, ...heldByCharacter(holdings.possessions, asked)],
   );
-  const passed = new Set<string>();
-  let next: string | undefined = id;
-  while (next !== undefined && !held.has(next) && !passed.has(next)) {
-    passed.add(next);
-    next = at(act, next)?.containment?.containerId;
-  }
-  return next !== undefined && held.has(next);
+  return held.has(
+    inventoryRoot(id, (next) =>
+      held.has(next) ? undefined : at(act, next)?.containment?.containerId,
+    ),
+  );
 }
 
 /** A lid or tie belongs to the thing it fastens. A room id is not an object id. */
@@ -366,13 +369,24 @@ function deedOfMove(
   const own = ownerId === undefined || ownerId === doerId;
   // What the doer already had on it, it took before, however it carries it now.
   const taken = () =>
-    own || onDoer(act, held, thingId, asked)
-      ? undefined
-      : recorded(act, { kind: "took", ownerId, ...leave, thingId });
-  const handedTo = (to: string | undefined) =>
-    to === undefined || to === doerId
-      ? undefined
-      : recorded(act, { kind: to === ownerId ? "returned" : "gave", ownerId: to, thingId });
+    own ? undefined : recorded(act, { kind: "took", ownerId, ...leave, thingId });
+  const returnsTo = (destination: string | Holder) => {
+    const { ownership } = act.behavior.policy;
+    return goesBack(
+      act.state,
+      ownership,
+      ownerOf(act.state, ownership, thingId)?.owner,
+      typeof destination === "string"
+        ? ownerOf(act.state, ownership, destination)?.owner
+        : destination,
+    );
+  };
+  const handedTo = (to: string | undefined, destination: string | Holder) => {
+    if (to === undefined || to === doerId) return undefined;
+    return !own && returnsTo(destination)
+      ? recorded(act, { kind: "returned", ownerId, thingId })
+      : recorded(act, { kind: "gave", ownerId: to, thingId });
+  };
   const setDown = () =>
     !own && at(act, ownerId)?.spaceId === act.spaceId
       ? recorded(act, { kind: "returned", ownerId, thingId })
@@ -380,27 +394,31 @@ function deedOfMove(
   switch (action.kind) {
     case "pickup":
     case "removeFromContainer":
-      return taken();
+    case "placeInContainer": {
+      const move = inventoryMove(action, (id) => onDoer(act, held, id, asked));
+      if (move === "take") return taken();
+      if (move !== "put" || action.kind !== "placeInContainer") return undefined;
+      const to = ownerIn(act, action.containerId, asked).ownerId;
+      return to === undefined && onDoer(act, held, thingId, asked)
+        ? setDown()
+        : handedTo(to, action.containerId);
+    }
     case "drop":
       return setDown();
-    case "placeInContainer": {
-      // What goes into anything the doer carries is still with the doer.
-      if (onDoer(act, held, action.containerId, asked)) return taken();
-      const to = ownerIn(act, action.containerId, asked).ownerId;
-      return to === undefined && onDoer(act, held, thingId, asked) ? setDown() : handedTo(to);
-    }
     case "amount.joined": {
       const { ownerId: to } = ownerIn(act, action.into, asked);
-      if (to === undefined || onDoer(act, held, action.into, asked)) return taken();
-      // What the doer has not on it is only put together where it lies, or taken to give away.
       const has = onDoer(act, held, thingId, asked);
-      return has || own ? handedTo(to) : to === ownerId ? undefined : taken();
+      if (to === undefined || onDoer(act, held, action.into, asked))
+        return has ? undefined : taken();
+      // What the doer has not on it is only put together where it lies, or taken to give away.
+      return has || own ? handedTo(to, action.into) : returnsTo(action.into) ? undefined : taken();
     }
     case "give":
       return handedTo(
         action.recipient.kind === "character"
           ? action.recipient.objectId
           : action.recipient.personaId,
+        action.recipient,
       );
   }
 }

@@ -34,6 +34,7 @@ import {
   feltOnLift,
   guardedTaking,
   guardingOwners,
+  inventoryMove,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
@@ -576,12 +577,8 @@ export function moveThing(
     return refusedMovement(felt ? { ...moved, reason: `${moved.reason} ${felt.text}` } : moved);
   }
   if (
-    action.kind === "pickup" ||
-    action.kind === "removeFromContainer" ||
-    (action.kind === "placeInContainer" &&
-      (act.locked.guardEvidence?.length || act.locked.guardEvidenceFor) &&
-      onDoer(act, held, action.containerId) &&
-      !onDoer(act, held, action.objectId))
+    (act.locked.guardEvidence?.length || act.locked.guardEvidenceFor) &&
+    inventoryMove(action, (id) => onDoer(act, held, id)) === "take"
   ) {
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
