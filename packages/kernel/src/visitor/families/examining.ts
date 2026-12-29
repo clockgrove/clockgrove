@@ -251,6 +251,12 @@ function surroundings(
   return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
 }
 
+function hiddenByTouch(policy: CarryingMap, id: ObjectId) {
+  return visitorBodySenses(policy).includes("touch")
+    ? THING_FACTS_SENSED.touch.filter((fact) => visitorFactRecord(policy, id, fact)?.secret)
+    : [];
+}
+
 /** Only a physical pickup attempt can reveal the hidden qualities of the thing itself. */
 export function feltOnLift(
   policy: CarryingMap,
@@ -259,10 +265,7 @@ export function feltOnLift(
   id: ObjectId,
   contact: "pickup" | "together" | { containerId: ObjectId } = "pickup",
 ): Examined | undefined {
-  if (!visitorBodySenses(policy).includes("touch")) return;
-  const hidden = THING_FACTS_SENSED.touch.filter(
-    (fact) => visitorFactRecord(policy, id, fact)?.secret,
-  );
+  const hidden = hiddenByTouch(policy, id);
   if (!hidden.length) return;
   const reached = visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
   if (!reached || reached.held) return;
@@ -288,17 +291,10 @@ export function feltOnLift(
 
 /** A bearer guided to the load by another can feel it without learning its identity. */
 export function feltByBearer(policy: CarryingMap, state: WorldState, id: ObjectId, handle: string) {
-  if (!visitorBodySenses(policy).includes("touch")) return;
+  const hidden = hiddenByTouch(policy, id);
+  if (!hidden.length) return;
   const entity = state.entities.find((thing) => thing.objectId === id);
-  if (!entity) return;
-  return liftReading(
-    policy,
-    state,
-    entity,
-    handle,
-    "something",
-    THING_FACTS_SENSED.touch.filter((fact) => visitorFactRecord(policy, id, fact)?.secret),
-  );
+  return entity && liftReading(policy, state, entity, handle, "something", hidden);
 }
 
 function liftReading(
@@ -307,7 +303,7 @@ function liftReading(
   entity: WorldState["entities"][number],
   targetId: string,
   name: string,
-  hidden: readonly (typeof THING_FACTS_SENSED.touch)[number][],
+  hidden: ReturnType<typeof hiddenByTouch>,
 ): Examined | undefined {
   const id = entity.objectId;
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");

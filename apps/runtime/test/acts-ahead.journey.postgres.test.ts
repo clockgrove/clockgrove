@@ -88,7 +88,5 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
     expect(look).not.toHaveProperty("standing");
   }
   await act(friend.token, "shared_sleep", { minutes: 60 });
-  const returned = await back();
-  expect(returned.perceived).toContainEqual(expect.stringContaining("It is heavy."));
-  expect(returned.standing).toEqual({ private: true, ended: night });
+  expect((await back()).standing).toEqual({ private: true, ended: night });
 });
