@@ -5,10 +5,9 @@
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
 import { RADIO } from "../../media-desk/test/radio-desk.js";
-import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 import { controlClock } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
 
 it("sounds the waited drop on the dark gallery floor only on the next look", async ({
   onTestFinished,
@@ -55,19 +54,28 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
     expect(await pass.json()).toMatchObject({ complete: true });
   }
   await advance();
-  const sql = truthOf(fixture as never);
-  await expect
-    .poll(() => sql("SELECT count(*) FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL"))
-    .toBe("1");
-  async function listen() {
+  const { read } = journalOf({ world, fixture });
+  // Wait for the owner without consuming a look.
+  const settled = async () =>
+    (await read("SELECT command_id FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL"))
+      .length;
+  await expect.poll(settled).toBe(1);
+  async function listen(player: string, action?: object) {
     const from = mixes.length;
-    const { value } = await call("play_look", { token, turnMedia: "radio", presents: "sound" });
-    expect(value.look.acts).toMatchObject([{ status: "committed" }]);
+    const { value } = await call(action ? "play_act" : "play_look", {
+      token: player,
+      ...(action && { action }),
+      turnMedia: "radio",
+      presents: "sound",
+    });
+    if (action) expect(value.outcome.status).toBe("committed");
+    else expect(value.look.acts).toMatchObject([{ status: "committed" }]);
     if (value.clip)
       await expect
         .poll(
           async () =>
-            (await call("play_look", { token, clip: value.clip, presents: "sound" })).value.clip,
+            (await call("play_look", { token: player, clip: value.clip, presents: "sound" })).value
+              .clip,
         )
         .toBeUndefined();
     return mixes
@@ -75,8 +83,8 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       .filter((part) => part.role === "effect")
       .map((part) => part.name);
   }
-  expect(await listen()).toEqual(["Something falls on the stone floor."]);
-  expect(await listen()).toEqual([]);
+  expect(await listen(token)).toEqual(["Something falls on the stone floor."]);
+  expect(await listen(token)).toEqual([]);
 
   // The SDK has a separate look checkpoint. A delayed walk also carries its authored way.
   const look = async () =>
@@ -88,9 +96,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const before = { look: await look() };
   expect((await act({ kind: "go", exit: "south" })).outcome).toMatchObject({ status: "waiting" });
   await advance();
-  await expect
-    .poll(() => sql("SELECT count(*) FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL"))
-    .toBe("2");
+  await expect.poll(settled).toBe(2);
   const arrival = { look: await look() };
   expect(worldTurnRecord(arrival, before).completed).toEqual([{ kind: "move", target: "south" }]);
   expect(worldTurnRecord({ look: await look() }, arrival).completed).toBeUndefined();
@@ -105,26 +111,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
       "committed",
     );
   }
-  const from = mixes.length;
-  const { value } = await call("play_act", {
-    token: player,
-    action: { kind: "carry", act: "drop", thingId: hammer },
-    turnMedia: "radio",
-    presents: "sound",
-  });
-  expect(value.outcome.status).toBe("committed");
-  if (value.clip)
-    await expect
-      .poll(
-        async () =>
-          (await call("play_look", { token: player, clip: value.clip, presents: "sound" })).value
-            .clip,
-      )
-      .toBeUndefined();
-  expect(
-    mixes
-      .slice(from)
-      .filter((part) => part.role === "effect")
-      .map((part) => part.name),
-  ).toEqual(["Something falls on the stone floor."]);
+  expect(await listen(player, { kind: "carry", act: "drop", thingId: hammer })).toEqual([
+    "Something falls on the stone floor.",
+  ]);
 }, 60_000);

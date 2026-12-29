@@ -235,7 +235,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
         from: 0,
       });
     } else if (action.moved && effect === undefined) {
-      const surface = turn.fromDark ? undefined : floor;
+      const surface = turn.fromDark ? undefined : place?.floor;
       const key =
         turn.dark || turn.fromDark
           ? "footsteps.dark"
