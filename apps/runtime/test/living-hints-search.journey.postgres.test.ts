@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 56
 // test-claim: Living walkthroughs settle event goals, operate fastenings and distinguish a stranded player from one who can get help.
 // test-reason: Two guest rosters and their separate game and fastening histories need a served world and PostgreSQL.
 import { expect, it } from "vitest";
@@ -239,7 +239,16 @@ it("uses the living menu for force, bar, brace, leg up, shared lift and gift", a
   const chest = "beacon.chest";
   const acts = ["force", "bar", "brace", "leg-up", "lift", "give"];
   const { call } = await (await guestWorlds(onTestFinished))("acts", true, undefined, {
-    modelsOff: true,
+    refereeScript: Object.fromEntries(
+      [
+        "Force the way north.",
+        "Bar Chest with Chair.",
+        "Ask Bo to give you a leg up at wall.",
+        "Ask Bo to lift Chest with you.",
+        "Brace the way north with Hammer.",
+        "Give Hammer to Bo.",
+      ].map((text) => [text, { kind: "act" as const, act: {}, answers: { first: "no" } }]),
+    ),
     time: "play",
     facts: [
       { subject: "beacon.chair", fact: "mass", value: 5000 },
@@ -277,13 +286,19 @@ it("uses the living menu for force, bar, brace, leg up, shared lift and gift", a
     ["bar", "Bar Chest with Chair."],
     ["leg-up", "Ask Bo to give you a leg up at wall."],
     ["lift", "Ask Bo to lift Chest with you."],
-    ["brace", "Pick up Chair."],
-    ["give", "Pick up Chair."],
+    ["brace", "Brace the way north with Hammer."],
+    ["give", "Give Hammer to Bo."],
   ]) {
     const { token } = (await call("play_join")).value;
+    if (id === "brace" || id === "give") {
+      const took = await call("shared_carry", { token, act: "pickup", thingId: hammer });
+      expect(took.value.outcome, took.text).toMatchObject({ status: "committed" });
+    }
     const r = await call("play_act", { token, action: { kind: "game-start", game: id } });
     expect(r.value.outcome, r.text).toMatchObject({ status: "committed" });
     const hint = await call("play_hint", { token, level: "answer" });
     expect.soft(hint.value.hint?.text, id).toBe(expected);
+    if (id === "brace") await call("shared_carry", { token, act: "drop", thingId: hammer });
+    await call("shared_leave", { token });
   }
 });

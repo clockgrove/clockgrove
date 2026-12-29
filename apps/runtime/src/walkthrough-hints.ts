@@ -20,6 +20,7 @@ import { accountEvidence } from "./game-account.js";
 import { importedStep } from "./hint-route.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
+import { peopleHere, recognisedLook } from "./visitor-looks/people.js";
 import { withVisitorSnapshot } from "./visitor-looks/way-back.js";
 
 function scopeOf(game: GameDeclaration, read: SightedRead) {
@@ -62,7 +63,8 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     if ("entityId" in lock.on) things.add(lock.on.entityId);
   }
   const fasten = !!policy.fastenings?.length;
-  const help = fasten || exits.some((e) => e.way?.high || e.way?.steady);
+  const bridge = exits.some((e) => e.way?.gapMm !== undefined);
+  const help = fasten || bridge || exits.some((e) => e.way?.high || e.way?.steady);
   const all =
     !!game.walkthroughHints?.route ||
     !!game.tests?.length ||
@@ -73,7 +75,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     conditions.has("acted");
   const dark = policy.spaces.some((s) => s.dark);
   for (const item of policy.entities)
-    if (all || item.toolUses || (dark && item.light)) things.add(item.id);
+    if (all || bridge || item.toolUses || (dark && item.light)) things.add(item.id);
   for (const entity of read.state.entities)
     if (entity.containment?.containerId && things.has(entity.containment.containerId))
       things.add(entity.objectId);
@@ -133,9 +135,10 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
       case "force":
       case "bar":
       case "brace":
-        return fasten || all;
+        return fasten || bridge || all;
       case "accept":
       case "accept-gift":
+        return true;
       case "leg-up":
       case "steady":
       case "hold-open":
@@ -367,6 +370,13 @@ export async function walkthroughHint(
           },
         }
       : undefined;
+  const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
+  if (!view.ok) return;
+  const look = await recognisedLook(
+    { ...read, view, watching: false, clockPolicy: undefined },
+    read,
+  );
+  const nearby = new Set(await peopleHere(look));
   return withVisitorSnapshot(
     read,
     "here",
@@ -434,14 +444,21 @@ export async function walkthroughHint(
             snapshot,
             at.document,
             body,
-            read.person,
+            look.person,
             body === caller ? account : undefined,
           );
           if (!simulation.offers) {
             uncertain = true;
             continue;
           }
-          const offered = candidates(simulation.offers, current, read, scope, playing, body);
+          const offers =
+            at.first || body !== caller
+              ? simulation.offers
+              : simulation.offers.filter((o) => {
+                  const other = o.act.personId ?? o.act.to;
+                  return typeof other !== "string" || nearby.has(other);
+                });
+          const offered = candidates(offers, current, read, scope, playing, body);
           const steps = (function* () {
             if (answer && body === caller && !playing.accountHeld) yield answer;
             yield* offered;
