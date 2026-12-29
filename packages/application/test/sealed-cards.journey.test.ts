@@ -1,7 +1,9 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: A pack can seal a lay and a draw alongside tool uses and settle both cards in order.
+
 import { expect, it } from "vitest";
+import { createTimelineClockPolicy } from "../src/index.js";
 import { living, type Player } from "./living-lighthouse.js";
 
 it("settles a sealed discard before the other player draws it", async () => {
@@ -61,6 +63,17 @@ it("settles a sealed discard before the other player draws it", async () => {
   }));
   for (const who of ["ada", "bo"] as const) expect((await world.join(who)).refusal).toBeUndefined();
   const gameId = "game-1";
+  const paused = createTimelineClockPolicy(
+    {
+      epoch: world.now(),
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+    },
+    world.now(),
+    0n,
+  );
+  const clock = { ...paused, running: true };
   const give = async (who: Player, action: object) => {
     const orders = [
       {
@@ -70,9 +83,14 @@ it("settles a sealed discard before the other player draws it", async () => {
     ];
     expect(
       (
-        await world.act(who, "visitor.commons", {
-          action: { kind: "game-orders", gameId, round: 1, orders },
-        })
+        await world.act(
+          who,
+          "visitor.commons",
+          {
+            action: { kind: "game-orders", gameId, round: 1, orders },
+          },
+          clock,
+        )
       ).refusal,
     ).toBeUndefined();
   };
@@ -83,7 +101,11 @@ it("settles a sealed discard before the other player draws it", async () => {
     ["7S", "3S", "5H", "2C"],
   ]);
   await give("ada", { kind: "lay", pieceIds: ["7C"] });
-  expect(world.state().games!.open[0]!.told?.map(t => t.outcomes)).toEqual([[{kind:"lay",result:"done"}],[{kind:"draw-card",result:"done"}]]);
+  await world.alarm(clock, 1000n);
+  expect(world.state().games!.open[0]!.told?.map((t) => t.outcomes)).toEqual([
+    [{ kind: "lay", result: "done" }],
+    [{ kind: "draw-card", result: "done" }],
+  ]);
   expect(hands()).toEqual([
     ["7D", "7H", "4C"],
     ["7S", "3S", "5H", "2C", "7C"],
