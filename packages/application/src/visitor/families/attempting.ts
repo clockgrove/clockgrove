@@ -859,7 +859,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const undecided = {
       action,
       interpreted: { kind: "undecided" },
-      partitionId: act.request.route?.partitionId,
+      ...(act.request.route && { partitionId: act.request.route.partitionId }),
     };
     const held = heldBy(act);
     if (!held.ok) return { ...held.refusal, referee: undecided };

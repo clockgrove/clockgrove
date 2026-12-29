@@ -218,6 +218,17 @@ it("turns a guest's own words into one act of every family, or none", {
   expect((await call("shared_play", print)).value.media.words).toBe(
     `Written on it: “${NOTE}”\nA pier in the rain.`,
   );
+  // The first writing may have left the latest page by now.
+  const againWritten = await call("shared_attempt", {
+    token,
+    text: `I scribble ${NOTE} across my snap.`,
+  });
+  expect(againWritten.value.outcome.status).toBe("committed");
+  expect((await call("play_recap", { token })).value.attempts.at(-1)).toEqual({
+    words: NOTE,
+    writing: "written",
+    interpretation: { kind: "write", target: print.target },
+  });
   const recorded = `SELECT count(*)::int AS holding FROM clockgrove.command_receipts AS r
     LEFT JOIN clockgrove.events AS e USING (tenant_id,command_id)
     LEFT JOIN clockgrove.authority_decisions AS d USING (tenant_id,command_id)
@@ -240,7 +251,7 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(afterTear).toContainEqual({
     words: null,
     writing: "gone",
-    interpretation: { kind: "write", target: expect.any(String) },
+    interpretation: { kind: "write", target: print.target },
   });
   expect(JSON.stringify(afterTear)).not.toContain(NOTE);
   // With someone else in the world, the part they divided off can be claimed as their own.
