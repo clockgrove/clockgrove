@@ -371,8 +371,10 @@ export class WaitingActs {
   private async giveTurn(scope: RuntimeScope, lines: Lines, line: Line, act: WaitingAct) {
     let result: WorldCommandResult | undefined;
     let refusal: WaitingActRefusal | undefined;
+    let sent: ReturnType<typeof sentAct> | undefined;
     try {
-      const { input, context } = sentAct(act);
+      sent = sentAct(act);
+      const { input, context } = sent;
       if (!(await this.owner.takesActs(input, context))) return this.tryLater(line);
       result = await this.owner.submit(input, context, { turn: true });
     } catch (error) {
@@ -399,14 +401,20 @@ export class WaitingActs {
         refusal = FAILED;
       }
     }
+    if (sent) {
+      try {
+        await this.owner.remember(
+          sent.input,
+          sent.context,
+          act.act,
+          result ?? refusedResult({ ...act, refusal: refusal! }),
+        );
+      } catch (error) {
+        // A vanished route can prevent both submission and history. Still settle the original answer.
+        if (refusalOf(error) === undefined) return this.tryLater(line);
+      }
+    }
     try {
-      const { input, context } = sentAct(act);
-      await this.owner.remember(
-        input,
-        context,
-        act.act,
-        result ?? refusedResult({ ...act, refusal: refusal! }),
-      );
       await this.owner.store(scope, (store) => store.settle(act, refusal));
     } catch {
       // Submitted again, the command answers from its receipt.
