@@ -141,6 +141,7 @@ function village(size: number, change: Change = {}): WorldState {
 }
 
 type World = Pick<WorldKernelInput, "schedules" | "randomState"> & {
+  readonly search?: WorldKernelInput["search"];
   readonly live: LiveWorld;
   readonly policy: typeof pack.policy;
 };
@@ -179,6 +180,7 @@ function run(
   const { command } = base.input;
   const input = {
     ...base,
+    ...(world.search && { search: world.search }),
     partition: { schemaVersion: 1, partitionId, revision, state },
     simulationTime,
     attribution,
@@ -595,6 +597,57 @@ it("holds a resident from its work while a player talks with it, and no other", 
   expect(free.bettany).toBeLessThan(until);
   expect(held.bettany).toBeGreaterThanOrEqual(until);
   expect(held.tamsin).toBe(free.tamsin);
+});
+
+it("counts committed hands when a resident accepts a player offer without general carrying", () => {
+  const ada = { kind: "persona", personaId: "ada" };
+  // The can and two small things need both hands when Corwin pours the water.
+  const answer = (steady: boolean) => {
+    const world = opened(SIZES[0], {
+      things: (near) =>
+        near.map((item) =>
+          ["ball", "bag", "wick.can-green-1"].includes(item.objectId)
+            ? ({ ...item, heldBy: ada } as WorldEntity)
+            : item,
+        ),
+      state: {
+        ...visited(),
+        ...(steady && {
+          waySupport: [
+            { spaceId: home, exit: "gate", by: "ben", helper: ada, help: "steady", agreed: true },
+          ],
+        }),
+        trades: [
+          {
+            tradeId: "water-in-hand",
+            personaId: "ada",
+            toActorId: "wick.corwin",
+            receiveObjectId: "wick.can-green-1",
+            give: { kind: "food", objectId: "wick.basket-green-1", quantity: 1 },
+            want: { kind: "water", objectId: can, quantity: 1 },
+            deadline: born.simulationTime + 24n * HOUR,
+          },
+        ],
+      },
+    });
+    const map = { carrying: false, spaces: [], entities: [], spaceDefinitions: [] };
+    const { outcome } = run(
+      { ...world, search: { map } as unknown as WorldKernelInput["search"] },
+      "answer",
+      "world.advance",
+      1,
+      { targetTime: 6n * HOUR + HOUR / 4n, maxInputs: 1_024, maxEvents: 4_096 },
+    );
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    return outcome.result.events
+      .filter(
+        ({ type, payload }) =>
+          type.startsWith("trade.") && (payload as { tradeId: string }).tradeId === "water-in-hand",
+      )
+      .map(({ type }) => type);
+  };
+  expect(answer(false)).toEqual(["trade.settled"]);
+  expect(answer(true)).toEqual([]);
 });
 
 it("lives a resident's working morning on the rooms of those who decide, as the whole world does", () => {
