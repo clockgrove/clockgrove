@@ -693,7 +693,9 @@ export function openGameStore(db: GameSql, now: () => number) {
           db.query("DELETE FROM guest_actions WHERE owner GLOB ?", digest + ":*");
         }
         // The only candidates are unused living passes from the last ten minutes.
-        for (const row of db.query("SELECT subject, digest FROM guest_passes WHERE game_id IS NULL"))
+        for (const row of db.query(
+          "SELECT subject, digest FROM guest_passes WHERE game_id IS NULL",
+        ))
           if (belongs(String(row.subject))) forgetPass(String(row.digest));
       });
     },

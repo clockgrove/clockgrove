@@ -74,8 +74,16 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
   ).toBe("DELETE 1");
   expect((await latest()).words).toBeNull();
   // The earlier attempt with identical wording still belongs to its own decision.
-  expect(await sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}' AND command_id <> '${attempt.value.refusalId}'`)).toBe("1");
-  expect(await sql(`SELECT count(*) FROM clockgrove.player_attempt_words WHERE command_id='${attempt.value.refusalId}'`)).toBe("0");
+  expect(
+    await sql(
+      `SELECT count(*) FROM clockgrove.player_attempt_words WHERE words='${gold}' AND command_id <> '${attempt.value.refusalId}'`,
+    ),
+  ).toBe("1");
+  expect(
+    await sql(
+      `SELECT count(*) FROM clockgrove.player_attempt_words WHERE command_id='${attempt.value.refusalId}'`,
+    ),
+  ).toBe("0");
   expect(
     await sql(`SELECT count(*) FROM clockgrove.command_receipts r
     JOIN clockgrove.authority_decisions d USING (tenant_id,command_id)

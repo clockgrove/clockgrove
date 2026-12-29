@@ -1327,7 +1327,8 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
-    if (answered && holder.id === null && (await passActivity(world, carried)) === false) return refusedPass();
+    if (answered && holder.id === null && (await passActivity(world, carried)) === false)
+      return refusedPass();
     return answered ?? refusedPass();
   }
 
@@ -1920,7 +1921,8 @@ export function openPrivateGames(options: {
       const sensitive = await screenSensitiveText([key], authoredValues);
       if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
-      const at = (step: GuestActionStep) => store.guestAction(digest + ":" + owner, key, asked, step);
+      const at = (step: GuestActionStep) =>
+        store.guestAction(digest + ":" + owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {
