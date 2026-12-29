@@ -79,8 +79,7 @@ export async function witness(
 ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
 privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
     const cmd = commands(owner);
-    await cmd.act("join", "visitor.join");
-    await cmd.settle();
+    await cmd.act("join", "visitor.join", { name: "Ada" });
     await play(cmd);
     await expectHistoryReplayInert(owner);
   });
@@ -98,7 +97,10 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
     });
     expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
     if (status === 200)
-      expect(decodeCanonicalNode(answer.body), key).toMatchObject({ outcome: "committed" });
+      expect(decodeCanonicalNode(answer.body), key).toMatchObject({
+        outcome: "committed",
+        ...(type === "visitor.join" && { value: { visitorSpaceId: "beacon.hall" } }),
+      });
   };
   const move = (kind: string, objectId: string) =>
     act(kind + objectId, "visitor.mobility", {
@@ -113,13 +115,11 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
     const result = await submit(await command("advance" + time, time));
     expect(result.status, JSON.stringify(result.body)).toBe(200);
   };
-  const settle = async () => {
+  const memories = async (field: "lightAction" | "standingSound") => {
     expect(
       (await request(`/scene/perception-passes?${new URLSearchParams(scope)}`, null)).status,
     ).toBe(200);
-  };
-  const memories = async (field: "lightAction" | "standingSound") => {
-    await settle();
+
     return JSON.parse(
       await sql(`SELECT coalesce(json_agg(json_build_array(p.actor_id,p.command_id,p.payload#>>'{perceived,${field}}',p.payload#>>'{perceived,targetId}',p.payload#>>'{perceived,actorId}') ORDER BY p.actor_id,p.actor_sequence),'[]')
 FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
@@ -132,7 +132,6 @@ WHERE p.payload#>'{perceived,${field}}' IS NOT NULL`),
     ignite,
     advance,
     memories,
-    settle,
     sql,
     light: () => act("lit", "visitor.sense", { action: { kind: "light", target: lamp } }),
   };
