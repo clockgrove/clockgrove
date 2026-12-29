@@ -1,0 +1,66 @@
+// package-export: *
+import { decodeOpaqueId, type WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import { sensesOf, visitorsOf } from "./bodies.js";
+import { type LivingScene, livingLook } from "./living-look.js";
+import type { VisitorMap } from "./map.js";
+import { lookAsVisitor } from "./scene.js";
+import { nameReading } from "./things.js";
+
+/** The media factory reads a game answer. A living world has no turn or score to report.
+ * The caller supplies only visitors the observer recognises. */
+export function livingTurnAnswer(
+  { view, ways, residents, made, lighting, carried }: LivingScene,
+  worldId: WorldState["worldId"],
+  personaId: WorldPersonaId,
+  moves: number,
+  visitors: readonly { readonly id: string; readonly name: string; readonly kind: "visitor" }[],
+) {
+  return {
+    gameId: worldId,
+    guestId: personaId,
+    turn: 0,
+    moves,
+    score: 0,
+    outcome: "playing",
+    look: {
+      ...view,
+      exits: ways,
+      entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
+    },
+    light: lighting.light,
+    ...(lighting.lightLeft && { lightLeft: lighting.lightLeft }),
+    inventory: carried,
+    people: [
+      ...visitors,
+      ...view.entities.flatMap(({ id, name, ...item }) =>
+        residents.has(id) ? [{ id, name, ...nameReading(item), kind: "inhabitant" as const }] : [],
+      ),
+    ],
+  };
+}
+
+/** Observe each space independently at genesis. No join, travel, discovery or lighting action
+ * should affect the next view. Keep the space id even for darkness and entry refusals. */
+export function* newcomerTurns(state: WorldState, policy: VisitorMap) {
+  const bodies = visitorsOf(state);
+  const observer = {
+    personaId: decodeOpaqueId("scene-newcomer", "WorldPersonaId"),
+    senses: sensesOf(bodies, undefined),
+  };
+  const possessions = bodies.held();
+  for (const { id } of policy.spaces) {
+    const anchor = decodeOpaqueId(id, "SpaceId");
+    const view = lookAsVisitor(policy, anchor, state, possessions, observer);
+    if (!view.ok) {
+      yield { spaceId: anchor, ...view };
+      continue;
+    }
+    const scene = livingLook({ state, sight: { policy, anchor, observer, possessions }, view });
+    yield {
+      spaceId: anchor,
+      ok: true as const,
+      answer: livingTurnAnswer(scene, state.worldId, observer.personaId, 0, []),
+    };
+  }
+}
