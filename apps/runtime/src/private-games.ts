@@ -58,9 +58,7 @@ import {
   OPEN_WITHIN_S,
   readMediaSettings,
   sendFields,
-  worldDigest,
 } from "./media-desk.js";
-import { MEDIA_GONE_ROUTE } from "./media-gone.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
@@ -71,13 +69,10 @@ import {
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import {
   answerGameMedia,
-  type ForgetGone,
-  finishDeskJob,
   gameMediaRoute,
   openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
-import { everBrought, gameSender } from "./private-game-media-store.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   changedAnswer,
@@ -202,7 +197,7 @@ const rules = new Map(
     empty: "A holder with something in it",
     mixed: "One substance in a holder",
     "burned-away": "A thing not burned to ash",
-    absent: "A photo or recording of the visitor's own that passed the desk",
+    absent: "A photo or recording of the visitor's own that passed the checks",
     "not-media": "A photo, a recording or a film",
     unplayable: "A photo or recording to show or play",
     "no-player": "What it takes to play a recording",
@@ -534,7 +529,7 @@ export function action(value: unknown): GameAction | undefined {
       if (fields === 2 && "objectId" in value)
         return { kind, objectId: decodeOpaqueId(value.objectId, "ObjectId") };
       return;
-    // The caller names only their item: what passed the desk is read from the world's own record.
+    // The caller names only their item: what passed the checks is read from the world's own record.
     case "bring":
       if (fields === 2 && named(value, "item") && ITEM_ID.test(value.item))
         return { kind, item: value.item };
@@ -1416,7 +1411,7 @@ export function openPrivateGames(options: {
     // The session a stored deletion left, and the journal it stands at.
     let left: { journal: readonly GameEvent[]; session: Session } | undefined;
     return {
-      withdraw(journal: GameEvent[], thing: string, by: "bringer" | "owner" | "desk") {
+      withdraw(journal: GameEvent[], thing: string, by: "bringer" | "owner") {
         const game = resumed(gameId, issuer, journal);
         if (!game.withdraw?.(thing, by)) return undefined;
         const after = game.snapshot().journal;
@@ -1429,32 +1424,6 @@ export function openPrivateGames(options: {
         notify(gameId);
       },
     };
-  }
-
-  /** Forgets an item the desk no longer keeps, with the thing it became, as its bringer would. */
-  const forgetGone: ForgetGone = ({ gameId, viewer, world, subject: item }) => {
-    const { withdraw, stored } = takingOut(gameId, viewer);
-    const held = store.media.holder(gameId, item);
-    // The game went, and its media with it.
-    if (!held) return true;
-    store.eraseMedia(gameId, held, world, (journal) =>
-      everBrought(journal, item) ? withdraw(journal, held.thing, "desk") : undefined,
-    );
-    stored();
-    return true;
-  };
-
-  /** The media desk's own message that it no longer keeps an item one of these games has. */
-  async function mediaGone(request: Request): Promise<Response> {
-    const desk = options.mediaDesk;
-    const token = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-    const message = token && (await desk?.signer.gone(token));
-    const sender = message && gameSender(message.sender);
-    if (!desk || !sender || message.world !== (await worldDigest(options.scope)))
-      return json({ error: "invalid_request" }, 401);
-    const job = store.media.gone(sender.gameId, sender.viewer, message.item);
-    if (!job) return json({ error: "media_item_not_found" }, 404);
-    return json({ gone: true, finished: await finishDeskJob(store, desk, job, forgetGone) }, 200);
   }
 
   /** As in the shared world: the pack grants its guests media, a member's token its bearer. */
@@ -1482,7 +1451,7 @@ export function openPrivateGames(options: {
     }
   }
 
-  /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
+  /** Media routes for one game, for its players and, to delete, the world's owner. */
   async function mediaRoute(
     request: Request,
     verifier: TrustedIssuers,
@@ -1535,8 +1504,8 @@ export function openPrivateGames(options: {
     if (!desk && route !== "open")
       return json(
         {
-          error: "media_desk_off",
-          reason: "This world has no media desk, so it can't take files.",
+          error: "media_uploads_off",
+          reason: "This world isn't taking files.",
         },
         503,
       );
@@ -1616,7 +1585,6 @@ export function openPrivateGames(options: {
     const { pathname: path, searchParams } = new URL(request.url);
     const media = gameMediaRoute(path);
     if (media) return mediaRoute(request, verifier, inspectOwner, media);
-    if (path === MEDIA_GONE_ROUTE && request.method === "POST") return mediaGone(request);
     // Public requests select a view. Only the private MCP binding can pass a saved act.
     const internal = /^\/internal\/turn-media\/([a-f0-9-]{36})\/(preferences|render)$/u.exec(path);
     const turn = internal ?? /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/turn$/u.exec(path);
@@ -3176,7 +3144,6 @@ export function openPrivateGames(options: {
   return {
     issuers,
     keys,
-    forgetGone,
     /** Answers every request that waits for news as if its time were up, until `on` is false. */
     pause(on: boolean) {
       closing = on;

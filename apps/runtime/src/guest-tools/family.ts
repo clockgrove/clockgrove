@@ -134,7 +134,6 @@ export interface GuestPlay {
     path: string,
     token: string,
     body: Fields,
-    ticket?: string,
   ) => Promise<{
     readonly status: number;
     readonly body: unknown;
@@ -173,7 +172,6 @@ export interface GuestTalk {
     resident: Fields,
     text: string,
     talkId?: string,
-    ticket?: string,
   ) => Promise<Fields>;
 }
 

@@ -18,6 +18,7 @@ import {
   type LocalWorldReady,
   runLocalWorld,
 } from "../local/world.js";
+import { sweepPlayerMedia } from "../src/expired-media.js";
 import { eventClient } from "./guest-shared-world.js";
 import type { standInDesk } from "./media-desk-stand-in.js";
 import { withClient } from "./world-fixture.js";
@@ -49,9 +50,9 @@ async function lighthouse(bringing: object, mobility?: object): Promise<string> 
 }
 
 export interface MediaWorld {
+  cleanup(): Promise<void>;
   readonly live: LocalWorldReady;
-  /** The world's name to the desk: the local origin and a digest of its tenant and world ids. */
-  readonly name: string;
+
   readonly logs: readonly string[];
   readonly withSqlClient: <T>(operation: Parameters<typeof withClient<T>>[1]) => Promise<T>;
   readonly sql: (query: string) => Promise<string>;
@@ -112,7 +113,7 @@ export async function exchange(url: string, init: RequestInit): Promise<Answer> 
   }
 }
 
-/** A real dev:world (PostgreSQL, workerd, HTTP and /mcp) with a stand-in desk, for one journey. */
+/** A real dev:world (PostgreSQL, workerd, HTTP and /mcp) with a recorded check slot, for one journey. */
 export async function mediaWorld(
   desk: Awaited<ReturnType<typeof standInDesk>>,
   bringing: object,
@@ -135,10 +136,7 @@ export async function mediaWorld(
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: (line) => logs.push(line),
-        mediaDesk: {
-          desk: JSON.parse(desk.settings.MEDIA_DESK),
-          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-        },
+        playerMedia: desk.playerMedia,
         ...options,
       },
       ready.resolve,
@@ -147,8 +145,7 @@ export async function mediaWorld(
     try {
       const live = await Promise.race([ready.promise, running]);
       if (!live) throw new Error("dev:world stopped before ready");
-      const { tenantId, worldId } = live.scope;
-      const digest = createHash("sha256").update(`${tenantId}\0${worldId}`).digest("hex");
+
       const ask = async (credential: string | undefined, route: string, init: RequestInit) => {
         return exchange(`${live.origin}/v1/runtime/media/${route}`, {
           ...init,
@@ -156,9 +153,15 @@ export async function mediaWorld(
         });
       };
       await journey({
+        async cleanup() {
+          await sweepPlayerMedia(
+            (run) => withClient(fixture.environment, run),
+            desk.playerMedia.bucket,
+          );
+        },
         live,
         logs,
-        name: `clockgrove-local#world-${digest}`,
+
         withSqlClient: (operation) => withClient(fixture.environment, operation),
         sql: async (query) =>
           (await database.psqlQuery(fixture.tools, fixture.environment, query)).trim(),

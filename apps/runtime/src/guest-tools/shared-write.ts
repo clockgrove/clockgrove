@@ -1,5 +1,5 @@
 import { WRITING_LENGTH } from "@clockgrove/application";
-import { text, ticket } from "./schema.js";
+import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
@@ -11,9 +11,6 @@ defineSharedTool({
     token: text,
     target: text,
     text: { type: "string", minLength: 1, maxLength: WRITING_LENGTH },
-    ticket,
   },
-  optional: ["ticket"],
-  run: (shared, args) =>
-    shared.act(args.token!, "write", { target: args.target, text: args.text }, args.ticket),
+  run: (shared, args) => shared.act(args.token!, "write", { target: args.target, text: args.text }),
 });

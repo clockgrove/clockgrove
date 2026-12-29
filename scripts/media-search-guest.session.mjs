@@ -11,17 +11,13 @@ import { services } from "./media-search-services.mjs";
 for (const search of ["room", "world"]) {
   it(`finds a timed recording through guest MCP with ${search} scope and keeps play available`, async () => {
     const { desk, server, secret, stop, requests } = await services();
-    const settings = {
-      MEDIA_DESK: JSON.stringify({ url: desk.url, publicKey: desk.tickets.deskPublicKey }),
-      MEDIA_DESK_SIGNING_JWK: JSON.stringify(desk.worldSigningKey),
-    };
     const bringing = {
       level: "full",
       ...(search === "world" && { search }),
       recording: { becomes: "a tape", needsPlayer: false, perVisitor: 2, worldTotal: 3 },
     };
     await mediaWorld(
-      { settings },
+      desk,
       bringing,
       async ({ live, app, withSqlClient }) => {
         const guest = await app();

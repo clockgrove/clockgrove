@@ -57,8 +57,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
               more. A request it covers is refused unless the token carries the claim it needs.
 
 Set WORLD_MEDIA to {} for drawings or supply the JSON settings in docs/protocols/settings.md.
-With MEDIA_DESK and MEDIA_DESK_SIGNING_JWK set, as docs/protocols/media-desk.md gives them, players
-can bring photos and recordings through that media desk, into the shared world and private games.
+Set PLAYER_MEDIA to the JSON check settings to accept player files.
 
 Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
 terminal stops it. Restart with the same options to resume from saveDirectory.
@@ -70,7 +69,7 @@ else await launch();
 async function launch() {
   let options;
   let refereeScript;
-  let mediaDesk;
+  let playerMedia;
   let mediaFactory;
   let executable;
   try {
@@ -122,16 +121,7 @@ async function launch() {
     if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
     mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
     delete process.env.WORLD_MEDIA;
-    if (process.env.MEDIA_DESK) {
-      try {
-        mediaDesk = {
-          desk: JSON.parse(process.env.MEDIA_DESK),
-          signingKey: JSON.parse(process.env.MEDIA_DESK_SIGNING_JWK ?? ""),
-        };
-      } catch {
-        throw new Error("MEDIA_DESK needs MEDIA_DESK_SIGNING_JWK beside it, and both must be JSON");
-      }
-    }
+    if (process.env.PLAYER_MEDIA) playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
     if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
       throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
@@ -227,8 +217,7 @@ async function launch() {
   delete process.env.VERCEL_AI_GATEWAY_API_KEY;
   const {
     CLOCKGROVE_TEST_DATABASE_SERVER: _testServer,
-    MEDIA_DESK: _desk,
-    MEDIA_DESK_SIGNING_JWK: _signingKey,
+    PLAYER_MEDIA: _files,
     ...environment
   } = process.env;
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
@@ -239,7 +228,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory, executable });
+  world.send({ gatewayKey, refereeScript, playerMedia, mediaFactory, executable });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -296,7 +285,7 @@ async function child(options) {
           mediaCommand: (job, frame, options) =>
             runMedia(job, frame, { ...options, executable: startup.executable }),
         }),
-        ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
+        ...(startup.playerMedia && { playerMedia: startup.playerMedia }),
       },
       (ready) => !stopping && process.send?.(ready),
       stop,

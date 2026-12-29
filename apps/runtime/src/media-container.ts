@@ -114,11 +114,17 @@ export async function checkUpload(
   policy: object,
   file: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  completed?: () => void,
 ) {
   signal.throwIfAborted();
   const header = new TextEncoder().encode(JSON.stringify(policy) + "\n");
   const reader = file.getReader();
-  const stop = () => void reader.cancel().catch(() => undefined);
+  let stopped = false;
+  const stop = () => {
+    // Cancelling a pending read also returns done, without reaching file EOF.
+    stopped = true;
+    void reader.cancel().catch(() => undefined);
+  };
   signal.addEventListener("abort", stop, { once: true });
   try {
     const body = new ReadableStream<Uint8Array>({
@@ -127,8 +133,11 @@ export async function checkUpload(
       },
       async pull(controller) {
         const { done, value } = await reader.read();
-        if (done) controller.close();
-        else controller.enqueue(value);
+        if (done) {
+          signal.throwIfAborted();
+          controller.close();
+          if (!stopped) completed?.();
+        } else controller.enqueue(value);
       },
       cancel: stop,
     });
