@@ -1174,6 +1174,7 @@ export class PostgreSqlCommandOwner {
               scope,
               context,
               head: state.coveredHeadSequence,
+              stored: state,
               state: stored,
               sight: await this.visitorSight(read),
               person: (id) => publicVisitor(stored, id),
@@ -1412,7 +1413,7 @@ export class PostgreSqlCommandOwner {
       "authorization" | "resources" | "visitor" | "watching"
     > & {
       readonly playerNames?: ReadonlyMap<string, string> | undefined;
-      readonly state: {
+      readonly state: HydratedWorldOwner | {
         readonly document: { readonly state: WorldState };
         readonly coveredHeadSequence: bigint;
         readonly clockPolicy?:
@@ -1450,7 +1451,7 @@ export class PostgreSqlCommandOwner {
       ...(!watching && { roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
-    }, { reader: this.reader, context });
+    }, { reader: this.reader, context, ...("partitionId" in state && { stored: state }) });
     const fields = await lookFields(look);
     await onSeen?.(visitor.partitionId, state.coveredHeadSequence);
     return {

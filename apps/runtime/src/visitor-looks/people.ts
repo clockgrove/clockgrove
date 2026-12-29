@@ -49,12 +49,13 @@ const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,
-  { reader, context }: Pick<SightedRead, "reader" | "context">,
+  { reader, context, stored }: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
 ): Promise<T & Look> {
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
   const introductions = new Set<string>([visitor.personaId]);
-  if (!look.watching && context.privacyCeiling.allowedCategories.includes("public_scene")) {
+  if (!look.watching && context.privacyCeiling.allowedCategories.includes("public_scene") &&
+    (!stored || stored.document.state.visitors?.some(body => body.personaId !== visitor.personaId))) {
     const since = await visitorSince(client, authorization, visitor);
     if (since !== undefined && since <= head) {
       const { tenantId, worldId, timelineId, spaceId } = visitor;
@@ -65,22 +66,25 @@ export async function recognisedLook<T extends Look>(
         connectionVersion: 1,
         audience: { tenantId, worldId, timelineId, spaceId, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
       }, {
+        ...(stored && { stored }),
         after: since > 0n ? since - 1n : 0n,
         describe: false,
         cues: [],
         guestEvidence: {
           page: { through: head, complete: () => false },
-          sawPlayer(id) { introductions.add(id); },
+          introduced(id) { introductions.add(id); },
           joined() {
             introductions.clear();
             introductions.add(visitor.personaId);
           },
-          perceived(frame, _sequence, source, _category, subject, _said, people) {
+          perceived(frame, _sequence, source, category, subject, _said, people) {
             if (frame.detailLevel !== "full") return;
             if (frame.modality === "sound" && !senses.includes("hearing")) return;
             if ("speech" in frame && frame.speech && !source.residentSpeaker)
               introductions.add(frame.speech.speakerPersonaId);
             if (subject) introductions.add(subject.personId);
+            // Joint actions can give a helper an anonymous “Someone” even with a known load.
+            if (category === "together") return;
             for (const one of people ?? [])
               if (one.kind === "persona") introductions.add(one.personaId);
           },

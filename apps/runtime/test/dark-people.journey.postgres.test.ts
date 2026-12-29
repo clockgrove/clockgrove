@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 23
 // test-claim: A silent player is absent from a dark roster, ownership and leadership until heard.
 // test-reason: Private leadership and visitor memory meet at the running world's look route.
 import { expect, it } from "vitest";

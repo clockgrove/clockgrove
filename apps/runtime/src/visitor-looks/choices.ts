@@ -52,6 +52,7 @@ export async function choices(
   read: Pick<
     SightedRead,
     | "reader"
+    | "stored"
     | "client"
     | "authorization"
     | "visitor"

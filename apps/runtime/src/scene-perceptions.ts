@@ -868,7 +868,8 @@ export async function readScenePerceptions(
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
-      sawPlayer?(id: string): void;
+      /** A player met in the light or named in a direct exchange. */
+      introduced?(id: string): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
         frame: ScenePerception,
@@ -1713,12 +1714,14 @@ export async function readScenePerceptions(
           spaceId,
           detailLevel: "full",
           description: clipped(description),
-        }, undefined, undefined, [personaHolder(hold.asker.personaId), hold.helper]);
+        });
+        request.guestEvidence?.introduced?.(hold.asker.personaId);
+        if (hold.helper.kind === "persona") request.guestEvidence?.introduced?.(hold.helper.personaId);
       }
     }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    const saw = request.guestEvidence?.sawPlayer;
+    const saw = request.guestEvidence?.introduced;
     if (saw && !dark && placeIn(at) && (await sees()) &&
         (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
       for (const body of at.visitors ?? [])
@@ -1895,9 +1898,11 @@ export async function readScenePerceptions(
             ...(shown && { targetId: shown.id }),
           },
           { personId: from.personaId, placeId: gift.spaceId },
-          undefined,
-          [personaHolder(to.personaId)],
         );
+        if (involved) {
+          request.guestEvidence?.introduced?.(from.personaId);
+          request.guestEvidence?.introduced?.(to.personaId);
+        }
       }
     }
     const tellChange = (
@@ -2968,7 +2973,7 @@ export async function readScenePerceptions(
         },
         undefined,
         undefined,
-        unknown || !knownPeople ? [] : people,
+        unknown ? [] : people,
       );
       continue;
     }

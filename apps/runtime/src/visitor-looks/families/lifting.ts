@@ -76,7 +76,7 @@ declare module "../family.js" {
   }
 }
 
-type LiftView = Pick<Look, "state" | "person"> & {
+type LiftView = Pick<Look, "state" | "person" | "introductions"> & {
   view: Pick<Look["view"], "spaceId">;
   visitor: Pick<Look["visitor"], "personaId" | "worldMembershipId">;
   authorization: Pick<Look["authorization"], "principalId">;
@@ -137,6 +137,7 @@ export const liftingLookFamily = {
         state,
         resources,
         person,
+        introductions,
         visitor,
         authorization,
         sight: { policy, observer },
@@ -157,7 +158,7 @@ export const liftingLookFamily = {
         const participant = (one: Holder): Participant | undefined => {
           if (one.kind === "persona") {
             const { id, name } = person(one.personaId);
-            return { id, name: recognise || isSelf(one) ? name : "Someone" };
+            return { id, name: recognise || isSelf(one) || introductions?.has(id) ? name : "Someone" };
           }
           const character = identifiableItem(policy, observer, one.objectId, lit);
           return character && { id: character.id, name: character.name };
