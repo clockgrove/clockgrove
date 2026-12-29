@@ -7,9 +7,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
-import { RADIO, tone } from "../../media-desk/test/radio-desk.js";
 // @ts-expect-error -- repository-local command fixture.
 import { ambience } from "../../media-factory/test/fixture.mjs";
+import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
 import { localMedia } from "../local/media.js";
 import { mediaSlot } from "../src/media-container.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";

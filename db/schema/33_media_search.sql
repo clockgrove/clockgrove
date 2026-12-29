@@ -1,6 +1,6 @@
 -- The external document id must survive a lost put answer and even world purge until
--- GroveIndex proves erasure. Keep no desk, tenant, world, timeline or room id here.
--- The destination digest uses the desk's worldIssuer encoding.
+-- GroveIndex proves erasure. Keep no tenant, world, timeline or room id here.
+-- The destination digest uses the world's issuer encoding.
 CREATE TABLE clockgrove.media_search_items (
   destination bytea NOT NULL, thing text NOT NULL, room_digest bytea,
   missing boolean NOT NULL DEFAULT false, restore_id text, removal_sent boolean NOT NULL DEFAULT false,
@@ -27,7 +27,7 @@ BEGIN
   -- The committed bring is itself the durable dispatch. A receipt alone never qualifies.
   INSERT INTO clockgrove.media_search_items (destination,thing)
     SELECT target,e.payload->>'objectId'
-    FROM clockgrove.events e JOIN clockgrove.media_desk_items m
+    FROM clockgrove.events e JOIN clockgrove.media_items m
       ON (m.tenant_id,m.world_id,m.item_id)=(t,w,e.payload->>'mediaId')
     WHERE e.tenant_id=t AND e.world_id=w AND e.event_type='visitor.brought'
       AND m.state<>'erased' AND (m.kind='photo' OR m.times IS NOT NULL)
@@ -42,7 +42,7 @@ BEGIN
       AND (s.claim IS NULL OR s.checked_at < statement_timestamp() - interval '5 minutes')
     -- Submit local deletions first. Physical compaction can wait in the ordinary rotation.
     ORDER BY (NOT s.removal_sent AND NOT EXISTS (
-      SELECT FROM clockgrove.events e JOIN clockgrove.media_desk_items m
+      SELECT FROM clockgrove.events e JOIN clockgrove.media_items m
         ON (m.tenant_id,m.world_id,m.item_id)=(t,w,e.payload->>'mediaId')
       WHERE e.tenant_id=t AND e.world_id=w AND e.event_type='visitor.brought'
         AND e.payload->>'objectId'=s.thing AND m.state<>'erased'
@@ -58,7 +58,7 @@ BEGIN
     WHERE e.tenant_id=t AND e.world_id=w AND e.event_type='visitor.brought'
       AND e.payload->>'objectId'=c.thing ORDER BY e.journal_position LIMIT 1
   ) brought ON true
-  LEFT JOIN clockgrove.media_desk_items m
+  LEFT JOIN clockgrove.media_items m
     ON (m.tenant_id,m.world_id,m.item_id)=(t,w,brought.payload->>'mediaId')
   CROSS JOIN LATERAL (
     SELECT coalesce(array_agg(DISTINCT field #>> '{1,1}' ORDER BY field #>> '{1,1}'),
@@ -88,8 +88,8 @@ BEGIN
   IF NOT FOUND THEN RETURN; END IF;
 
   IF result='missing' AND confirmed THEN
-    INSERT INTO clockgrove.media_desk_gone (tenant_id,world_id,item_id,principal_id)
-      SELECT t,w,m.item_id,m.principal_id FROM clockgrove.events e JOIN clockgrove.media_desk_items m
+    INSERT INTO clockgrove.media_gone (tenant_id,world_id,item_id,principal_id)
+      SELECT t,w,m.item_id,m.principal_id FROM clockgrove.events e JOIN clockgrove.media_items m
         ON (m.tenant_id,m.world_id,m.item_id)=(t,w,e.payload->>'mediaId')
       WHERE e.tenant_id=t AND e.world_id=w AND e.event_type='visitor.brought'
         AND e.payload->>'objectId'=named AND m.state<>'erased'

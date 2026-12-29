@@ -11,12 +11,12 @@ import {
   type MediaUploadRow,
   type MediaUploads,
   type MediaWorld,
-} from "./media-desk.js";
+} from "./player-media-intake.js";
 import type { GameSql, SqlValue } from "./private-game-store.js";
 
 type Row = Record<string, SqlValue>;
 
-export const deskSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
+export const gameSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
 const FIRST_RETRY_MS = 60 * 1000;
 const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
 /** What a deleted item's words leave behind in what a player's app reported of its model calls. */
@@ -43,7 +43,7 @@ export function openGameMediaStore(
       viewer TEXT NOT NULL, notice TEXT NOT NULL, PRIMARY KEY (game_id, viewer)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS game_media_tickets (
-      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      game_id TEXT NOT NULL,
       id TEXT NOT NULL, viewer TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
       outcome TEXT, item TEXT, issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       PRIMARY KEY (game_id, id)
@@ -57,16 +57,14 @@ export function openGameMediaStore(
       shown_at INTEGER, erased_through INTEGER,
       PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
     ) STRICT;
-    -- Reserve cleanup before writing bytes. Committing the item cancels this reservation.
-    CREATE TABLE IF NOT EXISTS media_desk_jobs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL,
-      game_id TEXT NOT NULL, viewer TEXT NOT NULL, tenant_id TEXT NOT NULL, world_id TEXT NOT NULL,
-      attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, UNIQUE (kind, subject)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS media_desk_jobs_next ON media_desk_jobs(next_at);
+    -- Erase records outlive their game. Only these internal rows use the erase: prefix.
+    -- For them outcome/item identify the tenant/world and issued_at/expires_at hold
+    -- the attempt count and next due time. No player status query includes them.
+    CREATE INDEX IF NOT EXISTS game_media_due ON game_media_tickets(expires_at) WHERE state='erase';
     CREATE TRIGGER IF NOT EXISTS games_leave_media BEFORE DELETE ON games BEGIN
-      INSERT OR IGNORE INTO media_desk_jobs(kind,subject,game_id,viewer,tenant_id,world_id,attempts,next_at)
-        SELECT 'erase',item,game_id,viewer,tenant_id,world_id,0,0 FROM game_media
+      DELETE FROM game_media_tickets WHERE game_id=OLD.id AND state<>'erase';
+      INSERT OR IGNORE INTO game_media_tickets
+        SELECT game_id,'erase:'||item,viewer,kind,'erase',tenant_id,world_id,0,0 FROM game_media
         WHERE game_id = OLD.id AND state <> 'erased';
     END;
   `);
@@ -78,10 +76,10 @@ export function openGameMediaStore(
     first("SELECT * FROM game_media WHERE game_id = ? AND item = ?", id, item);
   function queue(item: string, gameId: string, viewer: string, world: MediaWorld, at: number) {
     db.query(
-      `INSERT INTO media_desk_jobs(kind,subject,game_id,viewer,tenant_id,world_id,attempts,next_at)
-       VALUES ('erase', ?, ?, ?, ?, ?, 0, ?) ON CONFLICT(kind,subject) DO UPDATE SET next_at=excluded.next_at`,
-      item,
+      `INSERT INTO game_media_tickets VALUES (?, 'erase:'||?, ?, 'erase', 'erase', ?, ?, 0, ?)
+       ON CONFLICT(game_id,id) DO UPDATE SET expires_at=excluded.expires_at`,
       gameId,
+      item,
       viewer,
       world.tenantId,
       world.worldId,
@@ -98,7 +96,7 @@ export function openGameMediaStore(
   });
   const upload = (id: string, viewer: string, uploadId: string) =>
     first(
-      "SELECT * FROM game_media_tickets WHERE game_id = ? AND viewer = ? AND id = ?",
+      "SELECT * FROM game_media_tickets WHERE state <> 'erase' AND game_id = ? AND viewer = ? AND id = ?",
       id,
       viewer,
       uploadId,
@@ -333,8 +331,8 @@ export function openGameMediaStore(
             const refusal = noRoom(id, viewer, kind, limits, time);
             if (refusal) return refusal;
             db.query(
-              `DELETE FROM game_media_tickets WHERE game_id = ? AND viewer = ? AND id IN (
-                 SELECT id FROM game_media_tickets WHERE game_id = ? AND viewer = ?
+              `DELETE FROM game_media_tickets WHERE state <> 'erase' AND game_id = ? AND viewer = ? AND id IN (
+                 SELECT id FROM game_media_tickets WHERE state <> 'erase' AND game_id = ? AND viewer = ?
                    AND (state <> 'checking' OR expires_at <= ?)
                  ORDER BY issued_at DESC, id LIMIT -1 OFFSET ?)`,
               id,
@@ -359,7 +357,7 @@ export function openGameMediaStore(
           access(() =>
             db
               .query(
-                `SELECT * FROM game_media_tickets WHERE game_id = ? AND viewer = ?
+                `SELECT * FROM game_media_tickets WHERE state <> 'erase' AND game_id = ? AND viewer = ?
                  ORDER BY issued_at DESC, id LIMIT ?`,
                 id,
                 viewer,
@@ -439,41 +437,52 @@ export function openGameMediaStore(
           id,
           uploadId,
         );
-        db.query("DELETE FROM media_desk_jobs WHERE subject=?", item);
+        db.query("DELETE FROM game_media_tickets WHERE game_id=? AND id='erase:'||?", id, item);
       });
     },
     due(limit: number): Removal[] {
       return access((time) =>
         db
           .query(
-            "SELECT * FROM media_desk_jobs WHERE next_at <= ? ORDER BY next_at, id LIMIT ?",
+            "SELECT rowid AS job_id, substr(id,7) AS subject, game_id, viewer, outcome AS tenant_id, item AS world_id FROM game_media_tickets WHERE state='erase' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?",
             time,
             limit,
           )
           .map((job) => ({
-            id: Number(job.id),
+            id: Number(job.job_id),
             item: String(job.subject),
-            sender: deskSender(String(job.game_id), String(job.viewer)),
+            sender: gameSender(String(job.game_id), String(job.viewer)),
             world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
           })),
       );
     },
     next(): number | undefined {
-      const next = first("SELECT min(next_at) AS next FROM media_desk_jobs")?.next;
+      const next = first(
+        "SELECT min(expires_at) AS next FROM game_media_tickets WHERE state='erase'",
+      )?.next;
       return next == null ? undefined : Number(next);
     },
     done(job: Removal) {
-      db.query("DELETE FROM media_desk_jobs WHERE id = ?", job.id);
+      db.query(
+        "DELETE FROM game_media_tickets WHERE rowid = ? AND id='erase:'||?",
+        job.id,
+        job.item,
+      );
     },
     retry(job: Removal) {
       const attempts = Number(
-        first("SELECT attempts FROM media_desk_jobs WHERE id = ?", job.id)?.attempts ?? 0,
+        first(
+          "SELECT issued_at AS attempts FROM game_media_tickets WHERE rowid = ? AND id='erase:'||?",
+          job.id,
+          job.item,
+        )?.attempts ?? 0,
       );
       const wait = Math.min(FIRST_RETRY_MS * 2 ** Math.min(attempts, 20), LAST_RETRY_MS);
       db.query(
-        "UPDATE media_desk_jobs SET attempts = attempts + 1, next_at = ? WHERE id = ?",
+        "UPDATE game_media_tickets SET issued_at = issued_at + 1, expires_at = ? WHERE rowid = ? AND id='erase:'||?",
         now() + wait,
         job.id,
+        job.item,
       );
     },
   };

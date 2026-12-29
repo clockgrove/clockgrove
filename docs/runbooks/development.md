@@ -261,7 +261,7 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 
 Pass `--media-file style.json` for [a look and its base64 files](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
 
-It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
+It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
 pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]

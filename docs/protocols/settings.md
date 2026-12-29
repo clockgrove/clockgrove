@@ -30,7 +30,7 @@ The SDK exports decodeSettingsView, decodeDeliveryConsentView and decodeActorMut
 
 ## Turn media
 
-Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](media-desk.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private games have [the same choices](private-games/media.md).
+Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](player-media.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private games have [the same choices](private-games/media.md).
 
 For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. The packaged CLI fetches its matching factory when you enable media.
 
@@ -59,4 +59,4 @@ Add the contents of the author's `picture/look.json` as `look` and map its relat
 
 To use your recordings, put the contents of `sounds/set.json` in `set` beside `look` in `mediaFactory` or local `WORLD_MEDIA`. For example, if a place in `look.radio.places` has `"ambience": "quiet-hut"`, add `"set": {"quiet-hut": "hut.wav"}` and put the base64 recording under `hut.wav` in the same `files` map as the picture assets. Planning and local startup reject missing files. The set replaces the ready-made sounds for radio plays, ambience and memories. Omit it to keep the ready-made set. Supplied sounds cost nothing to generate. Missing sound names can still trigger paid generation.
 
-On Cloudflare the deploy token needs Containers Edit. Check the cap with `pnpm world:deploy --world <dir> --environment <name> --plan`. The world Worker starts a private container on demand and stops it after five quiet minutes. The world's assets bucket holds the look, set and files by digest so a rollback can use the same inputs. Player uploads have [separate consent and settings](media-desk.md#sending-a-file).
+On Cloudflare the deploy token needs Containers Edit. Check the cap with `pnpm world:deploy --world <dir> --environment <name> --plan`. The world Worker starts a private container on demand and stops it after five quiet minutes. The world's assets bucket holds the look, set and files by digest so a rollback can use the same inputs. Player uploads have [separate consent and settings](player-media.md#sending-a-file).

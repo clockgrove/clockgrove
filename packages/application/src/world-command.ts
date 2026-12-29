@@ -477,11 +477,11 @@ export function executeEcologyControl(
   return runWorldCommand(trustedRequest(request, command), ports, control);
 }
 
-/** The world's own command that takes out a brought thing the media desk no longer keeps. */
+/** The world's own command that takes out a brought thing the world no longer keeps. */
 export const MEDIA_WITHDRAWAL = "MediaWithdrawal";
 
 /**
- * Host-only: takes `thing` out of the world as its system principal, once its desk item is gone and
+ * Host-only: takes `thing` out of the world as its system principal, once its media item is gone and
  * its words are forgotten (issue 1930). The journal checks both under the partition's lock. `attempt`
  * makes each try a command of its own, so one refused is not the answer for ever.
  */
@@ -513,7 +513,7 @@ export function executeMediaWithdrawal(
     },
     attribution: {
       principalId: authorization.principalId,
-      effectiveActorId: "clockgrove:media-desk",
+      effectiveActorId: "clockgrove:player-media",
       causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
     },
     payload: { schemaVersion: 1, thing },

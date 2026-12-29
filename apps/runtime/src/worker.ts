@@ -202,7 +202,6 @@ import type { JournalInput, JournalPage } from "./journal-inspector.js";
 import { MemoryRuntimeLocalStorage } from "./local-storage.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { McpRuntimePort } from "./mcp.js";
-import type { Openable } from "./media-desk.js";
 import type { ModelCallPage, ModelCallSearch } from "./model-calls.js";
 import type { ModelCostQuery } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
@@ -218,6 +217,7 @@ import {
   personalDetailsJudged,
   personalDetailsSeen,
 } from "./personal-details.js";
+import type { Openable } from "./player-media.js";
 import type {
   PolicyBindingRetirementView,
   PolicyBindingRetireRequest,
@@ -1355,7 +1355,7 @@ export class RuntimeWorker {
     return { id: await writings.id(kind, commandId, words), words };
   }
 
-  /** The torn thing is closed to everyone already; the desk and the world now erase what it held. */
+  /** The torn thing is closed to everyone already; the world now erases what it held. */
   private async eraseTorn({ events }: WorldCommandResult): Promise<void> {
     const torn = events.find(({ type }) => type === VISITOR_USE);
     if (torn)

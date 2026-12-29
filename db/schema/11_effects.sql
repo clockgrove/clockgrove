@@ -809,6 +809,9 @@ CREATE TABLE clockgrove.rerun_budgets (
     limit_microusd bigint NOT NULL CHECK (limit_microusd BETWEEN 0 AND 9007199254740991),
     charged_microusd bigint NOT NULL DEFAULT 0 CHECK (charged_microusd >= 0),
     purpose text NOT NULL DEFAULT 'rerun' CHECK (purpose IN ('rerun','media')),
+    media_refusal text CHECK (media_refusal IN ('credit','key','rate')),
+    media_retry_at timestamptz,
+    media_probe uuid,
     PRIMARY KEY (tenant_id,world_id,purpose),
     FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );

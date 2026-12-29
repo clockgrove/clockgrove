@@ -38,7 +38,7 @@ export {
   withdrawThing,
 } from "@clockgrove/kernel";
 
-/** The command that brings a desk-passed photo or recording into the world, and its event. */
+/** The command that brings a checked photo or recording into the world, and its event. */
 export const VISITOR_BRING = "visitor.bring";
 export const VISITOR_BROUGHT = "visitor.brought";
 /** The command that takes a deleted photo or recording out of the world, and its event. */
@@ -49,7 +49,7 @@ declare module "../family.js" {
   interface VisitorFamilies {
     bringing:
       | {
-          /** The media desk item, which the player passed, to bring into their hands. */
+          /** The world item, which the player passed, to bring into their hands. */
           readonly bring: { readonly item: string };
         }
       | {
@@ -186,14 +186,14 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     const entry = decodeOpaqueId(installed.policy.entrySpaceId, "SpaceId");
     return (anchor) => ({ ok: true, spaceId: anchor ?? entry, transition: null, withdraw });
   },
-  // Taking a deleted thing out follows its deletion at the desk, never a player's words here.
+  // Taking a deleted thing out follows its deletion in the world, never a player's words here.
   offers: ({ passed, policy, state }) =>
     passed.flatMap(({ item, kind }) =>
       policy.bringing && !state.entities.some((entity) => entity.objectId === broughtObjectId(item))
         ? [
             offer(
               { kind: "bring", item },
-              `bring in the ${kind === "photo" ? "photo" : "recording"} you passed at the desk`,
+              `bring in the ${kind === "photo" ? "photo" : "recording"} you successfully uploaded`,
               VISITOR_BRING,
               { item },
             ),

@@ -101,7 +101,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     await submit("join");
     const bring = async (key: string, kind: "photo" | "sound") => {
       const item = randomUUID();
-      await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
+      await sql(`INSERT INTO clockgrove.media_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
         VALUES ('${tenantId}','${worldId}','${item}','${identity.principalId}','${kind}','words','Words of ${key}')`);
       await act(`bring-${key}`, { item }, "visitor.bring");
       return { item, thing: broughtObjectId(item) };
@@ -150,7 +150,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     for (const { thing } of [...brought, kept]) expect(undeleted).toContain(thing);
     const record = await journal(whole.head);
 
-    // The thing stays while the desk still keeps its item, and leaves once that is erased.
+    // The thing stays while the world still keeps its item, and leaves once that is erased.
     expect(
       (await submit("early", { thing: hand.thing }, null, identity, "visitor.withdraw")).value,
     ).toMatchObject({ refusal: { code: "unavailable" } });

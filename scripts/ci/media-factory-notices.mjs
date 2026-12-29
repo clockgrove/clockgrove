@@ -61,7 +61,7 @@ export function stageDependencies(directory, stage, published, metafile) {
         .filter(Boolean);
       if (!texts.length) texts.push(supplemental(key, manifest));
       if (manifest.name === "mpg123-decoder")
-        texts.push(read(root, "apps/media-desk/licenses/mpg123-LICENSE.txt"));
+        texts.push(read(root, "apps/media-factory/licenses/mpg123-LICENSE.txt"));
       sections.set(key, key + " (" + expression + ")\n" + texts.join("\n"));
     }
     return manifest;

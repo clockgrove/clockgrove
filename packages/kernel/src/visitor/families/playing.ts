@@ -9,7 +9,7 @@ import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "../
 type Here = Parameters<typeof resolveVisitorTarget>[2];
 type Media = NonNullable<VisitorMap["entities"][number]["media"]>;
 
-/** What was played: the pack's own words, or a brought thing's desk item and never its words. */
+/** What was played: the pack's own words, or a brought thing's media item and never its words. */
 export type VisitorMediaFact = {
   readonly objectId: ObjectId;
   readonly kind: Media["kind"];

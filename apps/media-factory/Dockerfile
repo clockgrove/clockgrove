@@ -8,7 +8,7 @@ RUN npm install --global "$(node -p "require('./package.json').packageManager.sp
  && pnpm install --frozen-lockfile --ignore-scripts --filter clockgrove-workspace --filter "@clockgrove/media-factory..." \
  && node scripts/feature-lists.mjs \
  && mkdir -p /usr/share/doc/clockgrove-media \
- && cp -r apps/media-desk/NOTICE.md apps/media-desk/licenses LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/clockgrove-media/
+ && cp -r apps/media-factory/NOTICE.md apps/media-factory/licenses LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/clockgrove-media/
 ENV NODE_ENV=production
 USER node
 ENTRYPOINT ["/clockgrove/apps/media-factory/clockgrove-media"]
