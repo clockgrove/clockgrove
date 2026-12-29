@@ -14,6 +14,41 @@ export interface RoleActor {
   material?: string;
 }
 
+export function carryingRules(policy: VisitorPolicy, actors?: ReadonlyMap<string, RoleActor>) {
+  const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  function canCarry(
+    id: string,
+    action:
+      | "pickup"
+      | "give"
+      | "crossSpace"
+      | "placeInContainer"
+      | "removeFromContainer"
+      | "drop" = "pickup",
+  ) {
+    const actor = actors?.get(id);
+    const profile = actor && profiles.get(actor.kind);
+    if (
+      actors &&
+      (!actor?.space ||
+        actor.character ||
+        !profile ||
+        profile.mobility === "anchored" ||
+        (action === "crossSpace" && profile.mobility !== "world"))
+    )
+      return false;
+    return !policy.mobility?.bindings.some((b) =>
+      b.scopeType === "world"
+        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
+        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
+          ((b.scopeType === "object" && b.scopeId === id) ||
+            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
+    );
+  }
+
+  return { profiles, canCarry };
+}
+
 /** Check author-visible roles as soon as the policy is read. Pack validation adds
  * placement, mobility profiles and the processes that supply a burning light. */
 export function checkLivingRoles(
@@ -25,7 +60,7 @@ export function checkLivingRoles(
   actKinds?: readonly string[],
 ) {
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
-  const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  const { profiles, canCarry } = carryingRules(policy, actors);
   const residents = new Set<string>();
   const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
   function resident(id: string, at: string) {
@@ -112,36 +147,6 @@ export function checkLivingRoles(
       if (step.kind === "strike" && step.targetId) resident(step.targetId, at + ".targetId");
     }),
   );
-
-  function canCarry(
-    id: string,
-    action:
-      | "pickup"
-      | "give"
-      | "crossSpace"
-      | "placeInContainer"
-      | "removeFromContainer"
-      | "drop" = "pickup",
-  ) {
-    const actor = actors?.get(id);
-    const profile = actor && profiles.get(actor.kind);
-    if (
-      actors &&
-      (!actor?.space ||
-        actor.character ||
-        !profile ||
-        profile.mobility === "anchored" ||
-        (action === "crossSpace" && profile.mobility !== "world"))
-    )
-      return false;
-    return !policy.mobility?.bindings.some((b) =>
-      b.scopeType === "world"
-        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
-        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
-          ((b.scopeType === "object" && b.scopeId === id) ||
-            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
-    );
-  }
 
   function portable(id: string, at: string, light = false) {
     const entity = entities.get(id);

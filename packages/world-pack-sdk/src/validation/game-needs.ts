@@ -2,7 +2,7 @@ import { amountKind, materialKind, type WorldBehaviorPolicy } from "@clockgrove/
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
-import type { RoleActor } from "./living-roles.js";
+import { carryingRules, type RoleActor } from "./living-roles.js";
 
 /** Physical uses depend on resolved actors and facts, independently of authored toolUses. */
 export function checkGameNeeds(
@@ -97,22 +97,26 @@ export function checkGameNeeds(
     }
   }
   if (policy.tiredness?.easeOnEat) {
-    const hasMeal = policy.entities.some(({ id, visitorUses }) => {
+    const { canCarry } = carryingRules(policy, actors);
+    const hasMeal = policy.entities.some(({ id, visitorUses, heldToolUses }) => {
       const actor = actors.get(id);
-      if (!actor) return false;
-      if (
-        policy.playerNeeds &&
-        actor.resourceKind === "food" &&
-        tools.some((tool) => tool.id === id)
-      )
-        return true;
+      if (!actor?.space) return false;
+      if (policy.playerNeeds && actor.resourceKind === "food" && canCarry(id)) return true;
       if (actor.character && usable("feed", id)) return true;
+      if (!actor.material || !visitorUses?.includes("consume")) return false;
+      const edible =
+        actor.resourceKind === "food" ||
+        (behavior && amountKind(behavior, actor.resourceKind)?.food) ||
+        fact(id, "food");
       return (
-        visitorUses?.includes("consume") &&
-        (actor.resourceKind === "food" ||
-          (behavior && amountKind(behavior, actor.resourceKind)?.food) ||
-          fact(id, "food")) &&
-        policy.entities.some((item) => item.id !== id && item.toolUses?.includes("consume"))
+        edible &&
+        policy.entities.some(
+          (item) =>
+            item.id !== id &&
+            item.toolUses?.includes("consume") &&
+            actors.get(item.id)?.material &&
+            (!heldToolUses?.includes("consume") || canCarry(item.id)),
+        )
       );
     });
     if (!hasMeal && !awaitingProposals)

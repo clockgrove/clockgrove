@@ -261,6 +261,20 @@ it("rejects meal relief without a possible meal", async () => {
   expect(
     await validateWorldPack({ ...pack, manifest: { ...pack.manifest, components } }, ports),
   ).toMatchObject({ ok: true });
+  const anchored = encodeResource({
+    ...policy,
+    tiredness,
+    playerNeeds: {},
+    entities: [{ id: "beacon.larder", name: "Larder", description: "Food." }],
+  });
+  pack.resources["visitors.json"] = anchored;
+  pack.manifest.policies[0]!.sha256 = await ports.sha256(anchored);
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, components } }, ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].tiredness.easeOnEat" },
+  });
   for (const needs of [{}, { playerNeeds: {} }]) {
     expect(
       await validateWorldPack(await source({ ...policy, ...needs, tiredness }, false, true), ports),
