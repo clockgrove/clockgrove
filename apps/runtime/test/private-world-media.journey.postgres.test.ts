@@ -147,6 +147,12 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       ]);
       expect(panels.content).toEqual(strip.content);
       expect(inputs).toHaveLength(6);
+      await call(origin, "/" + gameId + "/act", token, { kind: "drop", objectId: "beacon.hammer" });
+      for (const mcp of [false, true]) {
+        const again = await collect("painting", mcp);
+        expect(again.content[2].text).toContain("Since your last look: you put down Hammer");
+        expect(inputs.at(-1)).toMatchObject({ layout: "band", before: { turn: 3 }, seen: expect.arrayContaining(["beacon.hammer"]) });
+      }
     },
     Date.now,
     factory,

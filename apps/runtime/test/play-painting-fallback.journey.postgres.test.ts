@@ -27,6 +27,10 @@ it("returns the drawing in the answer when the painting reader disagrees", async
         },
         { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) },
       ]);
+      await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
+      expect(inputs).toHaveLength(2);
+      expect(inputs[1]?.making).toBeUndefined();
+      expect(JSON.parse(answers.at(-1)!).content[2].mimeType).toBe("image/png");
     },
     { factory, art: true },
   );

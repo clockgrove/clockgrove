@@ -258,7 +258,7 @@ async function render(
               : { chain: { world: scope.worldId, visitor: holder, moments } }
             : form === "radio" && turn.radio
               ? turn.radio
-              : { answer, ...(!audio && { before: turn.before }) })),
+              : { answer, ...(!audio && { before: turn.before, seen: turn.seen }) })),
       ...(audio && turn.door && { door: true }),
       ...(!turn.privateGame &&
         (form === "painting" || form === "pictures") &&
@@ -290,6 +290,7 @@ async function render(
       failure = why;
     });
   }
+  let kept = false;
   let frame: Uint8Array | undefined;
   const allowed = async () =>
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
@@ -348,9 +349,13 @@ async function render(
       return missing("The world is still making it.");
     }
     if (result.status === "attempted") return missing("This job was already attempted.");
+    kept = result.status === "kept";
     if ("frame" in result) frame = result.frame;
   }
   const result = frame ? unpack(frame, audio, form === "sound", form === "painting") : undefined;
+  // The paid attempt belongs to the scene. Its fallback drawing belongs to one turn.
+  if (kept && form === "painting" && !turn.privateGame && result && !result.painted)
+    return render(factory, turn, "pictures", controller);
   const content = result?.content;
   if (form === "painting" && result?.painted && content) painted?.();
   if (!content) return missing(failure);
