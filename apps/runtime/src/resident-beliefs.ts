@@ -55,6 +55,7 @@ export class PostgreSqlResidentBeliefsInspector {
       if (
         !roles.includes("owner") ||
         roles.includes("actor") ||
+        context.principalId.startsWith("system:") ||
         !context.privacyCeiling.allowedCategories.includes("private_cognition")
       )
         throw new AuthorizationRefusedError("resident inspection requires owner authority");

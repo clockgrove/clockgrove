@@ -2,8 +2,10 @@
 // test-seconds: 20
 // test-claim: Only the owner can inspect a witness's evidence and regard for recognized players.
 // test-reason: Guest actions and owner inspection share a running Worker and PostgreSQL world.
+
 import { decodeResidentBeliefs } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { adminSql } from "./admin-sql.js";
 import { guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 
 it("audits the owner's read of a witness's beliefs and regard", async ({ onTestFinished }) => {
@@ -29,6 +31,11 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     thingId: "beacon.hammer",
   });
   expect(value.outcome).toMatchObject({ status: "committed" });
+  expect((await inspect(world.owner.credential)).status).toBe(403);
+  await adminSql(
+    town.fixture!.environment,
+    `UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect'),privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence","private_cognition"]}' WHERE principal_id IN ('principal-runtime','principal-player')`,
+  );
   const denied = await inspect(world.player.credential);
   expect(denied.status).toBe(403);
   expect(await denied.text()).not.toContain(player.personaId);
@@ -63,6 +70,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
       [JSON.stringify(["resident", actorId])],
     ),
   ).toMatchObject([
+    { principal_id: world.owner.principalId, decision: "deny" },
     { principal_id: world.player.principalId, decision: "deny" },
     { principal_id: world.owner.principalId, decision: "allow", reason_code: "served" },
   ]);
