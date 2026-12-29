@@ -6,9 +6,12 @@ export function isAsh(state: WorldState, id: string) {
   return state.elements?.things[id]?.ash === true;
 }
 
-export function ashUseDenial(state: WorldState, first: string, second: string) {
-  if (isAsh(state, first) || isAsh(state, second))
-    return { ok: false, code: "unusable", reason: "Only ash remains." } as const;
+export const ashReason = "Only ash remains.";
+
+export function ashUseDenial(state: WorldState, first: string, second?: string) {
+  if (isAsh(state, first) || (second !== undefined && isAsh(state, second)))
+    return { ok: false, code: "unusable", reason: ashReason } as const;
+  return undefined;
 }
 
 /** Only the fuel contributes to the residue. Stored units and contents do not. */

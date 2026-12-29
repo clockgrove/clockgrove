@@ -145,6 +145,7 @@ function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayloa
     quantity: payload.quantity,
   };
 }
+
 function waterAvailable(state: WorldState, can: WorldEntity) {
   return !isAsh(state, can.objectId) && can.resource?.kind === "water" ? can.resource.quantity : 0;
 }

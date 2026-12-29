@@ -147,6 +147,7 @@ it("refuses either ash side of a clash in the words of a strike", async () => {
     expect(clash(state)).toEqual(strike);
   }
 });
+
 it("refuses watering with the plot's burned can for both holder and helper", async () => {
   const actorId = "helper",
     plotId = "bed";
@@ -192,6 +193,7 @@ it("refuses watering with the plot's burned can for both holder and helper", asy
   ).toEqual({ ok: false, code: "short", reason: "The watering can at Bed holds less than that." });
   expect(helper(state)).toBe("payload.quantity");
 });
+
 it("gives no keyhole hint for a carried burned key", async () => {
   const {
     partition: { state },
@@ -209,6 +211,7 @@ it("gives no keyhole hint for a carried burned key", async () => {
   });
   expect(tryDoor(burned(state, "key"))).toEqual(tryDoor(state, []));
 });
+
 it("loads a box with only the chair's 100 grams of ash", async () => {
   const wood = (mass: number) => ({
     mass,
@@ -217,25 +220,34 @@ it("loads a box with only the chair's 100 grams of ash", async () => {
     shape: "box" as const,
     breakable: true,
   });
-  const { partition } = await spatialFixture([
-    thing("chair", { physics: wood(10000) }),
-    thing("box", { physics: wood(10) }),
-  ]);
-  const state = burned(partition.state, "chair");
-  const put = decideDamage(
-    policy,
-    { state, possessions: held("chair") },
-    visitor,
-    { kind: "placeInContainer", objectId: id("chair"), containerId: id("box") },
-    "put" as EventId,
-  );
-  if (!put.ok) throw new Error(put.reason);
+  // A wooden box bears ten times its own mass. Check both sides of 100 g.
+  async function place(grams: number) {
+    const { partition } = await spatialFixture([
+      thing("chair", { physics: wood(grams) }),
+      thing("box", { physics: wood(10) }),
+    ]);
+    const state = burned(partition.state, "chair");
+    const put = decideDamage(
+      policy,
+      { state, possessions: held("chair") },
+      visitor,
+      { kind: "placeInContainer", objectId: id("chair"), containerId: id("box") },
+      "put" as EventId,
+    );
+    if (!put.ok) throw new Error(put.reason);
+    return put;
+  }
+  const put = await place(10000);
   expect(put.changes).toEqual([]);
   expect(put.state.entities.find((t) => t.objectId === "chair")?.containment?.containerId).toBe(
     "box",
   );
   expect(thingMass(policy, put.state, id("chair"))).toBe(100);
+  expect((await place(10100)).changes).toMatchObject([
+    { objectId: "box", how: "load", to: "marked" },
+  ]);
 });
+
 it("recalls a coin beside its burned box for pickup", async () => {
   const gone = body("bob");
   const coin = thing("coin");

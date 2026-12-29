@@ -7,7 +7,7 @@ import {
   withInside,
 } from "@clockgrove/domain";
 import { canBar } from "../../breakage.js";
-import { isAsh } from "../ash.js";
+import { ashReason, isAsh } from "../ash.js";
 import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -226,7 +226,7 @@ export function decideFastening(
     const found = resolveVisitorTarget(policy, current, visitor, action.objectId);
     if (!found.ok) return found;
     const id = found.objectId;
-    if (isAsh(state, id)) return no("unavailable", "Only ash remains.");
+    if (isAsh(state, id)) return no("unavailable", ashReason);
     if (policy.carrying && visitorFact(policy, id, "propulsion")) {
       const contents = new Set(withInside(state, id));
       const denied = consentDenial(policy, state, visitor, contents);

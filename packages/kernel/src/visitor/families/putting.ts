@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { isAsh } from "../ash.js";
 import { bankPlacement } from "../banking.js";
 import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
@@ -16,7 +17,7 @@ function inaccessible(act: PossessionAct) {
   while (ancestor) {
     const id = ancestor.objectId;
     if (
-      act.state.elements?.things[id]?.ash ||
+      isAsh(act.state, id) ||
       seen.has(id) ||
       moving.has(id) ||
       !local(ancestor) ||
