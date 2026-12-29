@@ -90,6 +90,11 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
       await act({ kind: "go", exit: "north" });
     }
     await run("play_look", { token: other });
+    expect(
+      await read(
+        "SELECT event_type, payload->'arrivals' as arrivals, payload->'heardArrivals' as heard, payload->'spaceId' as room FROM clockgrove.events ORDER BY journal_position",
+      ),
+    ).toContainEqual(expect.objectContaining({ event_type: "character.called" }));
     const id = await last("character.called");
     const mine = await open(token, id);
     expect(mine).toMatchObject([
