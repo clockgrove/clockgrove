@@ -57,6 +57,7 @@ export interface SharedBirth {
 
 /** A seeded pack, ready for any number of births. */
 export interface PackBirth {
+  readonly fixedPrivateSeed?: boolean;
   readonly decks?: readonly HoldingDeclaration[];
   readonly opening?: ReturnType<typeof openingRecord>;
   readonly genesis: GenesisBirth;
@@ -190,15 +191,20 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
   const policies = genesis.resources.filter(({ kind }) => kind === "policies");
   const places = placesPolicyOf(policies, decode);
+  let fixedPrivateSeed = false;
   const decks = policies.flatMap(({ bytes, path }) => {
     const policy = decode(bytes, path) as {
       type?: string;
+      fixedPrivateSeed?: boolean;
       holdings?: readonly HoldingDeclaration[];
     } | null;
-    return policy?.type === "clockgrove.visitor-policy" ? (policy.holdings ?? []) : [];
+    if (policy?.type !== "clockgrove.visitor-policy") return [];
+    fixedPrivateSeed ||= policy.fixedPrivateSeed === true;
+    return policy.holdings ?? [];
   });
   return {
     genesis,
+    ...(fixedPrivateSeed && { fixedPrivateSeed }),
     ...(decks.length && { decks }),
     ...(places && { places }),
     ...(record && { opening: record }),
@@ -530,24 +536,34 @@ export function startWorld(
       live: liveHandoffs(pack.places, birth, partitions),
     };
   };
-  const start = build(initial);
-  const { decks } = pack;
-  if (!asked.from || !decks) return store.start(start);
+  if (!asked.from || pack.fixedPrivateSeed) return store.start(build(initial));
+  const privateStart = (randomState: string): WorldStart => ({
+    ...build(randomState),
+    dealStreams: randomStreamRows(randomState),
+  });
+  if (!pack.decks) return store.start(privateStart(privateStreams(initial)));
   return store.start({
-    ...start,
+    ...build(initial),
     deal(cursor) {
-      const randomState = cursor ?? initial;
+      const randomState = cursor ?? privateStreams(initial);
       let next = restoreNamedRandomState(randomState);
-      // A single shuffle would leave the next birth at this world's second game.
-      for (const stream of new Set(decks.map((deck) => deck.stream)))
-        next = jumpNamedRandomStream(next, stream);
-      return {
-        next: serializeNamedRandomState(next),
-        start: {
-          ...(cursor === null ? start : build(randomState)),
-          dealStreams: randomStreamRows(randomState),
-        },
-      };
+      // Reserve a whole sequence for every kind of chance, including later games.
+      for (const stream of Object.keys(next)) next = jumpNamedRandomStream(next, stream);
+      return { next: serializeNamedRandomState(next), start: privateStart(randomState) };
     },
   });
+}
+
+// Sample full generator states at the application boundary. An opening's past
+// draws still count, but the public pack cannot predict what comes next.
+function privateStreams(initial: string): string {
+  const streams = Object.values(restoreNamedRandomState(initial));
+  return serializeNamedRandomState(
+    Object.fromEntries(
+      streams.map((stream) => {
+        const words = crypto.getRandomValues(new Int32Array(stream.state.length));
+        return [stream.name, { ...stream, state: Array.from(words, BigInt) }];
+      }),
+    ),
+  );
 }

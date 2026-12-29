@@ -13,7 +13,7 @@ gives that pack. Each world has IDs of its own, derived from the tenant and case
 The replacement set includes genesis IDs and generated schedule IDs still present at arrival.
 The same case answers with the same world. Another person or pack is refused.
 
-Without an opening, birth takes 13 round trips regardless of pack size or scripted cognition.
+Reserving a town deal adds a locked read and an update. Without an opening, birth otherwise takes 13 round trips regardless of pack size or scripted cognition.
 An opening also writes rule and perception cursors and projects the recorded drafts through
 the private actor journal writer in the same transaction. Its cost scales with the evidence.
 The first birth of a pack version takes two more, to store the pack's resources, birth state and
@@ -27,8 +27,10 @@ artifact alongside the declarations. The town still seeds at genesis. The town b
 The world system principal also reads it for cognitive rebuild. The authoring catalog excludes it.
 
 For a private start, verify the stored seed projection first. With an opening, use its
-final physical state, remaining schedule queue and random streams for both the live
-partition and the shared replay baseline. Birth events and the initial graph describe
+final physical state, remaining schedule queue and draw counts. A private start
+from a town records its own random streams for live play and replay, unless
+the visitor policy sets `fixedPrivateSeed` for tests. Then it uses the shared
+streams at genesis or arrival. Birth events and the initial graph describe
 arrival time. The pack clock keeps its original epoch. Only generated identities are
 renamed. Scripted cognition still comes from the original seed resources. The opening's
 events stay in the shared record, outside the visitor's partition journal.
