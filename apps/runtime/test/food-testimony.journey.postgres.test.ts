@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5
+// test-seconds: 10.6
 // test-claim: A resident keeps trust through a shared meal and acts on the other diner's food testimony.
 // test-reason: Exercises the native Worker, perception passes and PostgreSQL journal together.
 
