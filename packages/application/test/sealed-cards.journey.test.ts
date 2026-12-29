@@ -9,30 +9,83 @@ it("settles a sealed discard before the other player draws it", async () => {
   const acts = ["lay", "draw-card", "strike", "take", "wait", "smell", "taste"];
   const world = await living((policy) => ({
     ...policy,
-    holdings: [{
-      id: "cards", game: "rummy", stream: "weather", deal: 4, outside: "count",
-      pieces: cards.map(id => ({id, name:id})),
-      piles: [{ id:"discard", face:"up" }],
-    }],
-    games: [{
-      id:"rummy", name:"Rummy", about:"Trade cards.", start:{on:"world"}, players:{min:2,max:2},
-      turns:{acts, pieces:cards, leaveOnExit:false, phases:[{
-        id:"trade", rule:"sealed", from:"everyone", orders:{most:2,kinds:acts},
-        conflicts:"none", missing:"hold", lengthMs:200000, deadlineMs:259200000, remindMs:172800000, advance:false,
-      }]},
-      endings:[{id:"end",name:"End",how:"Wait.",says:"Done.",when:{is:"elapsed",ms:1000000000},result:"win"}],
-    }],
+    holdings: [
+      {
+        id: "cards",
+        game: "rummy",
+        stream: "weather",
+        deal: 4,
+        outside: "count",
+        pieces: cards.map((id) => ({ id, name: id })),
+        piles: [{ id: "discard", face: "up" }],
+      },
+    ],
+    games: [
+      {
+        id: "rummy",
+        name: "Rummy",
+        about: "Trade cards.",
+        start: { on: "world" },
+        players: { min: 2, max: 2 },
+        turns: {
+          acts,
+          pieces: cards,
+          leaveOnExit: false,
+          phases: [
+            {
+              id: "trade",
+              rule: "sealed",
+              from: "everyone",
+              orders: { most: 2, kinds: acts },
+              conflicts: "none",
+              missing: "hold",
+              lengthMs: 200000,
+              deadlineMs: 259200000,
+              remindMs: 172800000,
+              advance: false,
+            },
+          ],
+        },
+        endings: [
+          {
+            id: "end",
+            name: "End",
+            how: "Wait.",
+            says: "Done.",
+            when: { is: "elapsed", ms: 1000000000 },
+            result: "win",
+          },
+        ],
+      },
+    ],
   }));
-  for(const who of ["ada","bo"] as const) expect((await world.join(who)).refusal).toBeUndefined();
+  for (const who of ["ada", "bo"] as const) expect((await world.join(who)).refusal).toBeUndefined();
   const gameId = "game-1";
-  const give = async (who:Player, action:object) => {
-    const orders = [{type:"visitor.commons",payload:{action:{gameId,holdingId:"cards",pileId:"discard",...action}}}];
-    expect((await world.act(who,"visitor.commons",{action:{kind:"game-orders",gameId,round:1,orders}})).refusal).toBeUndefined();
+  const give = async (who: Player, action: object) => {
+    const orders = [
+      {
+        type: "visitor.commons",
+        payload: { action: { gameId, holdingId: "cards", pileId: "discard", ...action } },
+      },
+    ];
+    expect(
+      (
+        await world.act(who, "visitor.commons", {
+          action: { kind: "game-orders", gameId, round: 1, orders },
+        })
+      ).refusal,
+    ).toBeUndefined();
   };
-  const hands = () => world.state().privateHoldings![0]!.hands.map(hand=>hand.pieces);
-  await give("bo",{kind:"draw-card"});
-  expect(hands()).toEqual([["7C","7D","7H","4C"],["7S","3S","5H","2C"]]);
-  await give("ada",{kind:"lay",pieceIds:["7C"]});
-  expect(hands()).toEqual([["7D","7H","4C"],["7S","3S","5H","2C","7C"]]);
+  const hands = () => world.state().privateHoldings![0]!.hands.map((hand) => hand.pieces);
+  await give("bo", { kind: "draw-card" });
+  expect(hands()).toEqual([
+    ["7C", "7D", "7H", "4C"],
+    ["7S", "3S", "5H", "2C"],
+  ]);
+  await give("ada", { kind: "lay", pieceIds: ["7C"] });
+  expect(hands()).toEqual([
+    ["7D", "7H", "4C"],
+    ["7S", "3S", "5H", "2C", "7C"],
+  ]);
   expect(world.state().games!.open[0]!.turn?.round).toBe(2);
 });

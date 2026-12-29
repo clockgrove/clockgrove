@@ -23,6 +23,7 @@ import {
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
+  gameActNames,
   isBuiltInKind,
   ownershipDisagreement,
   regionContains,
@@ -33,7 +34,6 @@ import {
   SUCCESSOR_POLICY_TYPE,
   stancesDisagreement,
   type TraitDefinition,
-  UNTIMED_ORDERS,
   type WorldBehaviorPolicy,
   withResourcePerception,
 } from "@clockgrove/domain";
@@ -1610,15 +1610,17 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
     game.turns?.phases.forEach((phase, j) => {
-      if (phase.rule === "sealed" && ports.visitorActs) {
+      const catalog = ports.visitorActKinds ?? ports.visitorActs;
+      if (phase.rule === "sealed" && catalog) {
         const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
-        const known = new Set<string>([...UNTIMED_ORDERS, ...ports.visitorActs, ...uses]);
+        // Waiting spends a step and has no entry in the length catalog.
+        const known = new Set(["wait", ...catalog.flatMap((kind) => gameActNames(kind)), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
           if (!known.has(kind))
             conflicts.report(
               "INVALID_POLICY",
               `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].orders.kinds[${k}]`,
-              "no such kind of act",
+              "no such kind of act or declared tool use",
             );
         });
       }

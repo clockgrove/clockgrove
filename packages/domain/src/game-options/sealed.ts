@@ -26,19 +26,15 @@ export const MAX_ORDER_LENGTH = 1024;
 const MAX_WHY_LENGTH = 512;
 /** The longest name of an option: the sentence that says what became of it is kept as a reason. */
 const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
-/** Kinds of act a player can order that take no time in any world, and `take`, which names a pickup. */
+/** Names a turn or sealed phase can give this visitor act. */
 // package-export
-export const UNTIMED_ORDERS: readonly string[] = [
-  "take",
-  "show",
-  "pass",
-  "play-piece",
-  "wait",
-  "say",
-  "whisper",
-  "listen",
-  "touch",
-];
+export function gameActNames(kind: string, use?: unknown): string[] {
+  const names = [kind];
+  if (kind === "pickup") names.push("take");
+  if (kind === "play-piece") names.push("play");
+  if (typeof use === "string") names.push(use);
+  return names;
+}
 
 /**
  * Acts outside sealed play, including coming, going and taking back an act in person.

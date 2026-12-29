@@ -1,4 +1,10 @@
-import { roundRefusal, type SealedOrder, samePerson, sealedOrders } from "@clockgrove/domain";
+import {
+  gameActNames,
+  roundRefusal,
+  type SealedOrder,
+  samePerson,
+  sealedOrders,
+} from "@clockgrove/domain";
 import { visitorActLength } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
@@ -33,13 +39,8 @@ export function orderKind(
 ): string | undefined {
   const kind = visitorActKind(type, payload);
   const use = isRecord(payload) ? payload.use : undefined;
-  return kinds.find(
-    (one) =>
-      one === kind ||
-      one === use ||
-      (kind === "pickup" && one === "take") ||
-      (kind === "play-piece" && one === "play"),
-  );
+  const names = gameActNames(kind, use);
+  return kinds.find((one) => names.includes(one));
 }
 
 export const orderAct = ({ type, payload }: SealedOrder) => ({
