@@ -5,16 +5,22 @@ import {
   decodeDecisionCognitionRequest,
   decodeDocumentChangeRequest,
   decodeDocumentReadRequest,
+  type ResidentBeliefs,
+  type ResidentBeliefsRequest,
 } from "@clockgrove/contracts";
 import { decodeActorHouseholdInput } from "../../actor-household.js";
 import { ActorMuteTargetNotFoundError, GOVERN_GRANT } from "../../cognition.js";
 import { INSPECT_GRANT } from "../../inspector.js";
 import { decodeResidentBeliefsInput } from "../../resident-beliefs.js";
+import type { AuditedPort } from "../../worker.js";
 import { cognitionRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import { jsonResponse, type RequestNote, refusal } from "../requests.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly residentBeliefs?: AuditedPort<ResidentBeliefsRequest, ResidentBeliefs>;
+  }
   interface RouteGroups {
     cognition: true;
   }
