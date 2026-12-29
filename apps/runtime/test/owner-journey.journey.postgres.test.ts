@@ -7,6 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
+import { mintTestOwnerToken } from "../local/hosted-fixture.js";
 import { type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { FIXTURE_PACK, fixtureWorldScope } from "../local/world-pack.js";
 import { ownerJourney } from "./owner-journey.js";
@@ -46,6 +47,21 @@ it("reaches a local fixture world as its test owner, and is refused once the tok
       }),
     ]);
     expect(line.scope.worldId).toBe((await fixtureWorldScope()).worldId);
+    const { token } = await mintTestOwnerToken(
+      issuer,
+      subject,
+      JSON.stringify({ [issuer.issuer]: key }),
+      60,
+    );
+    for (const credential of [line.owner.credential, token]) {
+      const inspection = await fetch(new URL("/v1/runtime/private-worlds/inspect", line.origin), {
+        method: "POST",
+        headers: { authorization: "Bearer " + credential, "content-type": "application/json" },
+        body: JSON.stringify({ version: 1, ...line.scope }),
+      });
+      expect(inspection.status).toBe(200);
+      expect(await inspection.json()).toEqual({ worlds: [], nextCursor: null });
+    }
     const correlationId = await ownerJourney({
       origin: line.origin,
       issuer,

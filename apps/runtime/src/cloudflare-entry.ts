@@ -4267,6 +4267,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ),
       );
     },
+    analyticsEngineMetrics(env.METRICS),
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With

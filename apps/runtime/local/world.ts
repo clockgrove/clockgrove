@@ -698,6 +698,7 @@ export async function runLocalWorld(
                       spaces,
                       OWNER_GRANTS,
                       OWNER_CEILING,
+                      ["world-member", "owner"],
                     ),
                   ]),
             ].join("\n"),
