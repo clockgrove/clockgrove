@@ -852,6 +852,7 @@ describe("personal details at the runtime's doors", () => {
     const shared = sharedPlay({
       member: { credential: door.fixture.event.credential, subject: "member", destination: async () => SCOPE },
       games: fetch,
+      retrySecret: TICKET_KEY,
       runtime: async request => new URL(request.url).pathname === "/v1/runtime/commands"
         ? door.worker.fetch(request)
         : Response.json({personaId:"persona-1", worldMembershipId:"membership-1", routingEpoch:"1",authorityEpoch:"1", partitionRevision:"1",spaceId:SCOPE.spaceId, exits:[]}),
