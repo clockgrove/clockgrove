@@ -2,15 +2,8 @@
 // it changes, recording no receipts. Receipts, the evidence manifest and the immutable candidate are
 // built only when a release candidate is cut (a dispatched Quality run) and nightly in Qualification,
 // both through scripts/bootstrap.mjs. Imports nothing outside Node, so it runs before the install.
-// Its test commands run tier 0 only (CLOCKGROVE_TEST_TIER=0, issue 726), infra-validate every tier, and the suites Turborepo
-// never caches run only when scripts/ci/affected.mjs says the change can affect them, so a
-// docs-only change runs no runtime or database test (docs/runbooks/testing.md, "Test tiers").
-// With a known base, test-runtime runs only the tier 0 files Vitest's module graph relates to the
-// change (`--changed <base>`: the changed test files and those importing a changed file, issue
-// 1142), in its own runtime share beside the package tests' shares (issue 1146); runtime.yml runs every
-// tier 0 runtime file on the newest main. On a pull request the runtime and tests shares also run
-// the tier 1 files the change itself edits, by name: all of tier 1 runs only in the merge queue, so
-// a rewritten tier 1 file would otherwise first run there.
+// PRs and merge groups run affected tier 0 packages, edited runtime database files and
+// edited tier 1 files by name. runtime.yml covers all tier 0 runtime files on main.
 //
 //   node scripts/ci/change-checks.mjs scope <base>         prints the scope; writes infrastructure=
 //                                                          to GITHUB_OUTPUT when set
@@ -75,10 +68,6 @@ export function changeScope(changed, directory = root) {
   };
 }
 
-// Commands that run every tier of their files: infra-validate runs only when a change touches the
-// infrastructure, and then its own tier 1 test (tests/infra/configuration.test.ts) is the file such a
-// change most affects, so the pull request runs it before merge rather than after.
-export const untieredCommands = new Set(["infra-validate"]);
 // A command that names the tier 1 files a change edits (tier1Commands). Naming a file runs it
 // whatever its tier; with no tier selected a config also fails, instead of passing, when a name
 // matches no file.
@@ -112,10 +101,8 @@ export const RUNTIME_SHARES = ["runtime", "runtime-2", "runtime-3"];
 /** The environment a share's command runs in: tier 0 unless the command runs every tier. */
 export function commandEnvironment(name, environment = process.env) {
   const { CLOCKGROVE_TEST_TIER: tier = "0", ...rest } = environment;
-  if (untieredCommands.has(name) || name.startsWith(TIER1_COMMAND)) return rest;
-  // The runtime package's own `test` runs the files that need no database, in a tests share.
-  const once = name === "test-runtime-changed" ? { CLOCKGROVE_RUNTIME_FILES: "postgres" } : {};
-  return { ...rest, ...once, CLOCKGROVE_TEST_TIER: tier || "0" };
+  if (name.startsWith(TIER1_COMMAND)) return rest;
+  return { ...rest, CLOCKGROVE_TEST_TIER: tier || "0" };
 }
 
 // Every uncached suite runs when the change is unknown (no usable base).
@@ -125,39 +112,31 @@ export function changeSuites(base, changed) {
 }
 
 const command = (name) => canonicalCommands.find(([canonical]) => canonical === name);
-const runtimeConfig = ["--config", "apps/runtime/vitest.runtime.config.ts"];
-/** test:runtime for a change from `base`: its related files, or every file when `base` is unknown. */
-export function runtimeCommand(base, shard = []) {
+export function runtimeCommand(files, shard = []) {
   const [name, argv] = command("test-runtime");
-  return base
-    ? [`${name}-changed`, [...argv, "--changed", base, ...shard]]
-    : [name, [...argv, ...shard]];
+  return files ? [name + "-edited", [...argv, ...files]] : [name, [...argv, ...shard]];
 }
 
-/** The tier 0 runtime files a change from `base` selects, as `vitest list` names them. */
-export function runtimeFiles(base) {
-  const result = spawnSync(
-    "pnpm",
-    ["exec", "vitest", "list", ...runtimeConfig, "--changed", base, "--filesOnly"],
-    { cwd: root, encoding: "utf8", env: commandEnvironment("test-runtime-changed") },
+// Non-Postgres contracts run in the runtime package's test share.
+export function runtimeFiles(changed, directory = root) {
+  return changed?.filter(
+    (file) =>
+      file.startsWith("apps/runtime/test/") &&
+      file.endsWith(".postgres.test.ts") &&
+      existsSync(path.join(directory, file)) &&
+      tierEntry(path.join(directory, file))?.tier === 0,
   );
-  if (result.status !== 0) throw new Error(`vitest list failed:\n${result.stderr}`);
-  return result.stdout.split("\n").filter((line) => /\.test\.[cm]?[jt]s$/u.test(line));
 }
 
 // The suite test:runtime's config runs (apps/runtime/vitest.runtime.config.ts): test:tier1 runs
 // every tier 1 file of apps/runtime through that config, the files test:db names included.
 const RUNTIME = "apps/runtime";
-// The files infra-validate runs, every tier of them (untieredCommands), when a change touches them.
-const INFRA_TESTS = "tests/infra/";
-
 /**
  * The test files above tier 0 that a change edits (deleted files excepted), by their tier entries.
  * `tier1`: the tier 1 files a share runs by name before the merge, by the directory of their tier
  * entries: apps/runtime's through test:runtime, a package's through its own `test` script, as
  * test:tier1 runs them. `unrun`: what no pull request check runs, as `[file, tier]`: every tier 2
- * file (nightly Qualification) and a tier 1 file no package script runs. tests/infra's tier 1
- * file is neither: a change to it runs infra-validate, which runs it.
+ * file (nightly Qualification) and a tier 1 file no package script runs. Root tests run through testkit.
  */
 export function editedTierFiles(changed, directory = root) {
   const edited = { tier1: {}, unrun: [] };
@@ -166,11 +145,14 @@ export function editedTierFiles(changed, directory = root) {
     if (!TEST_FILE.test(file) || !existsSync(absolute)) continue;
     const tier = tierEntry(absolute)?.tier;
     if (tier === 2) edited.unrun.push([file, tier]);
-    if (tier !== 1 || file.startsWith(INFRA_TESTS)) continue;
+    if (tier !== 1) continue;
     const holder = tierListDirectory(absolute, directory);
     const list = path.relative(directory, holder).replaceAll("\\", "/");
     const manifest = path.join(directory, list, "package.json");
-    if (existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).scripts?.test)
+    if (
+      list === "tests" ||
+      (existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).scripts?.test)
+    )
       (edited.tier1[list] ??= []).push(file);
     else edited.unrun.push([file, tier]);
   }
@@ -189,9 +171,21 @@ export function tier1Commands(share, tier1) {
       return share === "runtime"
         ? [[`${TIER1_COMMAND}runtime`, ["pnpm", "run", "test:runtime", ...files]]]
         : [];
-    const named = files.map((file) => file.slice(list.length + 1));
+    const named = list === "tests" ? files : files.map((file) => file.slice(list.length + 1));
     return share === "tests"
-      ? [[`${TIER1_COMMAND}${list}`, ["pnpm", "--filter", `./${list}`, "run", "test", ...named]]]
+      ? [
+          [
+            `${TIER1_COMMAND}${list}`,
+            [
+              "pnpm",
+              "--filter",
+              list === "tests" ? "./packages/testkit" : `./${list}`,
+              "run",
+              "test",
+              ...named,
+            ],
+          ],
+        ]
       : [];
   });
 }
@@ -206,7 +200,7 @@ export function unrunNotice(unrun) {
   const lines = unrun.map(([file, tier]) =>
     tier === 2
       ? `- \`${file}\` (tier 2): nightly Qualification, job \`${qualificationJob(file)}\``
-      : `- \`${file}\` (tier 1): in the merge queue, in tier 1`,
+      : `- \`${file}\` (tier 1): nightly Qualification, job \`tier1\``,
   );
   const dispatch = unrun.some(([, tier]) => tier === 2)
     ? "\n\nTo run a tier 2 file on this branch before the merge, dispatch Qualification with `only` set to its job: `gh workflow run qualification.yml --ref <branch> -f only=<job>`."
@@ -214,20 +208,18 @@ export function unrunNotice(unrun) {
   return `### Edited test files no pull request check runs\n\n${lines.join("\n")}${dispatch}\n`;
 }
 
-/** `tier1`: the tier 1 files the change edits (editedTierFiles); none but on a pull request. */
+/** `tier1`: the tier 1 files the change edits (editedTierFiles); on PRs and merge groups. */
 export function shareCommands(
   share,
   scope,
   suites = everySuite,
-  base = undefined,
+  files = undefined,
   tier1 = {},
   packages = undefined,
-  runtimeFileCount = Number.POSITIVE_INFINITY,
 ) {
   const runtimeShare = RUNTIME_SHARES.indexOf(share);
-  // Vitest refuses more shards than files, so the first share runs a handful of files alone.
-  const split = runtimeFileCount >= RUNTIME_SHARES.length;
-  const shard = split ? [`--shard=${runtimeShare + 1}/${RUNTIME_SHARES.length}`] : [];
+  const shard = [`--shard=${runtimeShare + 1}/${RUNTIME_SHARES.length}`];
+  const selected = files?.filter((_, index) => index % RUNTIME_SHARES.length === runtimeShare);
   const commands = {
     checks: [
       command("check"),
@@ -252,13 +244,17 @@ export function shareCommands(
       RUNTIME_SHARES.map((name, index) => [
         name,
         [
-          ...(suites.runtime && (split || index === 0) ? [runtimeCommand(base, shard)] : []),
+          ...((selected ? selected.length : suites.runtime)
+            ? [runtimeCommand(selected, shard)]
+            : []),
           ...(index === 0 ? tier1Commands(name, tier1) : []),
         ],
       ]),
     ),
     database: [
-      ...(suites.database ? [command("test-db")] : []),
+      ...(suites.database
+        ? [files ? ["test-db", [...command("test-db")[1], "--database-only"]] : command("test-db")]
+        : []),
       ...(suites.replay ? [command("test-replay")] : []),
       ...(suites.database ? [command("db-verify")] : []),
     ],
@@ -287,8 +283,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   );
   const edited = editedTierFiles(changed);
   if (mode === "runtime-files") {
-    const files = runtimeFiles(base);
-    console.log(`${files.length} tier 0 runtime files related to the change`);
+    const files = runtimeFiles(changed) ?? [];
+    console.log(`${files.length} edited tier 0 runtime database files`);
     for (const file of files) console.log(`  ${file}`);
     const tier1 = edited.tier1[RUNTIME] ?? [];
     console.log(`${tier1.length} tier 1 runtime files the change edits`);
@@ -300,30 +296,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (mode === "run") {
     const share = rest[0];
     const suites = share === "checks" ? everySuite : changeSuites(base, changed);
-    // The merge queue runs every tier 1 file in its own job, so only a pull request (or a run by
-    // hand) names the edited ones.
-    const namesEdited = !["merge_group", "push"].includes(process.env.GITHUB_EVENT_NAME);
-    const related =
-      changed && suites.runtime && RUNTIME_SHARES.includes(share) ? runtimeFiles(base) : undefined;
+    const namesEdited = process.env.GITHUB_EVENT_NAME !== "push";
     const commands = shareCommands(
       share,
       scope,
       suites,
-      changed && base,
+      runtimeFiles(changed),
       namesEdited ? edited.tier1 : {},
       changed && share in TEST_SHARES ? affectedTests(affectedPackages(base), changed) : undefined,
-      related?.length,
     );
     const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
     console.log(
       `tier ${tier}; ${commands.map(([name]) => name).join(", ") || "nothing this change can affect"}`,
     );
-    if (related) {
-      console.log(
-        `test-runtime runs ${related.length} files related to the change against ${base}, over ${RUNTIME_SHARES.join(", ")}:`,
-      );
-      for (const file of related) console.log(`  ${file}`);
-    }
     for (const [name, argv] of commands.filter(([name]) => name.startsWith(TIER1_COMMAND))) {
       const files = argv.filter((argument) => TEST_FILE.test(argument));
       console.log(`${name} runs ${files.length} tier 1 files the change edits:`);

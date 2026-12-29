@@ -47,7 +47,7 @@ export interface Pictures {
   picture(answer: unknown, before?: unknown, seen?: unknown): Picture | "invalid" | "nothing";
 }
 
-export function createPictures(look: Look | undefined): Pictures {
+export function createPictures(look: Look | undefined, captionChanges = false): Pictures {
   return {
     look,
     picture(answer, before, seen) {
@@ -62,7 +62,7 @@ export function createPictures(look: Look | undefined): Pictures {
         return "invalid";
       }
       if (view === undefined) return "nothing";
-      return { view, svg: draw(view, look), alt: altText(view) };
+      return { view, svg: draw(view, look, captionChanges), alt: altText(view) };
     },
   };
 }

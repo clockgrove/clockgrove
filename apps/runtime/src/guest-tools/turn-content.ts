@@ -28,10 +28,16 @@ export async function visitorTurn(
   token: string,
   result: Fields,
   {
+    fresh,
     turnMedia,
     presents,
     clip,
-  }: { readonly turnMedia?: unknown; readonly presents?: unknown; clip: string | undefined },
+  }: {
+    readonly fresh: boolean;
+    readonly turnMedia?: unknown;
+    readonly presents?: unknown;
+    clip: string | undefined;
+  },
 ): Promise<TurnResult> {
   if (
     turnMedia === undefined ||
@@ -43,6 +49,7 @@ export async function visitorTurn(
   if (result.unobserved !== undefined) return missing;
   try {
     const snapshot = clip ? undefined : turnSnapshot(result);
+    if (snapshot && !fresh) snapshot.replay = true;
     if (!clip && !snapshot && turnMedia !== "available") return missing;
     const response = await shared.send(
       "runtime",

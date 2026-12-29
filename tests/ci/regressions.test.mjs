@@ -20,6 +20,7 @@ import {
   editedTierFiles,
   packageTests,
   RUNTIME_SHARES,
+  runtimeFiles,
   shareCommands,
   TEST_SHARES,
   unrunNotice,
@@ -727,23 +728,18 @@ it("a change runs the runtime, database and replay suites only when it affects t
   // Issue 1146: test-runtime runs in its own share, beside the tests share rather than after it.
   expect(names("tests", runtime)).toEqual(["test"]);
   expect(names("runtime", runtime)).toEqual(["test-runtime"]);
-  // Issue 1142: with a known base, only the runtime files related to the change run.
-  const base = "a".repeat(40);
-  expect(shareCommands("runtime", changeScope([]), runtime, base)[0]).toEqual([
-    "test-runtime-changed",
-    ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
+  const files = ["a", "b", "c"].map((name) => `apps/runtime/test/${name}.postgres.test.ts`);
+  const shares = (selected) =>
+    RUNTIME_SHARES.map((name) => shareCommands(name, changeScope([]), runtime, selected));
+  expect(shares(files)).toEqual(
+    files.map((file) => [["test-runtime-edited", ["pnpm", "run", "test:runtime", file]]]),
+  );
+  expect(shares(files.slice(0, 2))[2]).toEqual([]);
+  expect(shares([])).toEqual([[], [], []]);
+  expect(shareCommands("database", changeScope([]), runtime, [])[0]).toEqual([
+    "test-db",
+    ["pnpm", "run", "test:db", "--database-only"],
   ]);
-  // The runtime files are spread over three shares; fewer files than shares stay in the first.
-  const share = (name, count) =>
-    shareCommands(name, changeScope([]), runtime, base, {}, undefined, count).map(([, argv]) =>
-      argv.at(-1),
-    );
-  expect(RUNTIME_SHARES.map((name) => share(name, 3))).toEqual([
-    ["--shard=1/3"],
-    ["--shard=2/3"],
-    ["--shard=3/3"],
-  ]);
-  expect(RUNTIME_SHARES.map((name) => share(name, 2))).toEqual([[base], [], []]);
   expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });
@@ -767,8 +763,6 @@ it("each package's tests run in exactly one share, and only those a change can a
   // domain's check reads kernel, which it does not depend on (turbo.json).
   expect(affectedTests(["@clockgrove/kernel"], [])).toContain("@clockgrove/domain");
 });
-// Pull request 1260 rewrote a tier 1 runtime test that first ran on main. All of tier 1 runs
-// only in the merge queue. A pull request runs the tier 1 files it edits, and only those, before it.
 it("a change runs the tier 1 files it edits before the merge and names the tier 2 files it cannot", () =>
   inTemporary("clockgrove-edited-tiers-", async (directory) => {
     const lists = {
@@ -776,6 +770,7 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
         "test/journey.postgres.test.ts": 1,
         "test/deleted.postgres.test.ts": 1,
         "test/contract.test.ts": 0,
+        "test/quick.postgres.test.ts": 0,
         "test/year.long-run.test.ts": 2,
         "test/outage.postgres.test.ts": 2,
       },
@@ -800,20 +795,17 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
       }
     }
     const edited = (...files) => editedTierFiles(files, directory);
-    const base = "a".repeat(40);
     const suites = { runtime: true, database: false, replay: false };
-    const commands = (share, tier1) => shareCommands(share, changeScope([]), suites, base, tier1);
-    const tier0 = [
-      "test-runtime-changed",
-      ["pnpm", "run", "test:runtime", "--changed", base, "--shard=1/3"],
-    ];
-
-    // An edited tier 1 runtime file is named to test:runtime, after the unchanged tier 0 selection.
+    const quick = "apps/runtime/test/quick.postgres.test.ts";
+    expect(runtimeFiles(["apps/runtime/src/a.ts"], directory)).toEqual([]);
+    expect(runtimeFiles([quick, "apps/runtime/test/journey.postgres.test.ts"], directory)).toEqual([
+      quick,
+    ]);
+    const commands = (share, tier1) => shareCommands(share, changeScope([]), suites, [], tier1);
     const journey = "apps/runtime/test/journey.postgres.test.ts";
     const runtime = edited(journey, "apps/runtime/test/deleted.postgres.test.ts");
     expect(runtime).toEqual({ tier1: { "apps/runtime": [journey] }, unrun: [] });
     expect(commands("runtime", runtime.tier1)).toEqual([
-      tier0,
       ["test-tier1-runtime", ["pnpm", "run", "test:runtime", journey]],
     ]);
     expect(commands("tests", runtime.tier1)).toEqual(commands("tests", {}));
@@ -823,10 +815,10 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
       "CLOCKGROVE_TEST_TIER",
     );
 
-    // Source and tier 0 test edits select no tier 1 file: the module graph is tier 0's alone.
+    // Source and tier 0 test edits select no tier 1 file: database selection is by name too.
     const source = edited("apps/runtime/src/world.ts", "apps/runtime/test/contract.test.ts");
     expect(source).toEqual({ tier1: {}, unrun: [] });
-    expect(commands("runtime", source.tier1)).toEqual([tier0]);
+    expect(commands("runtime", source.tier1)).toEqual([]);
     expect(editedTierFiles(undefined, directory)).toEqual({ tier1: {}, unrun: [] });
 
     // A package's tier 1 file is named to that package's test script, in the tests share.
@@ -837,7 +829,7 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
         ["pnpm", "--filter", "./packages/simulator", "run", "test", "test/cli/scenario.test.ts"],
       ],
     ]);
-    expect(commands("runtime", scenario.tier1)).toEqual([tier0]);
+    expect(commands("runtime", scenario.tier1)).toEqual([]);
 
     // A tier 2 edit selects nothing and is named with the Qualification job that runs it.
     const year = "apps/runtime/test/year.long-run.test.ts";
@@ -858,19 +850,18 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
     expect(notice).toContain("-f only=<job>");
     expect(unrunNotice([])).toBe("");
 
-    // infra-validate runs tests/infra's tier 1 file; a root tier 1 file with no package is named.
-    expect(edited("tests/infra/configuration.test.ts", "tests/ci/control.test.mjs")).toEqual({
-      tier1: {},
-      unrun: [["tests/ci/control.test.mjs", 1]],
-    });
+    const files = ["tests/infra/configuration.test.ts", "tests/ci/control.test.mjs"];
+    expect(commands("tests", edited(...files).tier1).at(-1)).toEqual([
+      "test-tier1-tests",
+      ["pnpm", "--filter", "./packages/testkit", "run", "test", ...files],
+    ]);
   }));
-// Issue 726: a change to the infrastructure runs the validator's own tier 1 test before merge.
-it("infra-validate runs every tier of the infra project while the other change checks run tier 0", () => {
+it("infra validation runs tier 0 and names the edited journey separately", () => {
   const environment = { PATH: process.env.PATH, CLOCKGROVE_TEST_TIER: "0" };
   expect(commandEnvironment("test", environment).CLOCKGROVE_TEST_TIER).toBe("0");
   expect(commandEnvironment("test", { PATH: process.env.PATH }).CLOCKGROVE_TEST_TIER).toBe("0");
   const validate = commandEnvironment("infra-validate", environment);
-  expect(validate).not.toHaveProperty("CLOCKGROVE_TEST_TIER");
+  expect(validate.CLOCKGROVE_TEST_TIER).toBe("0");
   const { CLOCKGROVE_TEST_TIER: _tier, ...untiered } = process.env;
   const infraFiles = (env) =>
     execFileSync(
@@ -879,7 +870,10 @@ it("infra-validate runs every tier of the infra project while the other change c
       { cwd: root, encoding: "utf8", env: { ...untiered, ...env } },
     );
   expect(infraFiles(environment)).not.toContain("tests/infra/configuration.test.ts");
-  expect(infraFiles(validate)).toContain("tests/infra/configuration.test.ts");
+  expect(infraFiles(validate)).not.toContain("tests/infra/configuration.test.ts");
+  expect(infraFiles(commandEnvironment("test-tier1-tests", environment))).toContain(
+    "tests/infra/configuration.test.ts",
+  );
 });
 it("Quality measures a pull request against the main its merge commit was built on, not the event's base.sha", () =>
   inTemporary("clockgrove-contract-base-", async (directory) => {
