@@ -102,6 +102,7 @@ export const UNITS_PER_HAND = 4;
 export function freeHands(body: Body, steadying = 0): Body {
   return steadying ? { ...body, hands: Math.max(0, body.hands - steadying) } : body;
 }
+
 /** What someone bears with others, which their hands and strength count beside what they hold. */
 export function sharedBy(state: WorldState, person: Holder): readonly ObjectId[] {
   const lift = borneBy(state, person);

@@ -2,7 +2,7 @@
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
-//   which the residents it was between are told of
+//   which the residents it was between are told of. Trade and division count committed hands as pickup does.
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
@@ -604,13 +604,13 @@ it("teaches only the member who traded with a resident and records both recipien
   }
 });
 
-it.each(["steady", "lift", "free"])(
+it.each(["steady", "steady without carrying", "lift", "free"])(
   "counts committed hands for pickup, division and trade (%s)",
   async (help) => {
     const room = await roomOf(ADA, BEN);
     const map = {
       ...CARRYING,
-      carrying: true,
+      carrying: help !== "steady without carrying",
       entities: [{ id: "cup", name: "Cup", description: "A cup" }],
       facts: [{ subject: "beam", fact: "size", value: "armful" }],
     } as unknown as InstalledMap;
@@ -639,9 +639,16 @@ it.each(["steady", "lift", "free"])(
           crossings: [],
         },
       ],
-      ...(help === "steady" && {
+      ...(help.startsWith("steady") && {
         waySupport: [
-          { spaceId: body.spaceId, exit: "gate", by: "ben", helper: ADA, help, agreed: true },
+          {
+            spaceId: body.spaceId,
+            exit: "gate",
+            by: "ben",
+            helper: ADA,
+            help: "steady",
+            agreed: true,
+          },
         ],
       }),
       ...(help === "lift" && {
@@ -655,25 +662,27 @@ it.each(["steady", "lift", "free"])(
     });
     const ask = { kind: "amount-divide", objectId: "logs" } as const;
     const divide = decideVisitorAmount(policy, map, current, visitor, { ...ask, quantity: 1 });
-    const made = offered({ ...room, state }, ADA, BEN, LOGS, HAT);
-    const trade = decideVisitorTrade(
-      policy,
-      made.state!,
-      { personaId: "ben", spaceId: body.spaceId, policy: map },
-      { kind: "trade-accept", tradeId: made.state!.trades![0]!.tradeId },
-    );
+    const accept = (made: ReturnType<typeof offered>, personaId: string) =>
+      decideVisitorTrade(
+        policy,
+        made.state!,
+        { personaId, spaceId: body.spaceId, policy: map },
+        { kind: "trade-accept", tradeId: made.state!.trades![0]!.tradeId },
+      );
     const result = (decision: { ok: true } | { ok: false; code: string }) =>
       decision.ok ? "ok" : decision.code;
     const expected = help === "free" ? "ok" : "too-much";
     expect({
       pickup: result(pickup),
       divide: result(divide),
-      trade: result(trade),
+      offering: result(accept(offered({ ...room, state }, ADA, BEN, LOGS, HAT), "ben")),
+      accepting: result(accept(offered({ ...room, state }, BEN, ADA, HAT, LOGS), "ada")),
       limit: mostVisitorAmount(policy, map, current, visitor, ask),
     }).toEqual({
       pickup: expected,
       divide: expected,
-      trade: expected,
+      offering: expected,
+      accepting: expected,
       limit: help === "free" ? 19 : 0,
     });
   },

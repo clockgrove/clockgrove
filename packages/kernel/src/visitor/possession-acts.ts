@@ -13,7 +13,6 @@ import { withFastenings } from "./fastenings.js";
 import {
   type CarryingRefusal,
   capital,
-  carriedLoad,
   carryingFor,
   fitDenial,
   peopleToLift,
@@ -326,12 +325,9 @@ function begin(
           ),
         };
         return (
-          carriedLoad(
-            policy,
-            into,
-            visitorBody,
+          capacity.load(
             inventory.filter((each) => each !== id),
-            shared,
+            into,
           ).band !== "too-much"
         );
       });
@@ -340,13 +336,8 @@ function begin(
       const lighter = inventory.find(
         (other) =>
           permits(other) &&
-          carriedLoad(
-            policy,
-            after,
-            visitorBody,
-            [...inventory.filter((each) => each !== other), id],
-            shared,
-          ).band !== "too-much",
+          capacity.load([...inventory.filter((each) => each !== other), id], after).band !==
+            "too-much",
       );
       if (lighter) return `You could put down ${thingName(policy, lighter)} first.`;
     }
