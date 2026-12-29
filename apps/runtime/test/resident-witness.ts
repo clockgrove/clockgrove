@@ -95,7 +95,16 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
       type,
       payload: { schemaVersion: 1, ...fields },
     });
-    expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
+    if (answer.status !== status)
+      throw new Error(
+        JSON.stringify([
+          key,
+          await sql(
+            "SELECT string_agg(event_type,',' ORDER BY journal_position) FROM clockgrove.events",
+          ),
+          answer.body,
+        ]),
+      );
     if (status === 200)
       expect(decodeCanonicalNode(answer.body), key).toMatchObject({
         outcome: "committed",
