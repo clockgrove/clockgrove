@@ -1,5 +1,5 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { exposed, findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
 import { lidStates } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
@@ -8,11 +8,7 @@ import { indexedSpaces, visitorSpace } from "./rooms.js";
 import { openings } from "./spans.js";
 import { op, visit } from "./steps.js";
 
-export function exposed(entity: WorldEntity) {
-  return (
-    !entity.containment?.containerId && (!entity.lifecycle || entity.lifecycle.status === "active")
-  );
-}
+export { exposed };
 
 function burns(state: Pick<WorldState, "elements">, entity: WorldEntity, lit: boolean) {
   const material = state.elements?.things[entity.objectId];
