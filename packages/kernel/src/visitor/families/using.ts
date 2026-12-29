@@ -21,8 +21,13 @@ export function decideVisitorShove(
   const { spaceId } = visitor;
   const target = current.state.entities.find(({ objectId }) => objectId === found.objectId);
   if (!target || target.spaceId !== spaceId) return unknown;
-  if (kind === "thing" && (target.heldBy || target.containment?.containerId ||
-    current.possessions.some(one=>one.objectId===target.objectId))) return unknown;
+  if (
+    kind === "thing" &&
+    (target.heldBy ||
+      target.containment?.containerId ||
+      current.possessions.some((one) => one.objectId === target.objectId))
+  )
+    return unknown;
   if (isCharacter(target) !== (kind === "resident")) return unknown;
   return { ok: true, transition: { spaceId, targetId: found.objectId, use: "shove" } } as const;
 }

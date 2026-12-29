@@ -128,7 +128,7 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
 });
 
 // The two shove targets are mutually exclusive, with one dispatch by kind.
-actSchemas.push(object({kind:kind("shove"),objectId:text}));
+actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
   commands: [

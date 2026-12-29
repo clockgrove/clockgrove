@@ -37,8 +37,8 @@ recaps, hints and `play_why` consume none of it.
 
 ## Acting without a model
 
-Use a listed action in a chat app or a program. For `hide`, use the cover's `target`. For `shove`, use
-the resident's `characterId` or a loose thing's `objectId`. For `amount-clash`, use the listed `id` and show the warning before
+For `hide`, use the cover's `target`. For `shove`, use the resident's `characterId`
+or a loose thing's `objectId`. For `amount-clash`, use the listed `id` and show the warning before
 repeating with `confirm`. Load a carrier with `put` (`containerId`, `objectId`) or unload with
 `take-out`. Tip the released carrier with `brace` (`objectId`, `exit`). Use `sound` with a listed sound
 and optional `at`.
