@@ -11,7 +11,7 @@ import { truthOf } from "./world-fixture.js";
 it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("friends", true, undefined, { time: "play" });
-  const mine = (await call("start_world", { key: "friends" })).value;
+  const mine = (await call("start_world", { })).value;
   const { token, invitation, world: scope } = mine;
   const clock = async () =>
     Number(

@@ -59,9 +59,9 @@ it("pages private worlds under the town owner's inspection rights", async ({ onT
   };
   expect((await inspect({}, world.player.credential)).status).toBe(403);
   expect((await inspect({ limit: 101 })).status).toBe(400);
-  const { token, world: scope } = (await call("start_world", { key: "first", entry: "one" })).value;
+  const { token, world: scope } = (await call("start_world", { entry: "one" })).value;
   const { token: second, world: other } = (
-    await call("start_world", { key: "second", entry: "one" })
+    await call("start_world", { entry: "one" })
   ).value;
   expect(await call("shared_sleep", { token: second, minutes: 5, key: "nap" })).toMatchObject({
     error: false,

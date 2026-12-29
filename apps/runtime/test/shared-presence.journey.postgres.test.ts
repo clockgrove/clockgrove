@@ -19,7 +19,7 @@ it("returns an absent player with their own clock report and peer notice", {
   });
   const { call, world } = started;
   const { read } = journalOf(started);
-  const mine = (await call("start_world", { key: "ours" })).value;
+  const mine = (await call("start_world", { })).value;
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
   expect(friend.others).toEqual([{ personaId: mine.personaId }]);
   const send = poster(world.origin);

@@ -235,7 +235,7 @@ it("turns a guest's own words into one act of every family, or none", {
   await replays();
 
   // A world started from the town's pack takes the same words, by the same step.
-  const mine = (await call("start_world", { key: "mine" })).value;
+  const mine = (await call("start_world", { })).value;
   expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
   // Its author's picture is torn up there by whoever holds it, and is no player's to write on.
   const own = { token: mine.token, target: "beacon.axe-01" };
