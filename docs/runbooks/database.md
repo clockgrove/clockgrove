@@ -12,11 +12,11 @@ Change [`db/schema`](../../db/schema) and add one data-preserving upgrade file:
 touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 ```
 
-Take no number. `releases.json` is closed. Include policies, ownership and grants. Deploy runs upgrades in name order and handles transactions, tracking and stamping. On `db:verify` failure, rewrite against `main` and rename with the current minute.
+`releases.json` is closed. Include policies, ownership and grants. Deploy runs upgrades in name order and handles transactions, tracking and stamping. On `db:verify` failure, rewrite against `main` and rename with the current minute.
 
-`pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, an edited or removed upgrade, transaction control, an empty file and a name over a day ahead.
+`pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, edited or removed upgrades, transaction control, empty files and names over a day ahead.
 
-`pnpm run db:verify` (full Git history) upgrades each past `main` state directly, empty and populated. For each intervening deployment that changes upgrade order, it also replays both ways from the newest eligible start per fixture. Schemas and roles must match fresh installs. Rows must agree across paths. Unchanged databases replay one. Check data preservation separately.
+`pnpm run db:verify` (full Git history) upgrades each past `main` state directly, empty and populated. For each intermediate deploy that changes upgrade order, replay both cases from the newest eligible start per fixture. Schemas and roles must match fresh installs. Rows must agree across paths. Unchanged databases replay one. Check data preservation separately.
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
