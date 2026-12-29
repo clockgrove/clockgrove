@@ -23,6 +23,8 @@ it("shares the board check by town, reader and recipe until a failed reading", a
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     const { sql, scope } = owner;
     const game = await startPrivateWorld(owner);
+    let beforeReply: (() => Promise<void>) | undefined;
+    let paintings = 0;
     const retained: Promise<unknown>[] = [];
     const { paid } = factory.mediaFactory;
     const media: WorldMedia = {
@@ -48,6 +50,9 @@ it("shares the board check by town, reader and recipe until a failed reading", a
               SELECT tenant_id, world_id, kind, '${key(reader)}', origin_world, budget_world,
                 state, spent, personas, things FROM clockgrove.media_shelf WHERE kind='reader'`);
           }
+          const pause = beforeReply;
+          beforeReply = undefined;
+          await pause?.();
           return new Response(new Uint8Array(frame));
         },
       },
@@ -57,7 +62,8 @@ it("shares the board check by town, reader and recipe until a failed reading", a
         "SELECT world_id || '/' || key FROM clockgrove.media_shelf WHERE kind='reader' AND frame IS NULL ORDER BY key",
       );
     const paint = async (qualified: string | undefined, replies: string[], target = scope) => {
-      const index = inputs.length;
+      const index = paintings++;
+      const start = retained.length;
       media.settings.pictureLookDigest = String(index);
       readings.push(...replies);
       await worldTurn(
@@ -75,8 +81,8 @@ it("shares the board check by town, reader and recipe until a failed reading", a
         },
         "painting",
       );
-      await Promise.all(retained);
-      expect(inputs).toHaveLength(index + 1);
+      await Promise.all(retained.slice(start));
+      expect(inputs).toHaveLength(paintings);
       expect(inputs[index]?.qualifiedReader).toBe(qualified);
       return results[index];
     };
@@ -93,9 +99,25 @@ it("shares the board check by town, reader and recipe until a failed reading", a
       painted: true,
       spentMicrousd: 42000,
     });
+    // Hold a town success until the private game's mismatch has invalidated the reader.
+    const ready = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    beforeReply = () => {
+      ready.resolve();
+      return resume.promise;
+    };
+    const delayed = paint(reader, [cave]);
+    await ready.promise;
     expect(await paint(reader, [caveMisread], game.scope)).toMatchObject({
       painted: false,
       why: "mismatch",
+    });
+    expect(await rows()).toBe("");
+    resume.resolve();
+    expect(await delayed).toMatchObject({
+      painted: true,
+      qualifiedReader: reader,
+      spentMicrousd: 42000,
     });
     expect(await rows()).toBe("");
     await cold();
