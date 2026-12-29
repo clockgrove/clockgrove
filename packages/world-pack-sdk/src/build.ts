@@ -207,6 +207,7 @@ async function buildValidated(
     ports.materialDecision,
   );
   const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
+  validated.checkProposedFacts?.(facts);
   const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
   const { pack, copyOf, publishedPolicyHash } = validated;
   const built = await assemble(
