@@ -74,6 +74,7 @@ function session(
     battle,
     hazard,
     tired = false,
+    tool = false,
     harmSteps,
     round = false,
     unattended = false,
@@ -83,6 +84,7 @@ function session(
     hazard?: "rise" | "enter" | "burn";
     unattended?: boolean;
     tired?: boolean;
+    tool?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
     harmSteps?: {
@@ -98,7 +100,7 @@ function session(
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const physical =
-    hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
+    tool || hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -163,11 +165,12 @@ function session(
         policy,
       );
     start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
-    for (const { objectId } of supplies)
-      start = recordHolder(start, objectId as never, {
-        kind: "persona",
-        personaId: "pat" as never,
-      });
+    if (!tool)
+      for (const { objectId } of supplies)
+        start = recordHolder(start, objectId as never, {
+          kind: "persona",
+          personaId: "pat" as never,
+        });
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
@@ -267,6 +270,13 @@ function session(
     }),
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
+    ...(tool && {
+      entities: policy.entities.map((entity) =>
+        entity.id === "coat"
+          ? { ...entity, toolUses: ["consume"] }
+          : { ...entity, targetUses: ["consume"], visitorUses: ["consume"] },
+      ),
+    }),
     ...(hazard === "enter" && {
       spaces: [
         { ...policy.spaces[0], exits: [{ name: "down", to: "pool" }] },
@@ -721,6 +731,23 @@ it("relieves one work interval for eating food without losing elapsed rest", asy
   await run("pat", { kind: "drink", objectId: "water" });
   expect(body().tiredUntil).toBe(20000n);
   expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
+  expect(body().tiredUntil).toBe(10000n);
+});
+
+it("relieves work on consuming food with a tool, once and only for food", async () => {
+  const { body, run } = session(true, false, false, { tired: true, tool: true });
+  const consume = async (targetId: string) => {
+    const action = { toolId: "coat", targetId, use: "consume" };
+    const first = await run("pat", action, undefined, "visitor.use");
+    return first.refusal?.code === "confirmation-required"
+      ? run("pat", action, first.id, "visitor.use")
+      : first;
+  };
+  expect((await consume("water")).refusal).toBeUndefined();
+  expect(body().tiredUntil).toBe(20000n);
+  expect((await consume("food")).status).toBe("committed");
+  expect(body().tiredUntil).toBe(10000n);
+  expect((await consume("food")).status).toBe("refused");
   expect(body().tiredUntil).toBe(10000n);
 });
 
