@@ -3,7 +3,6 @@
 // test-claim: Guest acts carry signed confirmations and corrections through the same dispatch, including new acts.
 // test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
 import { expect, it, vi } from "vitest";
-import { GUEST_TALK_ROUTE } from "../src/guest-shared.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
@@ -36,7 +35,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           },
           runtime: async (request) => {
             const response = await town.fetch(request);
-            if (["/v1/runtime/commands", GUEST_TALK_ROUTE].includes(new URL(request.url).pathname))
+            if (new URL(request.url).pathname === "/v1/runtime/commands")
               submitted.push(response.status);
             return response;
           },
@@ -82,11 +81,17 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         { action: { kind: "whisper", personId, text: phone } },
         "confirmation",
       );
-      await clear(
-        "play_act",
-        { action: { kind: "talk", personId: "beacon.master", text: phone } },
-        "correction",
-      );
+      // A resident's reply can remain pending. Count the player's own line in the journal.
+      const talk = { action: { kind: "talk", personId: "beacon.master", text: phone } };
+      const lines = () =>
+        town.sql(
+          `SELECT count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'kind'='say' AND payload->>'text'='${phone}'`,
+        );
+      const held = await play("play_act", talk);
+      expect(held).toMatchObject({ code: "personal-details", correction: expect.any(String) });
+      expect(await lines()).toBe("0");
+      await play("play_act", talk, held.correction);
+      expect(await lines()).toBe("1");
       const errand = {
         act: "send",
         place: "beacon.gallery",
