@@ -13,6 +13,8 @@ and hidden identities stay out of sight.
 
 Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
 Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.
+Combined examination includes the room description, visible fresh tracks and ways with their
+current holds, and sounds within earshot. Exposed rain can be heard even without a declared sky.
 
 ## What is told
 
@@ -62,9 +64,9 @@ that isn't there is.
 
 ## Trying a lift
 
-A pickup reveals secret mass, size, material and unaltered condition to the lifter by touch.
+A pickup, removal from a container or shared lift reveals secret mass, size, material and unaltered condition to the lifter by touch.
 The private answer carries the facts on success or their words with a refusal for weight or an
-anchored object. Neither the movement event nor a later look reveals them. A player can whisper
+anchored object. When a load goes up together, each bearer feels it. Asking alone tells nothing. Neither the movement event nor a later look reveals them. A player can whisper
 what they learned to another player.
 
 ## Who sees it

@@ -92,10 +92,7 @@ export function placeElementFacts(
   const { elements } = state;
   const sky = visitorFact(policy, spaceId, "sky");
   const raining =
-    (sky !== undefined || elements !== undefined) &&
-    sky !== "covered" &&
-    !elements?.covered?.includes(spaceId) &&
-    state.weather?.rainIntensity > 0;
+    sky !== "covered" && !elements?.covered?.includes(spaceId) && state.weather?.rainIntensity > 0;
   const water =
     elements?.water.find(([id]) => id === spaceId)?.[1] ??
     (elements?.waters?.some((body) => body.spaceId === spaceId) ? "none" : undefined);

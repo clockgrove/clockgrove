@@ -588,8 +588,14 @@ export function moveThing(
   if (target) return target;
   const moved = movePossessions(act, held, action, undefined, accepting?.recipient);
   const lifted = () =>
-    action.kind === "pickup"
-      ? feltOnLift(act.policy, act.current, act, action.objectId)
+    action.kind === "pickup" || action.kind === "removeFromContainer"
+      ? feltOnLift(
+          act.policy,
+          act.current,
+          act,
+          action.objectId,
+          action.kind === "pickup" ? "pickup" : { containerId: action.containerId },
+        )
       : undefined;
   if (!moved.ok) {
     const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;
