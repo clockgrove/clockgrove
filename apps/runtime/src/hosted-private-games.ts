@@ -7,6 +7,7 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
+import { playerStay } from "./guest-shared.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
@@ -229,7 +230,7 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       mediaDesk: this.desk,
-      passConnection: this.mediaConnect,
+      playerStay: (guest, scope) => playerStay(this.mediaConnect, guest, scope),
       worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });

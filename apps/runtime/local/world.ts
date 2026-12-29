@@ -41,6 +41,7 @@ import { pictureSettings } from "../../../infra/media-factory.js";
 import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
+import { playerStay } from "../src/guest-shared.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -584,7 +585,8 @@ export async function runLocalWorld(
           visitors.games
         );
       games = openPrivateGames({
-        passConnection: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
+        playerStay: (guest, scope) =>
+          playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
         worldMedia: () => privateMedia,
         cleanup: () =>
           playerConnection

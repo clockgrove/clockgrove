@@ -54,7 +54,6 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
-import { type PassConnection, playerStay } from "./guest-shared.js";
 import {
   carriesAsset,
   MEDIUM_KINDS,
@@ -840,7 +839,11 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
-  passConnection?: PassConnection | undefined;
+  /** The living world alone knows whether the verified guest still belongs. */
+  playerStay?: (
+    guest: Pick<IssuedToken, "issuer" | "subject">,
+    scope: { tenantId: string; worldId: string; timelineId: string; spaceId: string | undefined },
+  ) => Promise<{ stay: string; record(): Promise<unknown> } | undefined>;
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
   definition: PrivateGameDefinition & {
@@ -1160,8 +1163,7 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
-  const currentStay = (token: IssuedToken) =>
-    playerStay(options.passConnection, token, tokenScope(token));
+  const currentStay = (token: IssuedToken) => options.playerStay?.(token, tokenScope(token));
   function passGuest(holder: { subject: string; id: string | null }) {
     if (holder.id !== null) return { subject: holder.subject, world: undefined, stay: undefined };
     try {

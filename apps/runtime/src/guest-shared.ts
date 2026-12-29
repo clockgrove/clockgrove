@@ -197,7 +197,7 @@ export async function guestJoin(
   return answer(200, { principalId: admitted.principalId, personaId: admitted.personaId });
 }
 
-export type PassConnection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
+type PassConnection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
 /** Read as the verified guest, without admitting or returning them to play. */
 export async function playerStay(
