@@ -114,6 +114,8 @@ export interface GameWorld {
   readonly restored?: boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
   readonly tried?: GameTry;
+  /** Tests taken in the acts done for players during this step. */
+  readonly responseTries?: readonly GameTry[];
   /** Deals what these games call for, once every start is settled, and finds what each player holds. */
   readonly dealt?: (games: GamesState | undefined) => PiecesOf;
 }
@@ -305,13 +307,14 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return from !== undefined && world.time - from >= BigInt(condition.ms);
     }
     case "tried": {
-      const { tried } = world;
-      return (
-        tried !== undefined &&
+      const matches = (tried: GameTry) =>
         tried.gameId === game.gameId &&
         samePerson(tried, player) &&
         tried.test === condition.test &&
-        tried.result === condition.result
+        tried.result === condition.result;
+      return (
+        (world.tried !== undefined && matches(world.tried)) ||
+        world.responseTries?.some(matches) === true
       );
     }
     case "chosen":
@@ -590,7 +593,8 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
-  if (world.tried) record(world.tried);
+  const tries = [...(world.tried ? [world.tried] : []), ...(world.responseTries ?? [])];
+  for (const tried of tries) record(tried);
   const source = actor &&
     cause?.event && {
       eventId: cause.event.id,
@@ -598,18 +602,29 @@ export function settleGames(
       ...personOf(actor),
       act: cause.act,
     };
-  const credit = (gameId: string, player: GamePerson, says: string, shared?: boolean) => ({
-    says,
-    at: world.time.toString(),
-    ...(actor && samePerson(player, actor) && cause
-      ? { act: cause.act, commandId: cause.commandId }
-      : { act: "world" }),
-    ...(world.tried?.gameId === gameId &&
-      samePerson(world.tried, player) && {
-        skill: { test: world.tried.test, result: world.tried.result },
-      }),
-    ...(source && (shared || !samePerson(player, source)) && { source }),
-  });
+  const credit = (
+    gameId: string,
+    player: GamePerson,
+    says: string,
+    shared?: boolean,
+    when?: GameCondition,
+  ) => {
+    const tried = tries.find(
+      (one) =>
+        one.gameId === gameId &&
+        samePerson(one, player) &&
+        (when?.is !== "tried" || (one.test === when.test && one.result === when.result)),
+    );
+    return {
+      says,
+      at: world.time.toString(),
+      ...(actor && samePerson(player, actor) && cause
+        ? { act: cause.act, commandId: cause.commandId }
+        : { act: "world" }),
+      ...(tried && { skill: { test: tried.test, result: tried.result } }),
+      ...(source && (shared || !samePerson(player, source)) && { source }),
+    };
+  };
   const end = (
     game: GameDeclaration,
     open: OpenGame,
@@ -747,9 +762,9 @@ export function settleGames(
 
   const dealtPieces = world.dealt?.(games);
   const pieces = withStartPiece(dealtPieces);
+  const claimed = new Set(tries.map((one) => one.gameId));
   const claimedFirst = (games?.open ?? []).toSorted(
-    (one, two) =>
-      Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
+    (one, two) => Number(claimed.has(two.gameId)) - Number(claimed.has(one.gameId)),
   );
   for (const { gameId } of claimedFirst) {
     const current = () => games!.open.find((open) => open.gameId === gameId)!;
@@ -874,7 +889,7 @@ export function settleGames(
             points: id,
             worth:
               repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
-            credit: credit(gameId, player, says ?? id, game.score?.shared),
+            credit: credit(gameId, player, says ?? id, game.score?.shared, when),
           });
       }
     }
