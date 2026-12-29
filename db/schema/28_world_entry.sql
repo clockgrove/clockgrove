@@ -386,7 +386,7 @@ BEGIN
         ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*] ? (@[0] == "over" && @[1][0] == "string")')
   ) THEN RETURN 'world-over'; END IF;
   IF invitation_kind='play' AND capacity IS NOT NULL AND
-     (SELECT count(*) FROM clockgrove.world_leader_candidates(t,w,tl)) >= capacity
+     (SELECT count(DISTINCT principal_id) FROM clockgrove.world_leader_candidates(t,w,tl)) >= capacity
     THEN RETURN 'world-full'; END IF;
   issued := date_trunc('milliseconds',clock_timestamp());
   DELETE FROM clockgrove_birth.world_invitations i WHERE i.tenant_id=t AND i.world_id=w

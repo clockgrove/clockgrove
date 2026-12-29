@@ -8,6 +8,8 @@ import type {
   RuntimeAuthorizationContext,
   StoredPackBirth,
   WorldEntry,
+  WorldInvitationOptions,
+  WorldInvitationResult,
   WorldStart,
   WorldStartRule,
 } from "@clockgrove/application";
@@ -316,8 +318,8 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     worldId: string,
     kind: EnteredWorld["as"],
     invitation: string | null,
-    options: { singleUse?: boolean; personId?: string; starting?: boolean; capacity?: number } = {},
-  ): Promise<string> {
+    options: WorldInvitationOptions = {},
+  ): Promise<WorldInvitationResult> {
     const words = invitation === null ? null : await digest(invitation);
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query("SELECT clockgrove.invite_to_world($1,$2,$3,$4,$5,$6,$7,$8) AS answer", [
@@ -331,7 +333,17 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         options.capacity ?? null,
       ]),
     );
-    return (rows[0] as { answer: string }).answer;
+    const { answer } = rows[0] as { answer: string };
+    switch (answer) {
+      case "withdrawn":
+      case "refused":
+      case "one":
+      case "world-full":
+      case "world-over":
+        return answer;
+      default:
+        return { validUntil: answer };
+    }
   }
 
   /**

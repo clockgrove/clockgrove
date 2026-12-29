@@ -13,6 +13,7 @@ import {
   WORLD_ENTRIES,
   WORLD_TIMES,
   type WorldEntry,
+  type WorldInvitationResult,
   WorldStartRefusedError,
   type WorldStartRule,
   type WorldTime,
@@ -119,7 +120,7 @@ export interface PrivateWorldsPort {
     invitation: string | null,
     scope: RuntimeScope,
     options?: { singleUse?: boolean; personId?: string; starting?: boolean },
-  ): Promise<string>;
+  ): Promise<WorldInvitationResult>;
   configure(context: TrustedExecutionContext, worldId: string, rule: WorldStartRule): Promise<void>;
 }
 
@@ -461,12 +462,11 @@ export async function privateWorldAnswer(
       }
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
-      const validUntil = await port.invite(context, entered.worldId, "play", invitation, scope, {
+      const issued = await port.invite(context, entered.worldId, "play", invitation, scope, {
         starting: true,
       });
-      if (validUntil === "refused" || validUntil === "world-full" || validUntil === "world-over")
-        return answer(200, inside(entered));
-      return answer(200, { ...inside(entered), invitation, validUntil });
+      if (typeof issued === "string") return answer(200, inside(entered));
+      return answer(200, { ...inside(entered), invitation, ...issued });
     } catch (error) {
       if (error instanceof ProvisioningCaseConflictError)
         return change
@@ -532,7 +532,7 @@ export async function privateWorldAnswer(
       return refuse(409, "one-person", "This world was started for one person alone.");
     return invited === "withdrawn"
       ? answer(200, { kind, withdrawn: true })
-      : answer(200, { kind, invitation, validUntil: invited });
+      : answer(200, { kind, invitation, ...invited });
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),
