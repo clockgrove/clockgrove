@@ -331,18 +331,25 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
   expect(passedShares(jobs, candidate)).toBe(false);
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
-  const list = ["exec", "vitest", "list", "--filesOnly", "--json"];
+  const list = ["node_modules/vitest/vitest.mjs", "list", "--filesOnly", "--json"];
   const lists = [];
-  for (const share of shares) {
-    const { stdout } = await promisify(execFile)(
-      "pnpm",
-      [...list, "--config", "apps/runtime/vitest.runtime.config.ts"].concat(
-        `--shard=${share}/${shares.length}`,
-      ),
-      { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "1" } },
-    );
+  // Bound parallel config loads on the four-core runners.
+  for (let i = 0; i < shares.length; i += 2) {
     lists.push(
-      JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) => path.relative(runtime, file)),
+      ...(await Promise.all(
+        shares.slice(i, i + 2).map(async (share) => {
+          const { stdout } = await promisify(execFile)(
+            process.execPath,
+            [...list, "--config", "apps/runtime/vitest.runtime.config.ts"].concat(
+              `--shard=${share}/${shares.length}`,
+            ),
+            { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "1" } },
+          );
+          return JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) =>
+            path.relative(runtime, file),
+          );
+        }),
+      )),
     );
   }
   const tier1 = Object.keys(tierList).filter((file) => tierList[file].tier === 1);
