@@ -50,12 +50,12 @@ it(`finishes a lone crossing once after restart through the ${hosted ? "deployed
       BEGIN RAISE EXCEPTION 'stop before consumption' USING ERRCODE='40001'; END $$;
       CREATE TRIGGER hold_ack BEFORE UPDATE ON clockgrove.event_dispatches FOR EACH ROW
         WHEN (NEW.consumed_at IS NOT NULL) EXECUTE FUNCTION hold_ack()`);
-    const workerScript=hosted?await bundleLocalWorker(work,HOSTED_ENTRY):await local;
+    const workerScript=hosted?await bundleLocalWorker(await mkdtemp(join(work,"hosted-")),HOSTED_ENTRY):await local;
     const resume=async(check:()=>Promise<void>)=>{
       const stop=Promise.withResolvers<void>();
       const ready=Promise.withResolvers<void>();
       const running=runLocalWorld({
-        pack:join(work,"lighthouse"),port:0,sessionMs:60_000,workerScript,
+        pack:join(work,"lighthouse"),privateGameDirectory:join(work,"state"),port:0,sessionMs:60_000,workerScript,
         database:{fixture,mode:"resume"},
       },()=>ready.resolve(),stop.promise,"");
       try {
