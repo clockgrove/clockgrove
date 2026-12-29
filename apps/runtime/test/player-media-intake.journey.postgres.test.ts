@@ -76,7 +76,7 @@ it("keeps only the checked recording and charges the governing world's media all
       keep: "file" | "words",
       bytes: Buffer,
       revoked: boolean | "lowered" = false,
-      failure?: "short" | "missing" | "lost",
+      failure?: "busy" | "short" | "missing" | "lost",
     ) {
       const context = { principalId: authorization.principalId } as TrustedExecutionContext;
       const view = (level: "full" | "words") =>
@@ -104,6 +104,12 @@ it("keeps only the checked recording and charges the governing world's media all
             if (!failure) starts++;
             return {
               async fetch(request) {
+                if (failure === "busy") {
+                  const reader = request.body!.getReader();
+                  await reader.read(); // Policy header
+                  void reader.read(); // The transport is waiting for the first file bytes.
+                  return new Response(null, { status: 503 });
+                }
                 if (failure) {
                   await request.arrayBuffer();
                   throw new Error("Missing reply");
@@ -149,7 +155,10 @@ it("keeps only the checked recording and charges the governing world's media all
         context,
         authorization,
         {
-          body: new Blob([new Uint8Array(bytes)]).stream(),
+          body:
+            failure === "busy"
+              ? new ReadableStream<Uint8Array>()
+              : new Blob([new Uint8Array(bytes)]).stream(),
           length: String(bytes.length + (failure === "short" ? 1 : 0)),
         },
       );
@@ -170,7 +179,7 @@ it("keeps only the checked recording and charges the governing world's media all
     }
     try {
       await mkdir(directory);
-      for (const failure of ["short", "missing"] as const) {
+      for (const failure of ["short", "missing", "busy"] as const) {
         expect(await send("file", source, false, failure)).toMatchObject({
           outcome: "unreachable",
         });
@@ -209,7 +218,7 @@ it("keeps only the checked recording and charges the governing world's media all
       expect(await readdir(directory)).toEqual([id]);
       expect(await store.report()).toMatchObject({
         chargedMicrousd: 2490,
-        counts: { held: 6, "check-failed": 2, passed: 3, "unsupported-type": 1 },
+        counts: { held: 7, "check-failed": 3, passed: 3, "unsupported-type": 1 },
       });
       expect(
         await worldMediaStore(
