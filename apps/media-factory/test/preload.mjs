@@ -9,7 +9,7 @@ registerHooks({
         [
           "./checks.js",
           "./adapters/anthropic.js",
-          "./adapters/openai.js",
+          "./adapters/transcription.js",
           "./adapters/rekognition.js",
         ].includes(name))
     )

@@ -1,5 +1,5 @@
 // The upload part's checks and their providers. `main.ts` imports this module only for a desk with
-// uploads on, so a desk without them loads none of Rekognition, Anthropic, OpenAI or the judge.
+// uploads on, so a desk without them loads none of Rekognition, Anthropic, Deepgram or the judge.
 import {
   AiSdkDecisionAdapter,
   createModelGateway,
@@ -8,9 +8,9 @@ import {
 } from "@clockgrove/model-gateway";
 import { anthropicDescriber } from "./adapters/anthropic.js";
 import { gatewayJudge } from "./adapters/judge.js";
-import type { TranscriptionBilling } from "./adapters/openai.js";
-import { openaiTranscriber } from "./adapters/openai.js";
 import { rekognitionClassifier } from "./adapters/rekognition.js";
+import { gatewayTranscriber } from "./adapters/transcription.js";
+import type { TranscriptionBilling } from "./settings.js";
 
 interface TokenPrice {
   readonly inputMicrousdPerToken: number;
@@ -66,7 +66,7 @@ export function uploadChecks(config: UploadsConfig, worldId: string): UploadChec
       inputMicrousdPerToken: config.describe.inputMicrousdPerToken,
       outputMicrousdPerToken: config.describe.outputMicrousdPerToken,
     }),
-    transcriber: openaiTranscriber({
+    transcriber: gatewayTranscriber({
       apiKey: config.transcribe.apiKey,
       model: config.transcribe.model,
       billing: config.transcribe.billing,

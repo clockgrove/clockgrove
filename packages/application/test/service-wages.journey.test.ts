@@ -99,8 +99,19 @@ it("pays only for a completed mend without a delivery", async () => {
     ["shop.till", "beacon.larder"].map((id) => world.thing(id)?.resource?.quantity);
   const [hammer, hit] = chairInputs;
   await world.play(["ada", hammer]);
-  for (const action of [hit, hit])
-    expect((await world.act("ada", "visitor.use", { action })).refusal).toBeUndefined();
+  expect((await world.act("ada", "visitor.use", { action: hit })).refusal).toBeUndefined();
+  const confirm = async (action: object) => {
+    const warning = await world.act("ada", "visitor.use", { action });
+    expect(warning.code).toBe("confirmation-required");
+    expect(warning.events).toEqual([]);
+    expect(balances()).toEqual([3, 3]);
+    const accepted = await world.act("ada", "visitor.use", {
+      action,
+      confirmCommandId: warning.commandId,
+    });
+    expect(accepted.refusal).toBeUndefined();
+  };
+  await confirm(hit);
   const mend = {
     kind: "mend",
     targetId: "beacon.desk",
@@ -132,7 +143,7 @@ it("pays only for a completed mend without a delivery", async () => {
     ).refusal,
   ).toBeDefined();
   expect(balances()).toEqual([3, 3]);
-  expect((await repair()).refusal).toBeUndefined();
+  await confirm(mend);
   expect(world.thing(mend.targetId)?.damage?.mended).toBe(true);
   expect(world.thing(mend.materialId)).toBeUndefined();
   expect(balances()).toEqual([1, 5]);

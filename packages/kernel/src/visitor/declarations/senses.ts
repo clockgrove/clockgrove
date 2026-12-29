@@ -6,6 +6,6 @@ declare module "../map.js" {
      * The senses its visitors' bodies have, when they lack any. Without sight a look names what is
      * there and describes none of it.
      */
-    readonly bodySenses?: readonly FactSense[];
+    readonly bodySenses?: readonly (FactSense | "taste")[];
   }
 }

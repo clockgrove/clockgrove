@@ -1,4 +1,5 @@
 import { visitorMatches } from "@clockgrove/kernel";
+import { offeredWords, withoutSentenceMark } from "./offered-words.js";
 import { definePlayedAct } from "./played-acts.js";
 import { kind as choices, type Fields, list, message, text } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
@@ -86,15 +87,13 @@ export async function careWords(
   token: string,
   words: string,
 ): Promise<Fields | undefined> {
-  const phrase = words.trim().replace(/[.!]$/u, "");
-  const confirm = /^confirm fatal (\S+)$/iu.exec(phrase);
+  const phrase = words.trim();
+  const sentence = withoutSentenceMark(phrase);
+  const confirm = /^confirm fatal (\S+)$/iu.exec(sentence);
   if (confirm) return { kind: "fatal", confirm: confirm[1] };
-  const lower = phrase
-    .toLowerCase()
-    .replace(/^put on /u, "wear ")
-    .replace(/^take off /u, "remove ");
+  const lower = sentence.toLowerCase();
   if (
-    !/^(wear|remove|eat|drink|rest|treat|look at|agree to harm|withdraw harm agreement|take the fatal step|fatal)\b/u.test(
+    !/^(put on|take off|wear|remove|eat|drink|rest|treat|look at|agree to harm|withdraw harm agreement|take the fatal step|fatal)\b/u.test(
       lower,
     )
   )
@@ -103,15 +102,16 @@ export async function careWords(
   const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
   if (rest && Number(rest[1]) <= dayMinutes) return { kind: "rest", minutes: Number(rest[1]) };
   const look = await shared.lookAt(token, await shared.scopeOf(token));
-  const matches = list(look.care).flatMap(({ act, says }) => {
-    const choice = message(act);
-    if (!choice || typeof says !== "string") return [];
-    const label = says.toLowerCase();
-    return lower === label ||
-      lower === label.replace(/^(eat|drink) from /u, "$1 ") ||
-      (lower === choice.kind && ["eat", "drink", "fatal"].includes(lower))
-      ? [choice]
-      : [];
-  });
-  return matches.length === 1 ? matches[0] : undefined;
+  return offeredWords(
+    look.care,
+    phrase.toLowerCase(),
+    sentence.toLowerCase(),
+    (input, label, choice) => {
+      const words = input.replace(/^put on /u, "wear ").replace(/^take off /u, "remove ");
+      return (
+        words === label.replace(/^(eat|drink) from /u, "$1 ") ||
+        (words === choice.kind && ["eat", "drink", "fatal"].includes(words))
+      );
+    },
+  );
 }

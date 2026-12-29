@@ -82,6 +82,18 @@ async function lighthouse(
           on: { spaceId: "beacon.hall", exit: "east" },
           withstands: 10,
         },
+        {
+          id: "gallery-latch",
+          kind: "latch",
+          on: { spaceId: "beacon.hall", exit: "north" },
+          withstands: 10,
+        },
+        {
+          id: "larder-latch",
+          kind: "latch",
+          on: { entityId: "beacon.larder" },
+          withstands: 80,
+        },
       ],
     }),
     ...(hum && {

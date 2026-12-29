@@ -58,6 +58,7 @@ import {
   sceneProjectionOf,
 } from "./observation.js";
 import { decideSceneAudience } from "./scene-audience.js";
+import { scenePositions } from "./scene-positions.js";
 import { PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** A flashback's audited entry: an event or a command, and for a command the entity it follows. */
@@ -190,6 +191,18 @@ export class PostgreSqlFlashbackReader {
       timelineId: scope.timelineId,
       partitionId: stored.partitionId,
     };
+    const games = stored.document.state.games;
+    const positions =
+      games &&
+      (await scenePositions(
+        this.client,
+        authorization,
+        partitionScope,
+        stored.coveredHeadSequence,
+        0n,
+      ));
+    const visible = (sequence: bigint) => positions?.visible(sequence) ?? sequence;
+    const momentPosition = visible(momentEvent.partitionSequence);
     const reader = new JournalRangeReader(
       new PostgreSqlJournalRangeSource(this.client, authorization),
       JOURNAL_EVENT_REGISTRY,
@@ -205,119 +218,124 @@ export class PostgreSqlFlashbackReader {
     const history = new PostgreSqlObjectHistoryReader(this.client, fork);
     let replay: FlashbackReplay;
     let frames: FlashbackFrame[] = [];
-    let momentState: { state: WorldState; sequence: bigint } | undefined;
-    try {
-      const window = await this.window(
-        (from, to) => history.readRange(authorization, partitionScope, from, to),
-        stored,
-        own[0]!,
-        last,
-      );
-      const momentIndex = window.blocks.findIndex((block) => block.end === last.partitionSequence);
-      const selected = window.blocks.slice(
-        Math.max(0, momentIndex - FLASHBACK_BOUNDS.framesBefore),
-        momentIndex + FLASHBACK_BOUNDS.framesAfter + 1,
-      );
-      const first = selected[0]!;
-      // The start covers no event to be shown: not past the first frame's end, nor past the moment
-      // event when it lies inside its command (a cut command's block is the first, and a snapshot
-      // at its end would already hold the events after the moment).
-      const earliest =
-        momentEvent.partitionSequence < first.end ? momentEvent.partitionSequence : first.end;
-      const prefix = fork && earliest < fork.coveredPartitionSequence;
-      const base = fork && !prefix && (await this.branches?.readHistoryStart(authorization, scope));
-      const startScope = prefix
-        ? { ...partitionScope, timelineId: fork.parentTimelineId }
-        : partitionScope;
-      const start = base
-        ? earliest - base.coveredPartitionSequence <= BigInt(FLASHBACK_BOUNDS.catchUpEvents)
-          ? base
-          : undefined
-        : await this.start(authorization, startScope, stored, earliest, ports);
-      if (start === undefined) replay = { status: "beyond-catch-up-bound" };
-      else {
-        // Past the start, replay stops `windowEvents` after `earliest`: a frame ending later (the
-        // end of a command longer than the window, after an early moment event) is left out and the
-        // replay says it was cut, so one flashback replays at most `catchUpEvents + windowEvents`.
-        const limit = earliest + BigInt(FLASHBACK_BOUNDS.windowEvents);
-        let cut = false;
-        let reached: ReplayStart = start;
-        let eventsReplayed = 0;
-        const withdrawn = await withdrawnThings(this.client, authorization, partitionScope);
-        const to = async (sequence: bigint) => {
-          const { source, view } = await replayHistory(
-            partitionScope,
-            reached,
-            sequence,
-            ports,
-            fork,
-          );
-          eventsReplayed += view.eventsApplied;
-          reached = source;
-          // What a visitor deleted since is shown at no moment; the fold itself still holds it.
-          return shownWithout(view.state, withdrawn);
-        };
-        for (const block of selected) {
-          const inBlock =
-            block.commandId === momentEvent.commandId &&
-            block.events[0]?.timelineId === momentEvent.timelineId;
-          // An event inside its command is shown at its own journaled sequence, then the command's end.
-          if (inBlock && momentEvent.partitionSequence < block.end) {
-            const state = await to(momentEvent.partitionSequence);
-            momentState = { state, sequence: momentEvent.partitionSequence };
+    let momentState: WorldState | undefined;
+    // A private holding creates a replay gap. Its arrival must not change
+    // replay availability while players are still waiting for settlement.
+    if (games?.open.some((game) => game.turn?.waits)) replay = { status: "not-visible" };
+    else
+      try {
+        const window = await this.window(
+          (from, to) => history.readRange(authorization, partitionScope, from, to),
+          stored,
+          own[0]!,
+          last,
+        );
+        const momentIndex = window.blocks.findIndex(
+          (block) => block.end === last.partitionSequence,
+        );
+        const selected = window.blocks.slice(
+          Math.max(0, momentIndex - FLASHBACK_BOUNDS.framesBefore),
+          momentIndex + FLASHBACK_BOUNDS.framesAfter + 1,
+        );
+        const first = selected[0]!;
+        // The start covers no event to be shown: not past the first frame's end, nor past the moment
+        // event when it lies inside its command (a cut command's block is the first, and a snapshot
+        // at its end would already hold the events after the moment).
+        const earliest =
+          momentEvent.partitionSequence < first.end ? momentEvent.partitionSequence : first.end;
+        const prefix = fork && earliest < fork.coveredPartitionSequence;
+        const base =
+          fork && !prefix && (await this.branches?.readHistoryStart(authorization, scope));
+        const startScope = prefix
+          ? { ...partitionScope, timelineId: fork.parentTimelineId }
+          : partitionScope;
+        const start = base
+          ? earliest - base.coveredPartitionSequence <= BigInt(FLASHBACK_BOUNDS.catchUpEvents)
+            ? base
+            : undefined
+          : await this.start(authorization, startScope, stored, earliest, ports);
+        if (start === undefined) replay = { status: "beyond-catch-up-bound" };
+        else {
+          // Past the start, replay stops `windowEvents` after `earliest`: a frame ending later (the
+          // end of a command longer than the window, after an early moment event) is left out and the
+          // replay says it was cut, so one flashback replays at most `catchUpEvents + windowEvents`.
+          const limit = earliest + BigInt(FLASHBACK_BOUNDS.windowEvents);
+          let cut = false;
+          let reached: ReplayStart = start;
+          let eventsReplayed = 0;
+          const withdrawn = await withdrawnThings(this.client, authorization, partitionScope);
+          const to = async (sequence: bigint) => {
+            const { source, view } = await replayHistory(
+              partitionScope,
+              reached,
+              sequence,
+              ports,
+              fork,
+            );
+            eventsReplayed += view.eventsApplied;
+            reached = source;
+            // What a visitor deleted since is shown at no moment; the fold itself still holds it.
+            return shownWithout(view.state, withdrawn);
+          };
+          for (const block of selected) {
+            const inBlock =
+              block.commandId === momentEvent.commandId &&
+              block.events[0]?.timelineId === momentEvent.timelineId;
+            // An event inside its command is shown at its own journaled sequence, then the command's end.
+            if (inBlock && momentEvent.partitionSequence < block.end) {
+              const state = await to(momentEvent.partitionSequence);
+              momentState = state;
+              frames.push(
+                this.frame(
+                  stored,
+                  state,
+                  momentPosition,
+                  block.commandId,
+                  [momentEvent.eventId],
+                  true,
+                  policy,
+                ),
+              );
+            }
+            if (block.end > limit) {
+              cut = true;
+              break;
+            }
+            const state = await to(block.end);
+            const moment = inBlock && momentEvent.partitionSequence === block.end;
+            if (moment) momentState = state;
             frames.push(
               this.frame(
                 stored,
                 state,
-                momentEvent.partitionSequence,
+                visible(block.end),
                 block.commandId,
-                [momentEvent.eventId],
-                true,
+                block.events.map((event) => event.eventId),
+                moment,
                 policy,
               ),
             );
           }
-          if (block.end > limit) {
-            cut = true;
-            break;
-          }
-          const state = await to(block.end);
-          const moment = inBlock && momentEvent.partitionSequence === block.end;
-          if (moment) momentState = { state, sequence: block.end };
-          frames.push(
-            this.frame(
-              stored,
-              state,
-              block.end,
-              block.commandId,
-              block.events.map((event) => event.eventId),
-              moment,
-              policy,
-            ),
-          );
+          replay = {
+            status: "replayed",
+            start: start.snapshotId ?? "birth",
+            eventsReplayed,
+            truncated: window.truncated || cut,
+            positionsBetweenFrames: "not-recorded",
+          };
         }
-        replay = {
-          status: "replayed",
-          start: start.snapshotId ?? "birth",
-          eventsReplayed,
-          truncated: window.truncated || cut,
-          positionsBetweenFrames: "not-recorded",
-        };
+      } catch (error) {
+        // A window event the observer may not read leaves a gap: never replay under a wider authority.
+        if (!(error instanceof JournalReadIntegrityError && error.reason === "sequence-gap"))
+          throw error;
+        replay = { status: "not-visible" };
+        frames = [];
+        momentState = undefined;
       }
-    } catch (error) {
-      // A window event the observer may not read leaves a gap: never replay under a wider authority.
-      if (!(error instanceof JournalReadIntegrityError && error.reason === "sequence-gap"))
-        throw error;
-      replay = { status: "not-visible" };
-      frames = [];
-      momentState = undefined;
-    }
 
     const labels = new Map<string, string>();
     const contextView =
-      momentState === undefined
-        ? null
-        : contextOf(scope, momentState.state, objectId, dayLength, labels);
+      momentState === undefined ? null : contextOf(scope, momentState, objectId, dayLength, labels);
     const nameOf = (id: string): string => labels.get(id) ?? id;
     const before = why.links.parents;
     return {
@@ -328,7 +346,7 @@ export class PostgreSqlFlashbackReader {
       moment: {
         commandId: last.commandId,
         eventIds: own.map((event) => event.eventId),
-        partitionSequence: momentEvent.partitionSequence.toString(),
+        partitionSequence: momentPosition.toString(),
         simulationTime: momentEvent.simulationTime.toString(),
         objectId,
       },
@@ -345,7 +363,7 @@ export class PostgreSqlFlashbackReader {
         why,
         replay,
         context: contextView,
-        momentSequence: momentState?.sequence,
+        momentSequence: momentState && momentPosition,
         momentTime: momentEvent.simulationTime,
         nameOf,
       }),

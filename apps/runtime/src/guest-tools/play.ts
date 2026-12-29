@@ -5,6 +5,7 @@ import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
+import { offeredWords, withoutSentenceMark } from "./offered-words.js";
 import { playedActs } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
@@ -57,10 +58,7 @@ const fills = (act: Fields) => (choice: Fields) =>
 
 /** Resolve only a unique offer in this visitor's scene. The command judges it again. */
 export async function holdWords(shared: SharedPlay, token: string, words: string) {
-  const phrase = words
-    .trim()
-    .replace(/[.!?]$/u, "")
-    .toLowerCase();
+  const phrase = words.trim().toLowerCase();
   if (
     !/^(ask .+ to hold |agree to hold |decline to hold |end holding |withdraw the request to hold )/u.test(
       phrase,
@@ -68,13 +66,12 @@ export async function holdWords(shared: SharedPlay, token: string, words: string
   )
     return;
   const world = await shared.observe(WORLD_ROUTE, token, await shared.authorizedScope(token));
-  const matches = list(world.holdChoices).filter(
-    ({ says }) =>
-      typeof says === "string" &&
-      (says.toLowerCase() === phrase ||
-        says.toLowerCase().replace(/ for you$/u, " for me") === phrase),
+  return offeredWords(
+    world.holdChoices,
+    phrase,
+    withoutSentenceMark(phrase, true),
+    (input, label) => input === label.replace(/ for you$/u, " for me"),
   );
-  return matches.length === 1 ? message(matches[0]!.act) : undefined;
 }
 
 /**

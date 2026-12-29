@@ -70,7 +70,7 @@ export const elementsGuestFamily: GuestFamily<"elements"> = {
     order: 90,
     actions: {
       pour: { fields: ["objectId"], optional: ["into"] },
-      hold: { fields: ["objectId", "targetId"] },
+      hold: { fields: ["objectId", "targetId"], optional: ["confirm"] },
     },
     description:
       "; pour a carried holder (objectId) onto the ground or into another thing (into), or hold a carried flame (objectId) to a thing (targetId)",

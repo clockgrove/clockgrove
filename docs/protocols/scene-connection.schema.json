@@ -2238,6 +2238,13 @@
         "description": {
           "$ref": "#/$defs/__schema6"
         },
+        "proper": {
+          "type": "boolean",
+          "const": true
+        },
+        "article": {
+          "$ref": "#/$defs/__schema6"
+        },
         "exits": {
           "type": "array",
           "items": {
@@ -2248,6 +2255,16 @@
               },
               "to": {
                 "$ref": "#/$defs/__schema1"
+              },
+              "destination": {
+                "$ref": "#/$defs/__schema6"
+              },
+              "destinationProper": {
+                "type": "boolean",
+                "const": true
+              },
+              "destinationArticle": {
+                "$ref": "#/$defs/__schema6"
               }
             },
             "required": [
@@ -2265,6 +2282,13 @@
                 "$ref": "#/$defs/__schema1"
               },
               "name": {
+                "$ref": "#/$defs/__schema6"
+              },
+              "proper": {
+                "type": "boolean",
+                "const": true
+              },
+              "article": {
                 "$ref": "#/$defs/__schema6"
               },
               "description": {

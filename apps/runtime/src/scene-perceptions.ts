@@ -77,6 +77,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  burningSpaces,
   CANDIDATE_SOURCES,
   characterSeat,
   comesIn,
@@ -90,8 +91,10 @@ import {
   identifiableItem,
   isBroughtArchetype,
   knownVisitorItem,
+  litFrom,
   lookAsVisitor,
   mediaModality,
+  nameReading,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
   type PerceptionAnchor,
@@ -149,20 +152,26 @@ import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
-import { personalHarm, soundOfUse, visibleDamage, visibleNotice } from "./scene-damage.js";
+import {
+  handlingName,
+  personalHarm,
+  soundOfUse,
+  visibleDamage,
+  visibleNotice,
+} from "./scene-damage.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import {
   claimedThing,
   contactOf,
   describeHandling,
   giftChanges,
-  handlingName,
   holdChanges,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
+import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
@@ -234,8 +243,15 @@ export function describeRoom(
     type: "space_description",
     spaceId,
     name: room.name,
+    ...nameReading(room),
     description: room.description,
-    exits: room.exits.map(({ name, to }) => (to === undefined ? { name } : { name, to })),
+    exits: room.exits.map((exit) =>
+      exit.destinationProper || exit.destinationArticle
+        ? exit
+        : exit.to === undefined
+          ? { name: exit.name }
+          : { name: exit.name, to: exit.to },
+    ),
     entities: room.entities.map((entity) => {
       const visibleState = moving.has(entity.id) ? ["Moving."] : [];
       for (const zone of surfaces?.zones ?? []) {
@@ -243,7 +259,13 @@ export function describeRoom(
         for (const channel of zone.channels) visibleState.push(...channel.bands);
         if (zone.marks.length) visibleState.push("Marked.");
       }
-      return { id: entity.id, name: entity.name, description: entity.description, visibleState };
+      return {
+        id: entity.id,
+        name: entity.name,
+        ...nameReading(entity),
+        description: entity.description,
+        visibleState,
+      };
     }),
   };
 }
@@ -351,8 +373,10 @@ function residentPlayer(policy: VisitorMap | undefined, who: Partial<GamePerson>
     !samePerson({ personaId, principalId, worldMembershipId }, characterSeat(personaId))
   )
     return;
-  const name = visitorItemById(policy, personaId)?.name;
-  return name ? { id: personaId, name, kind: "inhabitant" as const } : undefined;
+  const item = visitorItemById(policy, personaId);
+  return item
+    ? { id: personaId, name: item.name, ...nameReading(item), kind: "inhabitant" as const }
+    : undefined;
 }
 
 /**
@@ -417,7 +441,8 @@ function describeSound(
   const { at } = sound;
   const shown = (id: string) => {
     const item = visitors?.entities.find((entity) => entity.id === id);
-    return visitors && item && visitorItem(visitors, visitor, item, true)?.name;
+    const seen = visitors && item && visitorItem(visitors, visitor, item, true);
+    return seen && handlingName(seen);
   };
   const target =
     at?.kind === "persona"
@@ -664,7 +689,7 @@ export type PerceivedSource = {
 >;
 
 /** What a resident said aloud, and its name. */
-export interface ResidentLine {
+export interface ResidentLine extends ReturnType<typeof nameReading> {
   readonly id: string;
   readonly name: string;
   readonly text: string;
@@ -1080,8 +1105,26 @@ export async function readScenePerceptions(
     scope.interest.operator,
     installed.contentHash,
   ]);
-  const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
-  const cursor = position(head);
+  const token = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
+  const parts = request.cursor && /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(request.cursor);
+  // Only a cursor for this audience, within the partition, can select a replay prefix.
+  const candidate = parts ? BigInt(parts[1]!) : undefined;
+  const resume =
+    candidate !== undefined && candidate <= head && token(candidate) === request.cursor
+      ? candidate
+      : undefined;
+  const positions =
+    state.games &&
+    (await scenePositions(
+      client,
+      authorization,
+      scope,
+      head,
+      request.after === undefined ? resume : 0n,
+    ));
+  const feedHead = positions?.visible(head) ?? head;
+  const position = (n: bigint) => token(positions?.visible(n) ?? n);
+  const cursor = token(feedHead);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
   const readFacts = () => reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
@@ -1110,20 +1153,27 @@ export async function readScenePerceptions(
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
-  const finish = () => ({ cursor, start: { cursor, state }, frames });
-  const requested = request.after === undefined ? request.cursor : position(request.after);
-  if (!requested || requested === cursor) return finish();
-  const floor = request.after === undefined && head > windowSize ? head - windowSize : 0n;
-  const parts = /^(\d{1,19})\.[0-9a-f]{64}$/u.exec(requested);
-  const previous = parts ? BigInt(parts[1]!) : -1n;
-  if (previous < 0n || previous > head || position(previous) !== requested) {
+  const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
+  if (
+    request.after === undefined
+      ? !request.cursor || request.cursor === cursor
+      : request.after === head
+  )
+    return finish();
+  const floor = request.after === undefined && feedHead > windowSize ? feedHead - windowSize : 0n;
+  const previous =
+    request.after ??
+    (resume !== undefined && resume <= feedHead
+      ? (positions?.sequence(resume) ?? resume)
+      : undefined);
+  if (previous === undefined || previous < 0n || previous > head) {
     frames.push(gap);
     return finish();
   }
   let after = previous;
-  if (after < floor) {
+  if (request.after === undefined && resume !== undefined && resume < floor) {
     frames.push(gap);
-    after = floor;
+    after = positions?.sequence(floor) ?? floor;
   }
   const page = request.guestEvidence?.page;
   const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
@@ -1634,7 +1684,10 @@ export async function readScenePerceptions(
         const helper =
           hold.helper.kind === "persona"
             ? person(hold.helper.personaId, entry.before).name
-            : ((await shownThing(entry.before, visitor, hold.helper.objectId))?.name ?? "Someone");
+            : handlingName(
+                await shownThing(entry.before, visitor, hold.helper.objectId),
+                "Someone",
+              );
         const thing = handlingName(await shownThing(entry.before, visitor, hold.objectId));
         const description = {
           asked: mine
@@ -1698,38 +1751,43 @@ export async function readScenePerceptions(
       }
     }
     if (media && event.type !== VISITOR_MOBILITY) continue;
-    if (kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") {
-      // Resolve the last flicker while the flame itself still lights the room.
-      const { objectId, quantity, extinguish } = kernelEvent.payload;
-      const { before } = entry;
-      const lamp = findEntity(before.entities, objectId);
-      const fuel = lamp?.resource;
-      const words = fuel?.lightNotices;
-      if (
-        lamp?.burning &&
-        fuel &&
-        words &&
-        quantity > 0 &&
-        lamp.spaceId === spaceId &&
-        !lamp.containment?.containerId &&
-        (!lamp.lifecycle || lamp.lifecycle.status === "active")
-      ) {
-        const description = extinguish
-          ? words.out
-          : !fuel.lowReported && findEntity(at.entities, objectId)?.resource?.lowReported
-            ? words.low
-            : undefined;
-        if (
-          description &&
-          visitors &&
+    if (visitors && visitor && entry.fuelSources.length) {
+      // A guest pour is nested in commons. Resolve both it and a scheduled burn
+      // against the flame and lid as they were at the start of this journal step.
+      const prior = observerIn(before, heard !== undefined)!;
+      for (const objectId of entry.fuelSources) {
+        const lamp = findEntity(before.entities, objectId);
+        const fuel = lamp?.resource;
+        if (!lamp || !fuel?.quantity) continue;
+        const next = findEntity(at.entities, objectId);
+        const out = !next?.burning && !next?.resource?.quantity;
+        const low = !fuel.lowReported && next?.resource?.lowReported;
+        if (!out && !low) continue;
+        const local = lamp.spaceId === spaceId;
+        if (!local && !litFrom(visitors, spaceId, before)?.includes(lamp.spaceId)) continue;
+        if (!burningSpaces(before, prior.senses, visitors, objectId).length) continue;
+        const named =
+          local &&
           !(secretElements ??= secretElementsOf(await factsOf())).has(objectId) &&
-          identifiableItem(visitors, visitor, objectId, true) &&
+          identifiableItem(visitors, prior, objectId, true, false, lamp) &&
           (!policy ||
             hasFullDetail(
               senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
               observerId,
-            ))
-        ) {
+            ));
+        // Light can reach this room without a view of its source. Resolve the
+        // anonymous change at the observer's position before reporting it.
+        if (!named && policy && !perceivesVisitor(before, policy, anchor, event.eventId, "sight"))
+          continue;
+        const description =
+          named && fuel.lightNotices
+            ? out
+              ? fuel.lightNotices.out
+              : fuel.lightNotices.low
+            : out
+              ? dark && "It is dark here now."
+              : "The light grows dim.";
+        if (description) {
           await emit(event.partitionSequence, event, "light", {
             protocolVersion: 1,
             type: "perception",
@@ -1902,7 +1960,7 @@ export async function readScenePerceptions(
           if (one.kind === "persona" && one.personaId === personaId) return "you";
           if (!visible) return "someone";
           if (one.kind === "persona") return person(one.personaId, entry.before).name;
-          return (map && identifiableItem(map, visitor, one.objectId, true)?.name) || "someone";
+          return handlingName(map && identifiableItem(map, visitor, one.objectId, true), "someone");
         },
         exit(one) {
           const room = map?.spaces.find((room) => room.id === one.spaceId);
@@ -1915,7 +1973,7 @@ export async function readScenePerceptions(
             ? one.exit
             : "a way";
         },
-        load: (id) => (map && identifiableItem(map, visitor, id, visible)?.name) || "something",
+        load: (id) => handlingName(map && identifiableItem(map, visitor, id, visible)),
         tell(description, direct, committed) {
           if (committed && visible)
             request.guestEvidence?.changed?.(description, [
@@ -1967,10 +2025,10 @@ export async function readScenePerceptions(
         const who =
           left.kind === "persona"
             ? person(left.personaId, entry.before).name
-            : ((await shownThing(entry.before, visitor, left.objectId))?.name ?? "Someone");
+            : handlingName(await shownThing(entry.before, visitor, left.objectId), "Someone");
         const load = visible && (await shownThing(entry.before, visitor, lift.objectId));
         await tellChange(
-          `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? load.name : "the load"} is set down.`,
+          `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? handlingName(load) : "the load"} is set down.`,
           involved ? "social" : "sight",
           visible && left.kind === "persona" ? left.personaId : undefined,
         );
@@ -1994,7 +2052,9 @@ export async function readScenePerceptions(
           (await seesChange(light)) &&
           (await shownThing(at, visitor, id));
         await tellChange(
-          who ? `${who.name} carries a light ${to === spaceId ? "in" : "away"}. ${light}` : light,
+          who
+            ? `${handlingName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}`
+            : light,
           "sight",
           who ? who.id : undefined,
         );
@@ -2014,7 +2074,7 @@ export async function readScenePerceptions(
           (mover
             ? person(mover.personaId, incoming ? at : entry.before).name
             : objectId &&
-              (await shownThing(incoming ? at : entry.before, visitor, objectId))?.name);
+              handlingName(await shownThing(incoming ? at : entry.before, visitor, objectId), ""));
         await tellChange(
           who ? `${who} carries a light ${incoming ? "in" : "away"}. ${light}` : light,
           "sight",
@@ -2041,7 +2101,7 @@ export async function readScenePerceptions(
           spaceId,
           detailLevel: "full",
           targetId: shown.id,
-          description: `${shown.name} was restored.`,
+          description: `${handlingName(shown)} was restored.`,
         });
       continue;
     }
@@ -2096,10 +2156,10 @@ export async function readScenePerceptions(
         const who = element && actingPersona && item ? person(actingPersona) : undefined;
         const description = item
           ? touching && result.touch
-            ? result.touch(item.name)
+            ? result.touch(handlingName(item))
             : who && result.flame !== undefined
-              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${item.name}.`
-              : result.words(item.name)
+              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${handlingName(item)}.`
+              : result.words(handlingName(item))
           : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
             ? "You hear a splash."
             : undefined;
@@ -2252,7 +2312,8 @@ export async function readScenePerceptions(
           (policy && !hearsResident(at, policy, anchor, speakerActorId, event.eventId))
         )
           continue;
-        const name = visitors?.entities.find(({ id }) => id === speakerActorId)?.name;
+        const speaker = visitors?.entities.find(({ id }) => id === speakerActorId);
+        const name = speaker?.name;
         const cursor = position(event.partitionSequence);
         request.onResidentSpeech?.(cursor, speakerActorId, text);
         await emit(
@@ -2276,6 +2337,7 @@ export async function readScenePerceptions(
           {
             id: speakerActorId,
             name: name ?? "Someone here",
+            ...(speaker && nameReading(speaker)),
             text,
             ...(speech.sources && { sources: speech.sources }),
           },
@@ -2411,7 +2473,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${caller ? person(caller).name : "Someone"} called back ${item?.name ?? "something you held"}.`,
+          description: `${caller ? person(caller).name : "Someone"} called back ${handlingName(item, "something you held")}.`,
           ...(item && { targetId: item.id }),
         });
         continue;
@@ -2594,7 +2656,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${person(lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
+          description: `${person(lookerId).name} looks closely at ${handlingName(shown)}.`,
           ...(shown && { targetId: shown.id }),
         },
         { personId: lookerId, placeId: spaceId },
@@ -2825,7 +2887,7 @@ export async function readScenePerceptions(
           if (unknown && "objectId" in kernelEvent.payload && id === kernelEvent.payload.objectId)
             return undefined;
           const item = shown(id);
-          return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
+          return item && handlingName(item);
         },
         knowHow: (id) => map?.knowHow?.find((one) => one.id === id)?.name,
         here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),
@@ -2888,7 +2950,7 @@ export async function readScenePerceptions(
         tradeSideWords(side, behavior, (id) => {
           const item = map?.entities.find((one) => one.id === id);
           const shown = item && visitorItem(map!, visitor, item, true);
-          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+          return shown && handlingName(shown);
         }),
       );
       if (description === undefined) continue;
@@ -2928,8 +2990,7 @@ export async function readScenePerceptions(
       const item = map?.entities.find(({ id }) => id === plant?.objectId);
       // Named only as this visitor's senses show it, by the id they know it by.
       const shown = map && item && visitorItem(map, visitor, item, true);
-      const article = shown && "article" in shown ? `${shown.article} ` : "";
-      const name = shown === undefined ? "this place" : `${article}${shown.name}`;
+      const name = handlingName(shown, "this place");
       const targetId = map === undefined ? plant?.objectId : shown?.id;
       await emit(event.partitionSequence, event, "lapse", {
         protocolVersion: 1,
