@@ -192,7 +192,7 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
 }
 
 /** Scheduled residents and character rules act without a visitor command. */
-function residentAct(event: JournalEventDraft) {
+function residentAct(event: JournalEventDraft, previous: JournalEventDraft | undefined) {
   const { payload, type, eventId } = event;
   if (!isRecord(payload) || !payload.kernelEvent) return [];
   if (!event.ruleFiringId && !type.startsWith("resident.") && !type.startsWith("character."))
@@ -220,6 +220,9 @@ function residentAct(event: JournalEventDraft) {
       ...gameCharacterSeat(actor),
       is: "acted" as const,
       eventId,
+      ...(moving &&
+        previous?.type === "character.left" &&
+        previous.attribution.effectiveActorId === actor && { departureId: previous.eventId }),
       act: moving ? "move" : type,
       ...(typeof objectId === "string" && { thing: objectId }),
       ...(typeof spaceId === "string" && { space: spaceId }),
@@ -360,7 +363,11 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...recent.flatMap(residentAct), ...hearings],
+      evidence: [
+        ...(gameEvidence ?? []),
+        ...recent.flatMap((event, i) => residentAct(event, recent[i - 1])),
+        ...hearings,
+      ],
       ...(agreement &&
         time > from &&
         time <= locked.clockPolicy!.simulationAnchor && {

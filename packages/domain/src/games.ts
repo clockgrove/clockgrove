@@ -107,6 +107,7 @@ export interface GameSeat extends GamePerson {}
 const hintPayment = z.enum(["floor", "negative"]);
 const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
 const gameSource = z.strictObject({
+  departure: z.strictObject({ eventId: id, sequence: z.string().regex(/^[0-9]+$/u) }).optional(),
   eventId: id,
   sequence: z.string().regex(/^[0-9]+$/u),
   ...personFields,

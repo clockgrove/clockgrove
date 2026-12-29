@@ -49,6 +49,11 @@ async function scoreWitnesses(read: SightedRead) {
   if (!state.games) return seen;
   const request = (source: EndedGame["source"]) => {
     if (!source || samePerson(source, player)) return;
+    if (source.departure) {
+      wanted.add(source.departure.eventId);
+      const left = BigInt(source.departure.sequence);
+      if (left <= after) after = left - 1n;
+    }
     wanted.add(source.eventId);
     const sequence = BigInt(source.sequence);
     if (sequence <= after) after = sequence - 1n;

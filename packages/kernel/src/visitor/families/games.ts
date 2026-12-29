@@ -93,6 +93,7 @@ export interface GameWorld {
           is: "acted";
           act: string;
           eventId?: string;
+          departureId?: string;
           thing?: string;
           container?: string;
           space?: string;
@@ -553,8 +554,16 @@ function contributionSource(
   const fact = evidence[index];
   if (fact?.is !== "acted" || !fact.eventId) return undefined;
   const sequence = world.eventSequence?.(fact.eventId);
+  const left = fact.departureId && world.eventSequence?.(fact.departureId);
   return sequence
-    ? { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence }
+    ? {
+        ...personOf(fact),
+        act: fact.act,
+        eventId: fact.eventId,
+        sequence,
+        ...(left &&
+          fact.departureId && { departure: { eventId: fact.departureId, sequence: left } }),
+      }
     : undefined;
 }
 
@@ -1120,7 +1129,10 @@ export function gamesView(
   const witness = (source: EndedGame["source"]) => {
     if (source && samePerson(source, person))
       return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
-    const seen = source && witnessed.get(source.eventId);
+    const seen =
+      source &&
+      (witnessed.get(source.eventId) ??
+        (source.departure && witnessed.get(source.departure.eventId)));
     if (seen && source && seen.id === source.personaId)
       return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
     return undefined;

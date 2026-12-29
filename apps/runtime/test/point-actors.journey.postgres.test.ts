@@ -155,7 +155,12 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   });
   const { call } = world;
   const run = async (name: string, args: object) => (await call(name, args)).value;
-  const { token } = await run("play_join", { name: "Ada" });
+  const { token, invitation } = await run("start_world", {});
+  const witness = await run("enter_world", { invitation });
+  expect(
+    (await run("play_act", { token: witness.token, action: { kind: "go", exit: "north" } })).outcome
+      .status,
+  ).toBe("committed");
   const act = async (action: object) =>
     expect((await run("play_act", { token, action })).outcome.status).toBe("committed");
   expect(
@@ -171,8 +176,10 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   const point = async () =>
     (await events()).find((e) => e.payload.fact?.action === "game-points")?.payload.fact;
   await expect.poll(point).toBeDefined();
-  expect((await point()).credit).toMatchObject({ source: { personaId: pilot } });
-  expect((await run("play_why", { token, gameId: "game-1" })).score.changes).toMatchObject([
-    { worth: 3, actor: { id: pilot }, act: "move" },
-  ]);
+  expect((await point()).credit).toMatchObject({
+    source: { personaId: pilot, departure: expect.any(Object) },
+  });
+  expect(
+    (await run("play_why", { token: witness.token, gameId: "game-1" })).score.changes,
+  ).toMatchObject([{ worth: 3, actor: { id: pilot }, act: "move" }]);
 });
