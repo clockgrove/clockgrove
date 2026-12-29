@@ -52,7 +52,9 @@ export async function witness(
           ...p.mobility,
           archetypes: [...p.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
         },
-        entities: p.entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
+        entities: p.entities.map((item) =>
+          item.id === lamp || item.id === "beacon.glass" ? { ...item, light: true } : item,
+        ),
         ...policy,
       })),
     );

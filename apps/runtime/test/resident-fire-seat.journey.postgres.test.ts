@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { chest, desk, lamp, lid, witness } from "./resident-witness.js";
 
+const other = "beacon.glass";
 it("names the keeper acting during another player's pass", (ctx) =>
   witness(
     ctx,
@@ -24,7 +25,7 @@ it("names the keeper acting during another player's pass", (ctx) =>
         [jug, "holds", "water"],
         [desk, "material", "oak"],
       ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
-      const acts = ["take", "hold", "pour", "placeInContainer", "fasten"];
+      const acts = ["fasten", "take", "hold", "pour"];
       return {
         game: { fire: true },
         fastenings: [lid],
@@ -57,17 +58,11 @@ it("names the keeper acting during another player's pass", (ctx) =>
                       type: "visitor.commons",
                       payload: { action: { kind: "pour", objectId: jug, into: desk } },
                     },
-                    {
-                      type: "visitor.mobility",
-                      payload: {
-                        action: { kind: "placeInContainer", objectId: lamp, containerId: chest },
-                      },
-                    },
                     { type: "visitor.fasten", payload: { target: chest } },
                   ],
                 },
               ],
-              phases: [{ id: "play", rule: "ordered", end: { count: 6 } }],
+              phases: [{ id: "play", rule: "ordered", end: { count: 5 } }],
             },
             endings: [
               {
@@ -83,8 +78,10 @@ it("names the keeper acting during another player's pass", (ctx) =>
         ],
       };
     },
-    async ({ light, act, memories, sql }) => {
+    async ({ light, move, act, memories, sql }) => {
       await light();
+      await act("second", "visitor.sense", { action: { kind: "light", target: other } });
+      await move("placeInContainer", other);
       await act("start", "visitor.commons", { action: { kind: "game-start", game: "fire" } });
       await act("pass", "visitor.commons", { action: { kind: "game-pass", gameId: "game-1" } });
       const seen = (await memories("lightAction")).filter(
@@ -97,9 +94,9 @@ it("names the keeper acting during another player's pass", (ctx) =>
         ),
       ).toEqual(
         [
+          ["cover", other],
           ["light", desk],
           ["put out", desk],
-          ["cover", lamp],
         ].map(([act, target]) => ["beacon.pilot", "pass", act, target, "beacon.master"]),
       );
       expect(
