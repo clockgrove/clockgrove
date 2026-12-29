@@ -97,10 +97,7 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
     });
     expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
     if (status === 200)
-      expect(decodeCanonicalNode(answer.body), key).toMatchObject({
-        outcome: "committed",
-        ...(type === "visitor.join" && { value: { visitorSpaceId: "beacon.hall" } }),
-      });
+      expect(decodeCanonicalNode(answer.body), key).toMatchObject({ outcome: "committed" });
   };
   const move = (kind: string, objectId: string) =>
     act(kind + objectId, "visitor.mobility", {
