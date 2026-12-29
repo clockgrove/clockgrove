@@ -4,14 +4,15 @@ import {
   actingHolder,
   type DamageAct,
   decideDamage,
+  mendingMaterials,
   perceiveDamage,
   recordDiscovery,
+  substance,
   visitorBodySenses,
   visitorDark,
-  visitorFact,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { heldBy, refused, settling } from "../act.js";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import {
   applyDamage,
@@ -54,6 +55,15 @@ interface Recorded {
   readonly revision: string;
 }
 
+function damageVisitor(act: VisitorAct) {
+  return {
+    ...act,
+    ...damageContact(act),
+    roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
+    presentPersonas: act.locked.holdings?.presentPersonas ?? [],
+  };
+}
+
 export const damageFamily: VisitorFamily<"damage"> = {
   id: "damage",
   order: -1,
@@ -92,16 +102,10 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
-        !act.state.elements?.things[objectId]?.ash &&
-        (entity.physics ||
-          (visitorFact(map, objectId, "mass") && visitorFact(map, objectId, "material"))),
+        !act.state.elements?.things[objectId]?.ash && substance(map, entity),
     );
-    const materials = solid.map(({ id, name }) => ({
-      value: id,
-      says: name,
-      tells: `using ${name}`,
-      gives: { materialId: id },
-    }));
+    const visitor = damageVisitor(act);
+    const tired = tooTired(act, actingHolder(act));
     const steps = map.playerNeeds?.harmSteps;
     const targets =
       steps?.residents && steps.blow
@@ -135,13 +139,25 @@ export const damageFamily: VisitorFamily<"damage"> = {
             const offers = [
               offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
             ];
-            const piece = target.entity.damage?.piece;
-            if (
-              ["marked", "cracked"].includes(
-                String(visitorFact(map, target.objectId, "condition")),
-              ) ||
-              (piece?.whole && !piece.heap)
-            ) {
+            if (tired) return offers;
+            const materials = [];
+            for (const stuff of mendingMaterials(
+              map,
+              act.current,
+              visitor,
+              tool.entity,
+              target.entity,
+              solid,
+              act.eventId,
+            )) {
+              materials.push({
+                value: stuff.id,
+                says: stuff.name,
+                tells: `using ${stuff.name}`,
+                gives: { materialId: stuff.id },
+              });
+            }
+            if (materials.length) {
               const mend = { kind: "mend", ...ids };
               offers.push(
                 offer(
@@ -191,18 +207,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const tired = tooTired(act, person);
     if (tired) return tired;
     const map = handsMap(act.installed);
-    const result = decideDamage(
-      map,
-      act.current,
-      {
-        ...act,
-        ...damageContact(act),
-        roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
-        presentPersonas: held.holdings.presentPersonas,
-      },
-      action,
-      act.eventId,
-    );
+    const result = decideDamage(map, act.current, damageVisitor(act), action, act.eventId);
     if (!result.ok) return refused(result);
     const paid =
       action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
