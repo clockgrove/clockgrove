@@ -156,8 +156,7 @@ export class PrivateGameHost {
   }
 
   /**
-   * When the store next has work without a request: a game to retire, or something to erase or look
-   * up at the world. With no uploads set up its work waits, so it wakes nothing.
+   * Earliest game expiry or pending deletion. Cleanup continues after uploads are disabled.
    */
   private due(): number | undefined {
     const expiry = this.store.expiry();

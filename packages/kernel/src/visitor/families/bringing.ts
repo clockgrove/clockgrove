@@ -53,7 +53,7 @@ export interface BroughtPayload {
 
 /**
  * The `visitor.withdrawn` payload: a deleted thing left the world, from where, and whether its
- * bringer or the world's owner took it out, or the world itself did because the `uploads` no longer keeps
+ * bringer or the world's owner took it out, or the world itself did because it no longer keeps
  * its file. Who did is the event's attribution.
  */
 export interface WithdrawnPayload {

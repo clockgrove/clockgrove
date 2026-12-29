@@ -871,8 +871,8 @@ export type GameEvent =
       readonly by?: string;
     }
   /**
-   * A thing the visitor `for` brought was deleted, by them, the world's owner, or because the media
-   * uploads no longer keeps its file: from here on it is in no turn of the game, and this entry is the
+   * A thing the visitor `for` brought was deleted, by them, the world's owner, or because the world
+   * no longer keeps its file: from here on it is in no turn of the game, and this entry is the
    * cause.
    */
   | {
@@ -1341,7 +1341,7 @@ export interface PlayableGameSession extends PrivateGameSession {
   leave(): GameAnswer;
   /**
    * For the host only: takes the brought thing `objectId` out of every turn, once its file and
-   * words are erased, by its bringer, the world's owner or the media `uploads`. It takes no turn and
+   * words are erased, by its bringer, the world's owner or the world. It takes no turn and
    * is allowed in a finished game; false when the thing was never brought here or is out already.
    */
   withdraw?(objectId: string, by: "bringer" | "owner" | "world"): boolean;

@@ -323,7 +323,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
       },
       // The pack's own photograph, whose caption reads exactly as the brought one's does.
       entities: policy.entities.map((entity) =>
-        entity.id === "beacon.uploads"
+        entity.id === "beacon.desk"
           ? { ...entity, media: { kind: "photograph", description: `“${SIGN}”` } }
           : entity,
       ),
@@ -379,7 +379,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   expect((await call("shared_play", play)).value).toEqual(shown.value);
 
   // The guest reads the pack's photograph and the brought one, each attributed, in one answer.
-  await call("shared_play", { token: b.token, target: "beacon.uploads", key: "uploads" });
+  await call("shared_play", { token: b.token, target: "beacon.desk", key: "desk" });
   const again = { token: a.token, target: thingId, key: "show-2" };
   const both = await call("shared_play", again);
   expect(both.value.perceived).toEqual([by(b.personaId), text]);

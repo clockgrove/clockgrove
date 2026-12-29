@@ -1313,7 +1313,7 @@ export class RuntimeWorker {
     return { id: await writings.id(kind, commandId, words), words };
   }
 
-  /** The torn thing is closed to everyone already; the world and the world now erase what it held. */
+  /** The torn thing is closed to everyone already; the world now erases what it held. */
   private async eraseTorn({ events }: WorldCommandResult): Promise<void> {
     const torn = events.find(({ type }) => type === VISITOR_USE);
     if (torn)
