@@ -44,6 +44,10 @@ it("sounds witnessed doors and lids once, including reversals and world openings
         }
         return { world, effects: mixes.slice(start).filter(({ role }) => role === "effect") };
       };
+      // A request the app cannot play produces no radio clip to carry the cue.
+      const jobs = inputs.length;
+      await tool("play_look", { token: other.token, turnMedia: "radio", presents: "text" });
+      expect(inputs).toHaveLength(jobs);
       const witnessed = await radio();
       expect(witnessed.world.performed).toBeUndefined();
       expect(witnessed.effects).toMatchObject([{ name: "A door." }]);

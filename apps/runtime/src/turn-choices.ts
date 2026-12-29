@@ -58,14 +58,16 @@ export function rememberLook(
       [...key, JSON.stringify(look)],
     );
     const { last_look: previous } = rows[0] as { last_look: TurnLook | null };
-    if (!previous || previous.answer.guestId !== look.answer.guestId) return {};
-    const door = previous.pendingDoor || BigInt(look.doorSequence) > BigInt(previous.doorSequence);
+    const prior = previous?.answer.guestId === look.answer.guestId ? previous : undefined;
+    // Private witness evidence can precede the player's first media request.
+    const door =
+      prior?.pendingDoor || BigInt(look.doorSequence) > BigInt(prior?.doorSequence ?? "0");
     if (door && !listening)
       await client.query(
         `UPDATE clockgrove.turn_choices SET last_look=last_look || '{"pendingDoor":true}'::jsonb
        WHERE (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)`,
         key,
       );
-    return { before: previous.answer, door };
+    return { before: prior?.answer, door };
   });
 }

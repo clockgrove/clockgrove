@@ -133,7 +133,10 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const saved = guestTurns.get(request);
             const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
             const listening =
-              !textOnly && (asked === "radio" || asked === "sound" || asked === "both");
+              !textOnly &&
+              (asked === "sound" ||
+                asked === "both" ||
+                (asked === "radio" && (shows === "both" || shows === "sound")));
             const prior =
               !clip &&
               !saved?.replay &&
