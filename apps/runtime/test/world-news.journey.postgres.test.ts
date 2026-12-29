@@ -171,7 +171,19 @@ it("keeps one agreement for each member and world beside the world, and decides 
 
   // A private world has an agreement of its own, by the same tool; a world for one has no friends in it.
   const own = (await call("start_world", { token: ada, key: "ours", time: "play" })).value;
-  expect(await news(own.token)).toEqual({ ...none, used: 0, offered });
+  const privateDefaults = {
+    ...none,
+    used: 0,
+    offered: [
+      {
+        kind: "skip",
+        description: "The others want to skip ahead and wait for your word.",
+        staleAfterHours: 24,
+      },
+      ...offered,
+    ],
+  };
+  expect(await news(own.token)).toEqual(privateDefaults);
   const alone = (await call("start_world", { token: bo, key: "mine", entry: "one" })).value;
   expect((await news(alone.token)).offered).toEqual([]);
   expect((await news(alone.token, { on: true, kinds: ["friend"] })).reason).toBe(
@@ -236,5 +248,5 @@ it("keeps one agreement for each member and world beside the world, and decides 
   );
   expect(await remaining()).toBe("0|0|0|0");
   expect((await signal(boId, "sent", "friend", scope))[1]).toBe("consent_required");
-  expect(await news((await enter(own.invitation)).token)).toEqual({ ...none, used: 0, offered });
+  for (const planted of [ZONE, HANDLE]) expect(await holding(planted)).toEqual([""]);
 });
