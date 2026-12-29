@@ -106,16 +106,10 @@ export function roomMatches(
       .map((owner) => owner.spaceId),
   );
   if (anchor) mine.add(anchor);
-  const aliases = policy.spaces.flatMap(({ id, name }) => {
-    if (!mine.has(id)) return [];
-    const built = world.commons?.rooms.find((room) => room.spaceId === id);
-    return built
-      ? [
-          { id, name },
-          { id, name: built.name },
-        ]
-      : [{ id, name }];
-  });
+  const aliases = [
+    ...policy.spaces.filter(({id})=>mine.has(id)).map(({id,name})=>({id,name})),
+    ...(world.commons?.rooms ?? []).filter(({spaceId})=>mine.has(spaceId)).map(({spaceId:id,name})=>({id,name})),
+  ];
   return [...new Map(visitorMatches(aliases, word).map((room) => [room.id, room])).values()];
 }
 

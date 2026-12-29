@@ -50,6 +50,10 @@ function knownProperty(act: VisitorAct, item: VisitorAct["policy"]["entities"][n
   return knownVisitorItem(act.policy, act, item);
 }
 
+function propertyItem(policy:VisitorAct["policy"],word:string) {
+  return visitorItemById(policy,word) ?? policy.entities.find(item=>visitorHandle(policy,item)===word);
+}
+
 export const owningFamily: VisitorFamily<"owning"> = {
   id: "owning",
   commands: [VISITOR_COMMONS],
@@ -128,10 +132,9 @@ export const owningFamily: VisitorFamily<"owning"> = {
     if (
       isRecord(action) &&
       action.kind === "own-allow" &&
-      typeof action.objectId === "string" &&
-      !visitorItemById(policy, action.objectId)
+      typeof action.objectId === "string"
     ) {
-      const item = policy.entities.find((item) => visitorHandle(policy, item) === action.objectId);
+      const item=propertyItem(policy,action.objectId);
       if (item) named.add(item.id);
     }
     return { named };
@@ -139,20 +142,16 @@ export const owningFamily: VisitorFamily<"owning"> = {
   run(act, { owning }) {
     // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
-    let objectId = found.ok ? found.first : undefined;
-    if (!found.ok) {
-      // A known handle on the owner's own property still works across rooms.
-      // Never resolve a stranger's inventory or an undiscovered handle this way.
-      if (owning.kind === "own-allow") {
-        const item =
-          visitorItemById(act.policy, owning.objectId) ??
-          act.policy.entities.find((item) => visitorHandle(act.policy, item) === owning.objectId);
-        if (item && knownProperty(act, item)?.id === owning.objectId)
-          objectId = decodeOpaqueId(item.id, "ObjectId");
-      }
-      if (!objectId) return refused(found);
+    let objectId: string;
+    if(found.ok) objectId=found.first;
+    else {
+      // Only a known handle on the owner's own property works across rooms.
+      if (owning.kind !== "own-allow") return refused(found);
+      const item=propertyItem(act.policy,owning.objectId);
+      if (!item || knownProperty(act,item)?.id !== owning.objectId) return refused(found);
+      objectId=item.id;
     }
-    const named = { ...owning, objectId: objectId! };
+    const named = { ...owning, objectId };
     if (named.kind === "own-claim") {
       const decision = decide(act, named);
       if (!decision.ok) return recordFact(act, decision);

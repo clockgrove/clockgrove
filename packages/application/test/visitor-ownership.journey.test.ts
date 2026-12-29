@@ -746,8 +746,7 @@ async function workshop(occupied = false) {
   };
   const initial = createWorldState({
     ...birth,
-    claims: occupied
-      ? [
+    ...(occupied && {claims: [
           {
             place: "space",
             id: "square",
@@ -758,8 +757,7 @@ async function workshop(occupied = false) {
             deadline: birth.simulationTime + 5000n,
             standing: "clears",
           },
-        ]
-      : [],
+        ]}),
     entities: birth.entities.filter((entity) => occupied || entity.spaceId !== "square"),
     commons: {
       owners: [{ spaceId: "square", personaIds: [ada.personaId] }],
