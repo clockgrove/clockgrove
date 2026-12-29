@@ -808,6 +808,7 @@ export async function withNativeWorldOwner(
       | { url: string; receive(request: Request): Promise<Response> }
       | undefined,
     pilotTransport = undefined as ((request: Request) => Promise<Response>) | undefined,
+    mediaOwner = undefined as string | undefined,
     /** Turns the media desk on: `MEDIA_DESK` and the world's signing key. */
     mediaDesk = undefined as { desk: object; signingKey: object; cap?: object } | undefined,
     /** Disable provider transport for every route through the real gateway. */
@@ -1020,6 +1021,13 @@ export async function withNativeWorldOwner(
         ...(eventWebhook && {
           MCP_EVENT_WEBHOOK_URL: eventWebhook.url,
           CLIENT_ORIGINS: JSON.stringify([new URL(eventWebhook.url).origin]),
+        }),
+        ...(mediaOwner && {
+          PLAYER_MEDIA_OWNER: JSON.stringify({
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            token: mediaOwner,
+          }),
         }),
         ...(mediaDesk && {
           MEDIA_DESK: JSON.stringify(mediaDesk.desk),

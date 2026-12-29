@@ -117,6 +117,12 @@ export function playerMediaStore(
         return true;
       });
     },
+    attached(job: string) {
+      return query<boolean>("SELECT clockgrove.player_media_attached($1,$2,$3) AS value", job);
+    },
+    queue(job: string) {
+      return query<boolean>("SELECT clockgrove.queue_player_media($1,$2,$3) AS value", job);
+    },
     drop(job: string, sender: string) {
       return query<boolean>(
         "SELECT clockgrove.drop_player_media($1,$2,$3,$4) AS value",

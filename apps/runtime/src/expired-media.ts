@@ -11,6 +11,7 @@ interface Removal {
 
 /** No transaction spans a desk call. A crash after erase simply repeats an idempotent request. */
 export async function eraseExpiredMedia({ desk, sql }: Pick<MediaGonePorts, "desk" | "sql">) {
+  if (!desk) return;
   const query = (statement: string, values: string[]) =>
     sql((client) => withClientTransaction(client, {}, () => client.query(statement, values)));
   const page = await deskInventory(desk);
