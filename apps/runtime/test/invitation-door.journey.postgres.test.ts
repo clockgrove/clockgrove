@@ -85,7 +85,7 @@ it("checks open invitations and settles membership only for a successful join", 
   );
   expect(
     (await call("play_join", { token: ben.token, invitation: general.invitation })).value.error,
-  ).toBe("not-invited");
+  ).toBe("player-removed");
   expect(
     (await ok("play_join", { token: ben.token, invitation: targeted.invitation })).personaId,
   ).toBe(ben.personaId);

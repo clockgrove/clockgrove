@@ -1230,6 +1230,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             if (
               typeof token === "string" &&
               (name === "play_join" || name === "enter_world") &&
+              // A valid invitation can reach visitor.join and fail there. Restoring
+              // an earlier removal must not mask the reason this join failed.
+              refusal.error !== "world-full" &&
+              refusal.error !== "name-taken" &&
               refusal.error !== "player-removed"
             ) {
               try {
