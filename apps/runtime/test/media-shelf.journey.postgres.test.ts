@@ -195,6 +195,10 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     }
     await erase("thing", "rope");
     expect(await count("'rope'=ANY(things)")).toBe("0");
+    // The private game read this look before withdrawal, but reserves after it.
+    expect((await ask("alice", scope, alice)).some((block) => block.type === "image")).toBe(false);
+    expect(await count("'rope'=ANY(things)")).toBe("0");
+    expect(await charged()).toBe("364000");
     await ask("alice", scope, personal("a", []));
     await ask("bob", scope, personal("b", [], ["a"]));
     expect(await count("holder IS NOT NULL")).toBe("2");

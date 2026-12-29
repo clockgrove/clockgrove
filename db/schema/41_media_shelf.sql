@@ -182,7 +182,11 @@ BEGIN
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
     RAISE EXCEPTION 'media shelf refused' USING ERRCODE='42501';
   END IF;
-  DELETE FROM clockgrove.media_shelf WHERE tenant_id=t AND world_id=w AND id=ANY(things);
+  -- Private games sweep their own media in SQLite. The insert trigger removes
+  -- existing paintings and the marker bars a look read before withdrawal.
+  PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
+  INSERT INTO clockgrove.media_forgettings(tenant_id,world_id,object_id,swept_at)
+    VALUES(t,w,id,statement_timestamp()) ON CONFLICT DO NOTHING;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.delete_media_shelf_thing(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.delete_media_shelf_thing(text,text,text) TO clockgrove_runtime;
