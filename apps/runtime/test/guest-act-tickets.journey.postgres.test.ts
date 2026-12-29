@@ -3,6 +3,7 @@
 // test-claim: Guest acts carry signed confirmations and corrections through the same dispatch, including new acts.
 // test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
 import { expect, it, vi } from "vitest";
+import { GUEST_TALK_ROUTE } from "../src/guest-shared.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
@@ -35,7 +36,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           },
           runtime: async (request) => {
             const response = await town.fetch(request);
-            if (new URL(request.url).pathname === "/v1/runtime/commands")
+            if (["/v1/runtime/commands", GUEST_TALK_ROUTE].includes(new URL(request.url).pathname))
               submitted.push(response.status);
             return response;
           },
@@ -73,6 +74,18 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         expect(await play(tool, fields, held[choice])).toMatchObject({ status: "committed" });
         expect(submitted).toEqual([422, 200]);
       };
+      const look = await shared.lookAt("town", { ...scope });
+      const personId = look.people[0]!.id;
+      await clear(
+        "play_act",
+        { action: { kind: "whisper", personId, text: phone } },
+        "confirmation",
+      );
+      await clear(
+        "play_act",
+        { action: { kind: "talk", personId: "beacon.master", text: phone } },
+        "correction",
+      );
       const errand = {
         act: "send",
         place: "beacon.gallery",
@@ -96,9 +109,9 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       expect(await say("Call me tomorrow.")).toMatchObject({ status: "committed" });
       expect(
         await town.sql(
-          `SELECT count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'text'='${phone}'`,
+          `SELECT payload->>'kind', count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'text'='${phone}' GROUP BY 1 ORDER BY 1`,
         ),
-      ).toBe("3");
+      ).toBe("emote|2\nsay|4\nwhisper|1");
     },
     {
       referenceModel: true,
