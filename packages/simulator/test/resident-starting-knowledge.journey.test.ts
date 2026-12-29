@@ -21,7 +21,7 @@ it("keeps starting causes separate from what a resident teaches", async () => {
     name: "opening locks",
     opens: [{ use: "open", targetId: "beacon.desk" }],
   };
-  await editVisitorPolicy(source, (policy) => ({
+  await editVisitorPolicy(source, ({ bringing: _bringing, ...policy }) => ({
     ...policy,
     knowHow: [
       { ...lesson, learnedBy: [{ actorId, cause: "read" }] },
