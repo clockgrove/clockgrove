@@ -194,7 +194,8 @@ export async function testSharedDatabaseServer() {
 /**
  * The native bridge with `reuseSessions` (native-transport.mjs): a client that ends cleanly leaves
  * its session, reset, to the next client with the same startup packet; one inside a transaction
- * or another role's does not; a large message is joined once; none outlives the bridge. In
+ * or another role's does not; a large message is joined once; clients past its limit wait their
+ * turn; none outlives the bridge. In
  * loopback mode PostgreSQL itself listens and there is no bridge.
  */
 async function testSessionReuse() {
@@ -252,6 +253,21 @@ async function testSessionReuse() {
         assert(joined < 3 * size, `the bridge copied ${joined} bytes to pass on ${size}`);
       },
       { reuseSessions: true },
+    );
+    // The runtime opens a connection per operation: a refused one fails that operation (issue 3117).
+    await withLoopbackTransport(
+      async (port) => {
+        const bridged = { ...environment, PGHOST: "127.0.0.1", PGPORT: String(port) };
+        const answers = await Promise.all(
+          [1, 2, 3].map((n) => psqlQuery(tools, bridged, `SELECT ${n} FROM pg_sleep(0.2)`)),
+        );
+        assertStrict.deepEqual(
+          answers.map((answer) => answer.trim()),
+          ["1", "2", "3"],
+          "a client past the bridge's limit did not wait its turn",
+        );
+      },
+      { connections: 1, reuseSessions: true },
     );
     assertStrict.equal(
       (

@@ -4,6 +4,7 @@
 
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import { heardDoor } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
 import { nameReading, screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
@@ -113,6 +114,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -217,6 +219,7 @@ export async function readGuestPerceptions(
         describe: false,
         cues: [],
         ...(artifacts && { artifacts }),
+        worldMedia,
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow) && {
@@ -279,6 +282,7 @@ export async function readGuestPerceptions(
                           : category,
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
+                    ...heardDoor(frame),
                     ...subject,
                   };
             const { eventId, causationId } = source;

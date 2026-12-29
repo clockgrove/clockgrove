@@ -67,7 +67,7 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
   expect(await replies()).toBe("game-join,game-agree,game-turn,game-pass,game-turn");
   expect(
     await sql(`SELECT count(*) FROM clockgrove.command_receipts
-    WHERE target_address->>'worldId'='${worldId}' AND referee_answer ? 'gameCharacters'`),
+    WHERE target_address->>'worldId'='${worldId}' AND character_answer ? 'gameCharacters'`),
   ).toBe("1");
   const after = await game();
   expect(after.turn.id).toBe("talk");

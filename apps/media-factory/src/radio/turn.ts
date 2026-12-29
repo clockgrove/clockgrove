@@ -6,6 +6,7 @@ import { buildView, decodeAnswer } from "../picture/view.js";
 
 /** Words the visitor was given: who said them, or the standing sound they tell stopping or starting. */
 export interface TurnLine {
+  readonly doorSound?: WorldTurnRecord["lines"][number]["doorSound"];
   readonly text: string;
   readonly speaker?: { readonly name: string; readonly kind: "visitor" | "inhabitant" };
   readonly change?: {
