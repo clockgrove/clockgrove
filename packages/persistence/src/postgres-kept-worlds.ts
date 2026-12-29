@@ -577,23 +577,42 @@ export async function deleteExpiredObjects(
   client: PostgreSqlClient,
   eraser: R2ObjectEraser | undefined,
   limit: number,
+  reportFailures?: (failed: number) => void,
 ): Promise<number> {
+  const { rows } = await client.query("SELECT statement_timestamp()::text AS cutoff");
+  const { cutoff } = rows[0] as { cutoff: string };
   let deleted = 0;
+  let failed = 0;
   for (let taken = 0; taken < limit; taken += 1) {
-    const object = await withClientTransaction(client, {}, async () => {
-      const { rows } = await client.query(
-        "SELECT storage_key, unused FROM clockgrove.take_expired_object()",
+    const outcome = await withClientTransaction(client, {}, async () => {
+      const page = await client.query(
+        "SELECT storage_key, tenant_id, removal_id FROM clockgrove.take_expired_object($1)",
+        [cutoff],
       );
-      const [row] = rows as { storage_key: string; unused: boolean }[];
-      if (row?.unused) {
-        if (eraser === undefined) throw new Error("artifact bucket unavailable");
+      const [row] = page.rows as {
+        storage_key: string | null;
+        tenant_id: string;
+        removal_id: string;
+      }[];
+      if (!row) return "empty";
+      if (row.storage_key === null) return "shared";
+      if (!eraser) return "failed";
+      try {
         await eraser.delete(row.storage_key);
+      } catch {
+        return "failed";
       }
-      return row;
+      await client.query("SELECT clockgrove.expired_object_deleted($1, $2)", [
+        row.tenant_id,
+        row.removal_id,
+      ]);
+      return "deleted";
     });
-    if (object === undefined) break;
-    if (object.unused) deleted += 1;
+    if (outcome === "empty") break;
+    if (outcome === "deleted") deleted += 1;
+    if (outcome === "failed") failed += 1;
   }
+  if (failed) reportFailures?.(failed);
   return deleted;
 }
 

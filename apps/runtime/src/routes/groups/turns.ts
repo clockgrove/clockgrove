@@ -175,6 +175,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     ...(turn.hearing &&
                       (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
+                    ...(saved && { sourceEvents: saved.sourceEvents }),
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),
                     automatic: asked === "radio",

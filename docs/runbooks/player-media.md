@@ -29,4 +29,4 @@ POST JSON to `/v1/runtime/media/owner` at the world's address. Authenticate with
 
 - Send `{"version":1,"op":"report"}` for counts, spending, open deletions and appeals.
 - Send `{"version":1,"op":"decide","appealToken":"…","decision":"upheld"}` or choose `overturned`. Players can read the decision through [their appeal](../protocols/player-media.md#sending-a-file).
-- Send `{"version":1,"op":"erase","item":"…"}` with the item ID. Access closes before storage confirmation. If deletion stays open, check the world's storage binding and scheduled recovery logs. The world retries automatically.
+- Send `{"version":1,"op":"erase","item":"…"}` with the item ID. Access closes before storage confirmation. If deletion stays open, check the world's storage binding and scheduled recovery logs. The world retries automatically. Look for `player-media-removal-pending` with the job ID or `artifact-deletion-failed` with the cleanup source and failure count. These logs remain useful after world expiry.

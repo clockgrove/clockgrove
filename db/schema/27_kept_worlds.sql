@@ -498,22 +498,35 @@ CREATE TRIGGER artifact_references_hold_object BEFORE INSERT ON clockgrove.artif
   FOR EACH ROW WHEN (NEW.storage_key IS NOT NULL AND NEW.encryption = 'none')
   EXECUTE FUNCTION clockgrove.hold_stored_object();
 
--- Takes one object of an expired world off the list, and says whether no artifact names it any more.
--- The caller deletes an unused one from the bucket before it commits: until then no new reference to
--- it commits, and a failure puts it back on the list.
-CREATE FUNCTION clockgrove.take_expired_object() RETURNS TABLE(storage_key text, unused boolean)
+-- Move an attempt behind waiting objects and outside this pass, even when its deletion fails.
+-- Hold the key until the caller confirms deletion or commits the failed attempt.
+CREATE FUNCTION clockgrove.take_expired_object(cutoff timestamptz)
+RETURNS TABLE(storage_key text, tenant_id text, removal_id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   taken clockgrove_birth.expired_objects;
 BEGIN
   SELECT * INTO taken FROM clockgrove_birth.expired_objects o
-   ORDER BY o.expired_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+   WHERE o.expired_at < cutoff ORDER BY o.expired_at LIMIT 1 FOR UPDATE SKIP LOCKED;
   IF NOT FOUND THEN RETURN; END IF;
-  -- The lock comes before the look, which then sees every reference made under it.
   PERFORM pg_advisory_xact_lock(hashtextextended('stored-object/' || taken.storage_key, 2164));
-  DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
-  RETURN QUERY SELECT taken.storage_key, NOT EXISTS (SELECT FROM clockgrove.artifact_references a
-    WHERE a.tenant_id = taken.tenant_id AND a.storage_key = taken.storage_key AND a.erased_at IS NULL);
+  IF EXISTS (SELECT FROM clockgrove.artifact_references a
+    WHERE a.tenant_id = taken.tenant_id AND a.storage_key = taken.storage_key AND a.erased_at IS NULL)
+  THEN
+    DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
+    RETURN QUERY SELECT NULL::text, taken.tenant_id, taken.removal_id;
+  ELSE
+    UPDATE clockgrove_birth.expired_objects o SET expired_at = statement_timestamp()
+     WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
+    RETURN QUERY SELECT taken.storage_key, taken.tenant_id, taken.removal_id;
+  END IF;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.take_expired_object() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.take_expired_object() TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.take_expired_object(timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.take_expired_object(timestamptz) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.expired_object_deleted(t text, id uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (t, id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.expired_object_deleted(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.expired_object_deleted(text, uuid) TO clockgrove_runtime;
