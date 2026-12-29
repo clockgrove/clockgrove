@@ -979,7 +979,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             act: (token, kind, payload, ticket) =>
               context.shared.act(token, kind, payload, ticket ?? clearance, claim),
             perform: (token, scope, kind, payload, listener, ticket) =>
-              context.shared.perform(token, scope, kind, payload, listener, ticket ?? clearance, claim),
+              context.shared.perform(
+                token,
+                scope,
+                kind,
+                payload,
+                listener,
+                ticket ?? clearance,
+                claim,
+              ),
           },
           rest as Args,
           { ...context, key: chosen, claim },

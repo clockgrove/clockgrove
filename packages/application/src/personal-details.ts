@@ -1,5 +1,12 @@
-import { visitorAudience, visitorsOf, hasFullDetail, senseSubject, visitorDark, usesVisitorSenses, sensesOf } from "@clockgrove/kernel";
-import type { VisitorAct } from "./visitor/act.js";
+import {
+  hasFullDetail,
+  senseSubject,
+  sensesOf,
+  usesVisitorSenses,
+  visitorAudience,
+  visitorDark,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import {
   SHADOW_NO_CALL,
   SHADOW_USAGE_UNKNOWN,
@@ -7,6 +14,7 @@ import {
   type ShadowUsage,
 } from "./decision-shadow.js";
 import { MODERATION_DECISION_QUESTION, type ModerationShadowPolicy } from "./moderation-shadow.js";
+import type { VisitorAct } from "./visitor/act.js";
 
 /** No receipt was written. The worker can judge the words outside the transaction. */
 export class SpeechNeedsCheck extends Error {
@@ -17,27 +25,55 @@ export class SpeechNeedsCheck extends Error {
 
 /** Inspect the same locked scene the speech family will use. A whisper's gesture carries no words. */
 export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
-  const {state, spaceId, policy, request:{command}, perception, eventId} = act;
+  const {
+    state,
+    spaceId,
+    policy,
+    request: { command },
+    perception,
+    eventId,
+  } = act;
   const whisper = command.type === "visitor.whisper";
   const emote = command.type === "visitor.emote";
-  const { recipient } = command.payload as {recipient?:{personaId?:string;characterId?:string}};
+  const { recipient } = command.payload as {
+    recipient?: { personaId?: string; characterId?: string };
+  };
   // A live speech step loads the speaker alone into state. Its roster still covers the whole room.
   const visitors = act.locked.live?.visitors ?? visitorsOf(state);
-  const player = visitors.standing(spaceId).some(other => {
+  const player = visitors.standing(spaceId).some((other) => {
     if (other.personaId === act.personaId) return false;
     if (whisper) return recipient?.personaId === other.personaId;
-    if (emote && usesVisitorSenses(policy) && visitorDark(policy, spaceId, state, sensesOf(visitors,other))) return false;
+    if (
+      emote &&
+      usesVisitorSenses(policy) &&
+      visitorDark(policy, spaceId, state, sensesOf(visitors, other))
+    )
+      return false;
     if (!perception) return true;
     const observerId = `scene:${other.personaId}`;
-    return hasFullDetail(senseSubject(state, perception.policy, {spaceId,observerId,ceiling:"full"},
-      undefined,eventId,emote?"sight":"sound"),observerId);
+    return hasFullDetail(
+      senseSubject(
+        state,
+        perception.policy,
+        { spaceId, observerId, ceiling: "full" },
+        undefined,
+        eventId,
+        emote ? "sight" : "sound",
+      ),
+      observerId,
+    );
   });
   // Watchers do not have bodies. They stand at the entry and never hear a whisper.
-  const watching = watchedEntry && !whisper && spaceId === policy.entrySpaceId &&
-    !(emote && usesVisitorSenses(policy) && visitorDark(policy,spaceId,state));
+  const watching =
+    watchedEntry &&
+    !whisper &&
+    spaceId === policy.entrySpaceId &&
+    !(emote && usesVisitorSenses(policy) && visitorDark(policy, spaceId, state));
   if (player || watching) throw new SpeechNeedsCheck(true);
-  const {seen,heard} = visitorAudience(state,spaceId,act,perception?.policy);
-  const resident = whisper ? heard.some(id=>id===recipient?.characterId) : (emote ? seen : heard).length > 0;
+  const { seen, heard } = visitorAudience(state, spaceId, act, perception?.policy);
+  const resident = whisper
+    ? heard.some((id) => id === recipient?.characterId)
+    : (emote ? seen : heard).length > 0;
   if (resident) throw new SpeechNeedsCheck(false);
 }
 

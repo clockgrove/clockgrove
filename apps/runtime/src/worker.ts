@@ -30,6 +30,7 @@ import {
   type RuntimeResponseCode,
   runtimeLogRecord,
   type SafetyRuleName,
+  SpeechNeedsCheck,
   soundCue,
   soundReceipt,
   speechReceipt,
@@ -59,7 +60,6 @@ import {
   type VisitorUsePayload,
   validSpeechText,
   validWriting,
-  SpeechNeedsCheck,
   type WorldCommandResult,
   WorldContinuationPendingError,
   WRITING_LENGTH,
@@ -404,7 +404,11 @@ export interface RuntimeOwnerBindings extends RouteBindings {
   readonly journal?: Journal;
   readonly worldCommands?: VisitorReads & {
     /** Owner checks the audience under lock and rolls back with SpeechNeedsCheck for a listener. */
-    submitUnheard?(input: WorldCommandInput, context: TrustedContext, placed?: boolean): Promise<WorldCommandResult>;
+    submitUnheard?(
+      input: WorldCommandInput,
+      context: TrustedContext,
+      placed?: boolean,
+    ): Promise<WorldCommandResult>;
     previewVisitor?(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -1239,12 +1243,25 @@ export class RuntimeWorker {
       // A stored command was judged when it was first sent; its replay answers without a new call.
       const heard = decoded.heard;
       let residentOnly = false;
-      if (heard && bindings.submitUnheard && !decoded.publicIds &&
-          ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
-          personalDetailsJudged(personalDetails, input.scope, heard)) {
+      if (
+        heard &&
+        bindings.submitUnheard &&
+        !decoded.publicIds &&
+        ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
+        personalDetailsJudged(personalDetails, input.scope, heard)
+      ) {
         try {
-          const result = await bindings.submitUnheard({ ...input, unheardOnly: judgement?.watchedEntry ? "watched" : "players" }, context, prepared.placed);
-          const seen = { texts: heard, scope: input.scope, context, ...(judgement && { prepared: judgement }) };
+          const result = await bindings.submitUnheard(
+            { ...input, unheardOnly: judgement?.watchedEntry ? "watched" : "players" },
+            context,
+            prepared.placed,
+          );
+          const seen = {
+            texts: heard,
+            scope: input.scope,
+            context,
+            ...(judgement && { prepared: judgement }),
+          };
           // Take the prepared grant before unused-grant cleanup.
           afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
           return answer(result, undefined, context.personaId, context);

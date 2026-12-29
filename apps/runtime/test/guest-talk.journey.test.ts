@@ -122,7 +122,9 @@ function guest({
         },
       } as never,
       worldCommands: {
-        submitUnheard: async () => {throw new SpeechNeedsCheck(player);},
+        submitUnheard: async () => {
+          throw new SpeechNeedsCheck(player);
+        },
         plainLine: async () => PLAIN,
         prepare: async () => ({ tenantMember: true, ready: true }),
         prepareBuilt: async (

@@ -29,9 +29,8 @@ import { HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
 import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
-import type { VisitorAct } from "../visitor/act.js";
-import { checkSpeechAudience } from "../personal-details.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import { checkSpeechAudience } from "../personal-details.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
@@ -45,6 +44,7 @@ import {
   SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
+import type { VisitorAct } from "../visitor/act.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
@@ -630,7 +630,10 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
-                  ...(request.unheardOnly && { inspect: (act: VisitorAct) => checkSpeechAudience(act, request.unheardOnly === "watched") }),
+                  ...(request.unheardOnly && {
+                    inspect: (act: VisitorAct) =>
+                      checkSpeechAudience(act, request.unheardOnly === "watched"),
+                  }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,

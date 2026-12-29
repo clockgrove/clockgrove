@@ -10,16 +10,19 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { openPrivateGames } from "../local/private-games.js";
-import { privateGameDefinition } from "../local/world-pack.js";
-import { guestTools } from "../src/guest-tools/registry.js";
-import { checkSpeechAudience } from "@clockgrove/application";
-import { AuthorizationRefusedError, type ShadowDecider } from "@clockgrove/application";
+import {
+  AuthorizationRefusedError,
+  checkSpeechAudience,
+  type ShadowDecider,
+} from "@clockgrove/application";
 import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
+import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { openPrivateGames } from "../local/private-games.js";
+import { privateGameDefinition } from "../local/world-pack.js";
 import { GUEST_PATH } from "../src/guest-shared.js";
+import { guestTools } from "../src/guest-tools/registry.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
@@ -119,10 +122,22 @@ function runtime(
   return { send, say, fixture, worker };
 }
 
-function visitorDoor(submit: unknown, port: Parameters<typeof runtime>[1] = {}, submitUnheard?: unknown) {
-  const door = runtime("observer",port,{worldCommands:{prepare:async()=>({ready:true,tenantMember:true}),submit,submitUnheard} as never});
-  vi.spyOn(door.fixture.authenticator,"authorize").mockResolvedValue({
-    ...trustedTestContext(),worldMembershipId:"membership-1",personaId:"persona-1",
+function visitorDoor(
+  submit: unknown,
+  port: Parameters<typeof runtime>[1] = {},
+  submitUnheard?: unknown,
+) {
+  const door = runtime("observer", port, {
+    worldCommands: {
+      prepare: async () => ({ ready: true, tenantMember: true }),
+      submit,
+      submitUnheard,
+    } as never,
+  });
+  vi.spyOn(door.fixture.authenticator, "authorize").mockResolvedValue({
+    ...trustedTestContext(),
+    worldMembershipId: "membership-1",
+    personaId: "persona-1",
   } as never);
   return door;
 }
@@ -832,78 +847,164 @@ describe("personal details at the runtime's doors", () => {
     expect(retried.headers).toHaveLength(1);
   });
 
-  it("a keyed hold accepts confirmation or correction and replays only the committed answer", async ({onTestFinished}) => {
-    const source = await lighthouseSource(policy => ({...policy, game: {visitors: {maximum: 2}}}));
+  it("a keyed hold accepts confirmation or correction and replays only the committed answer", async ({
+    onTestFinished,
+  }) => {
+    const source = await lighthouseSource((policy) => ({
+      ...policy,
+      game: { visitors: { maximum: 2 } },
+    }));
     const { definition } = (await privateGameDefinition(source as never))!;
     const directory = await mkdtemp(join(tmpdir(), "held-"));
     const games = openPrivateGames({
-      scope: SCOPE, spaces: [SCOPE.spaceId], definition, worldId: SCOPE.worldId,
-      telemetry: {} as never, issuers: [], keys: {}, directory, now: Date.now,
+      scope: SCOPE,
+      spaces: [SCOPE.spaceId],
+      definition,
+      worldId: SCOPE.worldId,
+      telemetry: {} as never,
+      issuers: [],
+      keys: {},
+      directory,
+      now: Date.now,
     });
     onTestFinished(async () => {
       await games.close();
-      await rm(directory, {recursive:true,force:true});
+      await rm(directory, { recursive: true, force: true });
     });
     const { fetch } = games.bind(async () => undefined);
-    const submit = vi.fn(async ({command}) => ({
-      commandId: command.commandId, outcome:"committed", value:{status:"committed",visitorSpaceId:SCOPE.spaceId},events:[],
+    const submit = vi.fn(async ({ command }) => ({
+      commandId: command.commandId,
+      outcome: "committed",
+      value: { status: "committed", visitorSpaceId: SCOPE.spaceId },
+      events: [],
     }));
     const door = visitorDoor(submit);
-    const shared = sharedPlay({
-      member: { credential: door.fixture.event.credential, subject: "member", destination: async () => SCOPE },
-      games: fetch,
-      retrySecret: TICKET_KEY,
-      runtime: async request => new URL(request.url).pathname === "/v1/runtime/commands"
-        ? door.worker.fetch(request)
-        : Response.json({personaId:"persona-1", worldMembershipId:"membership-1", routingEpoch:"1",authorityEpoch:"1", partitionRevision:"1",spaceId:SCOPE.spaceId, exits:[]}),
-    }, "http://guest.test", 0);
-    const step = guestTools.find(tool => tool.names.includes("shared_say"))!.step!;
-    for (const [key,text] of [["confirmation", PHONE], ["correction", PASSWORD_LINE]] as const) {
-      const say = (ticket?:unknown) => step.run({shared} as never, {token:"destination",key,text,...(ticket !== undefined && {ticket})});
-      const held = (await say()).outcome as Record<string,unknown>;
-      expect(held).toMatchObject({status:"refused",code:"personal-details",[key]:expect.any(String)});
+    const shared = sharedPlay(
+      {
+        member: {
+          credential: door.fixture.event.credential,
+          subject: "member",
+          destination: async () => SCOPE,
+        },
+        games: fetch,
+        retrySecret: TICKET_KEY,
+        runtime: async (request) =>
+          new URL(request.url).pathname === "/v1/runtime/commands"
+            ? door.worker.fetch(request)
+            : Response.json({
+                personaId: "persona-1",
+                worldMembershipId: "membership-1",
+                routingEpoch: "1",
+                authorityEpoch: "1",
+                partitionRevision: "1",
+                spaceId: SCOPE.spaceId,
+                exits: [],
+              }),
+      },
+      "http://guest.test",
+      0,
+    );
+    const step = guestTools.find((tool) => tool.names.includes("shared_say"))!.step!;
+    for (const [key, text] of [
+      ["confirmation", PHONE],
+      ["correction", PASSWORD_LINE],
+    ] as const) {
+      const say = (ticket?: unknown) =>
+        step.run({ shared } as never, {
+          token: "destination",
+          key,
+          text,
+          ...(ticket !== undefined && { ticket }),
+        });
+      const held = (await say()).outcome as Record<string, unknown>;
+      expect(held).toMatchObject({
+        status: "refused",
+        code: "personal-details",
+        [key]: expect.any(String),
+      });
       const sent = await say(held[key]);
-      expect(sent.outcome).toMatchObject({status:"committed",text:"You said: "+text});
+      expect(sent.outcome).toMatchObject({ status: "committed", text: "You said: " + text });
       expect(await say()).toEqual(sent);
     }
     expect(submit).toHaveBeenCalledTimes(2);
   });
 
   it("unheard speech returns before the retained check, while a listener holds it", async () => {
-    const source = await lighthouseSource(policy => ({...policy, game: {visitors: {maximum:2}}}));
-    const {definition} = (await privateGameDefinition(source as never))!;
-    const speaker = {principalId:"one",worldMembershipId:"membership-1",personaId:"persona-1",spaceId:SCOPE.spaceId};
+    const source = await lighthouseSource((policy) => ({
+      ...policy,
+      game: { visitors: { maximum: 2 } },
+    }));
+    const { definition } = (await privateGameDefinition(source as never))!;
+    const speaker = {
+      principalId: "one",
+      worldMembershipId: "membership-1",
+      personaId: "persona-1",
+      spaceId: SCOPE.spaceId,
+    };
     const visitors = [speaker];
-    const retained:Promise<unknown>[]=[];
-    const {promise,resolve} = Promise.withResolvers<void>();
-    const pick = vi.fn<ShadowDecider["pick"]>(async request => {await promise; return scripted(request);});
-    const submit = vi.fn(async ({command}) => ({commandId:command.commandId,outcome:"committed",value:{status:"committed"},events:[]}));
-    const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},async (input:{command: {commandId:string}}) => {
-      checkSpeechAudience({...speaker, locked:{}, state:{...definition.state,visitors},policy:definition.policy,request:input} as never);
-      return submit(input);
+    const retained: Promise<unknown>[] = [];
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const pick = vi.fn<ShadowDecider["pick"]>(async (request) => {
+      await promise;
+      return scripted(request);
     });
-    const say = {kind:"say",text:PHONE} as const;
-    const whisper = {kind:"whisper",recipient:{kind:"persona",personaId:"other"},text:PHONE} as const;
-    const send = (action:typeof say|typeof whisper) => door.send("/v1/runtime/commands",visitorCommand(action),undefined,true);
+    const submit = vi.fn(async ({ command }) => ({
+      commandId: command.commandId,
+      outcome: "committed",
+      value: { status: "committed" },
+      events: [],
+    }));
+    const door = visitorDoor(
+      submit,
+      { pick, retain: (work) => retained.push(work) },
+      async (input: { command: { commandId: string } }) => {
+        checkSpeechAudience({
+          ...speaker,
+          locked: {},
+          state: { ...definition.state, visitors },
+          policy: definition.policy,
+          request: input,
+        } as never);
+        return submit(input);
+      },
+    );
+    const say = { kind: "say", text: PHONE } as const;
+    const whisper = {
+      kind: "whisper",
+      recipient: { kind: "persona", personaId: "other" },
+      text: PHONE,
+    } as const;
+    const send = (action: typeof say | typeof whisper) =>
+      door.send("/v1/runtime/commands", visitorCommand(action), undefined, true);
     try {
-      for (const action of [say,whisper]) expect((await send(action)).status).toBe(200);
+      for (const action of [say, whisper]) expect((await send(action)).status).toBe(200);
       expect(submit).toHaveBeenCalledTimes(2);
       expect(retained).toHaveLength(2);
       expect(pick).toHaveBeenCalledTimes(2);
-    } finally {resolve();}
+    } finally {
+      resolve();
+    }
     await Promise.all(retained);
-    visitors.push({...speaker,principalId:"two",personaId:"other",worldMembershipId:"membership-2"});
-    for(const action of [say,whisper]) expect((await send(action)).status).toBe(422);
+    visitors.push({
+      ...speaker,
+      principalId: "two",
+      personaId: "other",
+      worldMembershipId: "membership-2",
+    });
+    for (const action of [say, whisper]) expect((await send(action)).status).toBe(422);
     expect(submit).toHaveBeenCalledTimes(2);
   });
 
   it("screens player text in way-back requests without echoing it", async () => {
-    const visitorHint = vi.fn(async()=>({ok:true}));
-    const door = runtime("operator",{}, {worldCommands:{visitorHint} as never});
-    door.fixture.setWorldGrants([decodeOpaqueId("runtime:world-command","GrantRef")]);
-    for(const [backTo,category] of [[["4111","1111","1111","1111"].join(" "),"payment-card"],[["ghp","_","Zq7".repeat(12)].join(""),"api-key"]] as const){
-      const answer = await door.send("/v1/runtime/visitors/hint",{backTo});
-      expect(answer).toMatchObject({status:422,body:{error:"sensitive-text",category}});
+    const visitorHint = vi.fn(async () => ({ ok: true }));
+    const door = runtime("operator", {}, { worldCommands: { visitorHint } as never });
+    door.fixture.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);
+    for (const [backTo, category] of [
+      [["4111", "1111", "1111", "1111"].join(" "), "payment-card"],
+      [["ghp", "_", "Zq7".repeat(12)].join(""), "api-key"],
+    ] as const) {
+      const answer = await door.send("/v1/runtime/visitors/hint", { backTo });
+      expect(answer).toMatchObject({ status: 422, body: { error: "sensitive-text", category } });
       expect(JSON.stringify(answer)).not.toContain(backTo);
     }
     expect(visitorHint).not.toHaveBeenCalled();

@@ -426,7 +426,12 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
   const judge = bound(port, door);
   if (judge === undefined) return;
   const work = (async () => {
-    const judgement = await judged(door, judge, door.texts.join("\n"), newAttempt(door.prepared?.call));
+    const judgement = await judged(
+      door,
+      judge,
+      door.texts.join("\n"),
+      newAttempt(door.prepared?.call),
+    );
     if (judgement === undefined || judgement === OFF || judgement.kinds.length === 0) return;
     console.info(
       JSON.stringify({

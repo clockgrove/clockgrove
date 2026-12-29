@@ -4712,7 +4712,7 @@ export async function worldCommandRpc<T>(
     // Not an answer: whoever called is told where the route's owner is now, and asks there.
     if (error instanceof OwnerMovedError) throw error;
     if (error instanceof SpeechNeedsCheck)
-      return {ok:false, failure:{code:"speech_needs_check", player:error.player}};
+      return { ok: false, failure: { code: "speech_needs_check", player: error.player } };
     if (error instanceof JournalRevisionConflictError)
       return {
         ok: false,

@@ -42,7 +42,7 @@ function journey(name: string, run: (town: NativeWorldOwner) => Promise<void>, p
       // Only the external judge is scripted. Match its answers to the actual text sent.
       modelTransport: async (request) => {
         const body = await request.text();
-        if (body.includes("outage-example")) return new Response(null, {status:503});
+        if (body.includes("outage-example")) return new Response(null, { status: 503 });
         const { questions } = JSON.parse(body) as {
           questions: Record<string, { type: string; criteria?: object }>;
         };
@@ -168,33 +168,69 @@ journey(
 );
 
 journey("checks the locked audience before speaking or dropping unjudged words", async (town) => {
-  const {scope, act, post, enter} = await startPrivateWorld(town);
+  const { scope, act, post, enter } = await startPrivateWorld(town);
   await act("visitor.join", {}, PERSON);
-  const invite = async (kind:string) => {
-    const {body} = await post("private-worlds/invite",{kind},PERSON);
-    expect(await enter({invitation:(body as {invitation:string}).invitation})).toMatchObject({status:200,body:{as:kind}});
+  const invite = async (kind: string) => {
+    const { body } = await post("private-worlds/invite", { kind }, PERSON);
+    expect(await enter({ invitation: (body as { invitation: string }).invitation })).toMatchObject({
+      status: 200,
+      body: { as: kind },
+    });
   };
-  const atEntry = () => post("guests/talk", {actorId:"beacon.master",messageId:crypto.randomUUID(),text:"outage-example"},PERSON);
-  expect(await atEntry()).toMatchObject({status:200,body:{said:null,reply:{text:"I can't talk just now."}}});
+  const atEntry = () =>
+    post(
+      "guests/talk",
+      { actorId: "beacon.master", messageId: crypto.randomUUID(), text: "outage-example" },
+      PERSON,
+    );
+  expect(await atEntry()).toMatchObject({
+    status: 200,
+    body: { said: null, reply: { text: "I can't talk just now." } },
+  });
   await invite("watch");
-  expect(await atEntry()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
+  expect(await atEntry()).toMatchObject({
+    status: 503,
+    body: { error: "personal-details-unavailable" },
+  });
   await invite("play");
   await act("visitor.join", {});
-  expect(await atEntry()).toMatchObject({status:503,body:{error:"personal-details-unavailable"}});
-  expect(await town.sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='outage-example'")).toBe("0");
+  expect(await atEntry()).toMatchObject({
+    status: 503,
+    body: { error: "personal-details-unavailable" },
+  });
+  expect(
+    await town.sql(
+      "SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='outage-example'",
+    ),
+  ).toBe("0");
 
-  await act("visitor.move", {exit:"north"});
-  const epoch = await town.sql(`SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`);
+  await act("visitor.move", { exit: "north" });
+  const epoch = await town.sql(
+    `SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`,
+  );
   const speak = async (whisper = false) => {
-    const command = advanceCommand(town.world, crypto.randomUUID(),0n,null);
-    const {worldId,timelineId}=scope;
-    return town.submit({...command,target:{...command.target,worldId,timelineId,id:worldId} as typeof command.target,
-      type:whisper?"visitor.whisper":"visitor.say",payload:{schemaVersion:1,text:phone,...(whisper && {recipient:{kind:"persona",personaId:"persona-person"}})}}, {...scope,routingEpoch:epoch,authorityEpoch:epoch});
+    const command = advanceCommand(town.world, crypto.randomUUID(), 0n, null);
+    const { worldId, timelineId } = scope;
+    return town.submit(
+      {
+        ...command,
+        target: { ...command.target, worldId, timelineId, id: worldId } as typeof command.target,
+        type: whisper ? "visitor.whisper" : "visitor.say",
+        payload: {
+          schemaVersion: 1,
+          text: phone,
+          ...(whisper && { recipient: { kind: "persona", personaId: "persona-person" } }),
+        },
+      },
+      { ...scope, routingEpoch: epoch, authorityEpoch: epoch },
+    );
   };
   expect((await speak()).status).toBe(200);
   expect((await speak(true)).status).toBe(409);
-  await act("visitor.move", {exit:"north"}, PERSON);
-  expect(await speak(true)).toMatchObject({status:422,body:{outcome:"confirm"}});
-  expect(await speak()).toMatchObject({status:422,body:{outcome:"confirm"}});
-  expect(await town.sql(`SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='${phone}'`)).toBe("1");
+  await act("visitor.move", { exit: "north" }, PERSON);
+  expect(await speak(true)).toMatchObject({ status: 422, body: { outcome: "confirm" } });
+  expect(await speak()).toMatchObject({ status: 422, body: { outcome: "confirm" } });
+  expect(
+    await town.sql(`SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='${phone}'`),
+  ).toBe("1");
 });
