@@ -44,12 +44,15 @@
   "engines": {
     "node": ">=24.0.0"
   },
-  "description": "Draw places, mix sound and check player uploads for Clockgrove worlds.",
+  "description": "Draw, paint and voice the turns of a text adventure, and check what players send.",
   "keywords": [
     "clockgrove",
-    "world-building",
-    "media",
-    "audio",
-    "game-development"
+    "text-adventure",
+    "interactive-fiction",
+    "game-development",
+    "image-generation",
+    "text-to-speech",
+    "sound-effects",
+    "content-moderation"
   ]
 }

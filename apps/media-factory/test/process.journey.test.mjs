@@ -82,7 +82,7 @@ function fails(name) {
 }
 test("framing, timing and repeatable drawing", async () => {
   const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
-  const guide = read("../README.md");
+  const guide = read("../docs/commands.md");
   for (const job of ["draw", "paint", "sound", "check"])
     assert.ok(guide.includes('"$media" ' + job));
   const docker = read("../Dockerfile");
