@@ -24,9 +24,6 @@ const acts = [
 function declare(policy: Policy, turns: boolean, needs: object[]) {
   return {
     ...policy,
-    entities: policy.entities.map((item) =>
-      item.id === "beacon.glass" ? { ...item, discoverBy: "listen" } : item,
-    ),
     holdings: [
       {
         id: "keys",
@@ -70,7 +67,12 @@ function declare(policy: Policy, turns: boolean, needs: object[]) {
 it.each([false, true])("refuses only the player who passed the key (turns %s)", async (turns) => {
   const world = await living((policy) =>
     declare(
-      policy,
+      {
+        ...policy,
+        entities: policy.entities.map((item) =>
+          item.id === "beacon.glass" ? { ...item, discoverBy: "listen" as const } : item,
+        ),
+      },
       turns,
       acts.map((when) => ({ when, piece: "key", refusal: `Key required for ${when.kind}.` })),
     ),
@@ -223,6 +225,11 @@ it("checks container removal against both take and pickup", async () => {
     await blocked(world, reason, "visitor.mobility", {
       action: { kind: "removeFromContainer", objectId: id, containerId },
     });
+  const allowed = await world.act("bo", "visitor.mobility", {
+    action: { kind: "removeFromContainer", objectId, containerId },
+  });
+  expect(allowed.code).toBeUndefined();
+  expect(world.thing(objectId)?.heldBy).toMatchObject({ personaId: PLAYERS.bo });
 });
 
 it("checks referee effects on the resolved target and discovery sense", async () => {
@@ -343,17 +350,18 @@ it("checks additional uses and applies strike to a physical hit", async () => {
 
 it("rejects unused needs at the offending field", async () => {
   for (const [when, field] of [
-    ...["light", "extinguish", "touch", "taste", "smell"].map((sense) => [
-      { kind: "sensed", sense },
-      "sense",
-    ]),
+    ...["light", "extinguish", "listen", "touch", "taste", "smell"].map(
+      (sense) => [{ kind: "sensed", sense }, "sense"] as const,
+    ),
     [{ kind: "take", objectId, containerId: targetId }, "containerId"],
     [{ kind: "take", objectId: targetId, containerId }, "objectId"],
     [{ kind: "use", use: "tear", targetId }, "targetId"],
-    ...["lead", "bind", "feed", "mend"].map((use) => [{ kind: "use", use, targetId }, "use"]),
+    ...["lead", "bind", "feed", "mend"].map(
+      (use) => [{ kind: "use", use, targetId }, "use"] as const,
+    ),
     [{ kind: "use", use: "hit", targetId: containerId }, "use"],
   ] as const)
-    await expect(
-      living((policy) => declare(policy, false, [need(when as object, "No.")])),
-    ).rejects.toThrow(`needs[0].when.${field}`);
+    await expect(living((policy) => declare(policy, false, [need(when, "No.")]))).rejects.toThrow(
+      `needs[0].when.${field}`,
+    );
 });
