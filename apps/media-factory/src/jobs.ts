@@ -1,5 +1,4 @@
 import { budget } from "./budget.js";
-import type { Paid } from "./calls.js";
 import { type MakingJobs, makingJobs } from "./making.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
@@ -16,17 +15,21 @@ const shelf: PaintingShelf = {
   },
   async put() {},
 };
-async function makers(body: Header, paid: Paid): Promise<MakingJobs> {
+async function makers(body: Header, account: ReturnType<typeof budget>): Promise<MakingJobs> {
   let maker: Maker | undefined;
   if (body.making !== undefined) {
     const config = readMaking(JSON.stringify(body.making), "making");
     const { assetgroveMaker } = await import("./adapters/assetgrove.js");
-    maker = assetgroveMaker({ ...config, apiKey: required("AI_GATEWAY_API_KEY") });
+    maker = assetgroveMaker({
+      ...config,
+      bill: account.bill,
+      apiKey: required("AI_GATEWAY_API_KEY"),
+    });
   }
   return {
     ...makingJobs(
       maker,
-      paid,
+      account.paid,
       () => false,
       () => false,
       new Set(),
@@ -169,7 +172,7 @@ async function picture(
 async function sound(
   body: Header,
   look: Look | undefined,
-  paid: Paid,
+  account: ReturnType<typeof budget>,
   read: (name: string) => Promise<Uint8Array>,
   ready?: () => void,
 ): Promise<Answer> {
@@ -196,7 +199,7 @@ async function sound(
     if (typeof clip === "string") return { error: clip };
     return { type: clip.type, bytes: clip.bytes, transcript: clip.transcript };
   }
-  const desk = await makers(body, paid);
+  const desk = await makers(body, account);
   if (body.kind === "line") {
     const { isVoiceStyle, SPEECH_MODEL } = await import("./radio/voices.js");
     if (!isVoiceStyle(body.voice) || typeof body.words !== "string" || !body.words.trim())
@@ -268,10 +271,10 @@ export async function run(
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
-      ? await picture(body, look, await makers(body, account.paid))
+      ? await picture(body, look, await makers(body, account))
       : job === "sound"
-        ? await sound(body, look, account.paid, read, ready)
+        ? await sound(body, look, account, read, ready)
         : undefined;
   if (!answer) throw new ConfigError("job");
-  return { ...answer, spentMicrousd: account.spent() };
+  return { ...answer, ...account.bill, spentMicrousd: account.spent() };
 }
