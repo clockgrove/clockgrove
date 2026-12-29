@@ -18,7 +18,7 @@ it("follows food testimony after arriving together at the trash can", async () =
   if (!isNativeWorldOwnerChild()) return runNativeWorldOwnerProcess(FILE, "fixture/reference");
   await withNativeWorldOwner(async (owner) => {
     await owner.sql(
-      "UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-command','runtime:world-observe']))",
+      `UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants || ARRAY['runtime:world-command','runtime:world-observe'])),privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
     );
     const settle = async () => {
       const response = await owner.request(
@@ -59,6 +59,7 @@ it("follows food testimony after arriving together at the trash can", async () =
     const session = await post("/v1/runtime/conversations/create", {
       actorId: "fixture.companion",
     });
+    expect(session.status, JSON.stringify(session.body)).toBe(200);
     const telling = {
       type: "social.tell",
       recipientId: "fixture.keeper",
@@ -70,6 +71,7 @@ it("follows food testimony after arriving together at the trash can", async () =
       messageId: "food",
       text: `fixture:use world.command ${JSON.stringify(telling)}`,
     });
+    expect(told.status, JSON.stringify(told.body)).toBe(200);
     expect(decodeTalkReceipt(told.body).command).toMatchObject({ status: "committed" });
     await settle();
     const belief = JSON.parse(
