@@ -4,10 +4,12 @@ Only invited or starting players in a begun [game with tests](../../world-pack-s
 can report a result. Send `visitor.try {gameId, result, type, action, confirmCommandId?}` with
 `type` one of `visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense` and `action` its payload fields.
 
-Ask first with `result: "preview"` on `visitor.try` or `shared_try`. The answer has `status: "preview"` and
+Ask first with `result: "preview"` on `visitor.try` or `shared_try`, or a `try` through `play_act`. The answer has `status: "preview"` and
 `stakes: {test, does, results}`. Each of `good`, `fair` and `poor` gives `words` and `happens`. Unless
 the author sets `preview: "words"`, it also gives your resulting `score` and `ending` result (null if still
-playing). This settles immediate consequences on snapshots without play time or events.
+playing). A blocked result gives `code: "needs-piece"` and the player-facing `reason` instead.
+For an irreversible act, `stakes.warning` gives the confirmation code and reason. Previewing
+does not confirm the real act. This settles immediate consequences on snapshots without play time or events.
 
 The world checks the act again when tried. Ordinary refusals and warnings apply first. A test cannot
 take or change what another player holds (`skill-not-yours`). A miss takes the act's time. Only sight

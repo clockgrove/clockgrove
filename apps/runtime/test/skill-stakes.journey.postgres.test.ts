@@ -1,0 +1,99 @@
+// test-tier: 0
+// test-seconds: 15
+// test-claim: A living client sees skill stakes, a warning and a missing piece without confirming the act.
+import { expect, it } from "vitest";
+import { LivingWorldClient } from "../../../packages/client/src/index.js";
+import { guestWorlds } from "./guest-shared-world.js";
+
+it("previews a warned strike with one result blocked by a private hand", async ({
+  onTestFinished,
+}) => {
+  const pieces = ["secret-elm", "secret-ash"];
+  const { client, call } = await (await guestWorlds(onTestFinished))("stakes", true, undefined, {
+    time: "play",
+    policy: ({ entities }) => ({
+      entities: entities.map((item) =>
+        item.id === "beacon.desk" ? { ...item, irreversibleUses: ["strike"] } : item,
+      ),
+      holdings: [
+        {
+          id: "wood",
+          stream: "weather",
+          game: "craft",
+          pieces: pieces.map((id) => ({ id, name: id })),
+          deal: 1,
+          outside: "nothing",
+        },
+      ],
+      games: [
+        {
+          id: "craft",
+          name: "Craft",
+          about: "Work the wood.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          needs: pieces.map((piece) => ({
+            piece,
+            when: { kind: "skill", test: "carve", result: "good" },
+            refusal: "You need both woods.",
+          })),
+          tests: [
+            {
+              id: "carve",
+              act: { kind: "use", targetId: "beacon.desk", use: "strike" },
+              does: "Carve the desk.",
+              good: { happens: true, words: "A clean cut." },
+              fair: { happens: true, words: "A dent." },
+              poor: { happens: false, words: "You miss." },
+            },
+          ],
+          endings: [
+            {
+              id: "done",
+              name: "Done",
+              how: "Make a dent.",
+              says: "Finished.",
+              when: { is: "tried", test: "carve", result: "fair" },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const { token } = (await call("play_join")).value;
+  const started = (await call("play_act", { token, action: { kind: "game-start", game: "craft" } }))
+    .value;
+  const { gameId } = started.may.inputs.find((a: { kind: string }) => a.kind === "try");
+  const strike = {
+    gameId,
+    act: "use",
+    thingId: "beacon.hammer",
+    targetId: "beacon.desk",
+    use: "strike",
+  };
+  const living = new LivingWorldClient(client);
+  const preview = await living.act(token, {
+    action: { kind: "try", ...strike, result: "preview" },
+  });
+  if (!preview.ok) throw new Error(preview.reason);
+  const { outcome } = preview.value;
+  if (outcome.status !== "preview") throw new Error(JSON.stringify(outcome));
+  const warning = { code: "confirmation-required", reason: "This will permanently change Desk." };
+  expect(outcome.stakes).toEqual({
+    test: "carve",
+    does: "Carve the desk.",
+    warning,
+    results: {
+      good: { code: "needs-piece", reason: "You need both woods." },
+      fair: { happens: true, words: "A dent.", score: 0, ending: "win" },
+      poor: { happens: false, words: "You miss.", score: 0, ending: null },
+    },
+  });
+  expect((await call("shared_try", { token, ...strike, result: "preview" })).value.outcome).toEqual(
+    outcome,
+  );
+  expect(
+    (await call("shared_try", { token, ...strike, result: "fair" })).value.outcome,
+  ).toMatchObject({ status: "refused", ...warning });
+});
