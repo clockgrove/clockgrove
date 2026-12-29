@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- the container entrypoint runs directly in Node.
 import { checkContainer } from "../../media-factory/container.mjs";
 import { localCheck } from "../local/media.js";
+import { localSpend } from "../local/spend.js";
 import { MediaCheckDO, type RuntimeEnvironment } from "../src/cloudflare-entry.js";
 import { checkUpload, type FactoryState } from "../src/media-container.js";
 
@@ -97,12 +98,25 @@ it("streams a player's file through a lazy check-only slot and the local runner"
         .status,
     ).toBe(503);
     await writer.close();
+    const spend = localSpend("test", 10, "owner");
+    const slotLocal = {
+      fetch: localCheck({}, { key: "test", reserve: () => spend.reserveMedia(10) }),
+    };
     const local = await checkUpload(
-      { fetch: localCheck({}) },
-      policy,
+      slotLocal,
+      { ...policy, limitMicrousd: 10 },
       new Blob([chunk]).stream(),
       controller.signal,
     );
+    // The unsupported recording cost zero. Another job can use the entire cap.
+    expect(spend.reserveMedia(10)).toBeTypeOf("function");
+    const denied = await checkUpload(
+      slotLocal,
+      { ...policy, limitMicrousd: 10 },
+      new Blob([chunk]).stream(),
+      controller.signal,
+    );
+    expect(denied.status).toBe(402);
     for (const result of [await pending, local]) {
       expect(result.status).toBe(200);
       expect(await result.json()).toEqual({

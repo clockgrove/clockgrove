@@ -3,6 +3,7 @@ import { type Fields, list, message } from "./guest-tools/schema.js";
 
 /** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
 export interface GuestTurn {
+  replay?: boolean;
   view: object;
   radio: object;
 }
@@ -18,6 +19,7 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   const ids = new Set(residents.map(({ id }) => id));
   return {
     view: {
+      moves: look.moves,
       look: {
         ok: true,
         spaceId: place?.id,
@@ -101,7 +103,11 @@ export function radioRecord(look: Fields, result: Fields = {}) {
       const note = item.category === "hearing" && !listener ? item.text.lastIndexOf(" Why? ") : -1;
       const text = spoken(note < 0 ? item.text : item.text.slice(0, note));
       if (text || item.change)
-        lines.push({ text: text || "The sound changes.", change: item.change });
+        lines.push({
+          text: text || "The sound changes.",
+          change: item.change,
+          ...(item.doorSound && !look.withoutHearing ? { doorSound: item.doorSound } : {}),
+        });
     }
   }
   const completed = list(look.acts).flatMap(({ performed }) => (performed ? [performed] : []));

@@ -12,11 +12,11 @@ Change [`db/schema`](../../db/schema) and add one data-preserving upgrade file:
 touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 ```
 
-Take no number: `releases.json` is closed. Include policies, ownership and grants; deploy handles transactions, tracking and stamping. They run in name order. If `db:verify` refuses yours, rewrite it against current `main` and rename it with the current minute.
+`releases.json` is closed. Include policies, ownership and grants. Deploy runs upgrades in name order and handles transactions, tracking and stamping. On `db:verify` failure, rewrite against `main` and rename with the current minute.
 
-`pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, an edited or removed upgrade, transaction control, an empty file and a name over a day ahead.
+`pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, edited or removed upgrades, transaction control, empty files and names over a day ahead.
 
-`pnpm run db:verify` (full Git history) upgrades every past `main` state, empty and with fixture rows, directly and via later states yours precedes. Each must equal a fresh installation's schema and roles, with equal rows either way. Unchanged databases replay one. Check data preservation separately.
+`pnpm run db:verify` (full history) upgrades every past `main` state directly, empty and populated. Unchanged databases replay one. Schemas and roles must match fresh installs. Each order-changing intermediate deploy checks row agreement only for the newest eligible start per fixture file. Defaults can vary across starts. Check preservation separately.
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
@@ -387,7 +387,7 @@ The disposable cluster runs one custom-format `pg_dump`/`pg_restore` roundtrip i
 
 Only the active fixture from `withDisposableDatabase` exposes `withLoopbackTransport`.
 
-- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes bytes to the fixture's abstract socket; `reuseSessions` reuses reset sessions ([ADR](../adr/clockgrove-adr-test-session-reuse.md)). It allows 16 connections, each idle at most 35 s (above the 30 s kernel bound), closing before the server stops.
+- **`socket` mode:** a bridge (`scripts/database/native-transport.mjs`) on `127.0.0.1` pipes bytes to the fixture's abstract socket; `reuseSessions` reuses reset sessions ([ADR](../adr/clockgrove-adr-test-session-reuse.md)). It serves 16 connections at a time, and the next waits for its turn, each idle at most 35 s (above the 30 s kernel bound), closing before the server stops.
 - **`loopback` mode:** no bridge. The callback gets PostgreSQL's own port, and the harness puts the run's password in its URLs; `max_connections` bounds connections.
 
 Database subprocesses share the process-group runner in `scripts/lib/subprocess.mjs`:

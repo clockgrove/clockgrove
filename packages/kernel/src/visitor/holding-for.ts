@@ -17,9 +17,16 @@ import {
 import { helperDenial } from "../together.js";
 import { recordHolder } from "./bodies.js";
 import { busyWith, characterHere, mannerOf, promisedDenial } from "./characters.js";
-import { bodyKind, bodyOf, peopleToLift, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import {
+  bodyKind,
+  bodyOf,
+  peopleToLift,
+  sharedBy,
+  VISITOR_BODY_KIND,
+  visitorFact,
+} from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
-import { sharedBy } from "./possession-acts.js";
+
 import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
 import { resolve } from "./possessions.js";
 

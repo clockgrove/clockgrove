@@ -25,9 +25,8 @@ import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
-import { visitorInventory } from "../visitor/possessions.js";
 import { visitorTargetDenial } from "../visitor/reach.js";
-import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
+import { decideVisitorAction } from "../visitor/ways.js";
 import { guardedTaking, handlingAudience, residentUses } from "../visitor/witnesses.js";
 import { roundDeadline } from "./idle.js";
 import type { WorldContext, WorldKernelInput, WorldKernelResult } from "./input.js";
@@ -192,16 +191,6 @@ function attempt(
           possessions: theirs.possessions,
         },
       ).ok
-    )
-      return;
-    if (
-      exit.requires &&
-      !meetsExitRequirement(
-        state,
-        visitorInventory(theirs.possessions, self),
-        senses.burning,
-        exit.requires,
-      )
     )
       return;
     const walk = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);

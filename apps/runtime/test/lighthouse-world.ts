@@ -10,7 +10,7 @@ import { visitorRequest } from "../../../packages/client/src/index.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
-import { syncMediaDesk } from "../src/cloudflare-entry.js";
+import { recoverPlayerMedia } from "../src/cloudflare-entry.js";
 import { eventClient, poster } from "./guest-shared-world.js";
 import { standInDesk } from "./media-desk-stand-in.js";
 import { connectionString } from "./world-fixture.js";
@@ -46,6 +46,8 @@ async function lighthouse(
   effects: boolean,
   hearing: boolean,
   art: boolean,
+  darkTower: boolean,
+  witnesses: boolean,
   games?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
@@ -70,12 +72,25 @@ async function lighthouse(
     ...policy,
     entities: policy.entities.map((item) => ({ ...item, ...media[item.id] })),
     spaces: policy.spaces.map((space) =>
-      space.id === "beacon.upper" ? { ...space, dark: true } : space,
+      space.id === "beacon.upper" || (darkTower && space.id === "beacon.tower")
+        ? { ...space, dark: true }
+        : space,
     ),
     livingOnly: true,
     ...(games && { games }),
     ...(effects && {
       fastenings: [
+        ...(witnesses
+          ? [
+              {
+                id: "tower-lock",
+                kind: "lock",
+                on: { spaceId: "beacon.upper", exit: "up" },
+                word: "Seabird",
+                withstands: 30,
+              },
+            ]
+          : []),
         {
           id: "catch",
           kind: "latch",
@@ -93,6 +108,7 @@ async function lighthouse(
           kind: "latch",
           on: { entityId: "beacon.larder" },
           withstands: 80,
+          ...(witnesses && { fastened: false }),
         },
       ],
     }),
@@ -149,7 +165,7 @@ async function lighthouse(
   return pack;
 }
 
-/** A real dev:world on the lighthouse, with a media desk that passes every file with `words`. */
+/** A real dev:world on the lighthouse, with a check slot that passes every file with `words`. */
 export async function lighthouseWorld(
   words: string,
   run: (world: LighthouseWorld) => Promise<void>,
@@ -158,6 +174,8 @@ export async function lighthouseWorld(
     effects = false,
     hearing = true,
     art = false,
+    darkTower = false,
+    witnesses = false,
     games: tables,
     testOwner,
     factory,
@@ -168,6 +186,8 @@ export async function lighthouseWorld(
     effects?: boolean;
     hearing?: boolean;
     art?: boolean;
+    darkTower?: boolean;
+    witnesses?: boolean;
     games?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
@@ -177,9 +197,7 @@ export async function lighthouseWorld(
   } = {},
 ) {
   const desk = await standInDesk(() => words);
-  onTestFinished(desk.close);
-  const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum, effects, hearing, art, tables);
+  const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
@@ -203,10 +221,7 @@ export async function lighthouseWorld(
         }),
         ...factory,
         ...(uploads && {
-          mediaDesk: {
-            desk: settings,
-            signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
-          },
+          playerMedia: desk.playerMedia,
         }),
       },
       ready.resolve,
@@ -223,12 +238,11 @@ export async function lighthouseWorld(
       (await database.psqlQuery(fixture.tools, fixture.environment, statement)).trim();
     /** The scheduled look at the desk, now, whatever waits for its next try. */
     const catchUp = async () => {
-      await sql("UPDATE clockgrove.media_desk_gone SET next_at=now()");
-      await syncMediaDesk({
+      await sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
+      await recoverPlayerMedia({
         ...desk.settings,
         HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
-        MEDIA_DESK_ISSUER: "clockgrove-local",
-      } as unknown as Parameters<typeof syncMediaDesk>[0]);
+      } as unknown as Parameters<typeof recoverPlayerMedia>[0]);
     };
     /** Whether the host's own files, the kept `/mcp` commands and answers among them, hold `text`. */
     const stored = async (text: string) => {

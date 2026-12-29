@@ -37,14 +37,15 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, in the merge queue: real-stack journeys, 60 s per file, in five shares of 10 min each; a failure keeps the change off main (owner decision, 2026-12-28). Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut separately, never split or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+PRs and merge groups run affected tier 0 suites (30 s/file) and edited tier 1 journeys by name (60 s/file). Nightly Qualification runs all tiers on main, including five parallel 10-minute tier 1 shares and tier 2 long runs, load curves and advisories (60 min). Keep allowances in `scripts/test-file-limit.json`. Cut slow tests separately without splitting or extending deadlines. Put new behaviour in separate files.
 
 - A new test opens with `// test-tier: 0`, `// test-seconds: 1.2`, `// test-claim: …` and, above tier 0, `// test-reason: …`; `//` plus two spaces continues a line. Some packages' older files stay in `test-tiers.json`.
 - Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and reports one over its tier's budget (`scripts/test-file-limit.json`) in the log and GitHub's step summary. Config timeouts run 4× as hang guards, polls 2×; a test's own stays exact. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality's three `runtime` shares run `test:runtime`'s database files related to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
-- Red runs open P0 issues ([evidence](red-tier-evidence.md)).
+- Quality names only edited runtime database tests (`change-checks.mjs runtime-files <base>`). Keep database attack checks. `runtime.yml` covers tier 0 runtime after merge.
+- Red runs open P0 issues ([evidence](red-tier-evidence.md)). One open `tier1-red` tracks failures and PRs since the last green night without blocking merges.
+- Before cave deployment run `gh workflow run qualification.yml --ref main -f only=tier1 -f commit=<full-sha>`. Admission requires five passing shares on that main commit.
 
 [word-budget]: # (280)
 
@@ -56,7 +57,7 @@ Qualification runs all of `test:runtime` across three standard runners. Vitest b
 
 ### Timing artifacts
 
-The merge queue's tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>-<share>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
+Qualification uploads `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>-<share>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
 
 Extract a red run's artifact into `after/`, the last green run's match into `before/`, then compare:
 

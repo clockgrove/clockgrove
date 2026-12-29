@@ -1,12 +1,5 @@
--- Items the media desk no longer keeps (issue 1930): the desk's message says so, or the world finds out by
--- comparing its own ids with the desk's. Either way the item is queued until nothing of it is left.
-
--- `compared_at`: when the desk was last asked about a kept item; `missing`: it said then that it has
--- none. One such answer may only mean that the world is erasing the item itself just now.
 ALTER TABLE clockgrove.media_desk_items ADD COLUMN compared_at timestamptz,
   ADD COLUMN missing boolean NOT NULL DEFAULT false;
-CREATE INDEX media_desk_items_compare_idx ON clockgrove.media_desk_items
-  (missing DESC, (coalesce(compared_at, recorded_at))) WHERE state = 'kept';
 CREATE INDEX media_desk_items_kept_idx ON clockgrove.media_desk_items (item_id) WHERE state = 'kept';
 
 CREATE TABLE clockgrove.media_desk_gone (
@@ -22,55 +15,6 @@ CREATE TABLE clockgrove.media_desk_gone (
 ALTER TABLE clockgrove.media_desk_gone ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.media_desk_gone FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_desk_gone_next_idx ON clockgrove.media_desk_gone (next_at);
-
--- The desk's verified message, which names the world by its digest (worldIssuer) and the item by its
--- sender: queues the item and answers with its world; nothing for an item that isn't kept there.
-CREATE FUNCTION clockgrove.media_desk_told(digest text, sender text, item text)
-RETURNS TABLE(tenant_id text, world_id text)
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  INSERT INTO clockgrove.media_desk_gone AS gone (tenant_id, world_id, item_id, principal_id)
-    SELECT kept.tenant_id, kept.world_id, kept.item_id, kept.principal_id FROM clockgrove.media_desk_items AS kept
-     WHERE kept.item_id = item AND kept.state = 'kept' AND kept.principal_id = sender
-       AND digest = encode(sha256(convert_to(kept.tenant_id, 'UTF8') || '\x00'::bytea || convert_to(kept.world_id, 'UTF8')), 'hex')
-    ON CONFLICT ON CONSTRAINT media_desk_gone_pkey DO UPDATE SET next_at = least(gone.next_at, statement_timestamp())
-    RETURNING gone.tenant_id, gone.world_id
-$$;
-REVOKE ALL ON FUNCTION clockgrove.media_desk_told(text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.media_desk_told(text,text,text) TO clockgrove_runtime;
-
--- Takes up to `most` kept items due to be compared, of any world: an hour after the last time, or ten
--- minutes after the desk first said an item is missing. Taking one counts as asking, so an item whose
--- desk didn't answer waits its turn again.
-CREATE FUNCTION clockgrove.media_desk_compare_due(most integer) RETURNS TABLE(tenant_id text, world_id text, item_id text)
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH due AS (
-    SELECT kept.tenant_id, kept.world_id, kept.item_id FROM clockgrove.media_desk_items AS kept
-     WHERE kept.state = 'kept' AND coalesce(kept.compared_at, kept.recorded_at)
-       <= statement_timestamp() - CASE WHEN kept.missing THEN interval '10 minutes' ELSE interval '1 hour' END
-     ORDER BY kept.missing DESC, coalesce(kept.compared_at, kept.recorded_at) LIMIT most FOR UPDATE SKIP LOCKED
-  )
-  UPDATE clockgrove.media_desk_items AS kept SET compared_at = statement_timestamp() FROM due
-   WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (due.tenant_id, due.world_id, due.item_id)
-  RETURNING kept.tenant_id, kept.world_id, kept.item_id
-$$;
-REVOKE ALL ON FUNCTION clockgrove.media_desk_compare_due(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.media_desk_compare_due(integer) TO clockgrove_runtime;
-
--- Records the desk's answer about a world's `asked` items, `gone` being those it doesn't keep: one
--- missing for the second time is queued.
-CREATE FUNCTION clockgrove.media_desk_compared(t text, w text, asked text[], gone text[]) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  INSERT INTO clockgrove.media_desk_gone (tenant_id, world_id, item_id, principal_id)
-    SELECT kept.tenant_id, kept.world_id, kept.item_id, kept.principal_id FROM clockgrove.media_desk_items AS kept
-     WHERE kept.tenant_id = t AND kept.world_id = w AND kept.item_id = ANY (asked) AND kept.item_id = ANY (gone)
-       AND kept.state = 'kept' AND kept.missing
-    ON CONFLICT DO NOTHING;
-  UPDATE clockgrove.media_desk_items AS kept SET missing = kept.item_id = ANY (gone)
-   WHERE kept.tenant_id = t AND kept.world_id = w AND kept.item_id = ANY (asked) AND kept.state = 'kept'
-     AND kept.missing <> (kept.item_id = ANY (gone));
-$$;
-REVOKE ALL ON FUNCTION clockgrove.media_desk_compared(text,text,text[],text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.media_desk_compared(text,text,text[],text[]) TO clockgrove_runtime;
 
 -- Takes up to `most` queued items to finish, of any world, or the one named: the next try comes after a
 -- wait that grows from two minutes to a day. The one named is an item, or the thing it became. `held`: its words are still kept.

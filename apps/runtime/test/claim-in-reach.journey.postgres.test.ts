@@ -46,7 +46,7 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   expect(absent.owners).toBeUndefined();
   expect(await own(away, desk)).toMatchObject(beyond);
   expect(await own(b, desk)).toMatchObject(
-    refused("not-yours", "The desk belongs to another player."),
+    refused("not-yours", `The desk belongs to another player. ${name} claims Desk.`),
   );
   expect(await own(a, chest)).toMatchObject(
     refused("policy-denied", "The chest is for everyone here, and stays so."),

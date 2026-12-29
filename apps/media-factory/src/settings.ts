@@ -22,8 +22,13 @@ export class ConfigError extends Error {}
 export const MIN_CHECK_MICROUSD = 544;
 
 // Assetgrove readPicture uses the same Gemini forecast for the fact board and the painting.
-// 1,082 UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
-export const MIN_READER_MICROUSD = Math.ceil((1082 + 1120) * 0.5 + 4096 * 3);
+// UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
+export const MIN_READER_MICROUSD = Math.ceil((1218 + 1120) * 0.5 + 8192 * 3);
+
+// What Assetgrove reserves for this painter before any prompt: its output and the drawn layout.
+// Each piece reference adds about 13,200. A full set of 16 references takes about 281,000.
+const PAINTER = "openai/gpt-image-2.6-sunburst";
+export const MIN_PAINTER_MICROUSD = 77_000;
 
 export function json(text: string, name: string): unknown {
   try {
@@ -99,6 +104,14 @@ function makingRoute(
   )
     throw new ConfigError(
       `${name} states maxMicrousd of at least ${MIN_READER_MICROUSD} for each of qualification and the painting check`,
+    );
+  if (
+    part === "painter" &&
+    chosen.trim() === PAINTER &&
+    (route.maxMicrousd as number) < MIN_PAINTER_MICROUSD
+  )
+    throw new ConfigError(
+      `${name} states maxMicrousd of at least ${MIN_PAINTER_MICROUSD}. 300000 covers a moment with every reference`,
     );
   return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
 }

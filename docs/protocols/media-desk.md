@@ -12,7 +12,7 @@ Three Worker settings, published by the deploy when the environment's optional `
 - `MEDIA_DESK_SERVICE`, a service binding to the desk's own Worker, which the deploy adds: the world's requests to the desk go through it, because a Worker's fetch to its own host skips Worker routes. Without it, as in a local world, the desk is fetched at `url`.
 - `MEDIA_DESK_SIGNING_JWK`, a secret: the world's Ed25519 private JWK (`kty`, `crv`, `x`, `d` only). Its public half is the desk's `MEDIA_DESK_WORLD_PUBLIC_JWK`.
 
-A world without them, or with either unreadable, answers every media route but `open` `503 { "error": "media_desk_off" }` before reading the request, and holds nothing for the desk.
+A world without them, or with either unreadable, answers every media route but `open` `503 { "error": "media_uploads_off" }` before reading the request, and holds nothing for the desk.
 
 The world signs as its runtime origin (`RUNTIME_ORIGIN`, set by every deploy; `clockgrove-local` in a local world, over HTTP and `/mcp` alike) followed by `#world-` and the hex SHA-256 of its tenant id, a NUL and its world id. That is the `iss` of every request and the `aud` it requires of a receipt, so a receipt for one world is never accepted by another, even one with the same origin, key and members.
 
@@ -29,7 +29,7 @@ Only a signed-in player sends a file, and proves who they are on the request tha
 Before a byte of the file goes to the desk, the world checks, in this order:
 
 1. The credential and the place: `401` for one missing, expired, made up or revoked; `403` for a member who left or a scope that isn't theirs, `404` for a private game they aren't in.
-2. A yes to the current notice (`media_consent_needed`), a rule for the kind (`media_not_allowed`), a player no world moderator muted (`media_player_muted`), room under the player's `perVisitor` (`media_player_limit`) and the world's `worldTotal` (`media_world_limit`), each `403 { error, reason }`. A desk that is off answers `503 media_desk_off` with its reason, before anything else.
+2. A yes to the current notice (`media_consent_needed`), a rule for the kind (`media_not_allowed`), a player no world moderator muted (`media_player_muted`), room under the player's `perVisitor` (`media_player_limit`) and the world's `worldTotal` (`media_world_limit`), each `403 { error, reason }`. A desk that is off answers `503 media_uploads_off` with its reason, before anything else.
 3. The size: at most 25 MiB for a photo and 10 MiB for a sound, the desk's own limits. A longer `Content-Length` is `413 { error: "media_too_large", reason }` with nothing read. A file that turns out longer is cut off at the limit, and the desk's request with it.
 
 Then the world signs one request for that file (`media-intake+jwt`, below), naming the player and the kind, and passes the bytes to the desk's `/intake` as they arrive. It keeps, caches and logs none of them. The desk takes that request once and nothing else, and it never leaves the world. A file cut short, or shorter than its `Content-Length`, drops the desk's request rather than ending it, so it never looks whole.
@@ -69,7 +69,7 @@ The feed cuts words to 4,000 UTF-16 units, the most one perception carries. Talk
 
 Whoever views or plays a thing may open it (issue 1931). `/v1/runtime/media/open` takes the `event` of the caller's own play and `presents`, what their app can show (`text` unless it says). It answers `{ kind, words, … }`: `words`, all of them, uncut and read from the play itself, whatever the feed has given; and `file: true`, when the caller may have the file; `assetId`, for what the pack's author put there, which a client that has the author's files plays by itself, with `file: true` too when the [pack carries its file](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md) and the desk is on; or `reason`, a plain sentence for why there are only words: the [Settings](settings.md) gates but the budget, a file not kept or whose bringer's yes to finders opening it doesn't stand (`clockgrove.media_file_opens`; the bringer always may), or a play over five minutes old.
 
-`/v1/runtime/media/file` gives the file itself, to the same request, or to one with the caller's own kept `item` in place of `event`. No address opens a file: its bytes are only ever the answer to a request with the player's own credential, and each request is decided anew by all of the above. The world asks the desk's `/file` for that one item and that one player with a `media-file+jwt`, accepted once, waits at most 10 s for it to begin, and passes the bytes through as they come. It never stores, caches or logs them, and tells nobody the desk's address for them. For a file of the pack's author it asks the desk's `/asset` by asset id in the same way, with a `media-asset+jwt`. The answer is `image/jpeg` or `audio/mp4`, or the type of the author's file, `private, no-store`. Otherwise it is JSON `{ error, reason }`: `403 media_file_refused`, only words for this caller; or `502 media_desk_unreachable`.
+`/v1/runtime/media/file` gives the file itself, to the same request, or to one with the caller's own kept `item` in place of `event`. No address opens a file: its bytes are only ever the answer to a request with the player's own credential, and each request is decided anew by all of the above. The world asks the desk's `/file` for that one item and that one player with a `media-file+jwt`, accepted once, waits at most 10 s for it to begin, and passes the bytes through as they come. It never stores, caches or logs them, and tells nobody the desk's address for them. For a file of the pack's author it asks the desk's `/asset` by asset id in the same way, with a `media-asset+jwt`. The answer is `image/jpeg` or `audio/mp4`, or the type of the author's file, `private, no-store`. Otherwise it is JSON `{ error, reason }`: `403 media_file_refused`, only words for this caller; or `502 media_unavailable`.
 
 For another's play or item, one of another world, or after the item is deleted, both answer `404 { error: "media_not_opened", reason }`, the same for all of them.
 
@@ -139,10 +139,10 @@ All are POST with a verified bearer and JSON `{ "version": 1, tenantId, worldId,
 | `/v1/runtime/media/status` | none | `200 { notice, agreed, uploads }`: `uploads` are the latest 20, newest first, each `{ uploadId, kind, state, outcome?, reason?, item? }` |
 | `/v1/runtime/media/consent` | `agree`: the notice's `version`, or `false` to take the yes back | `200 { agreed }`, or `409 { error: "media_notice_changed", notice }` |
 | `/v1/runtime/media/send` | `kind`: `photo` or `sound` | `200 { upload, words?, kept?, appealToken? }`, the upload as `status` shows it, with the item's `words` and `kept` (`file` or `words`) once it passed; a refusal [above](#sending-a-file); `400 { error: "media_file_missing" }`; or one of the three below |
-| `/v1/runtime/media/collect` | `uploadId` | as `send`; `404 { error: "media_upload_not_found" }` (none of the caller's); or `410 { error: "media_item_erased" }`, `422 { error: "media_receipt_refused" }` or `502 { error: "media_desk_unreachable" }` (no answer, or the file's erase not confirmed; nothing new is recorded, so the member can ask again) |
+| `/v1/runtime/media/collect` | `uploadId` | as `send`; `404 { error: "media_upload_not_found" }` (none of the caller's); or `410 { error: "media_item_erased" }`, `422 { error: "media_receipt_refused" }` or `502 { error: "media_unavailable" }` (no answer, or the file's erase not confirmed; nothing new is recorded, so the member can ask again) |
 | `/v1/runtime/media/open` | `event`; optional `presents` | `200 { kind, words, file?, assetId?, reason? }` or `404 { error: "media_not_opened", reason }` ([opening it](#opening-it)) |
 | `/v1/runtime/media/file` | `event` or `item`; optional `presents` | `200` with the file, or JSON `403`, `404` or `502` ([opening it](#opening-it)) |
-| `/v1/runtime/media/erase` | `item`, `thing` or `uploadId` | `200 { erased: true, thing? }` ([a brought thing](#deleting-it)), `409 { error: "media_still_checking", reason }`, `404 { error: "media_item_not_found" }` or `502 { error: "media_desk_unreachable" }` |
+| `/v1/runtime/media/erase` | `item`, `thing` or `uploadId` | `200 { erased: true, thing? }` ([a brought thing](#deleting-it)), `409 { error: "media_still_checking", reason }`, `404 { error: "media_item_not_found" }` or `502 { error: "media_unavailable" }` |
 
 The intake request's `mode` is `open` when the pack's visitor policy sets `sharedGuests`, else `invited`; the desk applies its policy by mode. Its `filters` carries the pack author's bringing `filters` as the pack declares them, `{ violence, hate, words }`, `words` being the author's bad-language list or `null` when it is off; the desk applies each one that is on after its fixed checks ([the author's filters](../../apps/media-desk/docs/media-desk.md#the-authors-filters)). The intake, file, erase and answer requests carry exactly the claims the desk's contract names, are signed with EdDSA and live 300 seconds; each has a fresh `jti`, which the desk accepts once.
 
@@ -170,9 +170,11 @@ Use `play_media` with either or both booleans `pictures` and `sound` to change t
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. Never share the file or its words with other players.
 
+Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. A painting that fails verification returns the drawing and its description. Checking availability without a look, collecting a clip or repeating a keyed act does not advance the comparison.
+
 ## Sounds
 
-Request `sound` for the place’s clip and transcript or `both` to include a drawing.
+Request `sound` for the place’s clip and transcript or `both` to include a drawing. A player who can hear gets a door effect in their next clip or radio play when they see a door or lid change, even if it changes back before they look again. When the app cannot play a collected clip, the transcript comes with a notice.
 
 ## Radio play
 

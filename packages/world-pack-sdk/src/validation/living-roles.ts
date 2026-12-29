@@ -19,7 +19,7 @@ export function checkLivingRoles(
   path: string,
   report: PolicyConflicts["report"],
   actors?: ReadonlyMap<string, RoleActor>,
-  processes: WorldBehaviorPolicy["processes"] = [],
+  behavior?: WorldBehaviorPolicy,
 ) {
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
   const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
@@ -37,13 +37,10 @@ export function checkLivingRoles(
       actor?.character && !profile?.container ? undefined : profile,
     );
     if (why) report(code, at, "a resident cannot be " + why);
-    if (
-      entity.discoverBy ||
-      entity.group ||
-      entity.targetUses?.includes("consume") ||
-      actor?.resource
-    )
-      report(code, at, "expected a visible, individual resident who cannot be carried or used up");
+    if (entity.discoverBy) report(code, at, "a resident cannot be hidden by discoverBy");
+    if (entity.group) report(code, at, "a resident cannot be hidden in a group");
+    if (entity.targetUses?.includes("consume")) report(code, at, "a resident cannot be consumed");
+    if (actor?.resource) report(code, at, "a resident cannot be a resource");
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }
@@ -71,6 +68,19 @@ export function checkLivingRoles(
         report(code, at, "a seated character cannot be a playing piece");
     }),
   );
+  // World behavior can assign a character a role without giving it a manner.
+  // Only entities exposed to visitors have visitor affordances to check.
+  const cast = new Set(behavior?.stances?.characters.map(({ actorId }) => actorId));
+  for (const { actorId, pricing } of behavior?.shops?.listings ?? []) {
+    cast.add(actorId);
+    if (pricing?.dissent) cast.add(pricing.dissent.actorId);
+  }
+  for (const { actorId } of behavior?.shops?.playerOffers ?? []) cast.add(actorId);
+  for (const { owner } of behavior?.ownership?.belongings ?? [])
+    if (owner?.kind === "character") cast.add(owner.objectId);
+  for (const { members } of behavior?.ownership?.households ?? [])
+    for (const member of members) cast.add(member);
+
   forEachEntry(policy.entities, ({ id, manner, pursuitMs }, i) => {
     if (pursuitMs) {
       const at = `${path}.entities[${i}].pursuitMs`;
@@ -79,6 +89,11 @@ export function checkLivingRoles(
     }
     // An unavailable line only customizes a reply when someone cannot talk.
     if (manner) resident(id, `${path}.entities[${i}].manner`);
+    else if (cast.has(id) && !residents.has(id)) resident(id, `${path}.entities[${i}].id`);
+    manner?.trusts?.forEach(({ resident: other }, j) => {
+      if (other !== id && entities.has(other))
+        resident(other, `${path}.entities[${i}].manner.trusts[${j}].resident`);
+    });
   });
 
   // A gift permission alone does not identify a resident to the player.
@@ -252,7 +267,7 @@ export function checkLivingRoles(
     endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
   });
   if (actors && policy.playerNeeds?.dangers)
-    checkFuelSources(policy, path, report, actors, processes);
+    checkFuelSources(policy, path, report, actors, behavior?.processes ?? []);
 }
 
 function checkFuelSources(

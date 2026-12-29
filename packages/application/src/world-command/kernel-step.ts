@@ -42,6 +42,7 @@ import {
   sha256Hex,
   type ThingLookup,
   thingsOf,
+  type UtilityAnswer,
   type UtilityDecisionResolution,
   versionOf,
   visitorsOf,
@@ -62,6 +63,7 @@ import {
 } from "../partition-state.js";
 import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { fuelChanges } from "../visitor/lights.js";
 import { propertyGuards } from "../visitor/mobility.js";
 
 import { settlePhysicalSounds } from "../visitor/senses.js";
@@ -668,13 +670,13 @@ export function runKernel(
     const initial = result.utilityDecisions;
     throw new UtilityPrepared(async () => {
       let trial = initial;
-      const answers: (string | null | undefined)[] = [];
+      const answers: UtilityAnswer[] = [];
       const decisions: UtilityDecisionResolution[] = [];
       while (answers.length < trial.length) {
         const subject = trial[answers.length]!;
         const answer = await pick(subject);
-        answers.push(answer);
         const record = resolveLiveDecision(subject.record, answer);
+        answers.push(typeof answer === "object" && answer !== null ? record : answer);
         if (record.choice !== record.fallback) {
           const next = kernel({
             ...inputOf(kernelCommand, basis.state()),
@@ -791,15 +793,20 @@ export function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
+  const fuel =
+    placementPolicy && perception?.policy.actors.length
+      ? fuelChanges(recorded, thingsOf(basis), () => result.place ?? basis.state())
+      : [];
   const sensory =
     placementPolicy &&
-    (placementPolicy.standingSounds?.length || placed?.burning) &&
+    (placementPolicy.standingSounds?.length || placed?.burning || fuel.length) &&
     events.length &&
     (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
           ...(beforePlacement && { beforePlacement }),
+          fuel,
           senses:
             locked.visitorSenses ??
             (placed?.burning

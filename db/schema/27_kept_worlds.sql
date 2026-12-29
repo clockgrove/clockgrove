@@ -323,16 +323,6 @@ BEGIN
   d80_news AS (DELETE FROM clockgrove.member_news WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_places AS (DELETE FROM clockgrove.member_news_places WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_signals AS (DELETE FROM clockgrove.member_news_signals WHERE tenant_id = t AND world_id = ANY (doomed)),
-  -- Sibling deletes share this statement's snapshot, so both source tables are still visible.
-  expired_media AS (
-    INSERT INTO clockgrove_birth.expired_media (tenant_id,digest,sender,upload,subject)
-      SELECT t, clockgrove.media_world_digest(t,world_id), principal_id, false, item_id
-        FROM clockgrove.media_desk_items WHERE tenant_id = t AND world_id = ANY (doomed) AND state <> 'erased'
-      UNION ALL
-      SELECT t, clockgrove.media_world_digest(t,world_id), principal_id, item_id IS NULL, coalesce(item_id,ticket_id)
-        FROM clockgrove.media_desk_tickets WHERE tenant_id = t AND world_id = ANY (doomed)
-      ON CONFLICT DO NOTHING
-  ),
   d81 AS (DELETE FROM clockgrove.media_forgettings WHERE tenant_id = t AND world_id = ANY (doomed)),
   d82 AS (DELETE FROM clockgrove.media_forgotten_runs WHERE tenant_id = t AND world_id = ANY (doomed)),
   game_writings AS (DELETE FROM clockgrove.game_writings WHERE tenant_id = t AND world_id = ANY (doomed)),

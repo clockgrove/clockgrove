@@ -8,18 +8,27 @@ import { consentDenial } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 
-/** A bare-handed shove leaves only a deed. The resident must still be within reach. */
+/** A shove records contact without moving the target. Only a resident takes offence. */
 export function decideVisitorShove(
   policy: VisitorMap,
   current: MobilityState,
   visitor: Here,
-  characterId: string,
+  id: string,
+  kind: "resident" | "thing" = "resident",
 ) {
-  const found = resolveVisitorTarget(policy, current, visitor, characterId);
+  const found = resolveVisitorTarget(policy, current, visitor, id);
   if (!found.ok) return found;
   const { spaceId } = visitor;
   const target = current.state.entities.find(({ objectId }) => objectId === found.objectId);
-  if (!isCharacter(target) || target.spaceId !== spaceId) return unknown;
+  if (!target || target.spaceId !== spaceId) return unknown;
+  if (
+    kind === "thing" &&
+    (target.heldBy ||
+      target.containment?.containerId ||
+      current.possessions.some((one) => one.objectId === target.objectId))
+  )
+    return unknown;
+  if (isCharacter(target) !== (kind === "resident")) return unknown;
   return { ok: true, transition: { spaceId, targetId: found.objectId, use: "shove" } } as const;
 }
 

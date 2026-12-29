@@ -17,7 +17,7 @@ import type { VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer } from "../offers.js";
-import { holdsOnly, joined, textsIn } from "../reading.js";
+import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { residentHearing } from "../senses.js";
 import { perceivedSpeech } from "../speaking.js";
@@ -107,7 +107,11 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   facts: {
     // Rule replay is given the position alone of what a visitor found: no rule may know it.
     [VISITOR_SENSE]: (state, event) =>
-      event.payload === undefined || isLightSeen(event) ? state : senseFacts(state, event),
+      event.payload === undefined ||
+      isLightSeen(event) ||
+      (isRecord(event.payload) && event.payload.kind === "door-seen")
+        ? state
+        : senseFacts(state, event),
   },
   recover(event) {
     if (isLightSeen(event)) return perceiveLight(event);

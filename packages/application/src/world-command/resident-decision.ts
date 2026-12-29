@@ -1,12 +1,12 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, isCharacter } from "@clockgrove/domain";
-import { passageHeld, type VisitorMap } from "@clockgrove/kernel";
+import { passageHeld, type VisitorMap, wayHelpDenial } from "@clockgrove/kernel";
 import { outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_DECISION, VISITOR_SPEECH, VISITOR_TRANSITION } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, withActs } from "./acting.js";
 import { residentResponse, withResidentGraphs } from "./encounters.js";
-import { type CharacterModel, CharactersPrepared } from "./game-character.js";
+import { type CharacterModel, CharactersPrepared, characterFailure } from "./game-character.js";
 import { followingEvent } from "./record.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -39,7 +39,7 @@ function answer(
     throw new CharactersPrepared({ revision, keys: [key] }, async () => {
       const pick = async () => {
         const decider = model(actorId, commandId, config.alias, config.maxCostMicrousd);
-        if (!decider) return { key };
+        if (!decider) return { key, modelStatus: "off" as const };
         // Neither pack ids nor the consequences hidden behind labels are observations.
         const result = await decider.pick({
           alias: config.alias,
@@ -53,14 +53,17 @@ function answer(
             motive: { options: motives, instructions: "Why are you choosing that response?" },
           },
         });
-        if (result.status !== "completed") return { key };
+        if (result.status !== "completed") return { key, modelStatus: characterFailure(result) };
         const action = choices.find((_, i) => result.label === "response_" + i)?.id;
         const motive = result.choices?.motive;
         return action && motive && Object.hasOwn(motives, motive)
-          ? { key, action, reason: motives[motive]! }
-          : { key };
+          ? { key, action, reason: motives[motive]!, modelStatus: "picked" as const }
+          : { key, modelStatus: "invalid" as const };
       };
-      return { revision, gameCharacters: [await pick().catch(() => ({ key }))] };
+      return {
+        revision,
+        gameCharacters: [await pick().catch(() => ({ key, modelStatus: "unavailable" as const }))],
+      };
     });
   }
   const saved = locked.characterAnswers;
@@ -69,7 +72,7 @@ function answer(
       ? saved.gameCharacters.find((item) => item.key === key)
       : undefined;
   const choice = choices.find((one) => one.id === selected?.action);
-  return choice && selected?.reason ? { choice, reason: selected.reason } : undefined;
+  return { choice, reason: selected?.reason, modelStatus: selected?.modelStatus ?? "off" };
 }
 
 /** Only the triggering visitor's recorded gesture or arrival can prompt a reply. */
@@ -134,8 +137,7 @@ export function decideEncounter(
       ?.exits.find((exit) => exit.name === effect.exit);
     if (
       !way ||
-      way.way?.high ||
-      way.way?.steady ||
+      wayHelpDenial(way) ||
       passageHeld(policy, after.state, resident.spaceId, way.name) ||
       outOfPlace(behavior.policy, after.state, decodeOpaqueId(way.to, "SpaceId"))
     )
@@ -144,11 +146,13 @@ export function decideEncounter(
   };
   const fallback = point.choices.find((one) => one.id === point.fallback)!;
   const picked = answer(acting, point, model);
-  let choice = picked?.choice ?? fallback;
-  let reason = picked?.reason ?? (point.model ? "No usable model answer" : "No model requested");
+  let modelStatus = picked.modelStatus;
+  let choice = picked.choice ?? fallback;
+  let reason = picked.reason ?? (point.model ? "No usable model answer" : "No model requested");
   let response = apply(choice);
   if (choice.effect.kind !== "quiet" && !response?.after) {
     choice = fallback;
+    if (modelStatus === "picked") modelStatus = "invalid";
     reason = "The selected act was unavailable";
     response = apply(choice);
   }
@@ -161,6 +165,7 @@ export function decideEncounter(
       actorId,
       point: point.id,
       choice: choice.id,
+      modelStatus,
       reason,
       trigger: cause.eventId,
     },

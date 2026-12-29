@@ -8,7 +8,7 @@ import {
   decodeMediaRequest,
   MEDIA_ROUTES,
   type MediaDeskPort,
-  type MediaPath,
+  type MemberMediaPath,
   mediaFile,
   mediaOpening,
   NOT_OPENED,
@@ -33,6 +33,12 @@ import {
 
 declare module "../group.js" {
   interface RouteBindings {
+    appealMedia?(
+      scope: RuntimeScope,
+      sender: string,
+      token: string,
+      submit: boolean,
+    ): Promise<string | null>;
     readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   }
   interface RouteGroups {
@@ -40,10 +46,14 @@ declare module "../group.js" {
   }
 }
 
-/** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
+const memberRoutes: Readonly<Record<string, MemberMediaPath>> = {
+  ...MEDIA_ROUTES,
+  "/v1/runtime/media/appeal": "appeal",
+  "/v1/runtime/media/appeal-status": "appeal-status",
+};
 export const mediaRoutes: RouteGroup<"media"> = {
   id: "media",
-  routes: Object.entries(MEDIA_ROUTES).map(([path, kind]) =>
+  routes: Object.entries(memberRoutes).map(([path, kind]) =>
     route({
       path,
       logs: "scene_observation_answered",
@@ -58,16 +68,16 @@ async function media(
   request: Request,
   note: RequestNote,
   right: GrantRight,
-  route: MediaPath,
+  route: MemberMediaPath,
 ): Promise<Response> {
   const desk = server.bindings.mediaDesk === "invalid" ? undefined : server.bindings.mediaDesk;
   // What the pack's author put there opens without a desk.
-  if (desk === undefined && route !== "open") {
+  if (desk === undefined && route !== "open" && route !== "appeal" && route !== "appeal-status") {
     note.outcome = "unavailable";
     return jsonResponse(
       {
-        error: "media_desk_off",
-        reason: "This world has no media desk, so it can't take files.",
+        error: "media_uploads_off",
+        reason: "This world does not take files.",
       },
       503,
     );
@@ -95,6 +105,18 @@ async function media(
     refuseWatcher(context);
     if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
     note.authorization = "authorized";
+    if (route === "appeal" || route === "appeal-status") {
+      const status = await server.bindings.appealMedia?.(
+        input.scope,
+        context.principalId,
+        input.appealToken!,
+        route === "appeal",
+      );
+      note.outcome = status ? "read" : "refused";
+      return status
+        ? jsonResponse({ status }, 200)
+        : jsonResponse({ error: "media_appeal_not_found" }, 404);
+    }
     if (desk === undefined || route === "open" || route === "file") {
       const { scope, event, item, presents = "text" } = input;
       // Asked anew each time: the play or the item, whose it is, and whether it may be opened.

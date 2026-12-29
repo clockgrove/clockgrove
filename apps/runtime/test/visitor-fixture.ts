@@ -538,6 +538,7 @@ export async function visitorFixture(
   perceives = false,
   configure?: (source: FixtureSource) => Promise<void>,
   characterModel?: WorldCommandPorts["characterModel"],
+  wallTime?: WorldCommandPorts["wallTime"],
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
@@ -674,6 +675,7 @@ export async function visitorFixture(
             ).perception,
           }),
           ...(characterModel && { characterModel }),
+          ...(wallTime && { wallTime }),
           visitors,
         },
       ),

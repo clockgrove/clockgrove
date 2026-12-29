@@ -12,6 +12,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
+  wornBy,
 } from "@clockgrove/domain";
 import { executing, thingsInWorld } from "./executing.js";
 import { active, children, gestatingCount } from "./things.js";
@@ -76,15 +77,10 @@ export const madeInWorld = (state: WorldState): number =>
  * Whether an amount is cracked, or mended heavier: with whole ones it would be as new for nothing, and
  * the one weight it has would be all of theirs. What only holds units, as a purse does, never is.
  */
-const flawed = (
-  { elements }: WorldState,
-  { damage, made, objectId, resource }: WorldEntity,
-): boolean =>
-  damage !== undefined &&
-  !damage.piece &&
-  !isBuiltInKind(resource?.kind ?? "food") &&
-  (made === true || !elements?.masses?.some(([id]) => id === objectId)) &&
-  (damage.mass !== undefined || (damage.step ?? "whole") !== "whole");
+function flawed(entity: WorldEntity): boolean {
+  const damage = wornBy(entity);
+  return damage?.mass !== undefined || (damage?.step ?? "whole") !== "whole";
+}
 
 /**
  * Whether one thing more can be made where `entity` is, when the same act makes `more` besides.
@@ -166,17 +162,9 @@ export function joinAmounts(
     return refuse("payload.toObjectId", "Only an amount of the same kind can take it.");
   if (from.entity.needs !== undefined || children(state, fromObjectId).length > 0)
     return refuse("payload.fromObjectId", "That cannot be put in with others.");
-  if (
-    from.entity.useCondition?.broken ||
-    from.entity.useCondition?.consumed ||
-    flawed(state, from.entity)
-  )
+  if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed || flawed(from.entity))
     return refuse("payload.fromObjectId", "It is not whole enough to go with the others.");
-  if (
-    to.entity.useCondition?.broken ||
-    to.entity.useCondition?.consumed ||
-    flawed(state, to.entity)
-  )
+  if (to.entity.useCondition?.broken || to.entity.useCondition?.consumed || flawed(to.entity))
     return refuse("payload.toObjectId", "What is there is not whole enough to add to.");
   if (to.entity.individual !== undefined)
     return refuse("payload.toObjectId", "One alone is not a group; join it to a group instead.");
@@ -249,7 +237,7 @@ export function makeAmount(
   if (into !== undefined) {
     if (into.resource?.kind !== kind || into.individual !== undefined)
       return refuse("payload.intoObjectId", "That cannot hold what is made.");
-    if (!roomFor(state, into, quantity) || sources.includes(into) || flawed(state, into))
+    if (!roomFor(state, into, quantity) || sources.includes(into) || flawed(into))
       return refuse("payload.intoObjectId", "That can take no more.");
     const made = { objectId: into.objectId, kind, quantity };
     return {
@@ -326,10 +314,7 @@ export function settleAmount(
   const due = quantity * units;
   if (units === 0 || !Number.isSafeInteger(due))
     return refuse("payload.perObjectId", "There is nobody to settle it for.");
-  if (
-    change === "make" &&
-    (holder.individual || flawed(state, holder) || !roomFor(state, holder, 0))
-  )
+  if (change === "make" && (holder.individual || flawed(holder) || !roomFor(state, holder, 0)))
     return refuse("payload.objectId", "That can take no more.");
   const room =
     change === "use"
@@ -377,7 +362,7 @@ export function passAmountPath<Field extends string>(
   if (from !== undefined && kind !== undefined) {
     if (!kind.splits && passed.quantity !== from.resource!.quantity) return fields.quantity;
     if (passed.quantity > spare(from)) return fields.quantity;
-    if (to !== undefined && flawed(state, from)) return fields.from;
+    if (to !== undefined && flawed(from)) return fields.from;
   }
-  return to && (to.individual !== undefined || flawed(state, to)) ? fields.to : undefined;
+  return to && (to.individual !== undefined || flawed(to)) ? fields.to : undefined;
 }

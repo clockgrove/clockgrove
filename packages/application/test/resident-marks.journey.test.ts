@@ -203,7 +203,7 @@ it("joins a distant sound to the force marks on arrival without inventing a face
   expect(inspection!.deed?.doer).not.toHaveProperty("personId");
 });
 
-it("records the usable passage at both ends when a resident cannot climb", async () => {
+it("records the usable passage at both ends when a resident cannot climb or meet an item requirement", async () => {
   const world = await living(
     (policy) => ({
       ...policy,
@@ -213,6 +213,15 @@ it("records the usable passage at both ends when a resident cannot climb", async
               ...room,
               exits: [
                 { name: "ladder", to: hall, way: { climb: true } },
+                {
+                  name: "workshop",
+                  to: hall,
+                  requires: {
+                    entityId: "beacon.hammer",
+                    state: "held",
+                    reason: "Bring the hammer.",
+                  },
+                },
                 ...room.exits.map((exit) =>
                   exit.name === "south" ? { ...exit, reverse: "north" } : exit,
                 ),

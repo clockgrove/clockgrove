@@ -27,10 +27,11 @@ definePlayTool({
     const {
       opening,
       items: latest,
+      attempts,
       earlier,
     } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
       latest: RECAP_ITEMS,
-      ...(before !== undefined && { before }),
+      ...(before !== undefined ? { before } : { attempts: true }),
     });
     // Someone invited only to watch plays no game.
     const { playing } = look.watching
@@ -44,6 +45,7 @@ definePlayTool({
         endsWhen: list(endsWhen).map(ending),
       })),
       latest,
+      ...(Array.isArray(attempts) && { attempts }),
       ...(typeof earlier === "string" && { earlier }),
     };
   },

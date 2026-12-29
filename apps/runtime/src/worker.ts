@@ -1629,6 +1629,10 @@ export class RuntimeWorker {
           actorId,
           text,
           ...(journaled.length > 0 && { sources: journaled }),
+          // Without a completed turn there is no model step to hold the reason.
+          ...(!words.length && {
+            plainReason: !said ? "budget" : receipt ? "invalid" : "unavailable",
+          }),
         });
         if (!(spoken instanceof Response)) {
           spokenIn.push(ownEvent(spoken.events)?.eventId);
@@ -2254,8 +2258,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
           };
         }
         if (command.type === VISITOR_SHOVE) {
-          const { characterId } = command.payload as { characterId: string };
-          const payload = { use: "shove", targetId: characterId };
+          const target = command.payload as { characterId: string } | { objectId: string };
+          const payload = {
+            use: "shove",
+            targetId: "characterId" in target ? target.characterId : target.objectId,
+          };
           return {
             ...event,
             policyVersions: {},
@@ -2286,9 +2293,12 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       const targetId =
         (command.payload as { targetId?: string }).targetId ??
         (result.value.status === "committed" ? result.value.refereeTargetId : undefined);
-      if (!targetId) throw new TypeError("Missing visitor referee target handle.");
+      const toolId =
+        (command.payload as { toolId?: string }).toolId ??
+        (result.value.status === "committed" ? result.value.refereeToolId : undefined);
+      if (!targetId || !toolId) throw new TypeError("Missing visitor referee operand handle.");
       const payload = {
-        outcome,
+        outcome: { ...outcome, targetId, toolId },
         effect: { ...effect, transition: withoutLead({ ...effect.transition, targetId }) },
       };
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
@@ -2307,7 +2317,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
-    const { refereeTargetId: _target, ...value } = result.value;
+    const { refereeTargetId: _target, refereeToolId: _tool, ...value } = result.value;
     return { ...result, value, events: events.map(withoutPlace) };
   }
   return { ...result, events: events.map(withoutPlace) };

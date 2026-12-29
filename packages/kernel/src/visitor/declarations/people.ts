@@ -17,7 +17,8 @@ declare module "../map.js" {
       readonly teaching?: "shown" | "told";
       readonly workedOutBy?:
         | { readonly use: ObjectUse; readonly targetId: string }
-        | { readonly kind: "act"; readonly act: string };
+        | { readonly kind: "act"; readonly act: string }
+        | { readonly kind: "sound-stopped" | "sound-returned"; readonly soundId: string };
     }[];
     /** Each act of work takes `restMs` of world time to rest from, and `limit` of them wear one out. */
     readonly tiredness?: {

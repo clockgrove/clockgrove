@@ -40,12 +40,18 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
       },
     },
   });
-  if (!call || "code" in call) return;
+  if (!call) return;
+  if ("code" in call) return { ruling: call.code };
   return {
     charge: Math.max(1, Math.ceil(call.ceilingMicrousd)),
     async judge() {
       const answer = await call.send();
-      if (answer.status !== "completed") return "failed";
+      if (answer.status !== "completed") {
+        if (answer.code === "budget_exceeded" || answer.code === "spend-cap-reached")
+          return "referee-budget";
+        if (answer.code === "invalid_output" || answer.code === "refused") return "invalid";
+        return "failed";
+      }
       const reveals = decision.reveals(answer.labels.spoiler ?? "");
       return reveals === undefined ? "uncertain" : reveals ? "spoiler" : "cleared";
     },
@@ -62,6 +68,7 @@ async function checkWords(
   const words = model?.();
   const plan = planScreen(read, text, knowledge, words);
   if (!plan) return { ruling: "unavailable" };
+  if ("ruling" in plan) return { ruling: plan.ruling };
   // Set iteration order can change on replay. Only the name screen consumes identifiers.
   const { seen, unseen, ids, handles, names } = knowledge;
   const inputs = [

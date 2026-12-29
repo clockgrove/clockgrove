@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   ASH_DESCRIPTION,
+  ceilingOf,
   commonsVisitorMap,
   hidesVisitorItems,
   identifiableItem,
@@ -149,9 +150,9 @@ export function carriedFinds(act: VisitorAct) {
   return finds;
 }
 
-/** The kinds of thing the world lets anyone move. */
-export const movableKinds = ({ mobility }: VisitorMap): ReadonlySet<string> =>
-  new Set(mobility?.archetypes.flatMap((kind) => (kind.mobility === "anchored" ? [] : [kind.id])));
+/** A movement offer still needs a mobility policy and is judged against its bindings. */
+export const movable = (policy: VisitorMap, entity: SceneThing["entity"]) =>
+  !!policy.mobility && ceilingOf(policy, entity.archetypeId) !== "anchored";
 
 /** The scene an admitted act's visitor stands in, or `undefined` where a look shows nothing. */
 export function visitorScene(

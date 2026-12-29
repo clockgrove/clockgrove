@@ -1,3 +1,7 @@
+import { decodeNotebookChange, record, string } from "@clockgrove/contracts/client";
+import { choice, fieldsAt, list } from "./decode.js";
+import { image } from "./media-pictures.js";
+
 import type { PrivateGameWhyChain } from "./private-games.js";
 
 /** From issue 1801: a Why strip has three to six panels. */
@@ -42,4 +46,16 @@ export function whyPanels({ steps }: Pick<PrivateGameWhyChain, "steps">): readon
     ];
   });
   return panels.slice(-WHY_PANELS.most);
+}
+
+const comic = fieldsAt("why");
+export const decodeWhyCaptions = comic(
+  { steps: list(decodeNotebookChange), captions: list(string) },
+  { key: string, reason: string },
+);
+
+export function decodeWhyStrip(value: unknown) {
+  return "reason" in record(value, "strip")
+    ? comic({ reason: string })(value)
+    : comic({ madeBy: choice("ai"), alt: string, image })(value);
 }

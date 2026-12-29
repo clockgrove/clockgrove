@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { FIXED_ACT_LENGTHS } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
 import {
   discovered,
@@ -150,12 +151,9 @@ declare module "../family.js" {
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
-  timeless: ["listen", "touch", "smell", "taste"],
+  timeless: Object.keys(FIXED_ACT_LENGTHS.sensing),
   lengths: {
-    listen: 0,
-    touch: 0,
-    smell: 0,
-    taste: 0,
+    ...FIXED_ACT_LENGTHS.sensing,
     hide: 10_000,
     light: 10_000,
     extinguish: 10_000,

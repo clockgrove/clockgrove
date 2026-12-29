@@ -6,6 +6,7 @@ import { buildView, decodeAnswer } from "../picture/view.js";
 
 /** Words the visitor was given: who said them, or the standing sound they tell stopping or starting. */
 export interface TurnLine {
+  readonly doorSound?: WorldTurnRecord["lines"][number]["doorSound"];
   readonly text: string;
   readonly speaker?: { readonly name: string; readonly kind: "visitor" | "inhabitant" };
   readonly change?: {
@@ -45,6 +46,7 @@ export interface HeardTurn {
 export interface TurnBody {
   readonly answer?: unknown;
   readonly world?: unknown;
+  readonly door?: unknown;
   readonly before?: unknown;
 }
 
@@ -56,6 +58,7 @@ export function readTurn(body: TurnBody): HeardTurn | "invalid" | "nothing" {
       return worldTurn(
         decodeWorldTurnRecord(body.world),
         body.before === undefined ? undefined : decodeWorldTurnRecord(body.before),
+        body.door === true,
       );
     return gameTurn(
       decodeAnswer(body.answer),
@@ -206,6 +209,7 @@ function darkPlace(place: WorldTurnRecord["place"]) {
 function worldTurn(
   turn: WorldTurnRecord,
   before: WorldTurnRecord | undefined,
+  witnessedDoor: boolean,
 ): HeardTurn | "nothing" {
   const { place } = turn;
   const loose = turn.things.filter(({ contained }) => !contained);
@@ -231,7 +235,7 @@ function worldTurn(
     turn.performed?.kind === "move" ||
     (before !== undefined && before.place.id !== place.id);
   return {
-    moment: ["world", turn, before],
+    moment: ["world", turn, before, ...(witnessedDoor ? ["door"] : [])],
     place: place.name,
     dark,
     placeId: place.id,
@@ -246,7 +250,10 @@ function worldTurn(
     performed: turn.performed,
     fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
-    door: door(turn.performed),
+    // Listener captions already supply the authored effect, including deliberate silence.
+    door:
+      door(turn.performed) ||
+      (witnessedDoor && !turn.withoutHearing && !turn.lines.some((line) => line.doorSound)),
     dropped:
       turn.performed?.kind === "drop"
         ? impact(turn.performed.target)

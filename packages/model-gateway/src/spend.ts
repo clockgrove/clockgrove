@@ -44,11 +44,19 @@ export async function reserveLocal(
     );
   try {
     const result = await post("reserve", { model, input, output });
-    if (!result.ok) return null;
+    if (!result.ok)
+      return result.status === 402 ? ("spend-cap-reached" as const) : ("unavailable" as const);
     const { id, price } = (await result.json()) as {
       id: string;
       price: { input: number; output: number };
     };
+    if (
+      !id ||
+      typeof id !== "string" ||
+      !Number.isFinite(price?.input) ||
+      !Number.isFinite(price?.output)
+    )
+      return "unavailable" as const;
     const send: typeof globalThis.fetch = async (url, init) => {
       const request = new Request(url, init);
       request.headers.set("x-clockgrove-reservation", id);
@@ -79,6 +87,6 @@ export async function reserveLocal(
         }).catch(() => undefined),
     };
   } catch {
-    return null;
+    return "unavailable" as const;
   }
 }

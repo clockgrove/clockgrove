@@ -24,6 +24,7 @@ import {
   withoutLiftsOf,
   withoutMaterials,
   withoutThing,
+  withResourceQuantity,
 } from "@clockgrove/domain";
 import { holdersOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
@@ -278,7 +279,7 @@ export function decideRestore(
       const stores = remains.find((t) => t.resource?.kind === kind)?.resource;
       original = {
         ...original,
-        resource: { kind, quantity: stores?.quantity ?? 0 },
+        resource: withResourceQuantity(original.resource, stores?.quantity ?? 0),
       };
     }
     const cleared = clearPieces(state, removed);
@@ -325,7 +326,7 @@ export function decideRestore(
     const thing = {
       ...rest,
       ...(live.resource &&
-        !isAmount(policy, live) && { resource: { ...live.resource, quantity: 0 } }),
+        !isAmount(policy, live) && { resource: withResourceQuantity(live.resource, 0) }),
       damage: { cause, step: "whole" as const, ...(damage?.fallen && { fallen: damage.fallen }) },
     };
     effect = { cause, personaId, from: "ash", thing, removed: [] };

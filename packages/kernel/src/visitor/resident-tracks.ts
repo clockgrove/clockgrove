@@ -26,16 +26,16 @@ export function residentTracks(
 ) {
   if (!policy?.facts || !actor) return {};
   const fromSpaceId = actor.spaceId;
-  const way =
-    exit ??
-    residentWay(
-      policy,
-      state,
-      actor,
-      spaceId,
-      [{ body: actor, cargo: cargoRoots(state, actor, inventory) }],
-      { arriving: crossing === "arrives" },
-    )?.name;
+  let way = exit;
+  if (way === undefined) {
+    const cargo = cargoRoots(state, actor, inventory);
+    const own = cargo.filter(
+      (id) => findEntity(state.entities, id)?.containment?.containerId !== actor.objectId,
+    );
+    way = residentWay(policy, state, actor, spaceId, [{ body: actor, cargo, own }], {
+      arriving: crossing === "arrives",
+    })?.name;
+  }
   return way
     ? walkMarks(
         policy,

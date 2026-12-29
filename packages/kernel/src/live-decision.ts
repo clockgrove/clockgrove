@@ -11,14 +11,14 @@ export interface LiveDecisionPoint {
 }
 
 export interface LiveDecisionRecord extends LiveDecisionPoint {
-  readonly status: "picked" | "invalid" | "unavailable" | "off";
+  readonly status: "picked" | "invalid" | "unavailable" | "off" | "budget";
   readonly modelChoice: string | null;
   readonly choice: string;
 }
 
 export function resolveLiveDecision(
   point: LiveDecisionPoint,
-  answer: string | null | undefined,
+  answer: string | null | undefined | { readonly status: "budget" },
 ): LiveDecisionRecord {
   const keys = new Set(point.options.map((option) => option.key));
   if (keys.size !== point.options.length || !keys.has(point.fallback))
@@ -26,7 +26,14 @@ export function resolveLiveDecision(
   if (typeof answer === "string" && keys.has(answer))
     return { ...point, status: "picked", modelChoice: answer, choice: answer };
   // Never persist untrusted text outside the engine's vocabulary.
-  const status = answer === undefined ? "off" : answer === null ? "unavailable" : "invalid";
+  const status =
+    answer === undefined
+      ? "off"
+      : answer === null
+        ? "unavailable"
+        : typeof answer === "object" && answer.status === "budget"
+          ? "budget"
+          : "invalid";
   return { ...point, status, modelChoice: null, choice: point.fallback };
 }
 
@@ -40,7 +47,7 @@ export function replayLiveDecision(
       ? resolveLiveDecision(point, record.modelChoice)
       : { ...fixed, status: record.status };
   if (
-    !["picked", "off", "unavailable", "invalid"].includes(record.status) ||
+    !["picked", "off", "unavailable", "invalid", "budget"].includes(record.status) ||
     canonicalSerialize(actual) !== canonicalSerialize(record)
   )
     throw new Error("Inconsistent decision journal");

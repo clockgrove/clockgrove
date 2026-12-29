@@ -4,6 +4,7 @@
 
 import { type ArtifactStore, AuthorizationRefusedError } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import { heardDoor } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
 import { nameReading, screenedByCover, sha256Hex, visitorsOf } from "@clockgrove/kernel";
@@ -18,6 +19,7 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
@@ -103,7 +105,12 @@ export type GuestPerceptionQuery =
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number; readonly before?: number; readonly at?: string };
+  | {
+      readonly latest: number;
+      readonly attempts?: true;
+      readonly before?: number;
+      readonly at?: string;
+    };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -113,6 +120,7 @@ export async function readGuestPerceptions(
   scope: RuntimeScope,
   context: TrustedExecutionContext,
   query?: GuestPerceptionQuery,
+  worldMedia?: string,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -169,7 +177,7 @@ export async function readGuestPerceptions(
   const changedThings =
     again && "changedThings" in again ? new Set(again.changedThings) : undefined;
   let change: string | undefined;
-  const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
+  const after = again ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
@@ -200,7 +208,7 @@ export async function readGuestPerceptions(
         )
       : undefined;
     const complete = () => history?.complete() ?? full();
-    let admitted = inStay || !!changedThings || !again || watchedFrom !== null;
+    let admitted = inStay || !again || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -217,19 +225,21 @@ export async function readGuestPerceptions(
         describe: false,
         cues: [],
         ...(artifacts && { artifacts }),
+        worldMedia,
         guestEvidence: {
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
-          ...((page || inStay || follow) && {
+          ...((page || inStay || follow || changedThings) && {
             page: {
-              through: follow ? head : through,
+              through: follow || changedThings ? head : through,
               complete,
             },
           }),
           joined(sequence) {
-            if (sequence <= through) admitted = true;
+            if (changedThings || sequence <= through) admitted = true;
           },
           changed(text, ids) {
-            if (changedThings && ids.some((id) => id && changedThings.has(id))) change = text;
+            if (admitted && changedThings && ids.some((id) => id && changedThings.has(id)))
+              change = text;
           },
           perceived(frame, sequence, source, category, subject, said) {
             if (changedThings) return;
@@ -279,6 +289,7 @@ export async function readGuestPerceptions(
                           : category,
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
+                    ...heardDoor(frame),
                     ...subject,
                   };
             const { eventId, causationId } = source;
@@ -391,6 +402,10 @@ export async function readGuestPerceptions(
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  const attempts =
+    page?.attempts && !isWorldWatcher(context)
+      ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
+      : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
@@ -407,6 +422,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),

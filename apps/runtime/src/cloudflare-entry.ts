@@ -190,7 +190,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
-import { eraseExpiredMedia } from "./expired-media.js";
+import { sweepPlayerMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -237,21 +237,11 @@ import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./med
 import {
   carriesAsset,
   type MediaDeskPort,
-  type MediaDeskService,
-  mediaDeskConfig,
-  mediaDeskFetch,
-  mediaDeskSigner,
   OPEN_WITHIN_S,
   PostgreSqlMediaItems,
   PostgreSqlMediaUploads,
 } from "./media-desk.js";
-import {
-  catchUpWithDesk,
-  finishDue,
-  MEDIA_GONE_ROUTE,
-  type MediaGonePorts,
-  takeGoneMessage,
-} from "./media-gone.js";
+import { catchUpWithDesk, finishDue, type MediaGonePorts } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
@@ -292,7 +282,13 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
-import { sweepPlayerMedia } from "./player-media-store.js";
+import {
+  type PlayerMediaEnvironment,
+  playerBucket,
+  playerMediaAccess,
+} from "./player-media-intake.js";
+import { answerMediaOwner, MEDIA_OWNER_ROUTE } from "./player-media-owner.js";
+import { playerMediaStore } from "./player-media-store.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -301,7 +297,6 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { gameSender } from "./private-game-media-store.js";
 import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import { privateWorldsPort } from "./private-worlds.js";
@@ -389,7 +384,7 @@ import {
   refusingAuthenticationProvider,
   type TrustedIssuerPort,
 } from "./trusted-issuers.js";
-import { turnChoices } from "./turn-choices.js";
+import { rememberLook, turnChoices } from "./turn-choices.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { admitSpaceSpend } from "./usage-admission.js";
@@ -662,26 +657,20 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   };
 }
 
-/**
- * As whom the world signs to its media desk, on every path: its runtime origin, which every deploy sets.
- * A local world names itself instead, as its port changes and only its `/mcp` route is told it.
- */
-const deskIssuer = (env: RuntimeEnvironment) =>
-  env.MEDIA_DESK_ISSUER ?? env.RUNTIME_ORIGIN ?? "clockgrove-local";
+function playerCheckSlot(env: RuntimeEnvironment) {
+  const slots = env.MEDIA_CHECK_CONTAINERS;
+  return slots && (() => durableObject(env, slots, "check"));
+}
 
-/**
- * The world's media desk, when `MEDIA_DESK` turns it on: its mode is the world's own reading of its
- * space, the one the personal-details check uses, and its items live in the world's PostgreSQL.
- */
 function mediaDeskPort(
   env: RuntimeEnvironment,
   connection: string,
   bringing: MediaDeskPort["bringing"],
 ): MediaDeskPort | "invalid" | undefined {
-  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
-  if (config === undefined || config === "invalid") return config;
+  const access = playerMediaAccess(env, runtimeConnection(env), playerCheckSlot(env));
+  if (!access) return;
   return {
-    url: config.url,
+    ...access,
     expiresWithWorld: (scope, context) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -696,8 +685,6 @@ function mediaDeskPort(
       const index = mediaSearchIndex(env);
       return index?.tenant === scope.tenantId && index.world === scope.worldId;
     },
-    // Each world is named apart within its issuer (worldIssuer).
-    signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
     mode: (scope, context) =>
       withCommandOwner(connection, (owner) =>
@@ -741,23 +728,17 @@ function mediaDeskPort(
           return brought;
         }),
     },
-    fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
   };
 }
 
-/** What deleting an item the media desk no longer keeps needs; undefined while no desk is on. */
+/** Queued withdrawals continue even when new uploads are disabled. */
 function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
-  const config = mediaDeskConfig(env.MEDIA_DESK, env.MEDIA_DESK_SIGNING_JWK);
   const connection = env.HYPERDRIVE?.connectionString;
-  if (config === undefined || config === "invalid" || !connection) return undefined;
+  if (!connection) return undefined;
   const sql: MediaGonePorts["sql"] = (operation) =>
     withHyperdrivePostgreSqlClient(connection, operation);
   return {
-    desk: {
-      url: config.url,
-      signer: mediaDeskSigner(config, deskIssuer(env)),
-      fetch: mediaDeskFetch(env.MEDIA_DESK_SERVICE),
-    },
+    attached: (gone) => playerMediaStore(sql, gone, 0).attached(gone.item),
     sql,
     forget: (gone) =>
       sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
@@ -768,27 +749,6 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
       await owner.withdrawGoneMedia(scope, thing);
     },
   };
-}
-
-/** The desk's message that an item is gone, for the shared world or, by its sender, a private game. */
-async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promise<Response> {
-  const ports = mediaGonePorts(env);
-  const token = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-  const message = token && (await ports?.desk.signer.gone(token));
-  if (!ports || !message) return Response.json({ error: "invalid_request" }, { status: 401 });
-  if (!gameSender(message.sender)) return takeGoneMessage(ports, message);
-  const { PRIVATE_GAMES: local } = env as {
-    PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
-  };
-  if (local) return local.fetch(request);
-  const headers = new Headers(request.headers);
-  headers.set(ADMITTED_HEADER, "1");
-  const games = env.PRIVATE_GAME_DO;
-  return servePrivateGames(
-    new Request(request, { headers }),
-    env,
-    games && ((digest) => ownerObject(env, games, digest)),
-  );
 }
 
 async function syncMediaSearch(env: RuntimeEnvironment) {
@@ -823,7 +783,7 @@ async function deleteErasedObjects(
 export async function recoverPlayerMedia(env: RuntimeEnvironment) {
   const connection = env.HYPERDRIVE?.connectionString;
   if (!connection) return;
-  const storage = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+  const storage = playerBucket(env);
   await withHyperdrivePostgreSqlClient(connection, (client) =>
     sweepPlayerMedia((run) => run(client), storage),
   );
@@ -858,8 +818,7 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
       return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
     },
   );
-  const ports = mediaGonePorts(env);
-  if (ports) await eraseExpiredMedia(ports);
+
   return result;
 }
 
@@ -2594,14 +2553,12 @@ export interface RuntimeEnvironment {
   readonly MEDIA_CONTAINERS?: DurableObjectNamespace<{
     fetch(request: Request): Promise<Response>;
   }>;
-  /** Upload service credentials stay separate from generated media. */
-  readonly MEDIA_DESK?: string;
-  /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
-  readonly MEDIA_DESK_SERVICE?: MediaDeskService;
-  /** The world's private Ed25519 JWK, with which it signs what it asks of the media desk. */
-  readonly MEDIA_DESK_SIGNING_JWK?: string;
-  /** The local world's fixed name to its desk; a deployed world signs as its `RUNTIME_ORIGIN`. */
-  readonly MEDIA_DESK_ISSUER?: string;
+  /** JSON secret with tenantId, worldId and a dedicated review token. */
+  readonly PLAYER_MEDIA_OWNER?: string;
+  readonly PLAYER_MEDIA?: string;
+  readonly MEDIA_CHECK_SLOT?: PlayerMediaEnvironment["MEDIA_CHECK_SLOT"];
+  readonly LOCAL_PLAYER_FILES?: PlayerMediaEnvironment["LOCAL_PLAYER_FILES"];
+  readonly PLAYER_MEDIA_ASSET?: PlayerMediaEnvironment["PLAYER_MEDIA_ASSET"];
   /**
    * The Cloudflare location hint of the database's region. Durable Objects are created with it so
    * that an owner's many sequential statements stay in that region, where `OWNER_CREATION` says so.
@@ -3338,6 +3295,8 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       privateGameTalkPort(environment),
       privateGameRefereePort(environment),
       worldFactory(environment),
+      environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
+      playerCheckSlot(environment),
     );
   }
 
@@ -4375,9 +4334,19 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         if (ports) await finishDue(ports, thing);
       },
       ...(worldMedia && { worldMedia }),
+      rememberLook: (scope, context, look, audio) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          rememberLook(client, scope, context, look, audio),
+        ),
       turnChoices: (scope, context, choices) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           turnChoices(client, scope, context, choices),
+        ),
+      appealMedia: (scope, sender, token, submit) =>
+        playerMediaStore((run) => withHyperdrivePostgreSqlClient(connection, run), scope, 0).appeal(
+          token,
+          sender,
+          submit,
         ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
@@ -4990,6 +4959,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               scope,
               context,
               again,
+              env.WORLD_MEDIA,
             ),
           );
         },
@@ -5183,8 +5153,15 @@ export default {
               verifyCaller(env, guestIssuer(env)),
               verifyTicketCaller(env),
             )) ?? runtimeFetch(inner, env);
-          if (request.method === "POST" && url.pathname === MEDIA_GONE_ROUTE)
-            return (await admitRequest(request, env)) ?? answerMediaGone(request, env);
+          if (request.method === "POST" && url.pathname === MEDIA_OWNER_ROUTE) {
+            const refused = await admitRequest(request, env);
+            if (refused) return refused;
+            const ports = mediaGonePorts(env);
+            if (!ports) return Response.json({ error: "unavailable" }, { status: 503 });
+            return answerMediaOwner(request, env.PLAYER_MEDIA_OWNER, ports.sql, (item) =>
+              finishDue(ports, item),
+            );
+          }
           if (!guestMcp) return today(request);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is

@@ -3,7 +3,7 @@
 // test-claim: A visitor learns a script by reading, demonstration, practice or telling and can tell only the message.
 // test-reason: The installed facts, private guest answers and lasting lessons meet in the PostgreSQL visitor path.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, visitor } from "./guest-shared-world.js";
 
 it("keeps a cipher separate from the message a reader tells", async ({ onTestFinished }) => {
   const chair = "beacon.chair";
@@ -80,7 +80,8 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(refused)).not.toContain(words);
   expect((await look(b.token)).knowHow).toEqual([]);
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
-  expect(await examine(a.token)).toMatchObject({
+  const examined = (await run(a.token, "shared_examine", { target: chair })).outcome;
+  expect(examined.examined).toMatchObject({
     facts: [
       wood,
       { fact: "writing", value: words, words: `It reads: “${words}”`, senses: ["sight"] },
@@ -88,17 +89,21 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   });
   const note = { id: expect.stringMatching(/^writing-/), name: "a written message" };
   expect((await look(a.token)).knowHow).toEqual([
-    { ...cipher, source: "read" },
-    { ...note, source: "read", writing: words },
+    { ...cipher, source: "read", by: "Chest" },
+    { ...note, source: "read", by: "Chair", writing: words },
   ]);
   expect(JSON.stringify(await look(b.token))).not.toContain(words);
   const id = (await look(a.token)).knowHow[1].id;
+  expect(examined.learned).toEqual([id]);
+  expect((await run(a.token, "shared_examine", { target: chair })).outcome).not.toHaveProperty(
+    "learned",
+  );
   expect(await act(b.token, { kind: "teach", knowHow: id, to: a.personaId })).toMatchObject({
     status: "refused",
     code: "not-known",
   });
   expect(await teach(id)).toMatchObject({ status: "committed" });
-  const told = { ...note, id, source: "told", writing: words };
+  const told = { ...note, id, source: "told", by: visitor(a.personaId).name, writing: words };
   expect((await look(b.token)).knowHow).toEqual([told]);
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
   const store = { id: "east", to: "beacon.store", name: "Oil store" };
@@ -110,7 +115,11 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect((await examine(b.token)).text).toContain(words);
   expect(JSON.stringify(await examine(a.token, desk))).not.toContain(second);
   await run(a.token, "shared_carry", { act: "pickup", thingId: "beacon.hammer" });
-  expect((await look(a.token)).knowHow).toContainEqual({ ...runes, source: "worked-out" });
+  expect((await look(a.token)).knowHow).toContainEqual({
+    ...runes,
+    source: "worked-out",
+    by: { act: "pickup" },
+  });
   const { learned } = await read(a.token, desk);
   expect(learned).toEqual([note.id]);
   expect(learned[0]).not.toBe(id);
@@ -118,14 +127,15 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
     ...note,
     id: learned[0],
     source: "read",
+    by: "Desk",
     writing: second,
   });
   expect((await examine(a.token, desk)).text).toContain(second);
   expect(JSON.stringify(await look(b.token))).not.toContain(second);
   await teach(runes.id);
   expect((await look(b.token)).knowHow).toEqual([
-    { ...cipher, source: "shown" },
-    { ...runes, source: "told" },
+    { ...cipher, source: "shown", by: visitor(a.personaId).name },
+    { ...runes, source: "told", by: visitor(a.personaId).name },
     told,
   ]);
   expect((await examine(b.token, desk)).text).toContain(second);
