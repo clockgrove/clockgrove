@@ -722,7 +722,9 @@ Every place advance runs its first step. It starts another only if elapsed time 
 slowest step so far fits in 1,000 ms, up to 32 steps. A call may overrun by one step.
 Lagging places await ordered redelivery while others continue. The first decision day targets
 3.1 events per resident including needs, wellbeing and routine. Between rounds the target is
-one, measured across 2, 8 and 64 places. Rows report total and maximum call times in ms.
+one across 2, 8 and 64 places. Times are in ms. `perResident` averages physical events.
+`writes.byResident` counts each resident’s physical and cognitive events, including episodes
+in cognition. `writes.total` includes shared events.
 
 [word-budget]: # (110)
 
