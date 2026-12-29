@@ -6,7 +6,7 @@ import { living } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
 
-async function play(end: "strike" | "drop") {
+async function play(end: "accept-gift" | "drop") {
   const world = await living((policy) => ({
     ...policy,
     games: [
@@ -17,7 +17,7 @@ async function play(end: "strike" | "drop") {
         players: { min: 2, max: 2 },
         start: { on: "players" },
         turns: {
-          acts: ["take", "drop", "strike"],
+          acts: ["take", "drop", "accept-gift"],
           pieces: [objectId],
           leaveOnExit: false,
           characters: [{ actorId: "beacon.master", fallback: ["take", "drop"] }],
@@ -52,7 +52,7 @@ async function play(end: "strike" | "drop") {
 }
 
 it("passes after exhausting moves and lets the player take the hammer", async () => {
-  expect(await play("strike")).toEqual([
+  expect(await play("accept-gift")).toEqual([
     "visitor-person-1",
     "visitor.mobility",
     "visitor.mobility",
