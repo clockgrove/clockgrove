@@ -21,6 +21,11 @@
       "allowSkip": {
         "type": "boolean"
       },
+      "ticket": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
+      },
       "key": {
         "type": "string",
         "minLength": 1,

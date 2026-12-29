@@ -1474,7 +1474,7 @@ export function runWorld(
     };
     const map = input.search?.map;
     const people =
-      command.type === "trade.accept" && map?.carrying
+      command.type === "trade.accept" && map
         ? {
             policy: { ...map, ...withAmounts(map, policy.amounts, state) },
             possessions: visitorsOf(state).held(),

@@ -31,9 +31,9 @@ import { canCarry, loosens, partFor } from "../visitor/amounts.js";
 import { possessionOf } from "../visitor/bodies.js";
 import { heldByCharacter } from "../visitor/characters.js";
 import { tiedToAnother } from "../visitor/fastenings.js";
-import { bodyKind, bodyOf, carriedLoad } from "../visitor/loads.js";
+import { bodyKind, carryingFor } from "../visitor/loads.js";
 import { keptFromTrade } from "../visitor/owning.js";
-import { sharedBy } from "../visitor/possession-acts.js";
+
 import { ceilingOf, givingDenial, type InstalledMap } from "../visitor/possessions.js";
 import { visitorItemById } from "../visitor/things.js";
 import { passAmountPath } from "./amount-rules.js";
@@ -202,18 +202,17 @@ function handingDenial(
 }
 
 export function carries(map: InstalledMap | undefined, state: WorldState, who: Holder): boolean {
-  if (!map?.carrying) return true;
+  if (!map) return true;
   const possessions = possessionsIn(state);
   if (who.kind === "persona") return canCarry(map, { state, possessions }, who.personaId);
   const body = thingIn(state, who.objectId);
+  if (!body) return true;
+  const capacity = carryingFor(map, state, who, bodyKind(body));
+  if (!capacity.checked) return true;
   const held = heldByCharacter(possessions, who.objectId);
   for (const thing of state.entities)
     if (thing.containment?.containerId === who.objectId) held.push(thing.objectId);
-  return (
-    body === undefined ||
-    carriedLoad(map, state, bodyOf(map, bodyKind(body)), held, sharedBy(state, who)).band !==
-      "too-much"
-  );
+  return capacity.load(held).band !== "too-much";
 }
 
 /** A purchase or payment poured into an untitled pile in the player's hands. */
