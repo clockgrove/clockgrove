@@ -18,7 +18,9 @@ import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("plans private slots and settles a painting after the caller disconnects", async () => {
-  const { factory } = recordedFactory({ readings: [art.readings.board, art.readings.cave] });
+  const { factory, inputs } = recordedFactory({
+    readings: [art.readings.board, art.readings.cave, art.readings.cave],
+  });
   const { paid } = factory.mediaFactory;
   const key = randomUUID();
   const files = { "ink.png": "YWJj" };
@@ -182,5 +184,12 @@ it("plans private slots and settles a painting after the caller disconnects", as
       "http://factory/ready",
       "http://factory/paint",
     ]);
+    const next = await containerFactory(() => ({ fetch })).dispatch({
+      ...job,
+      request: { ...job.request, moment: "next" },
+    });
+    expect(next.result.status).toBe("made");
+    expect(inputs.at(-1)?.qualifiedReader).toBe("google/gemini-3-flash");
+    expect(await charge()).toBe("86000");
   });
 });

@@ -41,6 +41,13 @@ it("shares the board check by town, reader and recipe until a failed reading", a
             gatewayKey: randomUUID(),
             signal: new AbortController().signal,
           });
+          // A concurrent cold job qualified this reader after admission but before settlement.
+          if (results.at(-1)?.checkFailure === "unqualified") {
+            await sql(`INSERT INTO clockgrove.media_shelf
+              (tenant_id, world_id, kind, key, origin_world, budget_world, state, spent, personas, things)
+              SELECT tenant_id, world_id, kind, '${key(reader)}', origin_world, budget_world,
+                state, spent, personas, things FROM clockgrove.media_shelf WHERE kind='reader'`);
+          }
           return new Response(new Uint8Array(frame));
         },
       },
@@ -101,6 +108,7 @@ it("shares the board check by town, reader and recipe until a failed reading", a
       checkFailure: "unqualified",
       spentMicrousd: 2000,
     });
+    expect(await rows()).toBe(scope.worldId + "/" + key(reader, PAINTING_RECIPE + 1));
     expect(await paint(undefined, [board, cave])).toMatchObject({
       painted: true,
       spentMicrousd: 44000,
