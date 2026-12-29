@@ -24,10 +24,12 @@ it("names only introduced players in a dark look", async ({onTestFinished}) => {
   const ada = await play("play_start", {token: town.token, name: "Ada", time: "play", key:"ours"});
   const act = async (token: string, action: object) => {
     const result = await play("play_act", {token, action});
-    expect(result.outcome).toMatchObject({status:"committed"});
+    expect(result.outcome, JSON.stringify(result.outcome)).toMatchObject({status:"committed"});
+    return result;
   };
-  await act(ada.token, {kind:"touch"});
-  await act(ada.token, {kind:"own-claim", objectId: desk});
+  const touched = await act(ada.token, {kind:"touch"});
+  const handle = touched.look.things.find((one: {name:string}) => one.name === "Desk").id;
+  await act(ada.token, {kind:"own-claim", objectId: handle});
   const join = (name: string) => play("play_join", {invitation: ada.invitation, name});
   const bo = await join("Bo");
   await join("Cy");
@@ -36,13 +38,13 @@ it("names only introduced players in a dark look", async ({onTestFinished}) => {
   const before = await look();
   expect(before.people ?? []).toEqual([]);
   expect(before.leader).toBeUndefined();
-  expect(before.owners).toMatchObject([{id:desk, whose:"Someone"}]);
+  expect(before.owners).toMatchObject([{id:handle, whose:"Someone"}]);
   expect(JSON.stringify(before)).not.toContain("Ada");
   await act(ada.token, {kind:"say", text:"Over here."});
   const leader = {id:ada.personaId, name:"Ada"};
   for (const view of [await look(), await look()]) {
     expect(view.people).toEqual([{...leader, kind:"visitor"}]);
-    expect(view.owners).toMatchObject([{id:desk, whose:"Ada"}]);
+    expect(view.owners).toMatchObject([{id:handle, whose:"Ada"}]);
     expect(view.leader).toEqual(leader);
   }
 });

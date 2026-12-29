@@ -634,16 +634,18 @@ it("answers an unseen resident by the invitation to this player", async () => {
   await world.join("ada");
   let previous: string | undefined;
   for (const kind of ["decline", "accept"]) {
-    const request = "pending-lift-" + world.state().revision;
     const asked = await world.act("beacon.master", "character.lift", {
       objectId: "beacon.chest", personId: PLAYERS.ada,
     });
     expect(asked.types).toEqual(["lift.asked"]);
+    const request = "pending-lift-" + world.lifts()![0]!.invitations![0]!.revision;
     const answer = (id: string) => world.act("ada", "visitor.commons", {
       action: { kind, personId: id, help: "lift", objectId: id },
     });
     if (previous) expect((await answer(previous)).types).toEqual([]);
-    expect((await answer(request)).types).toEqual(kind === "decline"
+    const result = await answer(request);
+    expect(result.refusal).toBeUndefined();
+    expect(result.types).toEqual(kind === "decline"
       ? ["lift.answered"] : ["lift.answered", "lift.raised"]);
     previous = request;
   }
