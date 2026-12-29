@@ -764,10 +764,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             scope,
           })
         : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
+    // A held wait is committed, but its points are known only after the last agreement.
+    // Re-read its exact command without consuming another look or any new messages.
+    let waitBytes: string | undefined;
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
-      if (state.state === "answer") return replay(token, String(state.answer));
+      if (state.state === "answer") {
+        const saved = String(state.answer);
+        const result = await replay(token, saved);
+        const wait = message(JSON.parse(saved))?.wait;
+        if (typeof wait !== "string") return result;
+        const outcome = await submit(token, wait);
+        return outcome.status === "committed"
+          ? { ...result, outcome: { ...message(result.outcome), ...outcome } }
+          : result;
+      }
       // The other call is still running (or left the key unanswered): ask again with this key.
       return { outcome: RUNNING };
     };
@@ -778,7 +790,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const kept = JSON.stringify(
         result === undefined
           ? { refusal }
-          : { result: broughtWords(result, (item) => String(withheldWords(item))) },
+          : {
+              result: broughtWords(result, (item) => String(withheldWords(item))),
+              ...(waitBytes &&
+                Array.isArray(message(result.outcome)?.waitingFor) && { wait: waitBytes }),
+            },
       );
       const state = await step({ step: "answer", answer: kept });
       // This call's own answer is whole; only what is kept of it leaves the words out.
@@ -802,6 +818,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (typeof claimed.bytes === "string") {
         const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
+        if (sent?.type === "visitor.wait") waitBytes = claimed.bytes;
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
         result = await observed(
@@ -829,6 +846,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
+            if (
+              !withheld &&
+              message(decodeCanonicalNode(message(JSON.parse(bytes))?.command))?.type ===
+                "visitor.wait"
+            )
+              waitBytes = bytes;
             return {
               bytes: typeof row.bytes === "string" && row.bytes !== "" ? row.bytes : bytes,
               listener: typeof row.listener === "string" ? row.listener : undefined,

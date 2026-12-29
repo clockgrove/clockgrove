@@ -39,7 +39,7 @@ it("names the resident on rounds", async (ctx) => {
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 140000,
+          intervalMs: 105000,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
@@ -47,7 +47,7 @@ it("names the resident on rounds", async (ctx) => {
     },
   });
   await act({ kind: "go", exit: "north" });
-  await run("shared_sleep", { token: ada.token, minutes: 1 });
+
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
@@ -111,9 +111,17 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   const pilot = "beacon.pilot";
   const { act, run, ada } = await journey(ctx, {
     bell: true,
-    steadyWeather: undefined,
+    ...{ steadyWeather: undefined },
     policy: {
       carrying: true,
+      residentRounds: [
+        {
+          actorId: pilot,
+          startSpaceId: gallery,
+          intervalMs: 600000,
+          steps: [{ kind: "go", exit: "up" }],
+        },
+      ],
       games: [race({ is: "thing-in", thing: pilot, space: "beacon.tower" })],
     },
   });

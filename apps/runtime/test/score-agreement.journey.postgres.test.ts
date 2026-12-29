@@ -53,18 +53,6 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
   expect(
     events.filter((e) => e.payload.fact?.action === "game-points").map((e) => e.payload.fact.worth),
   ).toEqual([4, 4]);
-  expect(
-    answer.scoreChanges,
-    JSON.stringify(
-      events
-        .filter((e) => e.type === "ClockPolicyChanged")
-        .map((e) => [
-          e.payload.reason,
-          JSON.stringify(e.payload).includes("requestId"),
-          JSON.stringify(e.payload).includes("agreement"),
-        ]),
-    ),
-  ).toBeDefined();
   expect(answer.scoreChanges).toMatchObject([{ gameId: "game-1", worth: 4, act: "world" }]);
   const why = async (token: string) =>
     (await call("play_why", { token, gameId: "game-1" })).value.score;
