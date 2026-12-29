@@ -139,6 +139,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
   run(act, { owning }) {
     // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
+    let objectId = found.ok ? found.first : undefined;
     if (!found.ok) {
       // A known handle on the owner's own property still works across rooms.
       // Never resolve a stranger's inventory or an undiscovered handle this way.
@@ -147,11 +148,11 @@ export const owningFamily: VisitorFamily<"owning"> = {
           visitorItemById(act.policy, owning.objectId) ??
           act.policy.entities.find((item) => visitorHandle(act.policy, item) === owning.objectId);
         if (item && knownProperty(act, item)?.id === owning.objectId)
-          return recordFact(act, decide(act, { ...owning, objectId: item.id }));
+          objectId = decodeOpaqueId(item.id, "ObjectId");
       }
-      return refused(found);
+      if (!objectId) return refused(found);
     }
-    const named = { ...owning, objectId: found.first };
+    const named = { ...owning, objectId: objectId! };
     if (named.kind === "own-claim") {
       const decision = decide(act, named);
       if (!decision.ok) return recordFact(act, decision);

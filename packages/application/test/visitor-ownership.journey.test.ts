@@ -735,67 +735,110 @@ it("settles an away stall at the posted price after its owner leaves", async () 
 
 async function workshop(occupied = false) {
   const room = {
-    spaceId: "square", fromSpaceId: den.spaceId, exit: "east", returnExit: "west",
-    name: "Copper Workshop", description: "Four walls.", entry: "open", admitted: [],
+    spaceId: "square",
+    fromSpaceId: den.spaceId,
+    exit: "east",
+    returnExit: "west",
+    name: "Copper Workshop",
+    description: "Four walls.",
+    entry: "open",
+    admitted: [],
   };
   const initial = createWorldState({
     ...birth,
-    claims: occupied ? [{place:"space",id:"square",tendedAt:birth.simulationTime,tendedBy:ada.personaId,act:"claim",warnAt:birth.simulationTime+4000n,deadline:birth.simulationTime+5000n,standing:"clears"}]:[],
-    entities: birth.entities.filter(entity=>occupied || entity.spaceId !== "square"),
+    claims: occupied
+      ? [
+          {
+            place: "space",
+            id: "square",
+            tendedAt: birth.simulationTime,
+            tendedBy: ada.personaId,
+            act: "claim",
+            warnAt: birth.simulationTime + 4000n,
+            deadline: birth.simulationTime + 5000n,
+            standing: "clears",
+          },
+        ]
+      : [],
+    entities: birth.entities.filter((entity) => occupied || entity.spaceId !== "square"),
     commons: {
-      owners: [{spaceId:"square", personaIds:[ada.personaId]}], rooms:[room],
-      consumed:[], objects:[], settings:[], proposals:[], made:0, proposed:0,
+      owners: [{ spaceId: "square", personaIds: [ada.personaId] }],
+      rooms: [room],
+      consumed: [],
+      objects: [],
+      settings: [],
+      proposals: [],
+      made: 0,
+      proposed: 0,
     },
   } as never);
   const map = {
     ...policy,
-    spaces:[{...item(den.spaceId),exits:[]},{...item("square",{name:"Old Lot"}),exits:[]}],
+    spaces: [
+      { ...item(den.spaceId), exits: [] },
+      { ...item("square", { name: "Old Lot" }), exits: [] },
+    ],
     commons: {
-      builderRoles:[], residentRoles:[], claimable:[], lots:["square"], materials:[],
-      recipes:[], settings:[], quorum:1, claims:{standing:"clears"},
+      builderRoles: [],
+      residentRoles: [],
+      claimable: [],
+      lots: ["square"],
+      materials: [],
+      recipes: [],
+      settings: [],
+      quorum: 1,
+      claims: { standing: "clears" },
     },
   };
-  const world = new World(ownership,initial,map);
-  expect(await world.act(ada,"visitor.join",{})).toBe("");
+  const world = new World(ownership, initial, map);
+  expect(await world.act(ada, "visitor.join", {})).toBe("");
   return world;
 }
 
-it("visitor names the shown room to walk and give it up",async()=>{
-  const world=await workshop();
-  expect(await world.act(ada,"visitor.move",{exit:"Copper Workshop"})).toBe("");
-  expect(standingIn(visitorView(world.state,ada,[]).body)).toBe("square");
-  expect(await world.act(ada,"visitor.move",{exit:"west"})).toBe("");
-  expect(await world.say(ada,"release",{spaceId:"Copper Workshop"})).toBe("");
+it("visitor names the shown room to walk and give it up", async () => {
+  const world = await workshop();
+  expect(await world.act(ada, "visitor.move", { exit: "Copper Workshop" })).toBe("");
+  expect(standingIn(visitorView(world.state, ada, []).body)).toBe("square");
+  expect(await world.act(ada, "visitor.move", { exit: "west" })).toBe("");
+  expect(await world.say(ada, "release", { spaceId: "Copper Workshop" })).toBe("");
   expect(world.state.commons?.rooms).toEqual([]);
 });
 
-it("visitor names the shown room when sending a resident",async()=>{
-  const world=await workshop();
-  expect(await world.ask(ada,{kind:"go",exit:"Copper Workshop"})).toBe("");
-  expect(world.state.promises?.at(-1)?.task).toMatchObject({kind:"go",spaceId:"square"});
+it("visitor names the shown room when sending a resident", async () => {
+  const world = await workshop();
+  expect(await world.ask(ada, { kind: "go", exit: "Copper Workshop" })).toBe("");
+  expect(world.state.promises?.at(-1)?.task).toMatchObject({ kind: "go", spaceId: "square" });
 });
 
-it.each(["Old Lot","Copper Workshop","square"])("visitor names an occupied lot by %s",async(spaceId)=>{
-  const world=await workshop(true);
-  expect(await world.say(ada,"release",{spaceId})).toBe("");
-  expect(world.state.commons?.owners).toEqual([]);
-  expect(world.state.commons?.rooms.map(room=>room.spaceId)).toEqual(["square"]);
-  expect(world.thing("bell").spaceId).toBe("square");
-});
+it.each(["Old Lot", "Copper Workshop", "square"])(
+  "visitor names an occupied lot by %s",
+  async (spaceId) => {
+    const world = await workshop(true);
+    expect(await world.say(ada, "release", { spaceId })).toBe("");
+    expect(world.state.commons?.owners).toEqual([]);
+    expect(world.state.commons?.rooms.map((room) => room.spaceId)).toEqual(["square"]);
+    expect(world.thing("bell").spaceId).toBe("square");
+  },
+);
 
-it("visitor names a heard resident to allow use of distant property",async()=>{
-  const world=new World(ownership,birth,{
-    ...policy,entities:policy.entities.map(entity=>entity.id==="porter"?{...entity,name:"Robin",discoverBy:"listen"}:entity),
+it("visitor names a heard resident to allow use of distant property", async () => {
+  const world = new World(ownership, birth, {
+    ...policy,
+    entities: policy.entities.map((entity) =>
+      entity.id === "porter" ? { ...entity, name: "Robin", discoverBy: "listen" } : entity,
+    ),
   });
-  expect(await world.act(ada,"visitor.join",{})).toBe("");
-  const objectId="stone";
-  expect(await world.say(ada,"own-claim",{objectId})).toBe("");
-  expect(await world.hand(ada,"pickup",objectId)).toBe("");
-  expect(await world.act(ada,"visitor.move",{exit:"out"})).toBe("");
-  expect(await world.hand(ada,"drop",objectId)).toBe("");
-  expect(await world.act(ada,"visitor.move",{exit:"in"})).toBe("");
+  expect(await world.act(ada, "visitor.join", {})).toBe("");
+  const objectId = "stone";
+  expect(await world.say(ada, "own-claim", { objectId })).toBe("");
+  expect(await world.hand(ada, "pickup", objectId)).toBe("");
+  expect(await world.act(ada, "visitor.move", { exit: "out" })).toBe("");
+  expect(await world.hand(ada, "drop", objectId)).toBe("");
+  expect(await world.act(ada, "visitor.move", { exit: "in" })).toBe("");
   expect(world.thing(objectId).spaceId).toBe("square");
-  expect(await world.act(ada,"visitor.sense",{action:{kind:"listen"}})).toBe("");
-  expect(await world.say(ada,"own-allow",{objectId,to:"Robin"})).toBe("");
-  expect(ownerOf(world.state,ownership,objectId)?.allows).toEqual([{kind:"character",objectId:"porter"}]);
+  expect(await world.act(ada, "visitor.sense", { action: { kind: "listen" } })).toBe("");
+  expect(await world.say(ada, "own-allow", { objectId, to: "Robin" })).toBe("");
+  expect(ownerOf(world.state, ownership, objectId)?.allows).toEqual([
+    { kind: "character", objectId: "porter" },
+  ]);
 });

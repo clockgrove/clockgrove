@@ -45,6 +45,7 @@ import {
   settlingGone,
   settlingWhoLeft,
 } from "../mobility.js";
+import { exitDestinations } from "../names.js";
 import { carriedFinds, movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { worked } from "../working.js";
@@ -308,19 +309,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
       ];
     });
   },
-  reads({ payload }, { policy, anchor, personaId, world }) {
-    if (world.structure) return;
-    const named = textsIn(payload);
+  reads({ payload }, place) {
+    if (place.world.structure) return;
     const exit = isRecord(payload.action) && payload.action.exit;
-    if (typeof exit !== "string" || anchor === undefined) return { named };
-    const map = commonsVisitorMap(policy, world.commons, personaId, world.simulationTime, anchor);
-    return {
-      named,
-      spaces: map.spaces
-        .filter(({ id }) => id === anchor)
-        .flatMap(({ exits }) => exits.filter(({ name }) => name === exit))
-        .map(({ to }) => decodeOpaqueId(to, "SpaceId")),
-    };
+    return { named: textsIn(payload), spaces: exitDestinations(place, exit) };
   },
   run(act, { asked }) {
     const { state, installed, current, personaId, spaceId, commandId } = act;
