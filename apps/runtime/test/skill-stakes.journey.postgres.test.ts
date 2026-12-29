@@ -51,6 +51,7 @@ it("previews a warned strike with one result blocked by a private hand", async (
             name: "Craft",
             points: [
               { id: "dent", worth: 1, when: { is: "tried", test: "carve", result: "fair" } },
+              { id: "walk", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
             ],
           },
           endings: [
