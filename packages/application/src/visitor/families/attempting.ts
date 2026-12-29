@@ -422,6 +422,10 @@ export function settleVisitorReferee(
     ...askedOf(prepared, reply),
     ...(pair && { pair }),
   };
+  const interpretedAs = (interpreted: VisitorOffer["act"]): RefereeEvidence => ({
+    ...evidence,
+    interpreted,
+  });
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   // A ruling with a code says the action can't be done here, or was no answer: that is no try.
   const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
@@ -488,7 +492,7 @@ export function settleVisitorReferee(
     }
     return {
       state,
-      evidence: { ...evidence, interpreted: { kind: "found", thing: discovery.found.id } },
+      evidence: interpretedAs({ kind: "found", thing: discovery.found.id }),
       discovery: discovery.fact,
       outcome: { changed: true, reason: "You discovered something.", disclosure },
       effect: {
@@ -571,7 +575,7 @@ export function settleVisitorReferee(
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
-    evidence: operands ? { ...evidence, interpreted: { ...operands } } : evidence,
+    evidence: operands ? interpretedAs({ ...operands }) : evidence,
     ...(operands && { publicTargetId: operands.targetId, publicToolId: operands.toolId }),
     outcome: {
       changed: true,
