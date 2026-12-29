@@ -126,10 +126,10 @@ import {
   admitVisitor,
   holdMediaWriting,
   lockedGoneThing,
-  placeBrought,
   parentCut,
-  readMarks,
+  placeBrought,
   readGameTable,
+  readMarks,
   visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
@@ -932,8 +932,20 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             locked.document.state.visitors?.filter(
               (body) => body.standing && "instruction" in body.standing,
             ) ?? [];
-          if(!admitted.marks && visitorPolicy?.games?.some(game=>game.turns?.characters?.length && game.turns.acts.includes("write"))) {
-            admitted={...admitted,marks:await readMarks(this.client,place,physicalBranch ? await parentCut(this.client,place) : undefined)};
+          if (
+            !admitted.marks &&
+            visitorPolicy?.games?.some(
+              (game) => game.turns?.characters?.length && game.turns.acts.includes("write"),
+            )
+          ) {
+            admitted = {
+              ...admitted,
+              marks: await readMarks(
+                this.client,
+                place,
+                physicalBranch ? await parentCut(this.client, place) : undefined,
+              ),
+            };
           }
           const asked = PlaceVisitors.asked(
             request,
@@ -1285,8 +1297,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         if (request.writing !== undefined && append.outcome === "committed")
           await holdMediaWriting(this.client, request, request.writing);
-        if(append.outcome === "committed")
-          for(const writing of append.residentWritings ?? []) await holdMediaWriting(this.client,request,writing);
+        if (append.outcome === "committed")
+          for (const writing of append.residentWritings ?? [])
+            await holdMediaWriting(this.client, request, writing);
         const appendCommand = () =>
           queryInParts(
             this.client,

@@ -3,8 +3,8 @@
 // test-claim: A resident chooses among legal targets, tries a feat and confirms destructive work before passing.
 import { expect, it } from "vitest";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
-import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { living } from "./living-lighthouse.js";
 
@@ -21,46 +21,45 @@ async function table(
 ) {
   const menus: string[][] = [];
   const room = await chairSource({ visitors: { maximum: 2 } });
-  if(acts.includes("say")){
-    const path="actors/pilot.json";
-    const pilot=decodeResource(room.resources[path]!,path) as Json;
-    pilot.placement.space.id="beacon.hall";
-    room.resources[path]=encodeResource(pilot);
-    room.manifest.actors.find((a:Json)=>a.path===path).sha256=await sha256Hex(room.resources[path]);
+  if (acts.includes("say")) {
+    const path = "actors/pilot.json";
+    const pilot = decodeResource(room.resources[path]!, path) as Json;
+    pilot.placement.space.id = "beacon.hall";
+    room.resources[path] = encodeResource(pilot);
+    room.manifest.actors.find((a: Json) => a.path === path).sha256 = await sha256Hex(
+      room.resources[path],
+    );
   }
-  const source = await editVisitorPolicy(
-    room,
-    (policy) => ({
-      ...policy,
-      games: [
-        {
-          id: "table",
-          name: "Table",
-          about: "Play.",
-          players: { min: 2, max: 2 },
-          start: { on: "players" },
-          turns: {
-            acts,
-            pieces,
-            leaveOnExit: false,
-            characters: [{ actorId, model: { alias: "choose", maxCostMicrousd: 1 } }],
-            phases: [{ id: "turn", rule: "ordered", end: { count: 1 } }],
-          },
-          endings: [
-            {
-              id: "late",
-              name: "Late",
-              how: "Wait.",
-              says: "Over.",
-              when: { is: "elapsed", ms: 900000 },
-              result: "neither",
-            },
-          ],
-          ...extra,
+  const source = await editVisitorPolicy(room, (policy) => ({
+    ...policy,
+    games: [
+      {
+        id: "table",
+        name: "Table",
+        about: "Play.",
+        players: { min: 2, max: 2 },
+        start: { on: "players" },
+        turns: {
+          acts,
+          pieces,
+          leaveOnExit: false,
+          characters: [{ actorId, model: { alias: "choose", maxCostMicrousd: 1 } }],
+          phases: [{ id: "turn", rule: "ordered", end: { count: 1 } }],
         },
-      ],
-    }),
-  );
+        endings: [
+          {
+            id: "late",
+            name: "Late",
+            how: "Wait.",
+            says: "Over.",
+            when: { is: "elapsed", ms: 900000 },
+            result: "neither",
+          },
+        ],
+        ...extra,
+      },
+    ],
+  }));
   const world = await living(source, [], {}, undefined, undefined, false, privateWorld, () => ({
     async pick({ options }) {
       const pick = picks[menus.length];
@@ -186,14 +185,27 @@ it("confirms breaking a chair and chooses its material to mend the desk", async 
 });
 
 it("addresses another resident with words and a sound before taking a turn", async () => {
-  const { menus, play } = await table(["say","sound","take"], [hammer], [/to Pilot, who answers.*Play\./, /pick up Hammer/, /knock or bang toward Pilot/]);
+  const { menus, play } = await table(
+    ["say", "sound", "take"],
+    [hammer],
+    [/to Pilot, who answers.*Play\./, /pick up Hammer/, /knock or bang toward Pilot/],
+  );
   const first = await play();
   expect(menus[0]).toContain("say these very words to Pilot, who answers: Play.");
-  expect(first).toContainEqual(expect.objectContaining({
-    type: "VisitorSpeech", attribution: expect.objectContaining({personaId:actorId}),
-    payload:expect.objectContaining({kind:"say",text:"Play."}),
-  }));
-  expect(await play()).toContainEqual(expect.objectContaining({
-    type:"visitor.sound", payload:expect.objectContaining({kind:"knock",at:{kind:"character",characterId:"beacon.pilot"}}),
-  }));
+  expect(first).toContainEqual(
+    expect.objectContaining({
+      type: "VisitorSpeech",
+      attribution: expect.objectContaining({ personaId: actorId }),
+      payload: expect.objectContaining({ kind: "say", text: "Play." }),
+    }),
+  );
+  expect(await play()).toContainEqual(
+    expect.objectContaining({
+      type: "visitor.sound",
+      payload: expect.objectContaining({
+        kind: "knock",
+        at: { kind: "character", characterId: "beacon.pilot" },
+      }),
+    }),
+  );
 });

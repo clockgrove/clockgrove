@@ -55,9 +55,15 @@ type Answer = Extract<VisitorOperands, { given: unknown }>;
 export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOffer> {
   if (listed.unseen) return;
   if (listed.whole) {
-    yield { ...listed, says: listed.says + ": " + words, payload: { ...listed.payload, [listed.whole]: words,
-      ...(listed.type === "visitor.say" && listed.resident && {actorId: listed.resident.id}),
-    } };
+    yield {
+      ...listed,
+      says: listed.says + ": " + words,
+      payload: {
+        ...listed.payload,
+        [listed.whole]: words,
+        ...(listed.type === "visitor.say" && listed.resident && { actorId: listed.resident.id }),
+      },
+    };
     return;
   }
   if (!listed.asks) {
@@ -83,11 +89,11 @@ export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOf
       case "one":
         if (!ask.needed) yield* bind(index + 1, answer, description);
         for (const i of ask.of.keys())
-            yield* bind(
-              index + 1,
-              { ...answer, picked: { ...answer.picked, [field]: i } },
-              description,
-            );
+          yield* bind(
+            index + 1,
+            { ...answer, picked: { ...answer.picked, [field]: i } },
+            description,
+          );
         break;
       case "amount":
         // A trade offer is preflighted by its family with one unit. The
@@ -98,14 +104,13 @@ export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOf
       case "some": {
         const keep = ask.keep ?? [];
         if (ask.orNone) yield* give(keep);
-        else if(ask.of.length) yield* give([...keep, ask.of[0]!.value]);
+        else if (ask.of.length) yield* give([...keep, ask.of[0]!.value]);
         break;
       }
-      case "words":
-        {
-          const text = [...words].slice(0, ask.most).join("");
-          yield* give({ from: 0, to: text.length }, ask.apart ? "" : ": " + text);
-        }
+      case "words": {
+        const text = [...words].slice(0, ask.most).join("");
+        yield* give({ from: 0, to: text.length }, ask.apart ? "" : ": " + text);
+      }
     }
   }
   yield* bind(0, { given: {}, picked: {} }, "");
@@ -130,22 +135,50 @@ export function* tableOffers(scene: VisitorScene) {
 
 // Only the selected offer needs these answers. Keep unnamed members out of
 // the questions and carry them forward exactly as the visitor family asks.
-export function* selectOperands(listed: VisitorOffer, payload: VisitorOffer["payload"]): Generator<Record<string,string>, VisitorOffer["payload"], string | undefined> {
-  const values: Record<string, number | string[]> = {};
+export function* selectOperands(
+  listed: VisitorOffer,
+  payload: VisitorOffer["payload"],
+  phrases: readonly string[],
+): Generator<Record<string, string>, VisitorOffer["payload"], string | undefined> {
+  const values: Record<string, string | number | string[]> = {};
   for (const [field, ask] of Object.entries(listed.asks ?? {})) {
     if (ask.kind === "amount" && listed.act.kind === "trade-offer") {
-      const options = Object.fromEntries(numbers(ask.most,1).map(n=>[String(n),field+" "+n]));
+      // Narrow a large range by MAX_GAME_CONDITIONS at each question.
+      // Even the largest safe integer needs only a handful of choices.
+      let low = 1;
+      let high = ask.most;
+      while (low < high) {
+        const width = Math.ceil((high - low + 1) / MAX_GAME_CONDITIONS);
+        const options: Record<string, string> = {};
+        for (let n = low; n <= high; n += width) {
+          const end = Math.min(n + width - 1, high);
+          options[String(n)] = field + " " + (end === n ? n : n + "–" + end);
+        }
+        const reply: string | undefined = yield options;
+        if (!reply || !Object.hasOwn(options, reply)) break;
+        low = Number(reply);
+        high = Math.min(high, low + width - 1);
+        if (low === high) values[field] = low;
+      }
+    }
+    if (ask.kind === "words" && !ask.apart) {
+      const options = Object.fromEntries(
+        phrases.map((phrase, index) => [String(index), ask.says + ": " + phrase]),
+      );
       const reply = yield options;
-      if(reply && Object.hasOwn(options,reply)) values[field] = Number(reply);
+      if (reply && Object.hasOwn(options, reply))
+        values[field] = [...phrases[Number(reply)]!].slice(0, ask.most).join("");
     }
     if (ask.kind === "some") {
       const chosen = [];
       for (const item of ask.of) {
-        const reply = yield {yes:item.asks+" Yes",no:item.asks+" No"};
-        if(reply === "yes") chosen.push(item.value);
+        const reply = yield { yes: item.asks + " Yes", no: item.asks + " No" };
+        if (reply === "yes") chosen.push(item.value);
       }
-      if(chosen.length || ask.orNone) values[field]=[...(ask.keep ?? []),...chosen];
+      if (chosen.length || ask.orNone) values[field] = [...(ask.keep ?? []), ...chosen];
     }
   }
-  return Object.keys(values).length ? {...payload,action:{...payload.action as object,...values}} : payload;
+  return Object.keys(values).length
+    ? { ...payload, action: { ...(payload.action as object), ...values } }
+    : payload;
 }

@@ -16,7 +16,13 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes, characterSeat, holdingView, sha256Hex } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
-import { TRIED, VISITOR_TRY } from "../visitor/families.list.js";
+import {
+  TRIED,
+  VISITOR_TRY,
+  VISITOR_WRITE,
+  VISITOR_WRITTEN,
+  validWriting,
+} from "../visitor/families.list.js";
 import { type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
@@ -67,6 +73,10 @@ function onPiece(turns: Turns, move: Move) {
   );
 }
 
+// Speech and sounds are free under playingGame. Allow one before
+// resuming the turn so a speech-only fallback cannot stall the table.
+const communication = new Set(["visitor.say", "visitor.whisper", "visitor.emote", "visitor.sound"]);
+
 function choicesFor(
   acting: Acting,
   step: WorldCommandAppend,
@@ -113,8 +123,8 @@ function choicesFor(
     [],
   );
   const turns = game.turns!;
-  const offers = new Map<Move,VisitorOffer>();
-  const writings = new Map<Move,{id:string;words:string}>();
+  const offers = new Map<Move, VisitorOffer>();
+  const writings = new Map<Move, { id: string; words: string }>();
   const candidates: { move: Move; kind: string; says: string }[] = [];
   const add = (move: Move, says?: string) => {
     const kind =
@@ -139,7 +149,7 @@ function choicesFor(
   };
   const submissions: typeof candidates = [];
   for (const { type, payload } of seat.moves ?? []) {
-    if(type === "visitor.write") continue; // Only a freshly held writing can be placed.
+    if (type === VISITOR_WRITE) continue; // Only a freshly held writing can be placed.
     const action = payload.action;
     const move = { type, payload: { schemaVersion: 1, ...payload } as Record<string, unknown> };
     if (type === VISITOR_TRY) move.payload.gameId = gameId;
@@ -167,28 +177,40 @@ function choicesFor(
   }
   let people: ReturnType<typeof peopleHere> = [];
   let seen: unknown;
+  const phrases = new Set([game.name, game.about]);
   const passed = attempt(pass, (act) => {
     people = peopleHere(act);
     const scene = visitorScene(act, "", { people, residents: [], passed: [] });
     if (!scene) return;
     seen = scene.things.map(({ name, description }) => ({ name, description }));
+    for (const thing of scene.things) phrases.add(thing.name);
     for (const listed of tableOffers(scene)) {
+      if (communicated && communication.has(listed.type)) continue;
       if (!orderKind(turns.acts, listed.type, listed.payload)) continue;
       if (listed.act.kind.startsWith("game-") && listed.act.gameId !== gameId) continue;
-      const text = listed.whole || Object.values(listed.asks ?? {}).some(ask=>ask.kind==="words");
-      const phrases = text ? new Set([game.name,game.about,...scene.things.map(t=>t.name)]) : [game.name];
-      for(const words of phrases) {
-        if(!words) continue;
+      // Public pack text can be spoken or held apart. Never copy a
+      // visitor's triggering sentence into another person's act.
+      const wordsToTry =
+        listed.whole || listed.type === VISITOR_WRITE
+          ? [game.name, game.about]
+          : Object.values(listed.asks ?? {}).some((ask) => ask.kind === "words")
+            ? phrases
+            : [game.name];
+      for (const words of wordsToTry) {
+        if (!words) continue;
         for (const offer of bound(listed, words)) {
           let move: Move = { type: offer.type, payload: offer.payload };
           let says = offer.says;
-          if(offer.writes){
-            const id = sha256Hex(canonicalBytes([cause,body.personaId,offer.payload,words]));
-            move={type:offer.type,payload:{...offer.payload,writing:id}};
-            writings.set(move,{id,words:words.slice(offer.writes.from,offer.writes.to)});
-            says += " (" + (words===game.name ? "game title" : words===game.about ? "game description" : "visible name "+words) + ")";
+          if (offer.writes) {
+            const writing = words.slice(offer.writes.from, offer.writes.to);
+            if (!validWriting(writing)) continue;
+            const source = words === game.name ? "game title" : "game description";
+            const id = sha256Hex(canonicalBytes([cause, body.personaId, offer.payload, source]));
+            move = { type: offer.type, payload: { ...offer.payload, writing: id } };
+            writings.set(move, { id, words: writing });
+            says += " (" + source + ")";
           }
-          offers.set(move,listed);
+          if (listed.asks) offers.set(move, listed);
           add(move, says);
         }
       }
@@ -267,7 +289,7 @@ function choicesFor(
   }
   // Keep descriptions, never a world's worth of changed state per option.
   const legal = new Map<string, { move: Move; kind: string; says: string }>();
-  const communication = new Set(["visitor.say","visitor.whisper","visitor.emote","visitor.sound"]);
+
   const checked = new Set<string>();
   for (const { move, kind, says } of candidates) {
     if (communicated && communication.has(move.type)) continue;
@@ -311,7 +333,16 @@ function choicesFor(
     hand,
     seen,
   });
-  return { options, context, legal, attempt, offers, writings, communication, fallback: (preferred ?? entries[0])?.[0] };
+  return {
+    options,
+    context,
+    legal,
+    attempt,
+    offers,
+    writings,
+    phrases: [...phrases],
+    fallback: (preferred ?? entries[0])?.[0],
+  };
 }
 
 export function playResidents(
@@ -385,30 +416,62 @@ function* residentTurns(
           const { move, kind } = menu.legal.get(label)!;
           let done = menu.attempt(move);
           const order = move.payload.action;
-          const inner = isRecord(order) && order.kind==="game-orders" && Array.isArray(order.orders) ? order.orders[0] as Move | undefined : undefined;
+          const inner =
+            isRecord(order) && order.kind === "game-orders" && Array.isArray(order.orders)
+              ? (order.orders[0] as Move | undefined)
+              : undefined;
           const original = inner ?? move;
           const offered = menu.offers.get(original);
-          if (offered && seat.model) {
-            const fields = selectOperands(offered,original.payload);
+          if (offered && seat.model && picked === label) {
+            const fields = selectOperands(offered, original.payload, menu.phrases);
             let next = fields.next();
             let field = 0;
-            while(!next.done){
+            while (!next.done) {
               const options = next.value;
-              const answer = explore ? Object.keys(options)[explore("resident",Object.keys(options).length)] : yield {
-                seat,gameId:now.gameId,phase:phase.id,index:n,operand:label+"_"+field++,
-                state:menu.context+"\n"+offered.says,options,
-              };
-              next=fields.next(answer);
+              const answer = explore
+                ? Object.keys(options)[explore("resident", Object.keys(options).length)]
+                : yield {
+                    seat,
+                    gameId: now.gameId,
+                    phase: phase.id,
+                    index: n,
+                    operand: label + "_" + field++,
+                    state: menu.context + "\n" + offered.says,
+                    options,
+                  };
+              next = fields.next(answer);
             }
-            if(next.value!==original.payload){
-              const chosen={...original,payload:next.value};
-              const result=menu.attempt(inner ? commons("game-orders",{...order as object,orders:[chosen]}) : chosen);
-              if(result.outcome==="committed" && result.after && (inner || result.gameMoves?.some(m=>m.gameId===now.gameId))) done=result;
+            if (next.value !== original.payload) {
+              const chosen = { ...original, payload: next.value };
+              const result = menu.attempt(
+                inner ? commons("game-orders", { ...(order as object), orders: [chosen] }) : chosen,
+              );
+              if (
+                result.outcome === "committed" &&
+                result.after &&
+                (inner || result.gameMoves?.some((m) => m.gameId === now.gameId))
+              )
+                done = result;
             }
           }
-          communicated ||= menu.communication.has(move.type);
-          const writing=menu.writings.get(move);
-          if(writing) current={...current,residentWritings:[...(current.residentWritings??[]),writing]};
+          communicated ||= communication.has(move.type);
+          const writing = menu.writings.get(move);
+          if (writing) {
+            // The media trigger matches the transaction principal. The
+            // attribution envelope still identifies the seat that wrote it.
+            done = {
+              ...done,
+              events: done.events.map((event) =>
+                event.type === VISITOR_WRITTEN
+                  ? { ...event, principalId: acting.request.authorization.principalId }
+                  : event,
+              ),
+            };
+            current = {
+              ...current,
+              residentWritings: [...(current.residentWritings ?? []), writing],
+            };
+          }
           current = settle(
             withActs(acting, done.tried ? { ...current, tried: done.tried } : current, [done], {
               after: done.after!,
@@ -432,7 +495,7 @@ function* residentTurns(
             { actor: characterSeat(seat.actorId), kind, offset: current.events.length },
           );
           if (phase.rule === "sealed" || label === "game-pass") break;
-          if(menu.communication.has(move.type)) continue;
+          if (communication.has(move.type)) continue;
           const next = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!next?.turn?.seats.some((s) => samePerson(s, characterSeat(seat.actorId)) && !s.done))
             break;
