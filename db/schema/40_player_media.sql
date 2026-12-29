@@ -147,6 +147,19 @@ CREATE TRIGGER player_media_removal AFTER DELETE ON clockgrove.player_media_chec
 CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
+  -- Share the existing page size. A concurrent bring holds the item's shared lock.
+  WITH due AS (
+    SELECT tenant_id,world_id,item_id FROM clockgrove.media_items
+      WHERE collect_by<=statement_timestamp() AND pg_try_advisory_xact_lock(
+        hashtextextended('media_items/' || tenant_id || '/' || world_id || '/' || item_id,1926))
+      ORDER BY collect_by LIMIT 20 FOR UPDATE SKIP LOCKED
+  ), expired AS (
+    UPDATE clockgrove.media_items i SET state='erased',words=NULL,collect_by=NULL,recorded_at=statement_timestamp()
+      FROM due d WHERE (i.tenant_id,i.world_id,i.item_id)=(d.tenant_id,d.world_id,d.item_id)
+      RETURNING i.tenant_id,i.world_id,i.item_id
+  )
+  DELETE FROM clockgrove.media_uploads u USING expired e
+    WHERE (u.tenant_id,u.world_id,u.item_id)=(e.tenant_id,e.world_id,e.item_id);
   DELETE FROM clockgrove.player_media_checks WHERE job IN (
     SELECT job FROM clockgrove.player_media_checks WHERE expires_at<=statement_timestamp()
     ORDER BY expires_at LIMIT 20 FOR UPDATE SKIP LOCKED);

@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A player brings a photo into their private game over /mcp and HTTP, hosted and local; deleting it, or the game's expiry, erases the file and its words.
+// test-claim: A player brings a photo into their private game over /mcp and HTTP, hosted and local; deletion, a day without collection, or game expiry erases the file and its words.
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -547,8 +547,25 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
   const { open } = local("expiry", now);
   const { games, call } = open();
   const first = await call("", undefined, {});
-  const kept = await brought(call, `/${first.answer.gameId}`, first.token);
-  offset = 15 * DAY;
+  const game = `/${first.answer.gameId}`;
+  const { item: kept, uploadId } = await sent(call, game, first.token);
+  const late = await sent(call, game, first.token);
+  offset = DAY / 2;
+  const collect = (uploadId: string, status = 200) =>
+    call(`${game}/media/collect`, first.token, { version: 1, uploadId }, status);
+  expect((await collect(uploadId)).words).toBe(WORDS);
+  offset = DAY;
+  await collect(late.uploadId, 404);
+  await games.sweep();
+  expect(uploads.files.has(late.item)).toBe(false);
+  expect((await collect(uploadId)).words).toBe(WORDS);
+  expect(uploads.files.get(kept)?.bytes.toString()).toBe(PICTURE);
+  const broughtAfterCollection = await call(`${game}/act`, first.token, {
+    kind: "bring",
+    item: kept,
+  });
+  expect(broughtAfterCollection.refusal).toBeUndefined();
+  offset = 16 * DAY;
   await games.sweep();
   expect(uploads.files.has(kept)).toBe(false);
   await call(`/${first.answer.gameId}`, first.token, undefined, 403);
@@ -584,7 +601,21 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     });
     const { token, answer } = await hosted("", undefined, {});
     const id = `/${answer.gameId}`;
-    await brought(hosted, id, token);
+    const claimed = await brought(hosted, id, token);
+    const lost = await sent(hosted, id, token);
+    expect(await storage.getAlarm()).toBeLessThanOrEqual(Date.now() + DAY);
+    offset = DAY / 2;
+    await hosted(`${id}/act`, token, north);
+    await host.alarm();
+    expect(uploads.files.get(lost.item)?.bytes.toString()).toBe(PICTURE);
+    offset = DAY;
+    await host.alarm();
+    expect(uploads.files.has(lost.item)).toBe(false);
+    expect(uploads.files.get(claimed)?.bytes.toString()).toBe(PICTURE);
+    expect(
+      storage.db.prepare("SELECT words FROM game_media WHERE item = ?").get(lost.item),
+    ).toEqual({ words: null });
+    await hosted(`${id}/media/collect`, token, { version: 1, uploadId: lost.uploadId }, 404);
     const { PLAYER_MEDIA: _disabled, ...withoutUploads } = settings;
     const superseded = new PrivateGameHost(
       { storage },

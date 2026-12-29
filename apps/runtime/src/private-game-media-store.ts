@@ -17,6 +17,7 @@ import type { GameSql, SqlValue } from "./private-game-store.js";
 type Row = Record<string, SqlValue>;
 
 export const gameSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
+const COLLECTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 const FIRST_RETRY_MS = 60 * 1000;
 const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
 /** What a deleted item's words leave behind in what a player's app reported of its model calls. */
@@ -57,6 +58,13 @@ export function openGameMediaStore(
       shown_at INTEGER, erased_through INTEGER,
       PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
     ) STRICT;
+    -- Status trims old tickets even when their items still await collection.
+    CREATE TABLE IF NOT EXISTS game_media_pending (
+      game_id TEXT NOT NULL, item TEXT NOT NULL, upload_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      PRIMARY KEY (game_id, item),
+      FOREIGN KEY (game_id, item) REFERENCES game_media(game_id, item) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS game_media_pending_due ON game_media_pending(expires_at);
     -- Erase records outlive their game. Only these internal rows use the erase: prefix.
     -- For them outcome/item identify the tenant/world and issued_at/expires_at hold
     -- the attempt count and next due time. No player status query includes them.
@@ -101,6 +109,39 @@ export function openGameMediaStore(
       viewer,
       uploadId,
     );
+  function acknowledge(id: string, item: string) {
+    db.query("DELETE FROM game_media_pending WHERE game_id = ? AND item = ?", id, item);
+  }
+  function expire(pending: Row, time: number) {
+    const id = String(pending.game_id);
+    const item = String(pending.item);
+    db.query(
+      "DELETE FROM game_media_tickets WHERE game_id = ? AND id = ? AND item = ?",
+      id,
+      pending.upload_id!,
+      item,
+    );
+    eraseWords(
+      id,
+      String(pending.viewer),
+      { tenantId: String(pending.tenant_id), worldId: String(pending.world_id) },
+      { item, kind: pending.kind as MediaKind },
+      time,
+    );
+  }
+  const pendingItems = "SELECT * FROM game_media_pending JOIN game_media USING (game_id, item)";
+  /** A late request cannot win a race with a delayed alarm. */
+  function expired(id: string, item: string, time: number) {
+    const pending = first(
+      `${pendingItems} WHERE game_id = ? AND item = ? AND expires_at <= ?`,
+      id,
+      item,
+      time,
+    );
+    if (!pending) return false;
+    expire(pending, time);
+    return true;
+  }
   /**
    * Why a kind has no room, counted as the shared world counts: items still kept and uploads still
    * being checked, `own` upload's place being the one a new item takes.
@@ -146,7 +187,10 @@ export function openGameMediaStore(
     const kept = row(id, item);
     if (!hasGame(id) || kept?.state === "erased") return;
     const bringer = String(kept?.viewer ?? viewer);
-    if (kept) queue(item, id, bringer, world, time);
+    if (kept) {
+      acknowledge(id, item);
+      queue(item, id, bringer, world, time);
+    }
     const through =
       first("SELECT max(sequence) AS last FROM game_calls WHERE game_id = ?", id)?.last ?? 0;
     db.query(
@@ -195,16 +239,19 @@ export function openGameMediaStore(
       );
       return erased ? withoutInputs(completion) : completion;
     },
-    /** Dates the first showing of each item the journal's new `entries` show, in their transaction. */
-    shown(id: string, entries: readonly GameEvent[]) {
-      for (const entry of entries)
-        if (entry.kind === "action" && entry.event.kind === "played" && "mediaId" in entry.event)
+    /** A successful bring claims the item in the same transaction as its journal entry. */
+    recordActions(id: string, entries: readonly GameEvent[]) {
+      for (const entry of entries) {
+        if (entry.kind !== "action") continue;
+        if (entry.event.kind === "brought") acknowledge(id, entry.event.mediaId);
+        if (entry.event.kind === "played" && "mediaId" in entry.event)
           db.query(
             "UPDATE game_media SET shown_at = ? WHERE game_id = ? AND item = ? AND shown_at IS NULL",
             now(),
             id,
             entry.event.mediaId,
           );
+      }
     },
     /**
      * Whether `viewer` may open an item's file: their own, or one whose bringer's yes is to `notice`,
@@ -229,7 +276,7 @@ export function openGameMediaStore(
     /** `viewer`'s own item while the game has it; read in the caller's transaction. */
     own(id: string, viewer: string, item: string): MediaItem | undefined {
       const found = row(id, item);
-      if (!found || found.viewer !== viewer) return undefined;
+      if (!found || found.viewer !== viewer || expired(id, item, now())) return undefined;
       return {
         item,
         kind: found.kind as MediaKind,
@@ -370,6 +417,16 @@ export function openGameMediaStore(
             const found = upload(id, viewer, uploadId);
             return found && uploadRow(found);
           }),
+        collect: async (_authorization, _scope, uploadId) =>
+          access((time) => {
+            const found = upload(id, viewer, uploadId);
+            if (!found) return undefined;
+            if (typeof found.item === "string") {
+              if (expired(id, found.item, time)) return undefined;
+              acknowledge(id, found.item);
+            }
+            return uploadRow(found);
+          }),
         answer: async (_authorization, _scope, uploadId, answer) =>
           access(() => {
             const found = upload(id, viewer, uploadId);
@@ -437,12 +494,25 @@ export function openGameMediaStore(
           id,
           uploadId,
         );
+        db.query(
+          "INSERT INTO game_media_pending VALUES (?, ?, ?, ?)",
+          id,
+          item,
+          uploadId,
+          time + COLLECTION_WINDOW_MS,
+        );
         db.query("DELETE FROM game_media_tickets WHERE game_id=? AND id='erase:'||?", id, item);
       });
     },
     due(limit: number): Removal[] {
-      return access((time) =>
-        db
+      return access((time) => {
+        for (const pending of db.query(
+          `${pendingItems} WHERE expires_at <= ? ORDER BY expires_at, item LIMIT ?`,
+          time,
+          limit,
+        ))
+          expire(pending, time);
+        return db
           .query(
             "SELECT rowid AS job_id, substr(id,7) AS subject, game_id, viewer, outcome AS tenant_id, item AS world_id FROM game_media_tickets WHERE state='erase' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?",
             time,
@@ -453,12 +523,14 @@ export function openGameMediaStore(
             item: String(job.subject),
             sender: gameSender(String(job.game_id), String(job.viewer)),
             world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
-          })),
-      );
+          }));
+      });
     },
     next(): number | undefined {
       const next = first(
-        "SELECT min(expires_at) AS next FROM game_media_tickets WHERE state='erase'",
+        `SELECT min(deadline) AS next FROM (
+           SELECT min(expires_at) AS deadline FROM game_media_tickets WHERE state='erase'
+           UNION ALL SELECT min(expires_at) FROM game_media_pending)`,
       )?.next;
       return next == null ? undefined : Number(next);
     },

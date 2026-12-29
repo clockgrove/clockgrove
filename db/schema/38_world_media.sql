@@ -18,6 +18,7 @@ CREATE TABLE clockgrove.world_media (
   expires_at timestamptz,
   reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   busy boolean NOT NULL DEFAULT false,
+  things text[],
   PRIMARY KEY (tenant_id,world_id,dispatch),
   FOREIGN KEY (tenant_id,world_id) REFERENCES clockgrove.worlds
 );
@@ -65,7 +66,7 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.settle_making(text,text,uuid,bigint,text,boolean) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
-  job uuid,allowance bigint,reserve bigint,automatic boolean)
+  job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}')
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean;
 BEGIN
@@ -73,6 +74,19 @@ BEGIN
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
      OR clockgrove.world_is_ready(t,w) IS NOT TRUE THEN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
+  END IF;
+  IF cardinality(shown)>0 THEN
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
+    IF EXISTS (SELECT FROM clockgrove.media_forgettings
+               WHERE tenant_id=t AND world_id=w AND object_id=ANY(shown))
+       OR EXISTS (SELECT FROM clockgrove.media_shelf_withdrawals
+                  WHERE tenant_id=t AND world_id=w AND object_id=ANY(shown))
+       OR EXISTS (SELECT FROM clockgrove.journal_events
+                  WHERE tenant_id=t AND world_id=w AND event_type='visitor.withdrawn'
+                    AND payload->>'objectId'=ANY(shown)) THEN
+      RETURN QUERY SELECT 'refused'::text,NULL::bytea;
+      RETURN;
+    END IF;
   END IF;
   -- A collection cannot reserve, supersede or extend the lifetime of a job.
   IF job IS NULL THEN
@@ -112,14 +126,14 @@ BEGIN
       END IF;
       UPDATE clockgrove.world_media SET expires_at=now()+interval '24 hours'
         WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-      INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
-        VALUES(t,w,job,player,kind,m,reserve,town);
+      INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world,things)
+        VALUES(t,w,job,player,kind,m,reserve,town,shown);
     END IF;
   END IF;
   RETURN QUERY SELECT status, result;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[]) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.finish_world_media(t text,w text,job uuid,cost bigint,answer bytea,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

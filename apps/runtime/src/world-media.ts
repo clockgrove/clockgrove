@@ -361,8 +361,15 @@ async function render(
     const scene = view && paintingScene(view, factory.settings.thingIds);
     if (form === "painting" && (!scene || automatic)) return missing();
     const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
+    // A strip or replay can still contain a thing no longer in the current view.
+    // Include the IDs in the actual factory input as well as the view's dependencies.
+    const things = [
+      ...new Set([...privacy.things, ...(input.match(/brought\.[a-f0-9]{32}/gu) ?? [])]),
+    ];
     const personal =
-      privacy.personal || !!scene?.people.some((person) => person.kind === "visitor");
+      things.length > 0 ||
+      privacy.personal ||
+      !!scene?.people.some((person) => person.kind === "visitor");
     const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
     const readerModel =
       (paid.making as { reader?: { model?: string } }).reader?.model ?? DEFAULT_READER;
@@ -385,7 +392,7 @@ async function render(
         ).toString("hex"));
     const request: PaidJob["request"] = {
       holder,
-      ...(scene && { shelf: { ...privacy, personal, scene, readerModel } }),
+      ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",

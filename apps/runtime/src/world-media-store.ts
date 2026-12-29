@@ -21,6 +21,7 @@ export interface ShelfPrivacy {
 }
 
 export interface MediaRequest {
+  readonly things?: readonly string[];
   readonly shelf?: ShelfPrivacy & { scene: PaintingScene; readerModel: string };
   /** Stable authenticated holder, scoped to the game or membership. */
   readonly holder: string;
@@ -113,8 +114,17 @@ export function worldMediaStore(
             JSON.stringify({ ...shelf, readerKey }),
           ])
         : await transaction(
-            "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-            [holder, medium, moment, dispatch, allowanceMicrousd, limitMicrousd, automatic],
+            "SELECT * FROM clockgrove.begin_world_media($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            [
+              holder,
+              medium,
+              moment,
+              dispatch,
+              allowanceMicrousd,
+              limitMicrousd,
+              automatic,
+              request.things ?? [],
+            ],
           )
     ) as
       | { status: "kept"; result: Uint8Array }

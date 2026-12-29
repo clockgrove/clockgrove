@@ -212,6 +212,7 @@ BEGIN
   -- Private games sweep their own media in SQLite. The insert trigger removes
   -- existing paintings and the marker bars a look read before withdrawal.
   PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
+  IF NOT EXISTS (SELECT FROM clockgrove.worlds WHERE tenant_id=t AND world_id=w) THEN RETURN; END IF;
   INSERT INTO clockgrove.media_shelf_withdrawals(tenant_id,world_id,object_id)
     VALUES(t,w,id) ON CONFLICT DO NOTHING;
 END $$;
@@ -227,6 +228,11 @@ BEGIN
   ELSE
     gone := NEW.payload->>'objectId';
   END IF;
+  -- Discard reservations too, so a late factory reply cannot restore a frame.
+  -- Frames without provenance predate dependency tracking.
+  PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || NEW.tenant_id || '/' || NEW.world_id, 1930));
+  DELETE FROM clockgrove.world_media WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
+    AND (things IS NULL OR gone=ANY(things));
   DELETE FROM clockgrove.media_shelf
     WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id AND gone=ANY(things);
   RETURN NULL;

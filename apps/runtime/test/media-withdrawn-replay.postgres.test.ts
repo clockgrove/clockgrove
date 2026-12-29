@@ -34,6 +34,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { sweepDeletedMedia } from "../src/cloudflare-entry.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
+import { worldMediaStore } from "../src/world-media-store.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { connectionString, type DatabaseFixture, withClient } from "./world-fixture.js";
 
@@ -150,6 +151,20 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     for (const { thing } of [...brought, kept]) expect(undeleted).toContain(thing);
     const record = await journal(whole.head);
 
+    const make = worldMediaStore((run) => withClient(fixture.environment, run), scope, 100);
+    const radio = {
+      holder: "listener",
+      medium: "sound",
+      moment: "broadcast",
+      limitMicrousd: 10,
+      automatic: true,
+      things: [hand.thing],
+      allowed: async () => true,
+    } as const;
+    const play = async () => ({ frame: Buffer.from("Words of hand"), spentMicrousd: 1 });
+    expect((await make(radio, play)).status).toBe("made");
+    const collect = () => make({ ...radio, collect: true }, play);
+    expect(await collect()).toEqual({ status: "kept", frame: Buffer.from("Words of hand") });
     // The thing stays while the world still keeps its item, and leaves once that is erased.
     expect(
       (await submit("early", { thing: hand.thing }, null, identity, "visitor.withdraw")).value,
@@ -171,6 +186,16 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       ).toBe(true);
       // Asked twice, it forgets the same.
       const forgotten = { brought: { item, thing, here: true, elsewhere: false }, stored: [] };
+      if (item === hand.item) {
+        const late = await make({ ...radio, moment: "late" }, async () => {
+          expect(await forget()).toMatchObject(forgotten);
+          return play();
+        });
+        expect(late.status).toBe("superseded");
+        expect(await collect()).toEqual({ status: "refused" });
+        expect((await make(radio, play)).status).toBe("refused");
+        expect(await sql("SELECT count(*) FROM clockgrove.world_media")).toBe("0");
+      }
       expect([await forget(), await forget()]).toMatchObject([forgotten, forgotten]);
       const gone = await act(`withdraw-${thing}`, { thing }, "visitor.withdraw");
       expect(gone.events.map(({ type }) => type)).toEqual([VISITOR_WITHDRAWN]);

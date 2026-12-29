@@ -16,6 +16,7 @@ import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local command fixtures have no declarations.
 import { command, file } from "../../media-factory/test/fixture.mjs";
+import { sweepPlayerMedia } from "../src/expired-media.js";
 import {
   answerMedia,
   mediaNotice,
@@ -23,7 +24,6 @@ import {
   PostgreSqlMediaItems,
   PostgreSqlMediaUploads,
 } from "../src/player-media.js";
-
 import { playerMediaStore } from "../src/player-media-store.js";
 import type { RuntimeScope } from "../src/types.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -77,6 +77,7 @@ it("keeps only the checked recording and charges the governing world's media all
       bytes: Buffer,
       revoked: boolean | "lowered" = false,
       failure?: "busy" | "short" | "missing" | "lost",
+      loseAnswer = false,
     ) {
       const context = { principalId: authorization.principalId } as TrustedExecutionContext;
       const view = (level: "full" | "words") =>
@@ -97,7 +98,7 @@ it("keeps only the checked recording and charges the governing world's media all
         items: (run) => connect((client) => run(new PostgreSqlMediaItems(client))),
         intake: {
           connect,
-          allowanceMicrousd,
+          allowanceMicrousd: loseAnswer ? 10000 : allowanceMicrousd,
           limitMicrousd: failure === "lost" ? 2170 : 3000,
           slot() {
             if (failure === "missing") throw new Error("No check container");
@@ -164,6 +165,34 @@ it("keeps only the checked recording and charges the governing world's media all
       );
       expect(result.status).toBe(200);
       const upload = (result.body.upload as { uploadId: string }).uploadId;
+      if (loseAnswer) {
+        // No collect. Ignore even the upload id from send and recover it through status.
+        const status = await answerMedia(port, "status", { scope }, context, authorization);
+        const [recent] = status.body.uploads as { uploadId: string; item: string }[];
+        const { uploadId, item } = recent!;
+        expect(
+          await owner.sql(
+            `SELECT extract(epoch FROM collect_by-recorded_at)::int FROM clockgrove.media_items WHERE item_id='${item}'`,
+          ),
+        ).toBe("86400");
+        await sweepPlayerMedia(connect, port.intake.bucket);
+        expect(await readdir(directory)).toContain(item);
+        await owner.sql(
+          `UPDATE clockgrove.media_items SET collect_by=now() WHERE item_id='${item}'`,
+        );
+        const late = () =>
+          answerMedia(port, "collect", { scope, uploadId }, context, authorization);
+        expect((await late()).status).toBe(404);
+        await sweepPlayerMedia(connect, port.intake.bucket);
+        expect((await late()).status).toBe(404);
+        expect(
+          await owner.sql(
+            `SELECT state FROM clockgrove.media_items WHERE item_id='${item}' AND words IS NULL AND times IS NULL`,
+          ),
+        ).toBe("erased");
+        expect(await readdir(directory)).not.toContain(item);
+        return { item, uploadId, state: "passed" as const, appealToken: undefined };
+      }
       const collected = await answerMedia(
         port,
         "collect",
@@ -241,6 +270,11 @@ it("keeps only the checked recording and charges the governing world's media all
       ).toEqual({ status: "spent" });
       expect(await send("file", source, false, "lost")).toMatchObject({ outcome: "unreachable" });
       expect((await store.report()).chargedMicrousd).toBe(allowanceMicrousd);
+      await send("file", source, false, undefined, true);
+      expect(await readdir(directory)).toEqual([id]);
+      expect(
+        await owner.sql("SELECT count(*) FROM clockgrove.media_items WHERE collect_by IS NOT NULL"),
+      ).toBe("0");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

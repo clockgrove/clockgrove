@@ -274,8 +274,10 @@ export class PrivateGameHost {
     // A guest's token is verified only here, so its request budget is spent here too.
     const refused = await admitDeferred(request, this.environment, served.verify);
     if (refused !== undefined) return refused;
-    const response = await served.fetch(request);
-    await this.schedule();
-    return response;
+    try {
+      return await served.fetch(request);
+    } finally {
+      await this.schedule();
+    }
   }
 }
