@@ -33,6 +33,7 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
       () => false,
       () => false,
       new Set(),
+      body.retryReading !== false,
     ),
     makers: () => maker,
     countPainting() {},
