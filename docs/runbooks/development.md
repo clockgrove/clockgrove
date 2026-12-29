@@ -142,7 +142,7 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 | Workflow | When | What |
 | --- | --- | --- |
 | Quality (`.github/workflows/quality.yml`, required check `quality`) | PRs, queue, main pushes; dispatch [cuts a candidate](release.md#release-candidates) | Shares `checks`, `tests`, `tests-simulator`, `tests-toolchain`, `runtime`, `runtime-2`, `runtime-3`, `database` run `node scripts/ci/change-checks.mjs run <share> <base>`. A candidate swaps `runtime` for `build`, recording receipts (`node scripts/bootstrap.mjs <dir> --only <names>`) into an evidence manifest. `quality` requires every share. |
-| Qualification (`.github/workflows/qualification.yml`) | Daily 10:17 UTC and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
+| Qualification (`.github/workflows/qualification.yml`) | Daily 10:17 UTC, half-hourly repair checks and dispatch (`only`: one job, partial; `hosted`: one staging command); never required | Canonical commands, distributed long-run suites, `qualify:wave0`, Wave 1 long runs, Wave 3 load curves, Wave 8 local qualification and advisory scan. Evidence retained 90 days. |
 | REUSE (`.github/workflows/reuse.yml`) | PRs, merge queue, main | `reuse lint`. |
 
 - Quality runs affected packages and edited runtime database and tier 1 files. See [test tiers](testing.md#test-tiers).
@@ -151,7 +151,7 @@ The run keeps only `pilot/summary.json` (digests, and the `stored` folder under 
 - Candidates allow only `test:runtime` in `extensions.missingCommands`.
 - The advisory scan files `advisories` or `advisory-scan-incomplete`, one issue each, then passes.
 - Command jobs use `QUALITY_RUNNER` (default `ubuntu-26.04`). Six standard long-run runners share 30 minutes. Rerun all jobs together for same-attempt evidence.
-- Nightly runs even on unchanged main. P0 alerts use `tier1-red` for journey failures, otherwise `qualification-red`.
+- Nightly runs even on unchanged main. Journey failures use one `tier1-red` alert, others `qualification-red`.
 - Release cuts build wave manifests from a dispatched run's retained receipts.
 
 [word-budget]: # (273)
