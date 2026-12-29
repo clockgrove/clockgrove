@@ -20,6 +20,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
     undefined,
     {
       steadyWeather: true,
+      tellDeeds: true,
       refereeScript: {
         [words]: { kind: "act", act: { kind: "destroy", toolId: hammer, targetId: glass } },
       },
@@ -120,6 +121,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
     who + " breaks Glass.",
   ];
   expect(seen).toEqual(expect.arrayContaining(acts));
+  expect(seen).toContain("You hear a sound.");
   const absent = await look(away.token);
   for (const line of acts) expect(absent).not.toContain(line);
   for (const [thing, lines] of [
