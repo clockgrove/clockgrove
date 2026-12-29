@@ -58,6 +58,17 @@ For [owner inspection](https://github.com/clockgrove/clockgrove/blob/main/packag
 connect an MCP client to `ready.mcpUrl` with `ready.owner.credential`. Start with
 `world_journal` and pass an event ID to `event_why` to see what caused it.
 
+### Paint scenes before play
+
+Run `npx clockgrove media scenes --limit-microusd 360000` from the world directory with
+`AI_GATEWAY_API_KEY`. The limit covers the entire run. Use zero to list scenes offline.
+Each newcomer starts empty-handed. Playtest goldens add views such as a dark place
+seen by lantern light. Supply `--referee-script FILE` for recorded rulings.
+Use the same `--media-file` or `WORLD_MEDIA` as the world for artwork and paid routes.
+Review the images and matching JSON in `picture/scenes/`. Run again to fill gaps or
+pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one painting.
+Remove both files of an obsolete or damaged pair together.
+
 ### Preview your media
 
 Run these from the folder containing `pack/` and `picture/look.json`. Substitute a place name or id

@@ -1,0 +1,129 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: The installed author tour matches a first arrival, checks paintings, bills once and validates saved pairs.
+// test-reason: Install both archives and replay through a local Worker and PostgreSQL.
+import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { expect, it, onTestFinished } from "vitest";
+import { installRuntime } from "./installed-runtime.js";
+import { mediaRegistry } from "./media-registry.js";
+
+it("paints only missing living scenes and repaints one by place or key", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "scene-tour-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const pack = join(cwd, "pack");
+  const [options, registry] = await Promise.all([
+    installRuntime(cwd),
+    mediaRegistry(cwd),
+    cp(resolve(import.meta.dirname, "../../../examples/world-packs/shared-lighthouse"), pack, {
+      recursive: true,
+    }),
+  ]);
+  const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
+  const run = (limit: number, ...args: string[]) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        "node_modules/.bin/clockgrove",
+        "media",
+        "scenes",
+        "--limit-microusd",
+        String(limit),
+        ...args,
+      ],
+      {
+        ...options,
+        env: {
+          ...options.env,
+          ...registry,
+          PATH: postgres + ":" + process.env.PATH,
+          AI_GATEWAY_API_KEY: "offline",
+          WORLD_MEDIA: "",
+        },
+      },
+    );
+  const goldens = join(pack, "playtest-goldens");
+  await mkdir(goldens);
+  await writeFile(
+    join(goldens, "walk.json"),
+    JSON.stringify({
+      steps: [
+        {
+          player: 1,
+          seated: 1,
+          town: true,
+          action: { kind: "go", exit: "north" },
+          outcome: "playing",
+          state: { place: "Chart gallery", carried: [], score: null },
+        },
+      ],
+    }),
+  );
+  const { stdout } = await run(0);
+  const gallery = stdout.match(/Chart gallery ([a-f0-9]{64}) limit/u)?.[1];
+  expect(gallery).toBeDefined();
+  expect(stdout).toContain("Recorded look " + gallery);
+  expect(stdout).toContain(
+    "Recorded look " + stdout.match(/Lighthouse hall ([a-f0-9]{64}) limit/u)?.[1],
+  );
+  expect(stdout).toContain("Spent 0 micro-USD");
+  await rm(goldens, { recursive: true });
+  expect((await run(1, "--repaint", "Chart gallery")).stdout).toContain(
+    "Chart gallery " + gallery + " limit",
+  );
+  const { clockgroveRevision, clockgroveMediaVersion } = JSON.parse(
+    await readFile(join(cwd, "node_modules/clockgrove/package.json"), "utf8"),
+  );
+  const factory = join(
+    cwd,
+    "clockgrove/media",
+    clockgroveRevision,
+    clockgroveMediaVersion,
+    "node_modules/@clockgrove/media-factory",
+  );
+  const executable = join(factory, "clockgrove-media.mjs");
+  await rename(executable, join(factory, "real.mjs"));
+  // Only the remote gateway is offline. The real factory checks the board and compares the reader's literal gallery to each scene.
+  const image = await readFile(join(cwd, "node_modules/clockgrove/lighthouse.png"));
+  await writeFile(
+    executable,
+    `
+ const board={light:"lantern",pieces:[{kind:"place",words:"Long cave"},{kind:"way",words:"Bat hall"},{kind:"thing",words:"Coin",number:2},{kind:"thing",words:"Rope"},{kind:"thing",words:"Chest"},{kind:"thing",words:"Key",holder:"Chest"}]};
+ const gallery={light:"daylight",pieces:[{kind:"place",words:"Chart gallery"},{kind:"way",words:"south"},{kind:"way",words:"up"}]};
+ let n=0;
+ globalThis.fetch=async()=> {
+ const providerMetadata={gateway:{generationId:"gen_"+(++n),cost:"0.001"}};
+ return Response.json(n===2?{images:["${image.toString("base64")}"],providerMetadata}:{content:[{type:"text",text:JSON.stringify(n===1?board:gallery)}],usage:{inputTokens:{total:1},outputTokens:{total:1}},finishReason:{unified:"stop"},providerMetadata});
+ };
+ await import("./real.mjs");
+ `,
+  );
+  const result = await run(600000);
+  expect(result.stdout).toContain("Chart gallery " + gallery + " saved");
+  expect(result.stdout.match(/failed its check/g)).toHaveLength(2);
+  expect(result.stdout).toContain("Spent 9000 micro-USD");
+  const folder = join(cwd, "picture/scenes");
+  expect((await readdir(folder)).sort()).toEqual([gallery + ".json", gallery + ".png"]);
+  const file = join(folder, gallery + ".png");
+  expect(await readFile(file)).toEqual(image);
+  const metadata = JSON.parse(await readFile(join(folder, gallery + ".json"), "utf8"));
+  expect(metadata).toMatchObject({
+    scene: { place: "Chart gallery", ways: ["south", "up"], people: [], things: [] },
+    sha256: createHash("sha256").update(image).digest("hex"),
+    spentMicrousd: 3000,
+    reader: "google/gemini-3-flash",
+    painter: "openai/gpt-image-2.6-sunburst",
+    recipe: 1,
+  });
+  expect((await run(0)).stdout).toContain(gallery + " already painted");
+  for (const target of ["Chart gallery", gallery!])
+    expect((await run(360000, "--repaint", target)).stdout).toContain(gallery + " saved");
+  await writeFile(file, "damaged");
+  await expect(run(0)).rejects.toMatchObject({
+    stderr: expect.stringContaining(gallery + "\\: image digest mismatch"),
+  });
+});

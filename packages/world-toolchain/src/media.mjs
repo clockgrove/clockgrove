@@ -4,11 +4,13 @@ import { dirname, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { runCheck, runMedia } from "../../../apps/media-factory/runner.mjs";
+import { factorySettings } from "../../../infra/media-factory.ts";
 import { mediaProviderMessage } from "../../contracts/src/media.ts";
 import { privateGameCommand } from "../../simulator/cli/commands/winnability.ts";
 import { succeed } from "../../simulator/cli/envelope.ts";
 import { createPrivateGameWorld } from "../../simulator/src/index.ts";
 import { resolveMediaFactory } from "./media-factory.mjs";
+import { paintScenes } from "./scenes.mjs";
 
 // The routes from docs/protocols/settings.md. Only the caller can set the total.
 const making = {
@@ -40,14 +42,18 @@ async function world(pack, place) {
 }
 
 /** @param {string | undefined} file */
-async function style(file) {
+async function style(file, scenes = false) {
   const path =
     file ??
     ["picture/style.json", "picture/look.json", "style.json", "look.json"].find((p) =>
       existsSync(p),
     );
+  const raw = scenes && !file && process.env.WORLD_MEDIA;
+  if (!path && !raw) return {};
+  const input = JSON.parse(raw || (await readFile(String(path), "utf8")));
+  if (scenes && (raw || input.look || input.paid || input.files))
+    return factorySettings.parse(input);
   if (!path) return {};
-  const input = JSON.parse(await readFile(path, "utf8"));
   // create-clockgrove also keeps an Assetgrove design brief at the root.
   if (!file && path === "look.json" && input.perspectiveDescription && !input.kind) return {};
   if (input.look) return { look: input.look, files: input.files, set: input.set };
@@ -65,6 +71,33 @@ async function style(file) {
 
 /** @param {string[]} args */
 export async function media(args) {
+  if (args[0] === "scenes") {
+    const { values } = parseArgs({
+      args: args.slice(1),
+      options: {
+        pack: { type: "string" },
+        "media-file": { type: "string" },
+        repaint: { type: "string" },
+        "limit-microusd": { type: "string" },
+        "referee-script": { type: "string" },
+      },
+    });
+    const raw = values["limit-microusd"];
+    if (!raw || !/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
+      throw new Error(
+        "Provide --limit-microusd (whole millionths of a US dollar). Spent 0 micro-USD.",
+      );
+    const pack = values.pack ?? (existsSync("manifest.json") ? "." : "pack");
+    const { paid, ...art } = await style(values["media-file"], true);
+    return paintScenes(
+      pack,
+      Number(raw),
+      art,
+      paid?.making ?? making,
+      values.repaint,
+      values["referee-script"],
+    );
+  }
   const {
     positionals: [action, subject, ...extra],
     values,
