@@ -1,14 +1,16 @@
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { ending } from "./game-goals.js";
 import { definePlayTool, refuse } from "./play.js";
-import { list, message, text } from "./schema.js";
+import { FILE_WORDS, list, message, text } from "./schema.js";
 
 /** How much of the past a recap tells: enough to pick up a scene, in one short answer. */
 const RECAP_ITEMS = 20;
 
 definePlayTool({
   name: "play_recap",
-  description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. Your own acts and outcomes are in acts. Pass earlierAct as beforeAct for older acts. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page. Pass \`at\` with an eventId from your recap or "last" for the scene before leaving or stepping out. These looks are read-only.`,
+  description:
+    `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. Your own acts and outcomes are in acts. Pass earlierAct as beforeAct for older acts. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page. Pass \`at\` with an eventId from your recap or "last" for the scene before leaving or stepping out. These looks are read-only.` +
+    FILE_WORDS,
   properties: { token: text, beforeAct: text, before: text, at: text },
   optional: ["beforeAct", "before", "at"],
   readOnly: true,

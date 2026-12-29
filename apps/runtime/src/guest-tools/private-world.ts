@@ -2,7 +2,7 @@ import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
-import { type Fields, key, kind, text } from "./schema.js";
+import { FILE_WORDS, type Fields, key, kind, text } from "./schema.js";
 import { join } from "./shared-join.js";
 import { defineSharedTool, SharedRefusal, sharedScope } from "./shared-play.js";
 
@@ -39,7 +39,8 @@ defineSharedTool({
   name: "start_world",
   commands: ["visitor.join"],
   description:
-    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and, while leading, a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
+    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and, while leading, a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation." +
+    FILE_WORDS,
   properties: {
     token: text,
     entry: kind(...WORLD_ENTRIES),
@@ -154,7 +155,8 @@ defineSharedTool<Entry>({
   name: "enter_world",
   commands: ["visitor.join"],
   description:
-    "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
+    "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission." +
+    FILE_WORDS,
   properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
   run: enterWorld,
   optional: ["token", "invitation", "worldId", "allowSkip"],
