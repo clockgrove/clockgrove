@@ -74,7 +74,7 @@ const minute = z.int().min(0).max(1439);
 const newsChange = z
   .strictObject({
     on: z.boolean(),
-    kinds: z.array(z.string()).max(Object.keys(NEWS_KINDS).length),
+    kinds: z.array(z.string()),
     timeZone: z.string().nullable(),
     quietHours: z.strictObject({ startMinute: minute, endMinute: minute }).nullable(),
     limit: z.int().min(1).max(MAX_NEWS_LIMIT),
@@ -84,9 +84,10 @@ const newsChange = z
 export type NewsChange = z.infer<typeof newsChange>;
 
 /** A `POST /news` body, or undefined when it is not one. */
-export function parseNewsChange(text: string): NewsChange | undefined {
+export function parseNewsChange(text: string, kinds: object = NEWS_KINDS): NewsChange | undefined {
   try {
     const change = newsChange.parse(JSON.parse(text || "{}"));
+    if (change.kinds && change.kinds.length > Object.keys(kinds).length) return undefined;
     if (typeof change.handle === "string") decodeConversationChannel(change.handle, "handle");
     return change;
   } catch {

@@ -389,7 +389,7 @@ it.concurrent(
         expect.objectContaining({
           category: "game",
           private: true,
-          text: `game-2 ended. ${HILLTOP} You won.`,
+          text: `${HILLTOP} You won.`,
         }),
       );
       const loss = (await call("shared_wait", { token: a.token })).value;
@@ -397,10 +397,10 @@ it.concurrent(
         expect.objectContaining({
           category: "game",
           private: true,
-          text: `game-2 ended. ${HILLTOP} You lost.`,
+          text: `${HILLTOP} You lost.`,
         }),
       );
-      expect(loss.perceived).not.toContain(`game-2 ended. ${HILLTOP} You lost.`);
+      expect(loss.perceived).not.toContain(`${HILLTOP} You lost.`);
       expect((await games(a)).ended).toMatchObject([
         {
           id: "game-2",

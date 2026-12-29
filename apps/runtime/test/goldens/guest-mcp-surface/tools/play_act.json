@@ -1273,6 +1273,24 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "lasting"
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "description": "Ask about a lasting injury. Read the warning to the player and repeat with its confirm only if they agree."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "fatal"
               },
               "confirm": {

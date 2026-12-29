@@ -1,5 +1,11 @@
 // package-export: *
-import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   bracesAfter,
   claimOn,
@@ -103,6 +109,36 @@ export interface DamageChange<P extends WorldPersonaId | undefined = WorldPerson
   readonly spilled?: readonly ObjectId[];
   /** The one of a group that was cracked or mended and lies apart, or what mended pieces are again. */
   readonly made?: ObjectId;
+}
+
+function rejoinable(thing: WorldEntity | undefined) {
+  const piece = thing?.damage?.piece;
+  return piece && !piece.heap ? piece.whole : undefined;
+}
+
+/** Preview each possible repair without publishing any of its effects. A look has no journal event. */
+export function* mendingMaterials<T extends { entity: WorldEntity }>(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: DamageVisitor,
+  tool: WorldEntity,
+  target: WorldEntity,
+  things: readonly T[],
+  cause: EventId = decodeOpaqueId("mend-preview", "EventId"),
+) {
+  if (tool.objectId === target.objectId) return;
+  const struck = substance(policy, target);
+  // Only reassembly can mend a whole piece. Let the command decide which pieces fit.
+  if (!struck || (struck.step === "whole" && !rejoinable(target))) return;
+  for (const thing of things) {
+    const action = {
+      kind: "mend",
+      toolId: tool.objectId,
+      targetId: target.objectId,
+      materialId: thing.entity.objectId,
+    } as const;
+    if (decideDamage(policy, current, visitor, action, cause).ok) yield thing;
+  }
 }
 
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
@@ -486,12 +522,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       action.kind === "hit" &&
       policy.playerNeeds?.harmSteps?.blow &&
       isCharacter(get(action.targetId));
-    const piece = action.kind === "strike" ? undefined : get(action.targetId)?.damage?.piece;
     const itself =
       action.kind === "mend" &&
       action.materialId === action.targetId &&
-      !!piece?.whole &&
-      !piece.heap;
+      !!rejoinable(get(action.targetId));
     const ids = [
       ...(action.kind === "strike" ? [] : [action.targetId]),
       toolId,
@@ -568,9 +602,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (tie)
         return refuse("fastened", holdView(policy, current, visitor).tie(tie, stuff.objectId));
       const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
-      const own = target.damage?.piece;
-      const sibling =
-        !!own?.whole && !own.heap && stuff.damage?.piece?.whole?.objectId === own.whole.objectId;
+      const whole = rejoinable(target);
+      const sibling = !!whole && stuff.damage?.piece?.whole?.objectId === whole.objectId;
       const denied = mendRefusal(
         sibling ? { ...struck, step: "cracked" } : struck,
         material,

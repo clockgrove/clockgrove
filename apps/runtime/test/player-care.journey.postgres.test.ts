@@ -41,14 +41,14 @@ it("binds a fatal command to a persisted warning and rechecks the body", async (
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const { command } = await privateWorld(town, town.scope);
     await command("visitor.join", {});
-    const denied = await command(
+    const preview = await command(
       "visitor.care",
       { action: { kind: "lasting", agree: ["harm"] } },
       undefined,
       409,
     );
-    expect(decodeCanonicalNode(denied.body)).toMatchObject({
-      value: { refusal: { code: "no-consent" } },
+    expect(decodeCanonicalNode(preview.body)).toMatchObject({
+      value: { refusal: { code: "confirmation-required" } },
       events: [],
     });
     await command("world.advance", {

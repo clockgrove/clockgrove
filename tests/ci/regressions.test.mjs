@@ -766,8 +766,8 @@ it("each package's tests run in exactly one share, and only those a change can a
   // domain's check reads kernel, which it does not depend on (turbo.json).
   expect(affectedTests(["@clockgrove/kernel"], [])).toContain("@clockgrove/domain");
 });
-// Pull request 1260 rewrote a tier 1 runtime test that first ran on main: tier1.yml runs tier 1
-// only after the merge. A change now runs the tier 1 files it edits, and only those, before it.
+// Pull request 1260 rewrote a tier 1 runtime test that first ran on main. All of tier 1 runs
+// only in the merge queue. A pull request runs the tier 1 files it edits, and only those, before it.
 it("a change runs the tier 1 files it edits before the merge and names the tier 2 files it cannot", () =>
   inTemporary("clockgrove-edited-tiers-", async (directory) => {
     const lists = {

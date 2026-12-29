@@ -33,12 +33,25 @@ it("keeps one agreement for each member and world beside the world, and decides 
     description: "Someone you share this world with did something.",
     staleAfterHours: 24,
   };
+  const offered = [
+    friend,
+    { kind: "speech", description: "Someone spoke within your hearing.", staleAfterHours: 24 },
+    { kind: "visitor", description: "Someone arrived or left.", staleAfterHours: 24 },
+    { kind: "act", description: "Someone acted or asked for help.", staleAfterHours: 24 },
+  ];
   const none = { on: false, kinds: [], timeZone: null, quietHours: null, limit: 14, handle: null };
-  expect(await news(ada)).toEqual({ ...none, used: 0, offered: [friend] });
+  expect(await news(ada)).toEqual({ ...none, used: 0, offered });
   // Each kind is offered where the rule it comes from applies.
   expect(
-    offeredWorldNews({ others: true, turns: true, skips: true, lapses: true, residents: true }),
-  ).toEqual(["turn", "skip", "friend", "resident", "claim"]);
+    offeredWorldNews({
+      others: true,
+      games: true,
+      turns: true,
+      skips: true,
+      lapses: true,
+      residents: true,
+    }),
+  ).toEqual(["turn", "skip", "friend", "resident", "claim", "speech", "visitor", "act", "outcome"]);
   expect(offeredWorldNews({ lapses: true })).toEqual(["claim"]);
 
   const refused = async (change: Body) => {
@@ -48,7 +61,9 @@ it("keeps one agreement for each member and world beside the world, and decides 
   };
   const quietHours = { startMinute: 1320, endMinute: 420 };
   expect(await refused({ on: true })).toBe("Choose at least one kind of news.");
-  expect(await refused({ kinds: ["turn"] })).toBe("This world offers these kinds of news: friend.");
+  expect(await refused({ kinds: ["turn"] })).toBe(
+    "This world offers these kinds of news: friend, speech, visitor, act.",
+  );
   expect(await refused({ quietHours })).toBe("Quiet hours need your time zone.");
   expect(await news(ada, { handle: "+4111111111111111@any-app.example" })).toMatchObject({
     status: 422,
@@ -56,7 +71,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
     category: "payment-card",
   });
   const agreed = { on: true, kinds: ["friend"], timeZone: ZONE, quietHours, limit: 2 };
-  const kept = { ...agreed, handle: HANDLE, used: 0, offered: [friend] };
+  const kept = { ...agreed, handle: HANDLE, used: 0, offered };
   expect(await news(ada, { ...agreed, handle: HANDLE })).toEqual(kept);
 
   // The engine's policy decides. Chatham is UTC+13:45 in January: 08:15 UTC is 22:00 there.
@@ -123,7 +138,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
   const others = [];
   for (const tool of ["news", "shared_wait", "shared_look", "shared_plot"])
     others.push((await call(tool, { token: bo })).text);
-  expect(JSON.parse(others[0]!)).toEqual({ ...none, used: 0, offered: [friend] });
+  expect(JSON.parse(others[0]!)).toEqual({ ...none, used: 0, offered });
   expect(others.join()).toContain("Good night.");
   const tables = (
     await sql(
@@ -151,7 +166,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
 
   // A private world has an agreement of its own, by the same tool; a world for one has no friends in it.
   const own = (await call("start_world", { token: ada, key: "ours" })).value;
-  expect(await news(own.token)).toEqual({ ...none, used: 0, offered: [friend] });
+  expect(await news(own.token)).toEqual({ ...none, used: 0, offered });
   const alone = (await call("start_world", { token: bo, key: "mine", entry: "one" })).value;
   expect((await news(alone.token)).offered).toEqual([]);
   expect((await news(alone.token, { on: true, kinds: ["friend"] })).reason).toBe(

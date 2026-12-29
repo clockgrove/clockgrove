@@ -292,6 +292,7 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
+import { sweepPlayerMedia } from "./player-media-store.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -815,6 +816,16 @@ async function deleteErasedObjects(
   for (const key of keys) await workersR2Eraser(bucket).delete(key);
   await withClientTransaction(client, authorization ? { authorization } : {}, () =>
     erasedObjectsDeleted(client, keys),
+  );
+}
+
+/** Recovery continues even after uploads are disabled or the originating world is gone. */
+export async function recoverPlayerMedia(env: RuntimeEnvironment) {
+  const connection = env.HYPERDRIVE?.connectionString;
+  if (!connection) return;
+  const storage = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+  await withHyperdrivePostgreSqlClient(connection, (client) =>
+    sweepPlayerMedia((run) => run(client), storage),
   );
 }
 
@@ -5329,6 +5340,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     embeddings,
     moderationRetention,
     deletedMedia,
+    playerMedia,
     expiredWorlds,
     mediaDesk,
     searchSweep,
@@ -5343,6 +5355,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     reconcileCognitiveEmbeddings(env),
     retireModerationRecords(env),
     sweepDeletedMedia(env),
+    recoverPlayerMedia(env),
     expireKeptWorlds(env),
     syncMediaDesk(env),
     syncMediaSearch(env),
@@ -5357,6 +5370,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (embeddings.status === "rejected") throw embeddings.reason;
   if (moderationRetention.status === "rejected") throw moderationRetention.reason;
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
+  if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (mediaDesk.status === "rejected") throw mediaDesk.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;
