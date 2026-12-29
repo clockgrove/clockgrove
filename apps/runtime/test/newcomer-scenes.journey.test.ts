@@ -47,7 +47,7 @@ it("projects independent newcomer turns before anyone joins the lighthouse", asy
       observer: { personaId: body.personaId, senses: sensesOf(bodies, body) },
     },
     person: (id: string) => ({ id, name: id, kind: "visitor" }),
-  } as SightedRead);
+  } as unknown as SightedRead);
   if (!turn.ok) throw Error(turn.reason);
   const joined = paintingScene(decodeAnswer(turn.answer), ["beacon.axe-01"])!;
   expect(await paintingKey(scene, "ink", "painter")).toBe(

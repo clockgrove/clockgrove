@@ -56,10 +56,6 @@ function shelfPrivacy(
   };
 }
 
-/**
- * The factory reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
- * world has no turn or score of its own to tell, and the factory draws neither.
- */
 export async function readVisitorTurn(read: SightedRead): Promise<
   | {
       readonly ok: true;
@@ -76,7 +72,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
   if (!base.ok) return base;
   const scene = livingLook({ state, sight, view: base });
-  const { view, lighting, residents, carried, made } = scene;
+  const { view, residents, carried, made } = scene;
   const people = await peopleHere({
     ...read,
     view,
