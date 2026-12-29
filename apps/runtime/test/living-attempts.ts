@@ -23,6 +23,8 @@ const spaces = installedSpaces({
 const policy = visitorPolicyOf(policies)!;
 const behavior = behaviorPolicyOf(policies)!;
 const contentHash = "bellwater";
+// Each sentence starts at the same point in its scene. A carried thing travels with its holder.
+// Run the command up to the journal's normal handoff to the model, without settling its choice.
 export async function prepare(scene: string, action: string, index: number) {
   const spaceId = decodeOpaqueId("bellwater." + (scene === "hut" ? "base" : scene), "SpaceId");
   const request = fixtureRequest(
@@ -42,7 +44,10 @@ export async function prepare(scene: string, action: string, index: number) {
     personaId: decodeOpaqueId("attempt-player", "WorldPersonaId"),
     worldMembershipId: decodeOpaqueId("attempt-member", "WorldMembershipId"),
   };
-  const caller = { callerKind: "person", authentication: { method: "issuer-token" } } as const;
+  const caller = {
+    callerKind: "person",
+    authentication: { method: "issuer-token", issuer: "fixture", authenticatedAt: 0, expiresAt: 1 },
+  } as const;
   const alias = "shared.referee";
   const lantern = decodeOpaqueId("bellwater.lantern", "ObjectId");
   const held =
@@ -66,7 +71,7 @@ export async function prepare(scene: string, action: string, index: number) {
             ...request.authorityDecision.inputs,
             ...caller,
             ...identity,
-            grants: ["runtime:world-command"],
+            grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
           },
         },
         command: {

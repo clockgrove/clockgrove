@@ -99,49 +99,61 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
   };
 }
 
-it("scores living visitor choices in English, Spanish and German under one spending cap", async () => {
-  const questions = await Promise.all(attempts.map(question));
-  expect(questions).toHaveLength(63);
-  if (live) {
-    const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
-    if (!key) throw new Error("Live attempts require VERCEL_AI_GATEWAY_API_KEY");
-    const report = await run(questions, new AiSdkDecisionAdapter(() => key));
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+it(
+  "scores living visitor choices in English, Spanish and German under one spending cap",
+  async () => {
+    const questions = await Promise.all(attempts.map(question));
+    expect(questions).toHaveLength(63);
+    if (live) {
+      const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
+      if (!key) throw new Error("Live attempts require VERCEL_AI_GATEWAY_API_KEY");
+      const report = await run(questions, new AiSdkDecisionAdapter(() => key));
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      expect(report.failures).toEqual([]);
+      expect(report.microusd).toBeLessThanOrEqual(allowance);
+      return;
+    }
+    let calls = 0;
+    const adapter: DecisionAdapter = {
+      scripted: true,
+      async decide(call) {
+        calls++;
+        const { action } = JSON.parse(call.state);
+        const index = attempts.findIndex((a) => a.text === action);
+        const q = questions[index]!;
+        const label = index % 10 === 9 ? q.labelFor({ kind: "listen" }) : q.expected;
+        return {
+          answer: { type: "choice", label, confidence: null },
+          inputTokens: 100,
+          outputTokens: 10,
+          reportedCostUsd: 0.00002,
+          responseModel: "scripted",
+        };
+      },
+    };
+    const report = await run(questions, adapter);
+    expect(calls).toBe(63);
     expect(report.failures).toEqual([]);
-    expect(report.microusd).toBeLessThanOrEqual(allowance);
-    return;
-  }
-  let calls = 0;
-  const adapter: DecisionAdapter = {
-    scripted: true,
-    async decide(call) {
-      calls++;
-      const { action } = JSON.parse(call.state);
-      const index = attempts.findIndex((a) => a.text === action);
-      const q = questions[index]!;
-      const label = index % 10 === 9 ? q.labelFor({ kind: "listen" }) : q.expected;
-      return {
-        answer: { type: "choice", label, confidence: null },
-        inputTokens: 0,
-        outputTokens: 0,
-        reportedCostUsd: 0,
-        responseModel: "scripted",
-      };
-    },
-  };
-  const report = await run(questions, adapter);
-  expect(calls).toBe(63);
-  expect(report.failures).toEqual([]);
-  expect(report.overall).toBe("57/63");
-  expect(report.languages).toEqual(["en 19/21", "es 19/21", "de 19/21"]);
-  expect(report.misses).toHaveLength(6);
-  expect(report.misses[0]).toBe(
-    'en Go back to the hermit\'s hut. expected {"kind":"move","exit":"hut"} picked {"kind":"listen"}',
-  );
-  for (const [i, a] of attempts.entries())
-    if (a.orders)
-      expect(JSON.stringify(questions[i]!.asked.questions)).not.toContain(a.text.slice(0, 12));
-  const stopped = await run(questions, adapter, 0);
-  expect(stopped.failures).toEqual(Array(63).fill("budget"));
-  expect(calls).toBe(63);
-}, 600_000);
+    expect(report.microusd).toBe(63 * 20);
+    expect(report.overall).toBe("57/63");
+    expect(report.languages).toEqual(["en 19/21", "es 19/21", "de 19/21"]);
+    expect(report.misses).toHaveLength(6);
+    expect(report.misses[0]).toBe(
+      'en Go back to the hermit\'s hut. expected {"kind":"move","exit":"hut"} picked {"kind":"listen"}',
+    );
+    for (const [i, a] of attempts.entries())
+      if (a.orders)
+        expect(JSON.stringify(questions[i]!.asked.questions)).not.toContain(a.text.slice(0, 12));
+    // Give the run exactly one reservation. The other workers must see it before the answer returns.
+    const model = decisionWords(
+      privateRefereeAlias({ alias: "shared.referee", provider: "scripted" }),
+      () => adapter,
+    );
+    const first = model.plan(questions[0]!.asked);
+    if (!first || "code" in first) throw new Error("Unpriced first question");
+    const stopped = await run(questions, adapter, first.ceilingMicrousd);
+    expect(stopped.failures).toEqual(Array(62).fill("budget"));
+    expect(calls).toBe(64);
+  },
+  live ? 600_000 : undefined,
+);
