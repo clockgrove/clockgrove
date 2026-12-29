@@ -811,10 +811,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
     const outcome = message(result.outcome);
-    const held = outcome?.status === "refused" && personalDetailsHold({ error: outcome.code });
-    if (held || outcome?.status === "pending" || outcome?.status === "waiting") {
+    const definiteHold = outcome?.status === "refused" && personalDetailsHold({ error: outcome.code });
+    if (definiteHold || outcome?.status === "pending" || outcome?.status === "waiting") {
       // A definite hold, unlike a lost reply, proves the withheld bytes never committed.
-      await step({ step: held ? "held" : "release", holder }).catch(() => undefined);
+      await step({ step: definiteHold ? "held" : "release", holder }).catch(() => undefined);
       return result;
     }
     return keep({ result });
