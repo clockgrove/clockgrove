@@ -9,16 +9,22 @@ const command = fileURLToPath(new URL("./clockgrove-media", import.meta.url));
 export const frameLimit = 32 * 1024 * 1024;
 // RADIO_DEADLINE_MS plus the same ten seconds of overhead as the radio client.
 export const jobTimeout = 190_000;
+/** @param {string} job */
 export const isJob = (job) => job === "draw" || job === "paint" || job === "sound";
 
+/**
+ * @param {import("node:child_process").ChildProcess} child
+ * @param {(() => void) | undefined} ready
+ */
 export function watchReady(child, ready) {
-  if (!ready) return;
+  if (!ready || !child.stderr) return;
   const lines = createInterface({ input: child.stderr });
-  function onLine(line) {
+  /** @param {string} line */
+  const onLine = (line) => {
     if (line !== "READY") return;
     lines.off("line", onLine);
     ready();
-  }
+  };
   lines.on("line", onLine);
 }
 
@@ -47,11 +53,13 @@ export class FrameTooLarge extends Error {}
  * @param {import("node:stream").Readable} input
  * @param {NodeJS.ProcessEnv} credentials
  * @param {AbortSignal} signal
+ * @param {string} [executable]
  * @returns {Promise<Buffer>}
  */
-export async function runCheck(input, credentials, signal) {
+export async function runCheck(input, credentials, signal, executable) {
   signal.throwIfAborted();
   if (!isReadable(input)) throw new Error("Media input unavailable");
+  /** @type {NodeJS.ProcessEnv} */
   const env = {};
   for (const key of [
     "AI_GATEWAY_API_KEY",
@@ -63,9 +71,18 @@ export async function runCheck(input, credentials, signal) {
   ]) {
     if (credentials[key]) env[key] = credentials[key];
   }
-  return execute("check", input, env, signal);
+  return execute("check", input, env, signal, undefined, executable);
 }
 
+/**
+ * @param {string} job
+ * @param {Buffer | import("node:stream").Readable} frame
+ * @param {NodeJS.ProcessEnv} env
+ * @param {AbortSignal | undefined} signal
+ * @param {(() => void) | undefined} ready
+ * @param {string} [executable]
+ * @returns {Promise<Buffer>}
+ */
 function execute(job, frame, env, signal, ready, executable = command) {
   return new Promise((resolve, reject) => {
     const child = execFile(

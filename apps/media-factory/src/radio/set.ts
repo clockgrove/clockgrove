@@ -106,6 +106,11 @@ function plainSteps(): Float32Array {
   return samples;
 }
 
+/** Use the ready-made wind at clip length for author previews without recorded beds. */
+export function previewWind(seconds: number) {
+  return wav(noise(seconds, 11, 0.02, (t) => 0.5 + 0.3 * Math.sin(t * 1.3)));
+}
+
 /** The ready-made set, made by code: the same bytes on every start. */
 export function readySet(): SoundSet {
   const set = new Map<string, SetSound>();

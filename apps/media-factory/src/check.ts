@@ -117,6 +117,7 @@ export async function check(body: Header, file: Uint8Array, paid: Paid) {
       throw new ConfigError("filters");
     if (file.length > MAX_BYTES[kind]) return refusal("too-large");
     validateType(kind, file);
+    if (body.preview === true && body.limitMicrousd === 0) return refusal("budget");
     const checks = checksFor(providers(body), paid, () => {}, true);
     const { bytes, ...result } = await checks[kind](
       { mode, filters: { violence, hate, words } },
