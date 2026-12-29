@@ -62,7 +62,7 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
     SELECT k.tenant_id, k.world_id, p.timeline_id, p.space_id, m.principal_id,
         'membership-' || left(encode(sha256(convert_to(k.world_id || E'\n' || m.principal_id, 'UTF8')), 'hex'), 16)
           || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
-        m.persona_id,
+        clockgrove.world_player_persona(t, w, person, 'world-guest' = ANY (m.roles)),
         CASE WHEN hold = 'play' THEN m.roles WHEN hold = 'oversee' THEN array_append(m.roles, 'world-overseer')
           WHEN 'world-guest' = ANY (m.roles)
           THEN ARRAY['world-guest', 'world-watcher'] ELSE ARRAY['world-watcher'] END,

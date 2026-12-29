@@ -428,12 +428,17 @@ CREATE TABLE clockgrove_management.guest_places (
 ALTER TABLE clockgrove_management.guest_places ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_management.guest_places FORCE ROW LEVEL SECURITY;
 
--- The Management connection's other write (issue 1761): admit a guest, who has no account, of a
--- world that lets guests in as a distinct visitor of every space of one live timeline. Everything is
--- derived from h = hex(sha256(issuer || LF || subject)), so the same guest is the same visitor on
--- every admission: principal 'guest:' || h, identity 'identity-guest-' || h, persona
--- 'persona-guest-' || left(h, 16) and membership 'membership-guest-' || left(h, 16) || '-' || the
--- first 8 hex of sha256(space id).
+-- The public id follows the player through spaces and returns in just this world.
+-- Only the admission functions can derive one from the private principal.
+CREATE FUNCTION clockgrove.world_player_persona(t text, w text, person text, guest boolean) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog AS $$
+  SELECT (CASE WHEN guest THEN 'persona-guest-' ELSE 'persona-player-' END) ||
+    left(encode(sha256(convert_to(jsonb_build_array(t, w, person)::text, 'UTF8')), 'hex'), 16)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.world_player_persona(text,text,text,boolean) FROM PUBLIC;
+
+-- Admit a guest to every space of one live timeline. The management identity and
+-- principal follow the guest across worlds. Only the world persona is public.
 -- Re-admission adds only the spaces the guest still lacks; an existing membership, revoked or
 -- banned, is never touched. A pair already linked to another principal, a revoked guest, an empty
 -- or padded issuer or subject, or a world that is not ready or a timeline that is not live and
@@ -497,7 +502,13 @@ BEGIN
   END IF;
   h := encode(sha256(convert_to(guest_issuer || E'\n' || guest_subject, 'UTF8')), 'hex');
   guest := 'guest:' || h;
-  persona := 'persona-guest-' || left(h, 16);
+  -- Use the id recorded with the player's body, including on a kept-world return.
+  SELECT m.persona_id INTO persona FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id) =
+          (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
+      AND clockgrove.membership_in_force(m)
+    ORDER BY m.space_id COLLATE "C" LIMIT 1;
+  persona := coalesce(persona, clockgrove.world_player_persona(guest_tenant_id, guest_world_id, guest, true));
   -- A private world is entered from its town (28_world_entry.sql): only a guest already in it comes back.
   IF kept AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
       WHERE inside.tenant_id = guest_tenant_id AND inside.world_id = guest_world_id
