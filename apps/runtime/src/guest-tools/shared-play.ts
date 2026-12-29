@@ -27,12 +27,14 @@ import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import {
   committedOutcome,
+  enrichOutcome,
   historyOutcome,
   lookedAct,
   performedOf,
   plain,
   receiptId,
   waitingOutcome,
+  withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
@@ -440,7 +442,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return committedOutcome(value, list(result?.events), result?.commandId);
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
-    if (declined) return declined;
+    if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
     if (message(body)?.error === "place_overloaded" && !uncertain) {
       const seconds = message(body)?.retryAfterSeconds;
       return {
@@ -613,7 +615,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const words = outcome.status === "committed" ? command : undefined;
     const sent = { payload, listener };
     const committed = outcome;
-    if (words?.told) outcome = { ...outcome, text: words.told(sent) };
+    if (words?.told) outcome = enrichOutcome(outcome, { text: words.told(sent) });
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
@@ -646,13 +648,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
-      if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
+      if (words?.seen) outcome = enrichOutcome(outcome, { text: words.seen(sent, outcome, look) });
       const performed =
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)
           : undefined;
       return {
-        outcome: performed ? { ...outcome, performed } : outcome,
+        outcome: performed ? enrichOutcome(outcome, { performed }) : outcome,
         look,
         ...report,
         ...unread,
@@ -1023,11 +1025,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     )
       return result;
     const token = String(args.token);
+    // A queued command may already have been recorded before the caller recovers its answer.
+    const commandId = receiptId(outcome);
     const id =
-      operation ??
-      (typeof args.retry === "string"
-        ? sha256Hex(encoder.encode(args.retry))
-        : crypto.randomUUID());
+      typeof commandId === "string"
+        ? commandId
+        : (operation ??
+          (typeof args.retry === "string"
+            ? sha256Hex(encoder.encode(args.retry))
+            : crypto.randomUUID()));
     const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
     const { status } = outcome;
     const summary = historyOutcome(id, outcome);
