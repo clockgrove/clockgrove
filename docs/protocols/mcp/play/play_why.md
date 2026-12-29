@@ -2,7 +2,7 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_why {eventIds?, day?, gameId?, thing?, before?}`
+`play_why {eventIds?, day?, gameId?, thing?, before?, damage?}`
 
 The recorded causes of what they perceived, by default the last of it; or their score history by `gameId`, perceived changes to a `thing` or who left media.
 
@@ -18,4 +18,5 @@ alone for damage history. A fully perceived resident act can give a
 `why.explanation` in words. A trust or hesitation cue for the asking player
 marks `why` private. Each link in `why.causes` comes from the player's own
 perceptions or an act of theirs marked `you: true`. The chain stops at a
-missing link.
+missing link. Treat event ids as opaque. A scheduled act can have a guest
+citation that hides the room embedded in the journal key.

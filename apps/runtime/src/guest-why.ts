@@ -16,29 +16,30 @@ import {
   VISITOR_WRITTEN,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-
 import { sha256Hex } from "@clockgrove/kernel";
 
 // Automatic command ids can contain the partition's room, even in a departure
 // perceived elsewhere. Keep the journal key internal when citing those acts.
 const encoder = new TextEncoder();
 export function guestCitation(id: string) {
-  return id.startsWith("trusted:advance:") ? "perceived:" + sha256Hex(encoder.encode(id)) : id;
+  return /^trusted:(?:advance|continue|game):/u.test(id)
+    ? "perceived:" + sha256Hex(encoder.encode(id))
+    : id;
 }
 
 const visitorActs = new Set<string>([
   VISITOR_BROUGHT,
-  VISITOR_EXAMINED,
-  VISITOR_REPLIED,
-  VISITOR_WRITTEN,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
+  VISITOR_REPLIED,
   VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WRITTEN,
 ]);
 
 // A visitor's command can also carry a resident's reply and the effects of elapsed time.

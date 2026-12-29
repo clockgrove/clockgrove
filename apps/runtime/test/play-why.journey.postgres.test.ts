@@ -68,6 +68,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
   const act = async (action: object) => {
     const result = await run("play_act", { token, action });
     expect(result.outcome, JSON.stringify(action)).toMatchObject({ status: "committed" });
+    return result.items;
   };
   for (const args of [
     { day: 1 },
@@ -119,10 +120,16 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     expect(JSON.stringify(mine)).not.toMatch(/Private reason|Secret place|No model requested/);
   }
   expect(await open(token, await last("visitor.decision"))).toEqual([]);
-  await act({ kind: "rest", minutes: 1 });
+  const items = await act({ kind: "rest", minutes: 1 });
   const departure = await open(token, await last("character.left"));
   expect(departure).toMatchObject([{ why: { explanation: "They were making their rounds." } }]);
   expect(JSON.stringify(departure)).not.toMatch(/gallery|pilot/i);
+  expect(items).toContainEqual(
+    expect.objectContaining({ text: "Keeper leaves.", eventIds: [departure[0].eventId] }),
+  );
+  expect(await run("play_recap", { token, at: departure[0].eventId })).toMatchObject({
+    historical: true,
+  });
   expect(await open(token, departure[0].eventId)).toEqual(departure);
   expect(await open(token, await last("character.arrived"))).toEqual([]);
 });
