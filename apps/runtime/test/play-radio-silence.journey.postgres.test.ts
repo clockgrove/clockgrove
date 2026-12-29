@@ -40,7 +40,7 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
             .toBeUndefined();
         const parts = mixes.slice(start);
         expect(parts, kind).toContainEqual(expect.objectContaining({ role: "bed" }));
-        if (kind === "unfasten" || kind === "move")
+        if (args.words || kind === "move")
           expect(parts, kind).toContainEqual(expect.objectContaining({ role: "speech" }));
         expect(
           parts.filter((part) => part.role === "effect").map((part) => part.name),
