@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { passedShares } from "../../scripts/ci/nightly-tier1.mjs";
 import {
   allTierEntries,
   configTimeouts,
@@ -312,6 +313,16 @@ it("runs every tier 1 runtime file in exactly one of five shares, evenly by seco
       'if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi',
     );
   }
+  const candidate = "a".repeat(40);
+  const jobs = shares.map((index) => ({
+    name: `tier1 (${index}/5) ${candidate}`,
+    conclusion: "success",
+  }));
+  expect(passedShares(jobs, candidate)).toBe(true);
+  expect(passedShares(jobs, "b".repeat(40))).toBe(false);
+  expect(passedShares(jobs.slice(1), candidate)).toBe(false);
+  jobs[0].conclusion = "failure";
+  expect(passedShares(jobs, candidate)).toBe(false);
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
   const list = ["exec", "vitest", "list", "--filesOnly", "--json"];

@@ -10,11 +10,13 @@ import { publicationBodies } from "./red-tier-report.mjs";
 import { CLOCKGROVE_REPOSITORY } from "./world-release.mjs";
 
 const gh = (args, input) => execFileSync("gh", args, { encoding: "utf8", input }).trim();
-const api = (suffix) => JSON.parse(gh(["api", `repos/${CLOCKGROVE_REPOSITORY}/${suffix}`]));
+const api = (suffix, projection = ".") =>
+  JSON.parse(gh(["api", `repos/${CLOCKGROVE_REPOSITORY}/${suffix}`, "--jq", projection]));
 function* greenRuns(event) {
   for (let page = 1; ; page++) {
-    const { workflow_runs: runs } = api(
+    const runs = api(
       `actions/workflows/qualification.yml/runs?branch=main&event=${event}&status=success&per_page=100&page=${page}`,
+      ".workflow_runs | map({id, run_attempt, run_number, head_sha, display_title, html_url, repository: .head_repository.full_name})",
     );
     yield* runs;
     if (runs.length < 100) return;
@@ -27,17 +29,25 @@ export function passedShares(jobs, sha) {
   );
 }
 
+// Comparisons can include a large patch. Admission only needs the ancestry fields.
+const readAncestry = (suffix) =>
+  api(
+    suffix,
+    suffix.startsWith("compare/")
+      ? "{status, merge_base_commit: {sha: .merge_base_commit.sha}}"
+      : "{commit: {sha: .commit.sha}}",
+  );
 async function admit(sha) {
-  await assertCommitOnMain(api, sha);
+  await assertCommitOnMain(readAncestry, sha);
   for (const run of greenRuns("workflow_dispatch")) {
     if (
       run.display_title !== "Qualification (only tier1)" ||
-      run.head_repository?.full_name !== CLOCKGROVE_REPOSITORY
+      run.repository !== CLOCKGROVE_REPOSITORY
     )
       continue;
     const { jobs } = api(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
     if (!passedShares(jobs, sha)) continue;
-    await assertCommitOnMain(api, run.head_sha);
+    await assertCommitOnMain(readAncestry, run.head_sha);
     console.log(`Tier 1 passed for ${sha} in ${run.html_url}`);
     return;
   }
@@ -52,12 +62,13 @@ function merges(sha) {
     const range = `${run.head_sha}...${sha}`;
     const numbers = new Set();
     for (let page = 1; ; page++) {
-      const { commits } = api(`compare/${range}?per_page=100&page=${page}`);
+      const commits = api(`compare/${range}?per_page=100&page=${page}`, ".commits | map(.sha)");
       for (const commit of commits) {
-        for (const pr of api(`commits/${commit.sha}/pulls`)) {
-          if (pr.base.ref === "main" && pr.merged_at && pr.merge_commit_sha === commit.sha)
-            numbers.add(pr.number);
-        }
+        const merged = api(
+          `commits/${commit}/pulls?per_page=100`,
+          'map(select(.base.ref == "main" and .merged_at) | {number, merge_commit_sha})',
+        );
+        for (const pr of merged) if (pr.merge_commit_sha === commit) numbers.add(pr.number);
       }
       if (commits.length < 100) break;
     }
@@ -83,6 +94,7 @@ function failures() {
       directory,
     ]);
     for (const folder of readdirSync(directory)) {
+      if (!folder.startsWith(`test-timings-tier1-${id}-${attempt}-`)) continue;
       const artifact = JSON.parse(
         readFileSync(path.join(directory, folder, "timings.json"), "utf8"),
       );
@@ -105,10 +117,11 @@ function report() {
   const body = [
     `Tier 1 failed on ${sha}. Repair urgently. Other merges may continue.\n${process.env.RUN_URL}`,
   ];
-  for (const section of [merges, failures]) {
+  for (const section of [failures, merges]) {
     try {
       body.push(section(sha));
     } catch {
+      console.error(`Cannot collect ${section.name} for ${sha}`);
       body.push(`${section.name} unavailable. See run log.`);
     }
   }
