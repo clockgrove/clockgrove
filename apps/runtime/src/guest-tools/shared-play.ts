@@ -12,7 +12,7 @@ import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
-import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
+import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
 import {
@@ -191,9 +191,6 @@ class Superseded extends Error {
     super("keyed action superseded");
   }
 }
-
-/** A receipt failure must escape the fallback for unavailable world observations. */
-class ClaimCheckFailed extends Error {}
 
 /** A lost holder's command held a sensitive-looking detail, so its bytes were not kept to resend. */
 const WITHHELD = {
@@ -825,12 +822,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     } catch (failure) {
       // Another call took the claim over (this one was lost) or answered: answer as it did.
       if (failure instanceof Superseded) return settled(failure.state);
-      const error = failure instanceof ClaimCheckFailed ? failure.cause : failure;
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
       // rate and outage refusals decided nothing, so the key is released.
-      if (requestRefused(error)) return keep({ refusal: error.body });
+      if (requestRefused(failure)) return keep({ refusal: failure.body });
       await step({ step: "release", holder }).catch(() => undefined);
-      throw error;
+      throw failure instanceof ClaimCheckFailed ? failure.cause : failure;
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
     const status = message(result.outcome)?.status;
