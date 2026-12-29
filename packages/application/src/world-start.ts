@@ -3,7 +3,6 @@ import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
   DWELL_SCHEDULE_KIND,
-  jumpNamedRandomStream,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
@@ -536,20 +535,11 @@ export function startWorld(
     };
   };
   if (!asked.from || pack.fixedPrivateSeed) return store.start(build(initial));
-  const privateStart = (randomState: string): WorldStart => ({
+  // A town cursor would link future hands to another world's random state.
+  const randomState = privateStreams(initial);
+  return store.start({
     ...build(randomState),
     dealStreams: randomStreamRows(randomState),
-  });
-  if (!pack.decks) return store.start(privateStart(privateStreams(initial)));
-  return store.start({
-    ...build(initial),
-    deal(cursor) {
-      const randomState = cursor ?? privateStreams(initial);
-      let next = restoreNamedRandomState(randomState);
-      // Reserve a whole sequence for every kind of chance, including later games.
-      for (const stream of Object.keys(next)) next = jumpNamedRandomStream(next, stream);
-      return { next: serializeNamedRandomState(next), start: privateStart(randomState) };
-    },
   });
 }
 

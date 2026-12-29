@@ -40,10 +40,9 @@ pieces: ["7C", "7D", "7H"]}}` requires exactly those cards in any order.
 Combine alternatives with `any`. A goal or rule can test `{is: "player-laid",
 piece: "7C", pile: "meld"}` while that player's card remains there.
 
-Private worlds get fresh sequences for all named streams. With holdings, the town
-starts from server entropy and jumps every stream once per birth. Playing again
-in one world cannot consume the next world's deal. Repeating a start key returns
-the recorded world.
+Each private world starts every named stream independently from server entropy.
+The town and previous worlds supply no part of the next deal. Repeating a start
+key returns the recorded world.
 
 For repeatable tests set `"fixedPrivateSeed": true` on the visitor policy.
 Every private world then uses the pack's seeded streams, or the recorded streams
