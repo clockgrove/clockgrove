@@ -9,7 +9,7 @@ CREATE TABLE clockgrove.living_reports (
   report_id uuid NOT NULL,
   position bigint GENERATED ALWAYS AS IDENTITY,
   recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  operation text NOT NULL CHECK (operation IN ('play_act','play_look','not-understood')),
+  operation text NOT NULL CHECK (operation IN ('play_act','play_look','not-understood','carried-on')),
   receipt jsonb NOT NULL,
   has_words boolean NOT NULL,
   PRIMARY KEY (tenant_id,world_id,timeline_id,space_id,principal_id,report_id),
