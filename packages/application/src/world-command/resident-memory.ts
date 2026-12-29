@@ -8,7 +8,7 @@ import { LEARNED_READ_LIMIT, type WorldCommandAppend } from "./types.js";
 /** Newest first. Earlier acts in this command have no committed episode yet. */
 export function residentMemory(acting: Acting, step: WorldCommandAppend, actorId: string) {
   const { locked, perception, request } = acting;
-  if (!perception || !step.after || !perception.policy.actors.includes(actorId)) return [];
+  if (!perception || !step.state || !perception.policy.actors.includes(actorId)) return [];
   const memory: object[] = [];
   function add(p: PerceptionRecordedPayload, words?: string) {
     if (!p.perceived || p.provenance.ownerActorId !== actorId) return;
@@ -27,7 +27,7 @@ export function residentMemory(acting: Acting, step: WorldCommandAppend, actorId
     commandPerceptions(
       perception,
       locked.document.state,
-      step.after,
+      step.state,
       step.events,
       request.command.commandId,
     ).perceptions;
