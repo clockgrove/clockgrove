@@ -6,6 +6,7 @@ export interface GuestTurn {
   replay?: boolean;
   view: object;
   radio: object;
+  sourceEvents: string[];
 }
 export const guestTurns = new WeakMap<Request, GuestTurn>();
 
@@ -56,6 +57,10 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
       ],
     },
     radio,
+    // Captions can quote a recording that is no longer in the listener's view.
+    sourceEvents: list(result.items).flatMap(({ eventIds }) =>
+      Array.isArray(eventIds) ? eventIds.filter((id): id is string => typeof id === "string") : [],
+    ),
   };
 }
 

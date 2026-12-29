@@ -116,6 +116,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       containerId: "beacon.chest",
     });
     const hand = await bring("hand", "sound");
+    const heard = await act("listen", { target: hand.thing }, "visitor.play");
     const kept = await bring("kept", "sound");
     const brought = [floor, chest, hand];
     // Written on, answered with another and torn up: the replays below hold what each left.
@@ -158,7 +159,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       moment: "broadcast",
       limitMicrousd: 10,
       automatic: true,
-      things: [hand.thing],
+      sourceEvents: [heard.events[0]!.eventId],
       allowed: async () => true,
     } as const;
     const play = async () => ({ frame: Buffer.from("Words of hand"), spentMicrousd: 1 });

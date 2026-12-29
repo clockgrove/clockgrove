@@ -364,6 +364,7 @@ export async function sweepGameMedia(store: GameStore, intake: GameCleanup) {
       store.media.done(job);
     } catch {
       store.media.retry(job);
+      console.error(JSON.stringify({ event: "player-media-removal-pending", job: job.item }));
     }
   }
 }

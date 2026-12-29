@@ -106,15 +106,21 @@ CREATE OR REPLACE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABL
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   -- Share the existing page size. A concurrent bring holds the item's shared lock.
+  -- Unclaimed items never entered the journal. Retire the check directly
+  -- without ending undo for unrelated play or accumulating erased markers.
   WITH due AS (
     SELECT tenant_id,world_id,item_id FROM clockgrove.media_items
-      WHERE collect_by<=statement_timestamp() AND pg_try_advisory_xact_lock(
-        hashtextextended('media_items/' || tenant_id || '/' || world_id || '/' || item_id,1926))
-      ORDER BY collect_by LIMIT 20 FOR UPDATE SKIP LOCKED
+      WHERE collect_by<=statement_timestamp() ORDER BY collect_by LIMIT 20 FOR UPDATE SKIP LOCKED
   ), expired AS (
-    UPDATE clockgrove.media_items i SET state='erased',words=NULL,collect_by=NULL,recorded_at=statement_timestamp()
-      FROM due d WHERE (i.tenant_id,i.world_id,i.item_id)=(d.tenant_id,d.world_id,d.item_id)
-      RETURNING i.tenant_id,i.world_id,i.item_id
+    DELETE FROM clockgrove.media_items i USING due d
+      WHERE (i.tenant_id,i.world_id,i.item_id)=(d.tenant_id,d.world_id,d.item_id)
+        AND pg_try_advisory_xact_lock(hashtextextended(
+          'media_items/' || d.tenant_id || '/' || d.world_id || '/' || d.item_id,1926))
+      RETURNING i.tenant_id,i.world_id,i.item_id,i.principal_id
+  ), retired AS (
+    DELETE FROM clockgrove.player_media_checks c USING expired e
+      WHERE (c.tenant_id,c.world_id,c.job,c.sender)=(e.tenant_id,e.world_id,e.item_id::uuid,e.principal_id)
+        AND c.state IN ('file','words')
   )
   DELETE FROM clockgrove.media_uploads u USING expired e
     WHERE (u.tenant_id,u.world_id,u.item_id)=(e.tenant_id,e.world_id,e.item_id);
@@ -132,7 +138,7 @@ END $$;
 ALTER TABLE clockgrove.world_media ADD COLUMN things text[];
 DROP FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean);
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
-  job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}')
+  job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}', sources text[] DEFAULT '{}')
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean;
 BEGIN
@@ -140,6 +146,13 @@ BEGIN
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
      OR clockgrove.world_is_ready(t,w) IS NOT TRUE THEN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
+  END IF;
+  -- Resolve only the event IDs the listener perceived. No transcript or
+  -- journal content is returned or passed to the factory by this lookup.
+  IF cardinality(sources)>0 THEN
+    shown := shown || ARRAY(SELECT DISTINCT payload->>'objectId' FROM clockgrove.journal_events
+      WHERE tenant_id=t AND world_id=w AND event_id=ANY(sources)
+        AND event_type='visitor.media' AND payload ? 'mediaId');
   END IF;
   IF cardinality(shown)>0 THEN
     PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
@@ -173,7 +186,13 @@ BEGIN
   SELECT frame, busy, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
     INTO result, was_busy, active FROM clockgrove.world_media
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-  IF FOUND AND NOT was_busy AND result IS NULL AND (automatic OR active) THEN
+  IF FOUND AND cardinality(shown)>0 THEN
+    -- Two recordings can have identical words and therefore the same frame.
+    UPDATE clockgrove.world_media SET things=ARRAY(SELECT DISTINCT id FROM unnest(things || shown) id)
+      WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m
+        AND expires_at IS NULL AND NOT things @> shown;
+  END IF;
+  IF was_busy IS NOT NULL AND NOT was_busy AND result IS NULL AND (automatic OR active) THEN
     status := CASE WHEN automatic THEN 'attempted' ELSE 'pending' END;
     RETURN QUERY SELECT status, result;
     RETURN;
@@ -198,8 +217,8 @@ BEGIN
   END IF;
   RETURN QUERY SELECT status, result;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[]) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) TO clockgrove_runtime;
 
 CREATE OR REPLACE FUNCTION clockgrove.delete_media_shelf_thing(t text,w text,id text)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

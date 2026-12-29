@@ -11,6 +11,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
+import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
@@ -69,6 +70,7 @@ type Turn = {
   bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
+  sourceEvents?: readonly string[];
   board?: object;
   memory?: object;
   clip?: string;
@@ -292,29 +294,43 @@ async function render(
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
   const verb = audio ? "sound" : free ? "draw" : "paint";
+  const sources = new Set(turn.shelfPrivacy?.things);
   const input =
-    JSON.stringify({
-      look,
-      files,
-      ...(form === "radio" && { set }),
-      digest: factory.settings.digest,
-      ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
-      ...(turn.board ??
-        (turn.memory
-          ? { kind: "memory", memory: turn.memory }
-          : moments
-            ? turn.privateGame
-              ? { panels: moments }
-              : { chain: { world: scope.worldId, visitor: holder, moments } }
-            : form === "radio" && turn.radio
-              ? turn.radio
-              : { answer, ...(!audio && { before: turn.before }) })),
-      ...(audio && turn.door && { door: true }),
-      ...(!turn.privateGame &&
-        (form === "painting" || form === "pictures") &&
-        !turn.board && { living: true }),
-      ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
-    }) + "\n";
+    JSON.stringify(
+      {
+        look,
+        files,
+        ...(form === "radio" && { set }),
+        digest: factory.settings.digest,
+        ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
+        ...(turn.board ??
+          (turn.memory
+            ? { kind: "memory", memory: turn.memory }
+            : moments
+              ? turn.privateGame
+                ? { panels: moments }
+                : { chain: { world: scope.worldId, visitor: holder, moments } }
+              : form === "radio" && turn.radio
+                ? turn.radio
+                : { answer, ...(!audio && { before: turn.before }) })),
+        ...(audio && turn.door && { door: true }),
+        ...(!turn.privateGame &&
+          (form === "painting" || form === "pictures") &&
+          !turn.board && { living: true }),
+        ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
+      },
+      free
+        ? undefined
+        : (key, value: unknown) => {
+            // Replays and strip panels may predate the current view. A game play
+            // names its upload directly, while a view uses the placed object's ID.
+            if (typeof value === "string") {
+              if (key === "mediaId") sources.add(broughtObjectId(value));
+              else if (/^brought\.[a-f0-9]{32}$/u.test(value)) sources.add(value);
+            }
+            return value;
+          },
+    ) + "\n";
   let failure: string | undefined;
   async function run(qualifiedReader?: string) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
@@ -361,11 +377,7 @@ async function render(
     const scene = view && paintingScene(view, factory.settings.thingIds);
     if (form === "painting" && (!scene || automatic)) return missing();
     const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
-    // A strip or replay can still contain a thing no longer in the current view.
-    // Include the IDs in the actual factory input as well as the view's dependencies.
-    const things = [
-      ...new Set([...privacy.things, ...(input.match(/brought\.[a-f0-9]{32}/gu) ?? [])]),
-    ];
+    const things = [...sources];
     const personal =
       things.length > 0 ||
       privacy.personal ||
@@ -393,6 +405,7 @@ async function render(
     const request: PaidJob["request"] = {
       holder,
       ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
+      ...(form === "radio" && turn.sourceEvents && { sourceEvents: turn.sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",

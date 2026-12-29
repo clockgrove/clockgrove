@@ -186,10 +186,8 @@ it("keeps only the checked recording and charges the governing world's media all
         await sweepPlayerMedia(connect, port.intake.bucket);
         expect((await late()).status).toBe(404);
         expect(
-          await owner.sql(
-            `SELECT state FROM clockgrove.media_items WHERE item_id='${item}' AND words IS NULL AND times IS NULL`,
-          ),
-        ).toBe("erased");
+          await owner.sql(`SELECT count(*) FROM clockgrove.media_items WHERE item_id='${item}'`),
+        ).toBe("0");
         expect(await readdir(directory)).not.toContain(item);
         return { item, uploadId, state: "passed" as const, appealToken: undefined };
       }

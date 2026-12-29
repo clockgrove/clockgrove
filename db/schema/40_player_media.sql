@@ -148,15 +148,21 @@ CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   -- Share the existing page size. A concurrent bring holds the item's shared lock.
+  -- Unclaimed items never entered the journal. Retire the check directly
+  -- without ending undo for unrelated play or accumulating erased markers.
   WITH due AS (
     SELECT tenant_id,world_id,item_id FROM clockgrove.media_items
-      WHERE collect_by<=statement_timestamp() AND pg_try_advisory_xact_lock(
-        hashtextextended('media_items/' || tenant_id || '/' || world_id || '/' || item_id,1926))
-      ORDER BY collect_by LIMIT 20 FOR UPDATE SKIP LOCKED
+      WHERE collect_by<=statement_timestamp() ORDER BY collect_by LIMIT 20 FOR UPDATE SKIP LOCKED
   ), expired AS (
-    UPDATE clockgrove.media_items i SET state='erased',words=NULL,collect_by=NULL,recorded_at=statement_timestamp()
-      FROM due d WHERE (i.tenant_id,i.world_id,i.item_id)=(d.tenant_id,d.world_id,d.item_id)
-      RETURNING i.tenant_id,i.world_id,i.item_id
+    DELETE FROM clockgrove.media_items i USING due d
+      WHERE (i.tenant_id,i.world_id,i.item_id)=(d.tenant_id,d.world_id,d.item_id)
+        AND pg_try_advisory_xact_lock(hashtextextended(
+          'media_items/' || d.tenant_id || '/' || d.world_id || '/' || d.item_id,1926))
+      RETURNING i.tenant_id,i.world_id,i.item_id,i.principal_id
+  ), retired AS (
+    DELETE FROM clockgrove.player_media_checks c USING expired e
+      WHERE (c.tenant_id,c.world_id,c.job,c.sender)=(e.tenant_id,e.world_id,e.item_id::uuid,e.principal_id)
+        AND c.state IN ('file','words')
   )
   DELETE FROM clockgrove.media_uploads u USING expired e
     WHERE (u.tenant_id,u.world_id,u.item_id)=(e.tenant_id,e.world_id,e.item_id);

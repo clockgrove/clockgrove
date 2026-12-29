@@ -608,7 +608,7 @@ export interface MediaUploads {
     id: string,
   ): Promise<MediaUploadRow | undefined>;
   /** Acknowledge a passed item only on explicit collection, never on send. */
-  collect?(
+  collect(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     id: string,
@@ -1274,11 +1274,7 @@ export async function answerMedia(
       : { ...answer, body: { ...answer.body, appealToken: passed.appealToken } };
   }
   if (route === "collect") {
-    const row = await port.uploads((store) =>
-      store.collect
-        ? store.collect(authorization, scope, input.uploadId!)
-        : store.find(authorization, scope, input.uploadId!),
-    );
+    const row = await port.uploads((store) => store.collect(authorization, scope, input.uploadId!));
     return collected(port, authorization, scope, row);
   }
   const asked = scope as MediaDeletionScope;
