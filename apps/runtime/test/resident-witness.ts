@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, type TestContext } from "vitest";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
@@ -98,6 +99,8 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
       payload: { schemaVersion: 1, ...fields },
     });
     expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
+    if (status === 200)
+      expect(decodeCanonicalNode(answer.body), key).toMatchObject({ outcome: "committed" });
   };
   const move = (kind: string, objectId: string) =>
     act(kind + objectId, "visitor.mobility", {
