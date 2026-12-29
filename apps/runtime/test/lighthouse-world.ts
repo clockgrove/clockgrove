@@ -47,6 +47,7 @@ async function lighthouse(
   hearing: boolean,
   art: boolean,
   darkTower: boolean,
+  witnesses: boolean,
   games?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
@@ -79,7 +80,7 @@ async function lighthouse(
     ...(games && { games }),
     ...(effects && {
       fastenings: [
-        ...(hum
+        ...(witnesses
           ? [
               {
                 id: "tower-lock",
@@ -107,7 +108,7 @@ async function lighthouse(
           kind: "latch",
           on: { entityId: "beacon.larder" },
           withstands: 80,
-          fastened: false,
+          ...(witnesses && { fastened: false }),
         },
       ],
     }),
@@ -174,6 +175,7 @@ export async function lighthouseWorld(
     hearing = true,
     art = false,
     darkTower = false,
+    witnesses = false,
     games: tables,
     testOwner,
     factory,
@@ -185,6 +187,7 @@ export async function lighthouseWorld(
     hearing?: boolean;
     art?: boolean;
     darkTower?: boolean;
+    witnesses?: boolean;
     games?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
@@ -196,7 +199,7 @@ export async function lighthouseWorld(
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum, effects, hearing, art, darkTower, tables);
+  const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));

@@ -11,7 +11,7 @@ import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { visitorView } from "../visitor/bodies.js";
 import { VISITOR_SENSE } from "../visitor/events.js";
-import type { FasteningPayload } from "../visitor/families/fastening.js";
+import type { FasteningPayload } from "../visitor/families.list.js";
 import { followingEvent } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 

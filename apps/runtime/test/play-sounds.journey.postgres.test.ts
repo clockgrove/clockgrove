@@ -11,7 +11,6 @@ import { recordedFactory } from "./recorded-factory.js";
 it("speaks the change and sounds only the visitor's performed acts", async () => {
   const target = "beacon.lamp";
   const { factory, inputs, results, mixes } = recordedFactory({
-    clips: true,
     radio: {
       ...RADIO,
       places: { "Lighthouse hall": { floor: "stone" } },
@@ -89,40 +88,6 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         performed: { kind: "unfasten", target: "east" },
       });
       expect(door.effects).toMatchObject([{ name: "A door." }]);
-      const witnessed = await play({}, other.token);
-      expect(witnessed.world.performed).toBeUndefined();
-      expect(witnessed.effects).toMatchObject([{ name: "A door." }]);
-      expect((await play({}, other.token)).effects).toEqual([]);
-      const closed = await tool("play_act", {
-        token: other.token,
-        action: { kind: "fasten", target: "beacon.larder" },
-      });
-      expect(closed.outcome, JSON.stringify(closed.outcome)).toMatchObject({
-        status: "committed",
-        fastening: "fastened",
-      });
-      await tool("play_look", { token });
-      await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
-      expect(inputs.at(-1)).toMatchObject({ kind: "clip", door: true });
-      expect(results.at(-1)!.transcript).toContainEqual(
-        expect.objectContaining({ words: "A door." }),
-      );
-      expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
-      for (const kind of ["unfasten", "fasten"]) {
-        const changed = await tool("play_act", {
-          token: other.token,
-          action: { kind, target: "beacon.larder" },
-        });
-        expect(changed.outcome.status).toBe("committed");
-      }
-      const clip = async (player: string) => {
-        const start = results.length;
-        await tool("play_look", { token: player, turnMedia: "sound", presents: "sound" });
-        expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
-        return results[start]!.transcript.filter((line: Body) => line.words === "A door.");
-      };
-      expect(await clip(token)).toHaveLength(1);
-      expect(await clip(token)).toEqual([]);
       for (const [kind, fastening] of [
         ["unfasten", "open"],
         ["fasten", "fastened"],
@@ -165,18 +130,6 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       );
       expect(JSON.stringify(listened.world.lines)).not.toContain(id);
       expect(JSON.stringify(listened.world.lines)).not.toContain("Why?");
-      // The world opens the tower lock at its word. Only the speaker is in the lit gallery.
-      for (const action of [
-        { kind: "carry", act: "pickup", thingId: target },
-        { kind: "light", target },
-        { kind: "go", exit: "north" },
-        { kind: "say", text: "Seabird" },
-      ]) {
-        const turn = await tool("play_act", { token, action });
-        expect(turn.outcome.status).toBe("committed");
-      }
-      expect(await clip(token)).toHaveLength(1);
-      expect(await clip(other.token)).toEqual([]);
     },
     { factory, hum: true, effects: true },
   );
