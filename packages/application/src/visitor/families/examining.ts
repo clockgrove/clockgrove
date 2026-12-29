@@ -9,7 +9,7 @@ import {
   type SpeechSource,
   validSpeechText,
   visitorDark,
-  visitorSight,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -97,7 +97,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       : undefined;
   },
   offers({ things, people, personaId, place, policy, state, spaceId, act }) {
-    const visible = visitorSight(policy, spaceId, state, act.senses).visible;
+    const visible = visitorRoomSight(policy, spaceId, state, act.senses).visible;
     const targets = [
       ...things,
       { id: "here", name: place.name },

@@ -129,13 +129,13 @@ export const tradesFamily: VisitorFamily<"trades"> = {
     ];
     const map = handsMap(act.installed);
     const limit = (thing: ReturnType<typeof heldAmounts>[number]) =>
-      countedHandle(map, state, act, thing) ? thing.resource!.quantity : Number.MAX_SAFE_INTEGER;
+      countedHandle(map, state, act, thing) ? thing.resource!.quantity : undefined;
     const held = (kind: string) => {
       const plot = visitorTradeHolder(behavior, state, personaId, kind);
       const store = plot && state.entities.find(({ objectId }) => objectId === plot.objectId);
       if (store) return store.resource?.quantity;
       const thing = heldAmounts(act.current, personaId, kind)[0];
-      return thing && limit(thing);
+      return thing ? limit(thing) : 1;
     };
     const given = (kind: string, most: number) =>
       ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
@@ -172,17 +172,17 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       const { kind } = resource!;
       const name = nameOf(objectId);
       return name !== undefined && visitorTradeHolder(behavior, state, personaId, kind)
-        ? [{ objectId, name, kind, quantity: limit(thing) }]
+        ? [{ objectId, name, kind, quantity: limit(thing) ?? Number.MAX_SAFE_INTEGER }]
         : [];
     });
     const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
         goodsOf(personaId).flatMap((give) => {
-          const most = held(give) ?? 1;
+          const most = held(give);
           // What cannot be split is offered all together, so its quantity is not theirs to say.
           const whole = declared(give)?.splits === false;
-          if (whole && most === Number.MAX_SAFE_INTEGER) return [];
+          if (whole && most === undefined) return [];
           return goodsOf(id)
             .filter((want) => want !== give)
             .flatMap((want) => {
@@ -191,7 +191,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
                 to: id,
                 give,
                 want,
-                ...(whole && { giveQuantity: most }),
+                ...(whole && most !== undefined && { giveQuantity: most }),
               } as const;
               // Who may trade with whom does not turn on the amounts, except what one has to give.
               if (!decideTrade(act, { giveQuantity: 1, ...some, wantQuantity: 1 }).ok) return [];
@@ -203,7 +203,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
                   { action: some },
                   {
                     ...(!whole && {
-                      giveQuantity: given(give, most),
+                      giveQuantity: given(give, most ?? Number.MAX_SAFE_INTEGER),
                     }),
                     wantQuantity: asked(want),
                   },
@@ -236,7 +236,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         const bought = theirs.flatMap((want) =>
           goodsOf(personaId).map((give) => ({
             some: { kind: "trade-offer", to: id, give, want: want.objectId } as const,
-            asks: { giveQuantity: given(give, held(give) ?? 1) },
+            asks: { giveQuantity: given(give, held(give) ?? Number.MAX_SAFE_INTEGER) },
             says: says(`some of your ${unitsOf(give)}`, want.name),
           })),
         );

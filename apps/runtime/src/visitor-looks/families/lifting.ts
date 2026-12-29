@@ -13,7 +13,7 @@ import {
   sensesOf,
   visitorItem,
   visitorItemById,
-  visitorSight,
+  visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { recognisesVisitorsAt } from "../../scene-perceptions.js";
@@ -105,7 +105,7 @@ export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
           policy,
           room,
           { personaId, senses },
-          visitorSight(policy, room.id, state, senses).visible,
+          visitorRoomSight(policy, room.id, state, senses).visible,
         )
       : [];
     const held =
@@ -146,7 +146,7 @@ export const liftingLookFamily: Omit<LookFamily<"lifting">, "looks"> & {
         const { personaId } = visitor;
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
-        const { visible: lit } = visitorSight(policy, view.spaceId, state, observer.senses);
+        const { visible: lit } = visitorRoomSight(policy, view.spaceId, state, observer.senses);
         const recognise =
           lit && recognisesVisitorsAt(state, resources, view.spaceId, personaId, "sight");
         const seen = (id: string) => {

@@ -13,7 +13,7 @@ import {
   PENDING_LIFT,
   pendingLift,
   peopleToLift,
-  visitorSight,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
@@ -143,7 +143,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             policy,
             act,
             objectId,
-            visitorSight(map, act.spaceId, state, act.senses).visible,
+            visitorRoomSight(map, act.spaceId, state, act.senses).visible,
           );
           const by = others.find(({ person }) =>
             sameHolder(invitation(lift, lifter.person)?.by ?? bearers[0]!, person),

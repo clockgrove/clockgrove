@@ -9,7 +9,7 @@ import type { VisitorMap } from "./map.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
-import { type lookAsVisitor, UNSEEN, visitorSight, waysToTry } from "./scene.js";
+import { type lookAsVisitor, UNSEEN, visitorRoomSight, waysToTry } from "./scene.js";
 import { touchDescription } from "./thing-readings.js";
 import {
   nameReading,
@@ -65,7 +65,7 @@ export function livingLook(read: Read): LivingScene {
     view: base,
     sight: { policy, possessions, observer },
   } = read;
-  const { visible, sightless } = visitorSight(policy, base.spaceId, state, observer.senses);
+  const { visible, sightless } = visitorRoomSight(policy, base.spaceId, state, observer.senses);
   const senses = visitorBodySenses(policy);
   const sight = !sightless;
   const light = !visible

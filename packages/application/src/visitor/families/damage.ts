@@ -8,7 +8,7 @@ import {
   perceiveDamage,
   recordDiscovery,
   substance,
-  visitorSight,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
@@ -111,7 +111,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         ? [...solid, ...things.filter((t) => isCharacter(t.entity) && !solid.includes(t))]
         : solid;
     const blows =
-      steps?.blow && visitorSight(map, act.spaceId, act.state, act.senses).visible
+      steps?.blow && visitorRoomSight(map, act.spaceId, act.state, act.senses).visible
         ? solid
             .filter((t) => t.held)
             .flatMap((tool) =>

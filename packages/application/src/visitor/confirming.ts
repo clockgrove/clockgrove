@@ -6,7 +6,7 @@ import {
   type VisitorUseTransition,
   visitorInView,
   visitorItemById,
-  visitorSight,
+  visitorRoomSight,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
@@ -132,7 +132,7 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   if (!notices.some(({ change }) => change.to === "fallen")) return [];
   const { state, spaceId, senses } = act;
   const policy = { ...act.policy, ...(act.installed.facts && { facts: act.installed.facts }) };
-  if (!visitorSight(policy, spaceId, state, senses).visible) return [];
+  if (!visitorRoomSight(policy, spaceId, state, senses).visible) return [];
   const visible = visitorInView(policy, act.current, act, spaceId);
   const name = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);

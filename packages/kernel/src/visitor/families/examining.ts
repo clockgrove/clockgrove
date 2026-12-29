@@ -14,7 +14,7 @@ import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
-import { visitorSight } from "../scene.js";
+import { visitorRoomSight } from "../scene.js";
 import { declaredFacts, type ExaminedFact, placeElementFacts } from "../sensed-facts.js";
 import {
   EXAMINATION_SENSES,
@@ -142,7 +142,7 @@ function surroundings(
   sense?: ExaminationSense,
 ) {
   const { spaceId, personaId } = visitor;
-  const { visible, unseenName } = visitorSight(policy, spaceId, current.state, visitor.senses);
+  const { visible, unseenName } = visitorRoomSight(policy, spaceId, current.state, visitor.senses);
   const bodySenses = visitorBodySenses(policy);
 
   const available = selected(

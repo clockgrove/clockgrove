@@ -62,7 +62,7 @@ export const isSightless = (policy: Pick<VisitorMap, "bodySenses">): boolean =>
   !visitorBodySenses(policy).includes("sight");
 
 /** What sight tells this visitor here, before any one act selects a sense. */
-export function visitorSight(
+export function visitorRoomSight(
   policy: VisitorMap,
   spaceId: string,
   state: WorldState,
@@ -130,7 +130,7 @@ export function observedPlace(
 ): VisitedPlace | undefined {
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
-  const { visible, unseenName } = visitorSight(policy, spaceId, state, visitor.senses);
+  const { visible, unseenName } = visitorRoomSight(policy, spaceId, state, visitor.senses);
   const dark = !visible;
   const prior = dark
     ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
@@ -177,7 +177,7 @@ function look(
     sightless,
     visible: sees,
     unseenName,
-  } = visitorSight(policy, anchor, state, visitor?.senses);
+  } = visitorRoomSight(policy, anchor, state, visitor?.senses);
   const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && !sees)
     return {
