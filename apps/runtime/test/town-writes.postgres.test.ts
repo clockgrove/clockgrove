@@ -68,11 +68,12 @@ it("counts private writes for the witness and listener but none for a distant re
       expect(tell.value.status).toBe("committed");
       const report = await townWrites(sql, residents, end);
       expect(report.byResident).toEqual({
-        [traveller(0)]: { physical: 0, cognitive: 3, episodes: 1, total: 3 },
-        [traveller(1)]: { physical: 3, cognitive: 4, episodes: 1, total: 7 },
+        [traveller(0)]: { physical: 5, cognitive: 3, episodes: 0, total: 8 },
+        [traveller(1)]: { physical: 0, cognitive: 4, episodes: 1, total: 4 },
         [traveller(2)]: { physical: 0, cognitive: 0, episodes: 0, total: 0 },
       });
-      expect(report.total).toBe(report.shared + 3);
+      expect(report.cognitive).toBe(7);
+      expect(report.total).toBe(report.shared + 12);
       expect((await townWrites(sql, residents, end + day)).total).toBe(0);
     });
   });
