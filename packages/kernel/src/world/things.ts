@@ -28,6 +28,11 @@ export function gestatingCount(state: WorldState) {
 export function active(entity: WorldEntity): boolean {
   return entity.lifecycle === undefined || entity.lifecycle.status === "active";
 }
+/** A consumed thing stays in the world but cannot take part in an exchange. */
+export function availableForExchange(entity: WorldEntity): boolean {
+  return active(entity) && !entity.useCondition?.consumed;
+}
+
 export function entityPath(state: WorldState, entity: WorldEntity): string {
   return `state.entities[${state.entities.indexOf(entity)}]`;
 }

@@ -1,6 +1,6 @@
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import { effectiveCognition } from "../systems/utility/score.js";
-import { active } from "./things.js";
+import { active, availableForExchange } from "./things.js";
 
 /** The seller's standing terms, recomputed from the same snapshot that a payment checks. */
 // package-export
@@ -14,13 +14,7 @@ export function shopPrice(
   const { actorId, unitPrice, pricing } = listing;
   const seller = state.entities.find((row) => row.objectId === actorId);
   const stock = state.entities.find((row) => row.objectId === stockId);
-  if (
-    !seller ||
-    !active(seller) ||
-    !stock?.resource ||
-    !active(stock) ||
-    stock.useCondition?.consumed
-  )
+  if (!seller || !active(seller) || !stock?.resource || !availableForExchange(stock))
     return undefined;
   const terms = { actorId, stockId, available: stock.resource.quantity, unitPrice };
   if (!pricing) return { ...terms, reason: "That is my posted price." };
