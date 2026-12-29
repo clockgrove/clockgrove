@@ -4,6 +4,8 @@
 // test-reason: Two players, journal replay and metered factory commands share a PostgreSQL world.
 import { expect, it } from "vitest";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+// @ts-expect-error -- repository-local database helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
 import { guestScope, guestWorlds, pair } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -142,14 +144,14 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
   expect(JSON.stringify(inputs[0])).not.toContain(axe);
   if (!strip || !("image" in strip)) throw new Error("Missing strip");
   expect(Buffer.from(strip.image.data, "base64").includes("trainedAlgorithmicMedia")).toBe(true);
+  const tools = await database.discoverPostgresTools();
   const charge = async () =>
     Number(
-      (
-        await fixture!.runtime.query(
-          "SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'",
-          [],
-        )
-      ).rows[0]?.charged_microusd,
+      await database.psqlQuery(
+        tools,
+        fixture!.environment,
+        "SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'",
+      ),
     );
   const paid = await charge();
   expect(paid).toBeGreaterThan(0);
