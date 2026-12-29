@@ -134,6 +134,7 @@ it("paints only missing living scenes and repaints one by place or key", async (
       {
         manifest: JSON.parse(Buffer.from(source.manifest).toString()),
         resources: source.resources,
+        dependencyArtifacts: [],
       },
       (policy) => ({
         ...policy,
