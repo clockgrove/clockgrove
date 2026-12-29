@@ -604,7 +604,8 @@ const walking = {
 const guest = ["runtime:world-command", "runtime:world-observe"];
 
 it("counts unjoined observers in the speaker's room across a shared partition", async () => {
-  await play(walking, async (played) => {
+  const visitors = { ...walking.visitors, entrySpaceId: room(1) };
+  await play({ ...walking, visitors }, async (played) => {
     const { sql, scopeOf, provisioned } = played;
     await using live = await liveRuntime(played);
     const { tenantId, worldId, timelineId } = scopeOf(room(0));
@@ -621,16 +622,24 @@ it("counts unjoined observers in the speaker's room across a shared partition", 
         .split("\n")
         .at(-1);
     await done(live.submit(room(0), "in", "visitor.join", {}));
+    const move = (exit: string) =>
+      played
+        .revisionOf(0)
+        .then((revision) => done(live.submit(room(0), exit, "visitor.move", { exit }, revision)));
+    await move("back");
     expect(await watched()).toBe("f");
-    await done(
-      live.submit(room(0), "on", "visitor.move", { exit: "on" }, await played.revisionOf(0)),
-    );
+    await move("on");
     expect(await watched()).toBe("t");
     await done(live.submit(room(0), "out", "visitor.leave", {}));
     await live.join(room(1), "away", guest);
     await done(live.submit(room(1), "back", "visitor.join", {}));
+    await sql(
+      "UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE principal_id='other'",
+    );
     expect(await watched(1)).toBe("f");
     await live.join(room(0), "also-home", ["runtime:world-observe"], "other");
+    expect(await watched(1)).toBe("f");
+    await sql("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE principal_id='other'");
     expect(await watched(1)).toBe("t");
   });
 }, 60_000);
