@@ -611,6 +611,7 @@ it.each(["steady", "lift", "free"])(
     const map = {
       ...CARRYING,
       carrying: true,
+      entities: [{ id: "cup", name: "Cup", description: "A cup" }],
       facts: [{ subject: "beam", fact: "size", value: "armful" }],
     } as unknown as InstalledMap;
     const visitor = {
