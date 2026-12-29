@@ -27,16 +27,27 @@ it("limits the roster and passes to current stays and records successful carry-o
   expect(await roster(ben.token)).toEqual([leader, second, third]);
   const watch = await play("play_invite", { token: start.token, kind: "watch" });
   const watcher = await play("play_join", { invitation: watch.invitation });
-  const outside = async (token: string) => {
+  const noRoster = async (token: string) => {
     const answer = await call("play_look", { token, roster: true });
     expect(answer.error).toBe(true);
     expect(answer.value).not.toHaveProperty("roster");
+  };
+  const outside = async (token: string) => {
+    await noRoster(token);
     expect((await call("make_pass", { token })).value).toMatchObject({
       status: 403,
       error: "pass-refused",
     });
   };
-  await outside(watcher.token);
+  await noRoster(watcher.token);
+  const town = await play("play_join", { name: "Pat" });
+  expect(await roster(town.token)).toEqual([{ id: town.personaId, name: "Pat", leader: false }]);
+  const bound = await poster(world.origin)(
+    "/v1/private-games/guest",
+    { world: start.world },
+    town.token,
+  );
+  await outside(((await bound.json()) as { token: string }).token);
   const issue = async (token: string) => (await play("make_pass", { token })).pass;
   const refuse = async (pass: string) =>
     expect((await call("use_pass", { pass, endOld: true })).value).toEqual({
@@ -61,7 +72,6 @@ it("limits the roster and passes to current stays and records successful carry-o
   await play("play_remove", { token: ada.token, personId: ben.personaId });
   await outside(ben.token);
   await refuse(removed);
-  const town = await play("play_join", { name: "Pat" });
   const pass = await issue(town.token);
   const carried = await play("use_pass", { pass });
   expect(carried.personaId).toBe(town.personaId);

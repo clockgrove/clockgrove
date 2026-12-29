@@ -20,10 +20,11 @@ export async function playerStay(
     connect((client) =>
       withClientTransaction(client, { authorization }, () => client.query(sql, values)),
     );
-  const { rows } = await query("SELECT * FROM clockgrove.player_stay($1,$2,$3)", [
+  const { rows } = await query("SELECT * FROM clockgrove.player_stay($1,$2,$3,$4)", [
     tenantId,
     worldId,
     timelineId,
+    spaceId,
   ]);
   const current = rows[0] as { id: string; stay: string } | undefined;
   if (!current) return undefined;

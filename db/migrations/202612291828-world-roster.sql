@@ -74,15 +74,30 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.world_roster(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.world_roster(text,text,text) TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.player_stay(t text, w text, tl text)
+CREATE FUNCTION clockgrove.player_stay(t text, w text, tl text, place text)
 RETURNS TABLE(id text, stay text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT persona_id, latest::text
-  FROM clockgrove.world_players(t,w,tl,clockgrove.runtime_principal_id())
-  WHERE principal_id=clockgrove.runtime_principal_id() AND latest IS NOT NULL
+  WITH member AS (
+    SELECT m.* FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id)=(t,w,tl,place)
+      AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+  )
+  SELECT p.persona_id, p.latest::text
+  FROM clockgrove.world_players(t,w,tl,clockgrove.runtime_principal_id()) p
+  JOIN member m USING (principal_id,persona_id)
+  WHERE p.latest IS NOT NULL AND 'runtime:world-command'=ANY(m.grants)
+  UNION ALL
+  -- An invited watcher can resume observation only for the same watch membership.
+  SELECT m.persona_id, 'watch:' || extract(epoch FROM m.committed_at)::text
+  FROM member m
+  JOIN clockgrove_birth.kept_worlds k USING (tenant_id,world_id)
+  JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+  WHERE clockgrove.has_runtime_context(t) AND NOT k.surrendered AND l.kind='live' AND l.state='active'
+    AND 'world-watcher'=ANY(m.roles) AND 'runtime:world-observe'=ANY(m.grants)
+    AND NOT ('runtime:world-command'=ANY(m.grants))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.player_stay(text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.player_stay(text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.player_stay(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.player_stay(text,text,text,text) TO clockgrove_runtime;
 
 ALTER TABLE clockgrove.living_reports DROP CONSTRAINT living_reports_operation_check,
   ADD CONSTRAINT living_reports_operation_check CHECK (operation IN ('play_act','play_look','not-understood','carried-on'));
