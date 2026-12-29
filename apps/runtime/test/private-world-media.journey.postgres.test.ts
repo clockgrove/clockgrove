@@ -45,6 +45,8 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       room(false),
       art.readings.board,
       room(true),
+      art.readings.board,
+      room(true),
       room(false),
       room(true),
     ],
@@ -124,7 +126,14 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
       expect((await collect("radio", true)).content).toEqual(radio.content);
       expect(inputs).toHaveLength(5);
-      for (const kind of ["pickup", "drop", "pickup"])
+      await call(origin, "/" + gameId + "/act", token, {
+        kind: "pickup",
+        objectId: "beacon.hammer",
+      });
+      const pickup = await collect("painting");
+      expect(pickup.content[2].text).toContain("Since your last look: you took Hammer");
+      expect(inputs.at(-1)?.before.turn).toBe(0);
+      for (const kind of ["drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
       const panels = await collect("strip");
       expect(panels.content[1]?.type, JSON.stringify(results.at(-1))).toBe("image");
@@ -146,7 +155,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
         true,
       ]);
       expect(panels.content).toEqual(strip.content);
-      expect(inputs).toHaveLength(6);
+      expect(inputs).toHaveLength(8);
       await call(origin, "/" + gameId + "/act", token, { kind: "drop", objectId: "beacon.hammer" });
       for (const mcp of [false, true]) {
         const again = await collect("painting", mcp);

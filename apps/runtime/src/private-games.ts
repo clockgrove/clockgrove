@@ -1697,9 +1697,7 @@ export function openPrivateGames(options: {
                 ...(clip && { clip }),
                 automatic: asked === "radio",
                 privateGame: true,
-                ...(asked === "painting" &&
-                  saved &&
-                  paintingHistory(saved.journal, viewer, answer)),
+                bandHistory: () => saved && paintingHistory(saved.journal, viewer, answer),
                 story: async () => saved && privatePanels(saved.journal, viewer, answer),
               },
               asked,

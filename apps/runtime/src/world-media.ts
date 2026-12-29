@@ -64,6 +64,7 @@ type Turn = {
   answer: object;
   before?: object;
   seen?: readonly string[];
+  bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
   board?: object;
@@ -258,7 +259,7 @@ async function render(
               : { chain: { world: scope.worldId, visitor: holder, moments } }
             : form === "radio" && turn.radio
               ? turn.radio
-              : { answer, ...(!audio && { before: turn.before, seen: turn.seen }) })),
+              : { answer, ...(!audio && { before: turn.before }) })),
       ...(audio && turn.door && { door: true }),
       ...(!turn.privateGame &&
         (form === "painting" || form === "pictures") &&
@@ -389,7 +390,8 @@ export async function paintWhy(
 
 /** The band has its own free command deadline. A failed draw cannot erase a paid result. */
 async function turnBand(factory: WorldMedia, turn: Turn) {
-  const { answer, before, seen } = turn;
+  const { answer } = turn;
+  const { before, seen } = turn.bandHistory?.() ?? turn;
   const words = bandText(
     pictureAnswer(answer),
     before === undefined ? undefined : pictureAnswer(before),
