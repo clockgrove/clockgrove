@@ -13,7 +13,7 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
       decodeSeen(seen),
     );
     if (!view) return "nothing";
-    band = describeBand(view, current.lightLeft,current.changes);
+    band = describeBand(view, current.lightLeft, current.changes);
   } catch {
     return "invalid";
   }

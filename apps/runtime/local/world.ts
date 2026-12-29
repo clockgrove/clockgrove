@@ -7,7 +7,7 @@
 // owner moves it forward on command through the local-only advance route (issue 679), which runs the
 // alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
-import { pictureSettings } from "../../../infra/media-factory.js";
+
 import { createHash, randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -35,6 +35,7 @@ import {
   VISITOR_POLICY_TYPE,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
+import { pictureSettings } from "../../../infra/media-factory.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
@@ -732,11 +733,11 @@ export async function runLocalWorld(
         const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
         const mediaSettings = rawMedia && {
           ...rawMedia,
-          ...pictureSettings(rawMedia.look as Record<string,unknown>|undefined,rawMedia.files),
+          ...pictureSettings(rawMedia.look as Record<string, unknown> | undefined, rawMedia.files),
         };
         const serve = async (port: number) => {
           if (media && options.mediaFactory) {
-            const settings=mediaSettings!;
+            const settings = mediaSettings!;
             // Node can use the runtime login directly, without the Worker loopback bridge.
             const url = adminConnection(fixture.environment);
             privateMedia = {

@@ -80,7 +80,11 @@ export function changesIn(since: NonNullable<View["since"]>, light: Light): stri
 }
 
 /** The words beside each token in the band, in reading order. */
-export function describeBand(view: View, light: PrivateGameAnswer["lightLeft"], events?:PrivateGameAnswer["changes"]) {
+export function describeBand(
+  view: View,
+  light: PrivateGameAnswer["lightLeft"],
+  events?: PrivateGameAnswer["changes"],
+) {
   const rows: { words: string; key: string; fallback?: string }[] = view.carried.map((item, i) => ({
     words: `${i === 0 ? "You carry: " : ""}${seen(item)}${i === view.carried.length - 1 ? "." : ","}`,
     key: `thing:${item.id}`,
@@ -95,10 +99,13 @@ export function describeBand(view: View, light: PrivateGameAnswer["lightLeft"], 
       fallback: source?.lit ? "thing.lit" : "thing",
     });
   }
-  const updates=[...(view.since?changesIn(view.since,view.light):[]),...(events??[]).map(event=>event.text)];
+  const updates = [
+    ...(view.since ? changesIn(view.since, view.light) : []),
+    ...(events ?? []).map((event) => event.text),
+  ];
   if (view.since || updates.length)
     rows.push({
-      words: `Since your last look: ${list(updates,"nothing changed")}.`,
+      words: `Since your last look: ${list(updates, "nothing changed")}.`,
       key: "you",
     });
   return { rows, alt: rows.map((row) => row.words).join(" ") };
@@ -111,5 +118,5 @@ export function bandText(
   seen?: readonly string[],
 ): string {
   const view = buildView(answer, before, seen);
-  return view ? describeBand(view, answer.lightLeft,answer.changes).alt : "";
+  return view ? describeBand(view, answer.lightLeft, answer.changes).alt : "";
 }

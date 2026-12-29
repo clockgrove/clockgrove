@@ -65,17 +65,18 @@ export function words(text: string): string {
 
 export function factsOf(scene: PaintingScene): Facts {
   const pieces: PaintPiece[] = [
-    {kind:"place",words:words(scene.place)},
-    ...scene.ways.map(way=>({kind:"way" as const,words:words(way)})),
-    ...scene.things.map(({name,lit,holder,count})=>({
-      kind:"thing" as const, words:words(name),
-      ...(lit!==undefined && {lit}),
-      ...(holder!==undefined && {holder:words(holder)}),
-      ...(count!==undefined && {number:count}),
+    { kind: "place", words: words(scene.place) },
+    ...scene.ways.map((way) => ({ kind: "way" as const, words: words(way) })),
+    ...scene.things.map(({ name, lit, holder, count }) => ({
+      kind: "thing" as const,
+      words: words(name),
+      ...(lit !== undefined && { lit }),
+      ...(holder !== undefined && { holder: words(holder) }),
+      ...(count !== undefined && { number: count }),
     })),
-    ...scene.people.map(({name})=>({kind:"person" as const,words:words(name)})),
+    ...scene.people.map(({ name }) => ({ kind: "person" as const, words: words(name) })),
   ];
-  return {light:scene.light,pieces};
+  return { light: scene.light, pieces };
 }
 
 const LIGHT_WORDS: Record<Light, string> = {
@@ -98,9 +99,7 @@ function line(piece: PaintPiece): string {
         ? ", a light, burning"
         : ", a light, not burning, with no flame and no glow";
   const number =
-    piece.number === undefined
-      ? ""
-        : `, painted once with the number ${piece.number} beside it`;
+    piece.number === undefined ? "" : `, painted once with the number ${piece.number} beside it`;
   const holder = piece.holder === undefined ? "" : `, in or on the piece "${piece.holder}"`;
   return `- ${KIND_WORDS[piece.kind]} "${piece.words}"${state}${holder}${number}`;
 }
@@ -133,7 +132,7 @@ function piecesFor(scene: PaintingScene, look: Look): string[] {
   const keys = new Set<string>([`place.${scene.light}`]);
   if (scene.ways.length > 0) keys.add("place.near");
   for (const person of scene.people) keys.add(`person.${person.kind}`);
-  for(const thing of scene.things) keys.add(thing.piece);
+  for (const thing of scene.things) keys.add(thing.piece);
   for (const place of [scene.place, ...scene.ways]) {
     const sign = look.places.get(place)?.sign;
     if (sign !== undefined) keys.add(sign);
@@ -153,7 +152,10 @@ export async function paintRequest(
     role: "layout",
     label: "the drawn picture of this moment",
     mediaType: "image/png",
-    bytes: await png({ bytes: new TextEncoder().encode(sceneLayout(scene, look)), type: "image/svg+xml" }),
+    bytes: await png({
+      bytes: new TextEncoder().encode(sceneLayout(scene, look)),
+      type: "image/svg+xml",
+    }),
   };
   const pieces: MakeReference[] = [];
   for (const key of look === undefined ? [] : piecesFor(scene, look).slice(0, MAX_PIECES)) {
@@ -165,8 +167,8 @@ export async function paintRequest(
     kind: "image",
     prompt: [
       factsPrompt(factsOf(scene)),
-      ...scene.things.map(({name,piece})=>`Draw "${name}" with ${piece}.`),
-      ...scene.people.map(({name,kind})=>`Draw "${name}" as a ${kind}.`),
+      ...scene.things.map(({ name, piece }) => `Draw "${name}" with ${piece}.`),
+      ...scene.people.map(({ name, kind }) => `Draw "${name}" as a ${kind}.`),
     ].join("\n"),
     ...(look === undefined ? {} : { style: look.style }),
     references: [layout, ...pieces],

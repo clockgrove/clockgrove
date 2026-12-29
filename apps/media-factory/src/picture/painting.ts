@@ -2,8 +2,9 @@
 // picture of its moment, is read back by a second model and is sent only when code finds the reading
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
 // so it spends from the owner's one budget.
-import { paintingScene, paintingKey, type PaintingScene } from "@clockgrove/contracts";
+
 import { AnswerHistory, describeBand, LIGHT, type PrivateGameAnswer } from "@clockgrove/client";
+import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import type { MakingJobs as Desk, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
@@ -107,7 +108,9 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   const { desk, look, shelf } = deps;
   // A painting for another style is another painting: the style and every piece name the look.
   const lookDigest = digestOf(look);
-  const thingIds = [...(look?.pieces.keys()??[])].filter(k=>k.startsWith("thing:")).map(k=>k.slice(6));
+  const thingIds = [...(look?.pieces.keys() ?? [])]
+    .filter((k) => k.startsWith("thing:"))
+    .map((k) => k.slice(6));
   const check = createCheck<Form>({
     ...(deps.qualification && { qualification: deps.qualification }),
     desk,
@@ -142,16 +145,18 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     signal: AbortSignal,
   ): Promise<Shown> {
     if (view.light === "dark") return dark;
-    const scene=paintingScene(answer,thingIds);
-    if(!scene) return dark;
+    const scene = paintingScene(answer, thingIds);
+    if (!scene) return dark;
     let facts: Facts;
     try {
       facts = factsOf(scene);
     } catch {
       return drawn(view, "failed");
     }
-    const key=await paintingKey(scene,lookDigest,desk.makers()?.painter??"");
-    const name = sha256(JSON.stringify([holder.world,holder.holder,answer.gameId,answer.guestId,key]));
+    const key = await paintingKey(scene, lookDigest, desk.makers()?.painter ?? "");
+    const name = sha256(
+      JSON.stringify([holder.world, holder.holder, answer.gameId, answer.guestId, key]),
+    );
     const result = await check(
       holder.world,
       name,
@@ -162,20 +167,27 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       },
       signal,
     );
-    return result.ok ? painted(result.media, view,scene) : drawn(view, result.why);
+    return result.ok ? painted(result.media, view, scene) : drawn(view, result.why);
   }
 
-  function painted(media: MadeMedia, view: View, scene:PaintingScene): Shown {
-    const things=scene.things.map(({name,count,holder,lit})=>[
-      name, count && `×${count}`,holder && `held by ${holder}`,lit===undefined?"":lit?"lit":"not lit",
-    ].filter(Boolean).join(" "));
-    const people=scene.people.map(p=>`${p.name} (${p.kind})`);
+  function painted(media: MadeMedia, view: View, scene: PaintingScene): Shown {
+    const things = scene.things.map(({ name, count, holder, lit }) =>
+      [
+        name,
+        count && `×${count}`,
+        holder && `held by ${holder}`,
+        lit === undefined ? "" : lit ? "lit" : "not lit",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    const people = scene.people.map((p) => `${p.name} (${p.kind})`);
     return {
       painted: true,
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ")||"none"}. Here: ${things.join(", ")||"nothing"}. With you: ${people.join(", ")||"no one"}.`,
+      alt: `${AI_LABEL} You are in ${scene.place}, ${LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.`,
       view,
     };
   }
@@ -209,9 +221,16 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       if (typeof moments === "string") return moments;
       return alone(JSON.stringify([holder.world, holder.holder, "strip"]), signal, async (mine) => {
         const panels: Shown[] = [];
-        for (const { answer, view } of moments){
-          const panel=await moment(holder,answer,view,mine);
-          panels.push(panel.painted?{...panel,alt:panel.alt+" "+describeBand(view,answer.lightLeft,answer.changes).alt}:panel);
+        for (const { answer, view } of moments) {
+          const panel = await moment(holder, answer, view, mine);
+          panels.push(
+            panel.painted
+              ? {
+                  ...panel,
+                  alt: panel.alt + " " + describeBand(view, answer.lightLeft, answer.changes).alt,
+                }
+              : panel,
+          );
         }
         return { panels };
       });
