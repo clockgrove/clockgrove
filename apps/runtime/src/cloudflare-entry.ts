@@ -190,7 +190,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
-import { recoverPlayerMedia } from "./expired-media.js";
+import { sweepPlayerMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -282,7 +282,11 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
-import { type PlayerMediaEnvironment, playerMediaAccess } from "./player-media-intake.js";
+import {
+  type PlayerMediaEnvironment,
+  playerBucket,
+  playerMediaAccess,
+} from "./player-media-intake.js";
 import { answerMediaOwner, MEDIA_OWNER_ROUTE } from "./player-media-owner.js";
 import { playerMediaStore } from "./player-media-store.js";
 import {
@@ -775,7 +779,15 @@ async function deleteErasedObjects(
   );
 }
 
-export { recoverPlayerMedia };
+/** Recovery continues even after uploads are disabled or the originating world is gone. */
+export async function recoverPlayerMedia(env: RuntimeEnvironment) {
+  const connection = env.HYPERDRIVE?.connectionString;
+  if (!connection) return;
+  const storage = playerBucket(env);
+  await withHyperdrivePostgreSqlClient(connection, (client) =>
+    sweepPlayerMedia((run) => run(client), storage),
+  );
+}
 
 /**
  * Finishes the deletion of photos and recordings (issue 1930) without anyone coming back: what a

@@ -18,7 +18,7 @@ import {
   type LocalWorldReady,
   runLocalWorld,
 } from "../local/world.js";
-import { sweepPlayerMedia } from "../src/player-media-store.js";
+import { sweepPlayerMedia } from "../src/expired-media.js";
 import { eventClient } from "./guest-shared-world.js";
 import type { standInDesk } from "./media-desk-stand-in.js";
 import { withClient } from "./world-fixture.js";
