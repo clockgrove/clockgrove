@@ -482,7 +482,14 @@ export async function runLocalWorld(
             })
           : new Response(null, { status: 404 });
       });
-    let playerStorage = files?.bucket;
+    // Miniflare starts a proxy worker on bucket access. A game may still need to
+    // erase an earlier upload after intake stops, so defer access until actual I/O.
+    let openPlayerBucket: () => Promise<R2BucketLike & R2ObjectEraser>;
+    const playerStorage: R2BucketLike & R2ObjectEraser = files?.bucket ?? {
+      get: async (key) => (await openPlayerBucket()).get(key),
+      put: async (key, value, options) => (await openPlayerBucket()).put(key, value, options),
+      delete: async (key) => (await openPlayerBucket()).delete(key),
+    };
     let playerConnection = "";
     const allowanceMicrousd =
       (typeof options.mediaFactory === "object"
@@ -577,7 +584,7 @@ export async function runLocalWorld(
       games = openPrivateGames({
         worldMedia: () => privateMedia,
         cleanup: () =>
-          playerStorage && playerConnection
+          playerConnection
             ? {
                 bucket: playerStorage,
                 connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
@@ -599,11 +606,7 @@ export async function runLocalWorld(
                   allowanceMicrousd: allowanceMicrousd!,
                   slot: () => check,
                   connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
-                  bucket: {
-                    get: (key) => playerStorage!.get(key),
-                    put: (key, value, options) => playerStorage!.put(key, value, options),
-                    delete: (key) => playerStorage!.delete(key),
-                  },
+                  bucket: playerStorage,
                 },
               },
             ),
@@ -1036,7 +1039,7 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
-            if (!files?.bucket) playerStorage = await runtime.getR2Bucket("ARTIFACTS_BUCKET");
+            openPlayerBucket = () => runtime.getR2Bucket("ARTIFACTS_BUCKET");
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             if (options.onGuestFixture) {
               const open = (url: string) => {
