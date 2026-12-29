@@ -729,12 +729,12 @@ it("limits referee descriptions to what Ada can see however she names the strike
     expect(await ask({ toolId, targetId })).toMatchObject({ tool, target });
     const free = await ask({});
     for (const request of [await ask({ toolId }), await ask({ targetId }), free]) {
-      expect(request.objects).toEqual(
-        expect.arrayContaining([
+      expect(request).toMatchObject({
+        objects: expect.arrayContaining([
           { id: toolId, description: tool },
           { id: targetId, description: target },
         ]),
-      );
+      });
     }
     expect(free.menu?.things).toEqual(
       expect.arrayContaining([
