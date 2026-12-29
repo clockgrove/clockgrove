@@ -54,6 +54,7 @@ const amounts: AmountsPolicy = {
     kind("stone", 1000, "granite"),
     kind("tray", 900, "oak"),
     kind("bead", 2, "clay"),
+    kind("coin", 5, "iron"),
     kind("hammer", 3000, "iron"),
     { ...kind("urn", 500, "clay"), archetypeId: "fixture.stockpile@1" },
   ],
@@ -70,11 +71,13 @@ const map: InstalledMap = {
   entrySpaceId: "zone",
   spaces: [{ id: "zone", name: "zone", description: "zone", exits: [] }],
   spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
-  entities: ["hammer", "chest", "jar", "post", "den", "bin", "chair"].map((each) => ({
-    id: each,
-    name: each,
-    description: each,
-  })),
+  entities: ["hammer", "chest", "jar", "post", "den", "bin", "chair", "cups", "purse"].map(
+    (each) => ({
+      id: each,
+      name: each,
+      description: each,
+    }),
+  ),
   carrying: true,
   mobility: {
     bindings: [
@@ -98,7 +101,10 @@ const map: InstalledMap = {
     ],
     acceptsGifts: [],
   },
-  facts: [{ subject: "visitor", fact: "mends", value: ["clay"] }],
+  facts: [
+    { subject: "purse", fact: "mass", value: 500 },
+    { subject: "visitor", fact: "mends", value: ["clay"] },
+  ],
 };
 const physics = (mass: number, material: string) =>
   ({ mass, material, movable: true, breakable: true, shape: "box" }) as const;
@@ -149,6 +155,12 @@ function playing(start: MobilityState) {
         kind: "amount-make",
         recipeId: "tray",
         times: 1,
+      }),
+    divide: (key: string) =>
+      decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
+        kind: "amount-divide",
+        objectId: key,
+        quantity: 1,
       }),
     join: (key: string, withKey: string) =>
       decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
@@ -332,6 +344,42 @@ it("breaks one cup of ten at a blow and cracks one at a lighter one", async () =
   dropped.act({ kind: "pickup", objectId: id("cups") });
   const [fell] = dropped.act({ kind: "drop", objectId: id("cups") });
   expect(sum(fell!.pieces!.map(dropped.weight))).toBe(5000);
+});
+
+it("divides a cracked pack pile into cracked units after a fall", async () => {
+  const world = await yard([
+    thing("cups", 500, "clay", { resource: { kind: "cup", quantity: 2 } }),
+  ]);
+  world.act({ kind: "pickup", objectId: id("cups") });
+  expect(world.act({ kind: "drop", objectId: id("cups") })).toMatchObject([{ to: "cracked" }]);
+  const split = world.divide("cups");
+  if (!split.ok) throw new Error(split.reason);
+  const cups = split.state.entities.filter((t) => t.resource?.kind === "cup");
+  expect(cups.map((t) => [t.resource?.quantity, t.damage?.step])).toEqual([
+    [1, "cracked"],
+    [1, "cracked"],
+  ]);
+});
+
+it("fills a cracked purse like a whole one without fire or water", async () => {
+  const world = await yard([
+    thing("purse", 500, "clay", { resource: { kind: "coin", quantity: 2, capacity: 3 } }),
+    made("coins", "coin", 2),
+  ]);
+  expect(world.state().elements).toBeUndefined();
+  expect(world.join("coins", "purse").ok).toBe(true);
+  world.act({ kind: "pickup", objectId: id("purse") });
+  expect(world.act({ kind: "drop", objectId: id("purse") })).toMatchObject([{ to: "cracked" }]);
+  const joined = world.join("coins", "purse");
+  if (!joined.ok) throw new Error(joined.reason);
+  expect(findEntity(joined.state.entities, "purse")).toMatchObject({
+    damage: { step: "cracked" },
+    resource: { kind: "coin", quantity: 3, capacity: 3 },
+  });
+  expect(findEntity(joined.state.entities, "coins")?.resource?.quantity).toBe(1);
+  const split = world.divide("purse");
+  if (!split.ok) throw new Error(split.reason);
+  expect(split.state.entities.find((t) => t.partOf === "purse")?.damage).toBeUndefined();
 });
 
 it("weighs a hundred stones the same in a group as apart", async () => {
