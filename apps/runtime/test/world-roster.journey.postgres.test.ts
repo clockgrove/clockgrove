@@ -3,10 +3,12 @@
 // test-claim: Current players alone see join order and transfer their stay, with one owner receipt per transfer.
 // test-reason: Multiple real guests cross MCP, the pass store and PostgreSQL membership and inspection.
 import { expect, it, onTestFinished } from "vitest";
+import { PrivateGameClient } from "../../../packages/client/src/index.js";
+import { adminSql } from "./admin-sql.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
 
 it("limits the roster and passes to current stays and records successful carry-on", async () => {
-  const { call, world } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
+  const { call, world, fixture } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
     time: "either",
     policy: { maximumPlayers: 6, steppedOutBody: "out" },
   });
@@ -72,6 +74,18 @@ it("limits the roster and passes to current stays and records successful carry-o
   await play("play_remove", { token: ada.token, personId: ben.personaId });
   await outside(ben.token);
   await refuse(removed);
+  const failed = await issue(back.token);
+  const sql = (query: string) => adminSql(fixture!.environment, query);
+  await sql(
+    "ALTER TABLE clockgrove.living_reports ADD CONSTRAINT reject_transfer CHECK (operation <> 'carried-on')",
+  );
+  try {
+    const games = new PrivateGameClient(world.origin);
+    await expect(games.carryOn(failed, { endOld: true })).rejects.toThrow();
+  } finally {
+    await sql("ALTER TABLE clockgrove.living_reports DROP CONSTRAINT reject_transfer");
+  }
+  await refuse(failed);
   const pass = await issue(back.token);
   const carried = await play("use_pass", { pass });
   expect(carried.personaId).toBe(start.personaId);
