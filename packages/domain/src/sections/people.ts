@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
 import {
   characterHolder,
@@ -125,7 +126,11 @@ export const peopleSection: WorldSection<"people"> = {
       check(thing) {
         const lessons = startingLessons.parse(thing.startingLessons);
         knowHowSchema.parse(lessons.map(({ id }) => id)).forEach((id) => {
-          if (!thing.knowHow?.includes(id)) throw new Error("starting lesson must be known");
+          if (!thing.knowHow?.includes(id))
+            throw new DomainValidationError(
+              "entity.startingLessons",
+              "starting lesson must be known",
+            );
         });
       },
       kept: () => true,

@@ -80,6 +80,14 @@ it("keeps starting causes separate from what a resident teaches", async () => {
       },
     ],
   });
+  expect(() =>
+    parseVisitorPolicy({
+      ...policy,
+      entities: policy.entities.map((entity) =>
+        entity.id === keeperId ? { ...entity, toolUses: ["strike"] } : entity,
+      ),
+    }),
+  ).toThrow(/a resident cannot be a tool/);
   const learnedBy = [{ actorId, cause: "read" }];
   expect(() =>
     parseVisitorPolicy({ ...policy, knowHow: [{ ...lesson, knownBy: [actorId], learnedBy }] }),
