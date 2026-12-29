@@ -69,6 +69,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   for (const act of ["take", "drop"])
     await play({ kind: "ask", act, characterId: keeper, thingId: chair });
   await play({ kind: "shove", characterId: keeper });
+  await play({kind:"shove",objectId:chair});
   for (const thingId of [hammer, jug]) await play({ kind: "carry", act: "pickup", thingId });
   await play({ kind: "light", target: hammer });
   await play({ kind: "hold", objectId: hammer, targetId: desk });
@@ -101,7 +102,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   const acts = [
     "Keeper takes Chair.",
     "Keeper drops Chair.",
-    who + " shoves Keeper.",
+    who + " shoves Keeper.",who+" shoves Chair.",
     who + " lights Desk.",
     who + " puts out Desk.",
     who + " drops Axe. It breaks.",
@@ -112,7 +113,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   for (const line of acts) expect(absent).not.toContain(line);
   for (const [thing, lines] of [
     [keeper, ["You shoved Keeper."]],
-    [chair, ["Keeper takes Chair.", "Keeper drops Chair."]],
+    [chair, ["Keeper takes Chair.", "Keeper drops Chair.","You shoved Chair."]],
     [desk, ["You lit Desk.", "You put out Desk."]],
     [jug, ["You dropped and broke Axe."]],
     [glass, ["You broke Glass."]],
