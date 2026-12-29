@@ -4,7 +4,7 @@ import {
   decodeOpaqueId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
-import { personOf, type VisitorBody, visitorKey } from "@clockgrove/domain";
+import { type VisitorBody, visitorKey } from "@clockgrove/domain";
 import { isPlaced, sensesOf, visitorActLength, visitorsOf } from "@clockgrove/kernel";
 import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { admitVisitorAct } from "../visitor-command.js";
@@ -21,8 +21,7 @@ export function previewGame(
   name: (id: string) => Named,
 ) {
   const { state } = document;
-  const identity = personOf(body);
-  const { personaId, principalId } = identity;
+  const {personaId,principalId,worldMembershipId}=body; const identity={personaId,principalId,worldMembershipId};
   const visitors = visitorsOf(state);
   const players = visitors.all().filter((v) => !v.needs?.diedBy);
   const bodies = players.filter(isPlaced);
