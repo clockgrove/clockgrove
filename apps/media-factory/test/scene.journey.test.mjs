@@ -1,0 +1,91 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays.
+import {createHash} from "node:crypto";
+import {paintingKey,paintingScene,PAINTING_RECIPE} from "@clockgrove/contracts";
+import {expect,test} from "vitest";
+import {pictureSettings} from "../../../infra/media-factory.ts";
+import {parseLook} from "../src/picture/look.ts";
+import {BOARD_FACTS,compare,decodeForm,factsOf,paintRequest,readRequest,factBoard} from "../src/picture/paint.ts";
+import {answer,art,file,files,ink} from "./fixture.mjs";
+
+const {ada,bo}=JSON.parse(file("pictures/answers.json"));
+const look=await parseLook(ink, async path=>Buffer.from(files[path],"base64"));
+const {pictureLookDigest,thingIds}=pictureSettings(ink,files);
+const key=scene=>paintingKey(scene,pictureLookDigest,"painter");
+const bytes=async scene=>JSON.stringify(await paintRequest(scene,look),(_,v)=>v instanceof Uint8Array?Buffer.from(v).toString("base64"):v);
+const hash=data=>createHash("sha256").update(data).digest("hex");
+
+test("only the scene reaches the painter, reader and board",async()=>{
+  const scene=paintingScene(answer);
+  const facts=factsOf(scene);
+  expect(facts).toEqual(JSON.parse(art.readings.cave));
+  expect(BOARD_FACTS).toEqual(JSON.parse(art.readings.board));
+  expect(readRequest(await factBoard()).prompt).not.toMatch(/carried|gauge|band/iu);
+  const request=await paintRequest(scene,look);
+  expect(request.prompt).not.toMatch(/carried|gauge|band|Lantern"/u);
+  expect(request.references.map(r=>r.label)).toEqual(["the drawn picture of this moment","place.lantern","place.near","thing"]);
+  expect(compare(facts,decodeForm(facts))).toBe("match");
+  for(const kind of ["carried","gauge"]){
+    const extra={...facts,pieces:[...facts.pieces,{kind,words:"Lantern"}]};
+    expect(()=>decodeForm(extra)).toThrow(/kind/);
+    expect(compare(facts,extra)).toBe("mismatch");
+  }
+});
+
+test("identity ignores the player and turn but follows every painted field",async()=>{
+  const lamp={id:"lamp",name:" Cafe\u0301 ",lit:true,container:{id:"box",name:" Box "}};
+  const person={id:"friend",name:"Ada",kind:"visitor"};
+  const base={...answer,people:[person],look:{...answer.look,entities:[lamp,...answer.look.entities]}};
+  const scene=paintingScene(base);
+  expect(scene.things).toContainEqual({name:"Café",lit:true,holder:"Box",piece:"thing.lit"});
+  expect(paintingScene({...base,light:"dark"})).toBeUndefined();
+  const id=await key(scene);
+  expect(id).toBe(hash(JSON.stringify(["painting",PAINTING_RECIPE,pictureLookDigest,"painter",scene])));
+  const other={...base,gameId:"another",guestId:"self",turn:100,moves:10,score:42,inventory:[],lightLeft:{...answer.lightLeft,left:0},changes:[{text:"gone"}],people:[person,{...person,id:"self"}],look:{...base.look,description:"new",entities:base.look.entities.toReversed()}};
+  expect(await key(paintingScene(other))).toBe(id);
+  const change=fields=>paintingScene({...base,look:{...base.look,...fields}});
+  for(const variant of [change({name:"West"}),change({exits:[]}),change({entities:[lamp,...base.look.entities]}),
+    ...[{name:"New"},{lit:false},{container:undefined}].map(patch=>change({entities:[{...lamp,...patch},...answer.look.entities]})),
+    paintingScene(base,["lamp"]),paintingScene({...base,light:"daylight"}),
+    ...[{name:"Bo"},{kind:"inhabitant"}].map(patch=>paintingScene({...base,people:[{...person,...patch}]}))])
+    expect(await key(variant)).not.toBe(id);
+  expect(await paintingKey(scene,pictureLookDigest,"other")).not.toBe(id);
+  expect(await paintingKey(scene,pictureLookDigest,"painter",2)).not.toBe(id);
+  expect(pictureSettings({...ink,radio:{voices:{}},sounds:{}},files).pictureLookDigest).toBe(pictureLookDigest);
+  for(const digest of [
+    pictureSettings({...ink,style:"charcoal"},files),
+    pictureSettings({...ink,size:[900,700]},files),
+    pictureSettings(ink,{...files,[ink.pieces.thing]:"YWJj"}),
+  ])expect(await paintingKey(scene,digest.pictureLookDigest,"painter")).not.toBe(id);
+});
+
+test("same key iff identical prompt, style and every reference across the recorded plays",async()=>{
+  const asks=[];
+  for(const turn of [...ada,...bo,...art.cave,...art.shared]){
+    const scene=paintingScene(turn,thingIds);
+    if(scene)asks.push([await key(scene),await bytes(scene)]);
+  }
+  expect(new Set(asks.map(([id])=>id)).size).toBeLessThan(asks.length);
+  for(const [id,request] of asks)for(const [other,body] of asks)expect(id===other).toBe(request===body);
+});
+
+test("recipe and three complete request byte digests move together",async()=>{
+  const scenes=[ada[0],ada[2],bo[1]].map(turn=>paintingScene(turn,thingIds));
+  const digests=await Promise.all(scenes.map(async scene=>hash(await bytes(scene))));
+  expect([PAINTING_RECIPE,...digests]).toEqual([1,"eb1127cbbca40131471cb0096e8ada1497f236858c6f87935dd19799bb83ea81","5e54f0f59ffd68b822b2338252d4e1239496a3e235111016ca4a28ee4fded7f9","28753aa9c22641d3ae73fa9a2143d476201eb6b10b34e7aca2315162ba6ab50a"]);
+});
+
+test("free band draws the inventory, remaining light and change together",async()=>{
+ const {run}=await import("../src/jobs.ts");
+ const body={answer:bo[1],before:bo[0],seen:[],layout:"band",look:ink,files};
+ const drawn=await run("draw",body,new Uint8Array());
+ expect(drawn.type).toBe("image/png");
+ expect(drawn.alt).toContain("You carry: Hammer.");
+ expect(drawn.alt).toContain("you took Hammer");
+ const lamp=await run("draw",{...body,answer,before:undefined},new Uint8Array());
+ expect(lamp.alt).toContain("Lantern: 7 of 10 left.");
+ const low=await run("draw",{...body,answer:{...answer,lightLeft:{...answer.lightLeft,left:0}},before:undefined},new Uint8Array());
+ expect(low.alt).toContain("Lantern: 0 of 10 left.");
+ expect(Buffer.compare(lamp.bytes,low.bytes)).not.toBe(0);
+});

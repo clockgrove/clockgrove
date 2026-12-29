@@ -7,6 +7,7 @@
 // owner moves it forward on command through the local-only advance route (issue 679), which runs the
 // alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
+import { pictureSettings } from "../../../infra/media-factory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -728,10 +729,14 @@ export async function runLocalWorld(
               options.mediaCommand,
             )
           : undefined;
+        const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
+        const mediaSettings = rawMedia && {
+          ...rawMedia,
+          ...pictureSettings(rawMedia.look as Record<string,unknown>|undefined,rawMedia.files),
+        };
         const serve = async (port: number) => {
           if (media && options.mediaFactory) {
-            const settings: WorldMedia["settings"] =
-              options.mediaFactory === true ? {} : options.mediaFactory;
+            const settings=mediaSettings!;
             // Node can use the runtime login directly, without the Worker loopback bridge.
             const url = adminConnection(fixture.environment);
             privateMedia = {
@@ -1008,9 +1013,7 @@ export async function runLocalWorld(
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 ...(media && {
-                  WORLD_MEDIA: JSON.stringify(
-                    options.mediaFactory === true ? {} : options.mediaFactory,
-                  ),
+                  WORLD_MEDIA: JSON.stringify(mediaSettings),
                 }),
                 ...(options.mediaSearch && {
                   MEDIA_SEARCH: JSON.stringify({

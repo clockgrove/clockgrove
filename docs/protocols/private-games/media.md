@@ -18,6 +18,7 @@ Ask for `available` to list choices. Collect pending radio with `clip` on `look`
 POST the same choices to `/v1/private-games/{gameId}/media/turn` with the player's
 bearer token for the current look. The world supplies the answer and returns words
 with inline files or a notice for missing media.
+A checked painting arrives as its description starting `Made by AI.`, its image, then a description and PNG of what you carry, remaining light and known changes. The words remain if drawing the band fails.
 
 [word-budget]: # (125)
 

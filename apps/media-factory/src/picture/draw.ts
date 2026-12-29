@@ -1,5 +1,6 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-desk-svg-pictures.md).
+import type { PaintingScene } from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import type { SeenPerson, SeenThing, View } from "./view.js";
@@ -31,7 +32,7 @@ export function label(x: number, y: number, words: string, anchor = "middle", si
 }
 
 /** Draws with the world's look file, or undefined when the current place is not in it. */
-function styled(view: View, look: Look, captionChanges: boolean): string | undefined {
+function styled(view: View, look: Look, captionChanges: boolean, scene?: PaintingScene): string | undefined {
   const here = look.places.get(view.place);
   if (here === undefined) return undefined;
   const [width, height] = look.size;
@@ -53,7 +54,7 @@ function styled(view: View, look: Look, captionChanges: boolean): string | undef
     if (entry === undefined) return;
     body.push(image(piece(key), at, look.tile));
     body.push(image(piece(entry.sign), [at[0], at[1] - (look.tile[1] >> 1)], look.sign));
-    body.push(label(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short));
+    if(!scene) body.push(label(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short));
   };
   const at = centre(here.at);
   if (look.kind !== "card") {
@@ -82,7 +83,7 @@ function styled(view: View, look: Look, captionChanges: boolean): string | undef
   };
   const relative = ([dx, dy]: Point): Point => [at[0] + dx, at[1] + dy];
   const thingKey = (entry: SeenThing) =>
-    entry.lit === true
+    scene ? scene.things[Number(entry.id)]!.piece : entry.lit === true
       ? "thing.lit"
       : look.pieces.has(`thing:${entry.id}`)
         ? `thing:${entry.id}`
@@ -148,7 +149,7 @@ function styled(view: View, look: Look, captionChanges: boolean): string | undef
     look.slots.people.map(relative),
     (person: SeenPerson) => `person.${person.kind}`,
   );
-  token("you", relative(look.slots.you), false);
+  if(!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
   const captions = captionChanges && view.since ? changesIn(view.since, view.light) : [];
@@ -182,7 +183,7 @@ function ems(text: string): number {
 }
 
 /** The words in lines no wider than `width` at `size`, a word broken only when it alone is wider. */
-function wrap(words: string, width: number, size: number): string[] {
+export function wrap(words: string, width: number, size: number): string[] {
   const room = Math.max(2, Math.floor(width / size));
   const lines: string[] = [];
   let line = "";
@@ -248,7 +249,7 @@ const wayWords = ({ exit, to }: View["ways"][number]) =>
  * The plain labelled map: the place, its light, its ways out, what is here and carried. Every text
  * is wrapped to the room it has and the boxes and picture grow to hold it, so none reaches an edge.
  */
-export function plainMap(view: View): string {
+export function plainMap(view: View, sceneOnly=false): string {
   const free = new Map(SPOTS);
   const placed: [Line[], readonly [number, 0 | 1 | 2]][] = [];
   const rest: View["ways"][number][] = [];
@@ -315,7 +316,7 @@ export function plainMap(view: View): string {
   const lines = [
     ...below.map((entry) => `Here: ${seen(entry)}`),
     ...(hidden > 0 ? [`+${hidden} more ways out`] : []),
-    `You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`,
+    ...(sceneOnly ? [] : [`You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`]),
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,
     ...(view.since === undefined ? [] : [`Since your last look: ${changes(view)}`]),
   ].flatMap((words) => lined(words, WIDTH - 2 * EDGE, 14));
@@ -327,6 +328,21 @@ export function plainMap(view: View): string {
 /** The picture for a record: the world's look when it shows this place, else the plain map. */
 export function draw(view: View, look: Look | undefined, captionChanges = false): string {
   return (look === undefined ? undefined : styled(view, look, captionChanges)) ?? plainMap(view);
+}
+
+/** Reconstitute only the sorted layout inputs. No visitor, history or inventory row. */
+export function sceneLayout(scene:PaintingScene,look:Look|undefined){
+  const view:View={
+    place:scene.place,light:scene.light,
+    ways:scene.ways.map(exit=>({exit,...(look?.places.has(scene.place)&&look.places.has(exit)&&{to:exit})})),
+    things:scene.things.map(({name,lit,count,holder},index)=>({
+      id:String(index), name:count?`${name} ×${count}`:name,
+      ...(lit!==undefined && {lit}),
+      ...(holder!==undefined && {holder:{name:holder,id:String(scene.things.findIndex(t=>t.name===holder))}}),
+    })),
+    people:scene.people.map(p=>({...p,id:p.name})),carried:[],
+  };
+  return (look && styled(view,look,false,scene))??plainMap(view,true);
 }
 
 const THREADS = {

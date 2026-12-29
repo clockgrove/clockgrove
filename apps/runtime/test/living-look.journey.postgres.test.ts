@@ -4,9 +4,8 @@
 // test-reason: Discovery and turn media cross the installed world, PostgreSQL, Worker and media command.
 import { expect, it } from "vitest";
 import { sceneText } from "../../../templates/play-view/index.js";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
 import { facts, hall, hammer, journey } from "./living-play.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 
 const standingSounds = [
   {
@@ -68,7 +67,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   expect((await see()).look.things).toEqual([]);
 });
 
-it("points to an offered examination and paints the carried light's actual reading", async (ctx) => {
+it("points to an offered examination and shows the carried light's actual reading beside the painting", async (ctx) => {
   const reading = JSON.stringify({
     light: "lantern",
     pieces: [
@@ -76,8 +75,6 @@ it("points to an offered examination and paints the carried light's actual readi
       { kind: "way", words: "Lighthouse hall" },
       { kind: "way", words: "up" },
       { kind: "person", words: "Pilot" },
-      { kind: "carried", words: "Lantern", lit: true },
-      { kind: "gauge", words: "Lantern", number: 3 },
     ],
   });
   const { factory, inputs, results } = recordedFactory({ readings: [art.readings.board, reading] });
@@ -116,14 +113,14 @@ it("points to an offered examination and paints the carried light's actual readi
   const dark = await act({ kind: "go", exit: "north" });
   expect(dark.lightLeft).toEqual(gauge);
   await act({ kind: "light", target: hammer });
-  const look = await run("play_look", {
-    token: ada.token,
-    turnMedia: "painting",
-    presents: "pictures",
-  });
+  const ask = { token: ada.token, turnMedia: "painting", presents: "pictures" };
+  const look = await run("play_look", ask);
   expect(look.look.lightLeft).toEqual(gauge);
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
-  expect(inputs.at(-1)?.answer.lightLeft).toEqual(gauge);
   await painting;
-  expect(results.at(-1)).toMatchObject({ painted: true });
+  expect(results[0]).toMatchObject({ painted: true });
+  if (inputs.length === 1) await run("play_look", ask);
+  expect(inputs[1]?.layout).toBe("band");
+  expect(inputs[1]?.answer.lightLeft).toEqual(gauge);
+  expect(results[1]?.alt).toContain("Lantern: 3 of 8 left.");
 });

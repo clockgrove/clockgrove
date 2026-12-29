@@ -2,21 +2,14 @@
 // test-seconds: 20
 // test-claim: A living painting that fails verification delivers a drawing in the same response.
 
-import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 
 it("returns the drawing in the answer when the painting reader disagrees", async () => {
-  const fixture = JSON.parse(
-    await readFile(
-      new URL("../../media-desk/test/fixtures/painting/answers.json", import.meta.url),
-      "utf8",
-    ),
-  );
   const { factory, inputs, results } = recordedFactory({
     readings: [
-      fixture.readings.board,
+      art.readings.board,
       JSON.stringify({ light: "daylight", pieces: [{ kind: "place", words: "Wrong room" }] }),
     ],
   });

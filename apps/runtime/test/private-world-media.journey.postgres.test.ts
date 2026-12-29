@@ -10,9 +10,8 @@ import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
 import { call, serve } from "./private-game-http.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 
 it("renders only this private player's answer across HTTP and MCP", async () => {
   const pack = await mkdtemp(join(tmpdir(), "game-media-"));
@@ -34,9 +33,9 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       pieces: [
         { kind: "place", words: "Lighthouse hall" },
         ...["north", "east"].map((words) => ({ kind: "way", words })),
-        ...["Keeper", "Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Axe", "Glass"].map(
-          (words) => ({ kind: held && words === "Hammer" ? "carried" : "thing", words }),
-        ),
+        ...["Keeper", "Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Axe", "Glass"]
+          .filter((words) => !held || words !== "Hammer")
+          .map((words) => ({ kind: "thing", words })),
       ],
     });
   const { factory, inputs, results } = recordedFactory({
@@ -118,13 +117,13 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       };
       const painting = await collect("painting");
       expect(painting.content[1]?.type, painting.content[0].text).toBe("image");
-      expect(results.at(-1)?.painted).toBe(true);
+      expect(results[1]?.painted).toBe(true);
       expect((await collect("painting", true)).content).toEqual(painting.content);
-      expect(inputs).toHaveLength(2);
+      expect(inputs.map((job) => job.layout)).toEqual([undefined, undefined, "band", "band"]);
       const radio = await collect("radio");
       expect(radio.content[1]?.mimeType, radio.content[0].text).toBe("audio/mpeg");
       expect((await collect("radio", true)).content).toEqual(radio.content);
-      expect(inputs).toHaveLength(3);
+      expect(inputs).toHaveLength(5);
       for (const kind of ["pickup", "drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
       const panels = await collect("strip");
@@ -147,7 +146,7 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
         true,
       ]);
       expect(panels.content).toEqual(strip.content);
-      expect(inputs).toHaveLength(4);
+      expect(inputs).toHaveLength(6);
     },
     Date.now,
     factory,

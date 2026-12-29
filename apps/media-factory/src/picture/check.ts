@@ -57,7 +57,8 @@ export function digestOf(look: Look | undefined): string {
   return sha256(
     JSON.stringify([
       look?.style ?? null,
-      [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]),
+      [...(look?.pieces.values() ?? [])].map((piece) => [piece.key, sha256(piece.bytes)]).sort(),
+      look && [look.kind,look.size,look.cell,look.tile,look.token,look.sign,[...look.places].sort(),look.slots],
     ]),
   );
 }
