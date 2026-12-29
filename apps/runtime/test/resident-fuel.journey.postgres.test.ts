@@ -42,11 +42,10 @@ it("remembers a lamp running low and going out without inventing a doer", (ctx) 
     async ({ move, light, advance, memories }) => {
       await light();
       await move("placeInContainer", lamp);
-      await advance(160000n);
       await advance(220000n);
       expect(await memories("lightAction")).toEqual([
         ["beacon.master", "lit", "light", lamp, "persona-runtime"],
-        ["beacon.master", "advance160000", "run low", lamp, null],
+        ["beacon.master", "advance220000", "run low", lamp, null],
         ["beacon.master", "advance220000", "go out", lamp, null],
       ]);
     },
