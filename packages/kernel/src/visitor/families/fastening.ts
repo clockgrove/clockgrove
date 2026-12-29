@@ -16,6 +16,7 @@ import {
   carriedKey,
   changeFastening,
   type FasteningCondition,
+  type FasteningHold,
   forceFastening,
   holdsFast,
   livingDoor,
@@ -39,7 +40,7 @@ import {
 import { type Here, holdView, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
-import { decideVisitorAction, fasteningSense, heldWords } from "../ways.js";
+import { decideVisitorAction, fasteningAttempts, fasteningSense, heldWords } from "../ways.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -115,6 +116,40 @@ export function barRoles(
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
         (!thing.useCondition?.opened && visitorItemById(policy, id)?.targetUses?.includes("open"))),
   };
+}
+
+function pryTool(policy: CarryingMap, id: string) {
+  return visitorItemById(policy, id)?.toolUses?.includes("pry") === true;
+}
+
+/** Blind attempts reveal no hold. In sight an ordinary push can meet resistance,
+ * but a brace on this side has to be lifted with a tool. */
+export function* fasteningOptions<T extends { id: string; objectId: string }>(
+  policy: CarryingMap,
+  current: MobilityState,
+  visitor: Here,
+  target: string,
+  hold: FasteningHold | undefined,
+  lit: boolean,
+  tools: readonly T[],
+) {
+  const blind = fasteningSense(policy, lit) === "touch";
+  const attempts = fasteningAttempts(policy, lit, hold);
+  for (const kind of attempts) {
+    const action = { kind, target };
+    if (kind !== "force" || blind || decideFastening(policy, current, visitor, action).ok)
+      yield { action, tool: undefined };
+  }
+  if (!tools.length || !fasteningAttempts(policy, lit, hold, true).includes("force")) return;
+  for (const tool of tools) {
+    if (!pryTool(policy, tool.objectId)) continue;
+    const action = { kind: "force", target, toolId: tool.id } as const;
+    if (!blind) {
+      const decision = decideFastening(policy, current, visitor, action);
+      if (!decision.ok || (hold?.own.length && decision.outcome !== "forced")) continue;
+    }
+    yield { action, tool };
+  }
 }
 
 export function decideFastening(
@@ -307,7 +342,7 @@ export function decideFastening(
       if (!tool.ok) return tool;
       if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
       toolId = tool.objectId;
-      pry = visitorItemById(policy, tool.objectId)?.toolUses?.includes("pry") === true;
+      pry = pryTool(policy, tool.objectId);
     }
     const denied = consentDenial(policy, state, visitor, [
       ...(id ? [id] : []),

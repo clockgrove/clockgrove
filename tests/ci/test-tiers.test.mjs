@@ -285,12 +285,17 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
   }
 });
 
-it("runs every tier 1 runtime file in exactly one of tier1.yml's shares, evenly by seconds", async () => {
-  const workflow = readFileSync(path.join(root, ".github/workflows/tier1.yml"), "utf8");
-  const shares = JSON.parse(/^ +share: (\[.+\])$/mu.exec(workflow)[1]);
+it("runs every tier 1 runtime file in exactly one of the merge queue's shares, evenly by seconds", async () => {
+  const workflow = readFileSync(path.join(root, ".github/workflows/quality.yml"), "utf8");
+  const shares = JSON.parse(/^ +share: (\[\d.*\])$/mu.exec(workflow)[1]);
   expect(shares).toEqual([1, 2, 3, 4, 5]);
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
+  // The queue's required check waits for them.
+  expect(workflow).toContain("needs: [commands, node24, tier1]");
+  expect(workflow).toContain(
+    'if [ "$GITHUB_EVENT_NAME" = merge_group ]; then test "$TIER1" = success; fi',
+  );
   const runtime = path.join(root, "apps/runtime");
   const tierList = readTierList(runtime);
   const list = ["exec", "vitest", "list", "--filesOnly", "--json"];
