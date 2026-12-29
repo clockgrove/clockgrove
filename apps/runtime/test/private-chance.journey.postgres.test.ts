@@ -45,9 +45,10 @@ const ending = [{ ending: "lifted", players: [{ result: "win" }] }];
 async function play(call: Call, key: string, guest?: string) {
   const ask = async (name: string, args: Record<string, unknown>) => {
     const result = await call(name, args);
-    expect(result.error, JSON.stringify(result.value)).toBe(false);
+    expect(result.error, name + " " + result.value.error).toBe(false);
     return result.value;
   };
+  guest ??= (await call("start_world", { key })).value.token;
   const { token, world } = await ask("start_world", { key, ...(guest && { token: guest }) });
   const act = async (action: object) =>
     expect((await ask("play_act", { token, action })).outcome.status).toBe("committed");
@@ -112,75 +113,72 @@ async function replay(
   });
 }
 
-it.each(["fresh", "fixed"])(
-  "plays %s private hands and replays a recorded win",
-  async (mode) => {
-    const dir = await mkdtemp(join(tmpdir(), "chance-"));
-    onTestFinished(() => rm(dir, { recursive: true, force: true }));
-    const pack = join(dir, "pack");
-    const source = await buildVisitorWorldSource();
-    source.manifest.randomStreams.push({ ...source.manifest.randomStreams[0], name: "dice" });
-    await writePack(
-      pack,
-      await editVisitorPolicy(source, (policy) => ({
-        ...policy,
-        sharedGuests: true,
-        ...(mode === "fixed" && { fixedPrivateSeed: true }),
-        holdings: [
-          {
-            id: "hand",
-            game: "lift",
-            stream: "weather",
-            pieces: ids.map((id) => ({ id, name: id })),
-            deal: 12,
-            outside: "count",
-          },
-        ],
-        games: [
-          {
-            id: "lift",
-            name: "Lift",
-            about: "Lift the hammer.",
-            players: { min: 1, max: 1 },
-            start: { on: "players" },
-            endings: [
-              {
-                id: "lifted",
-                name: "Lifted",
-                how: "Take the hammer.",
-                says: "Up!",
-                when: { is: "player-holds", thing: "beacon.hammer" },
-                result: "win",
-              },
-            ],
-          },
-        ],
-      })),
-    );
-    const script = bundleLocalWorker(dir);
-    await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-      const serve = serving(fixture, script, pack, join(dir, "games"));
-      const before = await serve("provision", async (town, call) => {
-        const first = await play(call, "first");
-        const second = await play(call, "second", first.token);
-        return {
-          first,
-          one: await replay(fixture, town, first),
-          two: await replay(fixture, town, second),
-        };
-      });
-      await serve("resume", async (town, call) => {
-        expect((await call("play_games", { token: before.first.token })).value.ended).toMatchObject(
-          ending,
-        );
-        expect(await replay(fixture, town, before.first)).toEqual(before.one);
-        const three = await replay(fixture, town, await play(call, "first"));
-        for (const field of ["cards", "rolls"] as const) {
-          expect(
-            new Set([before.one, before.two, three].map((run) => JSON.stringify(run[field]))).size,
-          ).toBe(mode === "fixed" ? 1 : 3);
-        }
-      });
+it.each(["fresh", "fixed"])("plays %s private hands and replays a recorded win", async (mode) => {
+  const dir = await mkdtemp(join(tmpdir(), "chance-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const pack = join(dir, "pack");
+  const source = await buildVisitorWorldSource();
+  source.manifest.randomStreams.push({ ...source.manifest.randomStreams[0], name: "dice" });
+  await writePack(
+    pack,
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      sharedGuests: true,
+      ...(mode === "fixed" && { fixedPrivateSeed: true }),
+      holdings: [
+        {
+          id: "hand",
+          game: "lift",
+          stream: "weather",
+          pieces: ids.map((id) => ({ id, name: id })),
+          deal: 12,
+          outside: "count",
+        },
+      ],
+      games: [
+        {
+          id: "lift",
+          name: "Lift",
+          about: "Lift the hammer.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "lifted",
+              name: "Lifted",
+              how: "Take the hammer.",
+              says: "Up!",
+              when: { is: "player-holds", thing: "beacon.hammer" },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    })),
+  );
+  const script = bundleLocalWorker(dir);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, script, pack, join(dir, "games"));
+    const before = await serve("provision", async (town, call) => {
+      const first = await play(call, "first");
+      const second = await play(call, "second", first.token);
+      return {
+        first,
+        one: await replay(fixture, town, first),
+        two: await replay(fixture, town, second),
+      };
     });
-  },
-);
+    await serve("resume", async (town, call) => {
+      expect((await call("play_games", { token: before.first.token })).value.ended).toMatchObject(
+        ending,
+      );
+      expect(await replay(fixture, town, before.first)).toEqual(before.one);
+      const three = await replay(fixture, town, await play(call, "first"));
+      for (const field of ["cards", "rolls"] as const) {
+        expect(
+          new Set([before.one, before.two, three].map((run) => JSON.stringify(run[field]))).size,
+        ).toBe(mode === "fixed" ? 1 : 3);
+      }
+    });
+  });
+});
