@@ -7,7 +7,7 @@ import { desk, facts, gallery, hall, hammer, journey } from "./living-play.js";
 
 it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
   const lamp = hammer;
-  const { act, replays, run } = await journey(ctx, {
+  const { act, replays, run, ada } = await journey(ctx, {
     stacks: { hammer: ["oil", 3] },
     facts: facts(desk, { material: "oak" }),
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
@@ -52,7 +52,10 @@ it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
     expect.objectContaining({ id: lamp, count: 2 }),
   );
   const witness = await run("play_join", { name: "Bo" });
-  await act({ kind: "hold", objectId: lamp, targetId: desk });
+  const action = { kind: "hold", objectId: lamp, targetId: desk };
+  const { outcome } = await run("play_act", { token: ada.token, action });
+  expect(outcome).toMatchObject({ status: "refused", code: "confirmation-required" });
+  await act({ ...action, confirm: outcome.confirm });
   expect((await run("play_look", { token: witness.token })).perceived).toContain(
     "Ada lights Desk.",
   );

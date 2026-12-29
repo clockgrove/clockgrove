@@ -34,7 +34,7 @@ Players use the world's address and their play credential. Ask for `turnMedia: "
 
 For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. For the packaged CLI, [install the optional media peers](../../packages/world-toolchain/README.md) alongside Wrangler.
 
-For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `runtime/model-gateway`. In the reusable GitHub deploy workflow pass it as `AI_GATEWAY_API_KEY`. Locally use the same JSON without `maxInstances` in `WORLD_MEDIA`, set the key and pass `--spend-cap` in dollars for the session.
+For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `runtime/model-gateway`. In the reusable GitHub deploy workflow pass it as `AI_GATEWAY_API_KEY`. Locally save the same JSON without `maxInstances` in [a style file](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style), set the key and pass `--media-file style.json` and `--spend-cap` in dollars for the session.
 
 ```json
 {
@@ -44,7 +44,7 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
     "limitMicrousd": 100000,
     "making": {
       "painter": {"model": "openai/gpt-image-2.6-sunburst", "maxMicrousd": 60000},
-      "reader": {"maxMicrousd": 5000},
+      "reader": {"maxMicrousd": 20000},
       "sound": {"model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 20000},
       "speech": {"maxMicrousd": 5000},
       "check": {"maxMicrousd": 544}
@@ -52,6 +52,8 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
   }
 }
 ```
+
+The default reader needs at least 13,389 µUSD per call. For the first painting, allow two reads, one to qualify the reader and one to check the painting. Here the two 20,000 µUSD caps and the 60,000 µUSD painter cap fit the 100,000 µUSD job limit.
 
 Add the contents of the author's `picture/look.json` as `look` and map its relative paths to base64 in `files` beside `paid`. Clips use `look.sounds` and cost nothing. Radio uses `look.radio` and the speech and check limits together. See the [factory examples](../../apps/media-factory/README.md). The world reserves the job limit against its allowance, settles the bill and keeps the verified result. A lost bill costs the full limit. Ask again for the same moment to collect a finished result.
 

@@ -4,10 +4,15 @@ import {
   invitation,
   isCharacter,
   openLifts,
-  personaHolder,
   sameHolder,
 } from "@clockgrove/domain";
-import { hasFullDetail, senseSubject, visitorBodySenses, visitorDark } from "@clockgrove/kernel";
+import {
+  actingHolder,
+  hasFullDetail,
+  senseSubject,
+  visitorBodySenses,
+  visitorDark,
+} from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import { othersIn } from "./finding.js";
 import { visitorScene } from "./offers.js";
@@ -18,7 +23,7 @@ function surroundings(act: VisitorAct) {
 
 /** Describe only what the person answering could pick out in their own look. */
 export function staleReply(act: VisitorAct, by: Holder) {
-  const self = personaHolder(act.personaId);
+  const self = actingHolder(act);
   const lift = openLifts(act.state).find((one) => {
     const ask = invitation(one, self);
     return ask && sameHolder(ask.by, by);

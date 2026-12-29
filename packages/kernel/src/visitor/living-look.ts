@@ -1,7 +1,7 @@
 // package-export: *
 import { isCharacter, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
-import { describeUseCondition } from "./effects.js";
+import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
@@ -11,16 +11,28 @@ import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
 import { type lookAsVisitor, UNSEEN, waysToTry } from "./scene.js";
 import { touchDescription } from "./thing-readings.js";
-import { visitorHandle, visitorItem, visitorItemById, visitorItemsOf } from "./things.js";
+import {
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
-type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
+type Thing = Room["entities"][number] & {
+  lit?: boolean;
+  container?: Pick<Room["entities"][number], "id" | "name" | "proper" | "article">;
+};
 export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: {
     light: "dark" | "lantern" | "daylight";
     burning?: readonly string[];
-    lightLeft?: { id: string; name: string; left: number; capacity: number };
+    lightLeft?: Pick<Thing, "id" | "name" | "proper" | "article"> & {
+      left: number;
+      capacity: number;
+    };
   };
   carried: Thing[];
   made: { id: string; name: string; description: string }[];
@@ -84,8 +96,15 @@ export function livingLook(read: Read): LivingScene {
     const parent = seen.entity.containment?.containerId;
     const item = visitorItemById(policy, id);
     if (!item) continue;
+    const status = visitorCondition(policy, state, seen.entity, burning.has(id));
     const lamp =
-      sight && dark && parent && item.light && !item.group && !policy.secretElements?.has(id);
+      sight &&
+      dark &&
+      parent &&
+      !status.ash &&
+      item.light &&
+      !item.group &&
+      !policy.secretElements?.has(id);
     if (parent && !lamp && (!visible || !shown.has(parent))) continue;
     const felt = seen.loose && !seen.held && touched?.has(seen.entity.objectId);
     if (sight && dark && !seen.held && !lamp && !felt) continue;
@@ -96,11 +115,15 @@ export function livingLook(read: Read): LivingScene {
       ? {
           ...view,
           description:
-            view.description + (seen.held ? describeUseCondition(seen.entity.useCondition) : ""),
+            seen.held || individual
+              ? describeCondition(view.description, status)
+              : view.description,
         }
       : {
           id: view.id,
           name: view.name,
+          ...(individual &&
+            (seen.entity.made ? item.proper && { proper: true as const } : nameReading(item))),
           description: felt
             ? touchDescription(
                 tactilePolicy,
@@ -110,7 +133,7 @@ export function livingLook(read: Read): LivingScene {
               )
             : UNSEEN,
         };
-    if (!policy.secretElements?.has(id)) {
+    if (!status.ash && !policy.secretElements?.has(id)) {
       const fuel = seen.entity.resource;
       if (
         individual &&
@@ -122,14 +145,14 @@ export function livingLook(read: Read): LivingScene {
         lightLeft = {
           id: thing.id,
           name: thing.name,
+          ...nameReading(thing),
           left: fuel.quantity,
           capacity: fuel.capacity,
         };
         carriedLight = seen.held;
       }
-      const fire = state.elements?.things[id]?.heat === "burning";
-      if (lamp || (visible && (item.light || fire))) thing.lit = fire || burning.has(id);
-      else if (sight && dark && seen.held && item.light && !fire && !burning.has(id)) {
+      if (lamp || (visible && (item.light || status.burning))) thing.lit = status.burning;
+      else if (sight && dark && seen.held && item.light && !status.burning) {
         thing.lit = false;
       }
     }
@@ -153,7 +176,7 @@ export function livingLook(read: Read): LivingScene {
     placements.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),
-      ...(holder && { container: { id: holder.id, name: holder.name } }),
+      ...(holder && { container: { id: holder.id, name: holder.name, ...nameReading(holder) } }),
     });
   }
 

@@ -34,7 +34,7 @@ Set only the listed environment variables for each run. The caller supplies trus
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":5000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+routes='{"limitMicrousd":100000,"making":{"painter":{"model":"openai/gpt-image-2","maxMicrousd":60000},"reader":{"maxMicrousd":20000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
@@ -47,11 +47,11 @@ In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a ma
 
 ## Uploads and filter report
 
-Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and `OPENAI_API_KEY` for recordings. Duration pricing bounds the transcription before dispatch.
+Use `AI_GATEWAY_API_KEY` for the judge (prices in USD per million tokens) and recordings. Set the [Nova-3 rate](https://vercel.com/ai-gateway/models/deepgram/nova-3) in micro-USD per minute. The gateway rounds each recording up to whole seconds.
 
 ```bash
 policy='{"limitMicrousd":50000,"mode":"open","keep":"file","filters":{"violence":true,"hate":true,"words":null},"judge":{"model":"openai/gpt-4.1-mini","input":0.4,"output":1.6}}'
-{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"whisper-1",billing:{kind:"duration",microusdPerMinute:6000}}'; cat recording.m4a; } | "$media" check > clean
+{ jq -cn --argjson p "$policy" '$p+{kind:"sound",transcribe:"deepgram/nova-3",billing:{kind:"duration",microusdPerMinute:(260000/60)}}'; cat recording.m4a; } | "$media" check > clean
 jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
 ```
 

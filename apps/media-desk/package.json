@@ -37,7 +37,6 @@
     "heic-decode": "2.1.0",
     "mediabunny": "1.66.8",
     "music-metadata": "13.6.1",
-    "openai": "7.80.0",
     "sharp": "0.35.6",
     "vitest": "5.1.2",
     "wavefile": "11.0.0"

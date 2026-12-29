@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
 import {
+  actingHolder,
   decideReading,
   decideTeaching,
   hasLessons,
@@ -55,7 +55,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
   offers(scene) {
     const { act, policy, state, things } = scene;
     if (!hasLessons(policy)) return [];
-    const self = personaHolder(act.personaId);
+    const self = actingHolder(act);
     const teacher = { person: self, spaceId: act.spaceId, canShow: () => lit };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);
     const reading = lit && !isSightless(policy) && hasReadingLessons(policy);
@@ -90,8 +90,8 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     return { named, personas: named };
   },
   run(act, { knowing }) {
-    const { policy, state, current, personaId, spaceId, senses } = act;
-    const self = personaHolder(personaId);
+    const { policy, state, current, spaceId, senses } = act;
+    const self = actingHolder(act);
     if (knowing.kind === "read") {
       if (visitorDark(policy, spaceId, state, senses))
         return refused({ code: "too-dark", reason: "It is too dark to read." });

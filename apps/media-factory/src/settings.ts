@@ -1,4 +1,3 @@
-import type { TranscriptionBilling } from "./adapters/openai.js";
 import { DEFAULT_READER } from "./ports.js";
 
 interface MakingRoute {
@@ -21,6 +20,10 @@ export class ConfigError extends Error {}
  * for each of 30 seconds. A lower most would refuse a long line's check, and so its whole play.
  */
 export const MIN_CHECK_MICROUSD = 544;
+
+// Assetgrove readPicture uses the same Gemini forecast for the fact board and the painting.
+// 1,082 UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
+export const MIN_READER_MICROUSD = Math.ceil((1082 + 1120) * 0.5 + 4096 * 3);
 
 export function json(text: string, name: string): unknown {
   try {
@@ -49,28 +52,28 @@ export function exactKeys(
   return value as Record<string, unknown>;
 }
 
+export function transcriptionModel(value: unknown): "deepgram/nova-3" {
+  if (value !== "deepgram/nova-3")
+    throw new ConfigError("The offered transcription model is deepgram/nova-3");
+  return value;
+}
+
+export interface TranscriptionBilling {
+  readonly kind: "duration";
+  readonly microusdPerMinute: number;
+}
+
 export function billing(
   text: string,
   name = "MEDIA_DESK_TRANSCRIBE_BILLING",
 ): TranscriptionBilling {
-  const value = json(text, name) as { kind?: unknown };
-  if (value?.kind === "duration") {
-    const { microusdPerMinute } = exactKeys(value, ["kind", "microusdPerMinute"], name);
-    return { kind: "duration", microusdPerMinute: price(microusdPerMinute, name) };
-  }
-  if (value?.kind === "tokens") {
-    const fields = exactKeys(
-      value,
-      ["kind", "inputMicrousdPerToken", "outputMicrousdPerToken"],
-      name,
-    );
-    return {
-      kind: "tokens",
-      inputMicrousdPerToken: price(fields.inputMicrousdPerToken, name),
-      outputMicrousdPerToken: price(fields.outputMicrousdPerToken, name),
-    };
-  }
-  throw new ConfigError(`${name} states its kind: "duration" or "tokens"`);
+  const { kind, microusdPerMinute } = exactKeys(
+    json(text, name),
+    ["kind", "microusdPerMinute"],
+    name,
+  );
+  if (kind !== "duration") throw new ConfigError(`${name} requires duration billing`);
+  return { kind, microusdPerMinute: price(microusdPerMinute, name) };
 }
 
 function makingRoute(
@@ -89,6 +92,14 @@ function makingRoute(
     throw new ConfigError(`${name} names its model`);
   if (!Number.isSafeInteger(route.maxMicrousd) || (route.maxMicrousd as number) <= 0)
     throw new ConfigError(`${name} states maxMicrousd, a whole positive number of µUSD`);
+  if (
+    part === "reader" &&
+    [DEFAULT_READER, `${DEFAULT_READER}-preview`].includes(chosen.trim()) &&
+    (route.maxMicrousd as number) < MIN_READER_MICROUSD
+  )
+    throw new ConfigError(
+      `${name} states maxMicrousd of at least ${MIN_READER_MICROUSD} for each of qualification and the painting check`,
+    );
   return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
 }
 

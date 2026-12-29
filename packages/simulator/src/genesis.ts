@@ -333,6 +333,7 @@ interface ScriptedSeeds {
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
   readonly fire: boolean;
+  readonly protectedThings: ReadonlySet<string>;
   readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
   readonly ties: Parameters<typeof initialWorldElements>[4];
   readonly waters: Parameters<typeof initialWorldElements>[3];
@@ -349,8 +350,12 @@ interface SourceFacts {
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"> {
+): Pick<
+  SourceFacts,
+  "protectedThings" | "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"
+> {
   let structure: WorldState["structure"];
+  const protectedThings = new Set<string>();
   let fire = false;
   let covers: SourceFacts["covers"] = [];
   let ties: SourceFacts["ties"];
@@ -364,6 +369,7 @@ function readVisitorFacts(
     const visitor = parseVisitorPolicy(policy, at);
     structure = visitor.game?.structure ?? structure;
     fire = visitor.game?.fire === true;
+    for (const item of visitor.entities) if (item.protected) protectedThings.add(item.id);
     covers = visitor.spaces.flatMap((space) =>
       space.exits.flatMap((exit) =>
         (exit.way?.covers ?? []).map((objectId) => ({
@@ -393,7 +399,16 @@ function readVisitorFacts(
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, fire, waters, latches, ties, covers, ...(structure && { structure }) };
+  return {
+    known,
+    protectedThings,
+    fire,
+    waters,
+    latches,
+    ties,
+    covers,
+    ...(structure && { structure }),
+  };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -506,7 +521,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     {
       entities: state.entities
         .filter((entity) => !hasCharacter(entity))
-        .map(({ objectId }) => ({ id: objectId })),
+        .map(({ objectId }) => ({ id: objectId, protected: facts.protectedThings.has(objectId) })),
       facts: pack.facts ?? [],
       elementClasses: pack.elementClasses ?? [],
       ...(facts.fire && { game: { fire: true } }),

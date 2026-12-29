@@ -7,6 +7,9 @@ VALUES ('tenant-a', 'principal-a'), ('tenant-b', 'principal-b'), ('tenant-a', 'p
 INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
 VALUES ('tenant-a', 'world-a', 'ready'), ('tenant-b', 'world-b', 'ready');
 
+INSERT INTO clockgrove.earlier_places
+  (tenant_id, world_id, space_id, principal_id, persona_id, room, observation, taken)
+  VALUES ('tenant-b', 'world-b', 'space', 'principal-a', 'persona', 'hall', '["object",[]]', '[]');
 INSERT INTO clockgrove.referee_budgets VALUES ('tenant-b', 'world-b', false, 0);
 INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 0);
 INSERT INTO clockgrove.rerun_budgets VALUES ('tenant-b', 'world-b', 1, 1, 'media');

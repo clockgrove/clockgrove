@@ -5,7 +5,7 @@ import {
   resourcePrefix as worldResourcePrefix,
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
-import { deployedFactory } from "./media-factory.ts";
+import { deployedFactory, readerBudget, readerBudgetError } from "./media-factory.ts";
 import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
@@ -259,7 +259,7 @@ const manifestShape = z.strictObject({
           .strictObject({
             painter: makingRoute,
             sound: makingRoute,
-            reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }),
+            reader: z.strictObject({ model: deskModel.optional(), maxMicrousd: microusd }).refine(readerBudget, readerBudgetError),
             // The radio play's speech and line check: the most per line, both or neither.
             speech: z.strictObject({ maxMicrousd: microusd }).optional(),
             check: z.strictObject({ maxMicrousd: microusd.min(mediaDeskMinCheckMicrousd) }).optional(),
@@ -271,11 +271,8 @@ const manifestShape = z.strictObject({
             rekognitionRegion: safe.pipe(z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)),
             describeModel: deskModel,
             describePrice: tokenPrice,
-            transcribeModel: deskModel,
-            transcribeBilling: z.union([
-              z.strictObject({ kind: z.literal("duration"), microusdPerMinute: microusdRate }),
-              tokenPrice.extend({ kind: z.literal("tokens") }),
-            ]),
+            transcribeModel: deskModel.pipe(z.literal("deepgram/nova-3")),
+            transcribeBilling: z.strictObject({ kind: z.literal("duration"), microusdPerMinute: microusdRate }),
             judgeModel: deskModel,
             judgePriceUsdPerMtok: z.strictObject({ input: microusdRate, output: microusdRate }),
           })
@@ -300,7 +297,6 @@ export const mediaDeskSecrets = {
   MEDIA_DESK_AWS_ACCESS_KEY_ID: { parts: ["uploads"], desk: "AWS_ACCESS_KEY_ID" },
   MEDIA_DESK_AWS_SECRET_ACCESS_KEY: { parts: ["uploads"], desk: "AWS_SECRET_ACCESS_KEY" },
   MEDIA_DESK_ANTHROPIC_API_KEY: { parts: ["uploads"], desk: "ANTHROPIC_API_KEY" },
-  MEDIA_DESK_OPENAI_API_KEY: { parts: ["uploads"], desk: "OPENAI_API_KEY" },
 } as const satisfies Record<string, { parts: readonly MediaDeskPart[]; desk: string }>;
 /** The desk's secrets a world's parts need, by name. */
 export const mediaDeskSecretNames = (parts: readonly MediaDeskPart[]) =>
@@ -372,16 +368,6 @@ const schemaFor = (world: string | undefined) =>
           world === undefined
             ? `${manifest.environment} is a world's environment; validate it with its world`
             : `${manifest.environment} is Clockgrove's environment, not a world's`,
-      });
-    if (
-      manifest.mediaSearch &&
-      manifest.mediaDesk?.uploads &&
-      manifest.mediaDesk.uploads.transcribeModel !== "whisper-1"
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["mediaDesk", "uploads", "transcribeModel"],
-        message: "mediaSearch needs timed transcripts from whisper-1",
       });
     for (const issue of mediaDeskIssues(manifest)) context.addIssue({ code: "custom", ...issue });
     const { mcpSecrets, researchExecutor } = manifest.resources.database.roles;

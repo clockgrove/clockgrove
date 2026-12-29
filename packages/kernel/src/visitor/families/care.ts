@@ -4,7 +4,7 @@ import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
-import { applyPlayerCare } from "../player-care.js";
+import { applyPlayerCare, caregiverSpace } from "../player-care.js";
 import { dressPlayer } from "../player-needs.js";
 
 declare module "../family.js" {
@@ -26,7 +26,7 @@ export type BodyAction =
 /** A persona may have several bodies. Never choose for the visitor between two here. */
 export function localPlayer(state: WorldState, actor: VisitorIdentity, personaId: string) {
   const visitors = visitorsOf(state);
-  const here = visitors.body(actor)?.spaceId;
+  const here = caregiverSpace(state, actor);
   const matches = here && visitors.standing(here).filter((b) => b.personaId === personaId);
   return matches?.length === 1 ? matches[0] : undefined;
 }
@@ -53,6 +53,13 @@ export function decideBodyAction(
 ) {
   const body = visitorsOf(state).body(actor);
   const denied = { ok: false, code: "unreachable" } as const;
+  if (action.kind === "observe" || action.kind === "treat") {
+    if (!policy.playerNeeds || (body && !body.needs) || !caregiverSpace(state, actor))
+      return denied;
+    if (action.kind === "observe") return { ok: true, state } as const;
+    const target = localPlayer(state, actor, action.personaId);
+    return target ? applyPlayerCare(state, policy, actor, target, action.kind, cause) : denied;
+  }
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
   if (!body.spaceId || body.steppedOut) return denied;
   switch (action.kind) {
@@ -109,12 +116,7 @@ export function decideBodyAction(
     case "remove":
       return dressPlayer(state, policy, actor, action.objectId, action.kind === "wear");
     case "condition":
-    case "observe":
       return { ok: true, state } as const;
-    case "treat": {
-      const target = localPlayer(state, actor, action.personaId);
-      return target ? applyPlayerCare(state, policy, actor, target, action.kind, cause) : denied;
-    }
     case "injure":
     case "lasting":
     case "fatal":

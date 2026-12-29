@@ -23,7 +23,7 @@ import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/win
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import type { GuestFixture } from "./guest-background.js";
 import { guestTool } from "./guest-world-probe.js";
-import { comeInAmounts } from "./visitor-fixture.js";
+import { comeInAmounts, visitorSource } from "./visitor-fixture.js";
 
 export function eventClient(name: string) {
   const feed = new EventsClientExtension();
@@ -126,6 +126,7 @@ export async function startWorld(
     tellDeeds?: boolean;
     dog?: boolean;
     bell?: boolean;
+    soundOnly?: true;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -144,13 +145,15 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
+    const visitor = (tellDeeds?: boolean) =>
+      extra.soundOnly ? visitorSource("sound") : buildVisitorWorldSource(tellDeeds);
     const source = extra.dog
       ? await (await import("./characters-fixture.js")).charactersSource()
       : extra.bell
         ? await buildBellWorldSource()
-        : await buildVisitorWorldSource(extra.tellDeeds);
+        : await visitor(extra.tellDeeds);
     if (extra.dog) {
-      const senses = await buildVisitorWorldSource(true);
+      const senses = await visitor(true);
       const path = "policies/perception.json";
       source.manifest.policies.push(
         senses.manifest.policies.find((p: { path: string }) => p.path === path)!,
