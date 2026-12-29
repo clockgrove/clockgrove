@@ -84,7 +84,18 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
   const discover =
     conditions.has("sensed") ||
     policy.entities.some((item) => things.has(item.id) && item.discoverBy);
-  const joint = help || !!things.size || !!game.turns || !!game.question || !!policy.holdings;
+  const joint =
+    help ||
+    !!game.turns ||
+    !!game.question ||
+    !!policy.holdings ||
+    !!game.score?.shared ||
+    conditions.has("thing-in") ||
+    conditions.has("thing-state") ||
+    conditions.has("amount") ||
+    conditions.has("acted") ||
+    conditions.has("sound-stopped") ||
+    conditions.has("sound-returned");
   function relevant({ act, type, payload }: VisitorOffer) {
     const { kind, objectId } = act;
     if (acts.has(visitorActKind(type, payload)) || acts.has(kind)) return true;
@@ -135,6 +146,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     thresholds,
     plays,
     joint,
+    things,
     dark,
     conditions,
     elapsed: Math.max(0, ...thresholds),
@@ -361,7 +373,20 @@ export async function walkthroughHint(
         );
         if (visited.has(key)) continue;
         visited.add(key);
-        const helpers = scope.joint ? bodies.filter((v) => v !== caller) : [];
+        const helpers = bodies.filter(
+          (v) =>
+            v !== caller &&
+            (scope.joint ||
+              current.lifts?.length ||
+              current.waySupport?.length ||
+              current.gifts?.length ||
+              current.entities.some(
+                (e) =>
+                  scope.things.has(e.objectId) &&
+                  e.heldBy?.kind === "persona" &&
+                  e.heldBy.personaId === v.personaId,
+              )),
+        );
         for (const body of [caller, ...helpers]) {
           const simulation = previewGame(snapshot, at.document, body, read.person);
           if (!simulation.offers) {
@@ -386,7 +411,13 @@ export async function walkthroughHint(
           }
         }
       }
-      if (uncertain) return;
+      if (
+        uncertain ||
+        (scope.things.size &&
+          state.visitors?.some((v) => v.spaceId && !samePerson(v, actor)) &&
+          !scope.joint)
+      )
+        return;
       return config.unwinnable ?? "You can no longer win from here.";
     },
     true,
