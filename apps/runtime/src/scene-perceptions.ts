@@ -1139,7 +1139,12 @@ export async function readScenePerceptions(
   let acts: Record<string, Record<string, unknown>> | undefined;
   function anonymousDoor(kind?: string, target?: string) {
     if (!kind || !target || !request.worldMedia) return doorResolvers.door;
-    acts ??= JSON.parse(request.worldMedia).look?.radio?.acts ?? {};
+    if (!acts) {
+      const settings: { look?: { radio?: { acts?: typeof acts } } } = JSON.parse(
+        request.worldMedia,
+      );
+      acts = settings.look?.radio?.acts ?? {};
+    }
     const choices = acts[kind];
     const effect = choices && Object.hasOwn(choices, target) ? choices[target] : undefined;
     return anonymousDoorResolver(
