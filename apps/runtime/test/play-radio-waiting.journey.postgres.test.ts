@@ -22,7 +22,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
     policy: ({spaces}) => ({
       livingOnly:true,
       allowedMedia:["picture","voice","ambient_sound"],guestMedia:["picture","voice","ambient_sound"],
-      actLengths:{pickup:0,move:minute,drop:0},
+      actLengths:{pickup:0,move:minute,drop:minute},
       spaces:spaces.map(space=>space.id===gallery?{...space,dark:true}:space),
     }),
   });
