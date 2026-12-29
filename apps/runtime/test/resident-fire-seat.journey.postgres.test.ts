@@ -21,6 +21,7 @@ it("names the keeper acting during another player's pass", (ctx) =>
       const acts = ["fasten", "take", "hold", "pour"];
       return {
         ...(await fireScene(source)),
+        steppedOutBody: "out",
         games: [
           {
             id: "fire",

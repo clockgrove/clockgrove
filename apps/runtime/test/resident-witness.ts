@@ -80,6 +80,7 @@ ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect']))
 privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
     const cmd = commands(owner);
     await cmd.act("join", "visitor.join", { name: "Ada" });
+    await owner.replace(true);
     await play(cmd);
     await expectHistoryReplayInert(owner);
   });
@@ -95,16 +96,7 @@ function commands({ world, scope, request, submit, sql }: NativeWorldOwner) {
       type,
       payload: { schemaVersion: 1, ...fields },
     });
-    if (answer.status !== status)
-      throw new Error(
-        JSON.stringify([
-          key,
-          await sql(
-            "SELECT string_agg(event_type,',' ORDER BY journal_position) FROM clockgrove.events",
-          ),
-          answer.body,
-        ]),
-      );
+    expect(answer.status, JSON.stringify([key, answer.body])).toBe(status);
     if (status === 200)
       expect(decodeCanonicalNode(answer.body), key).toMatchObject({
         outcome: "committed",
