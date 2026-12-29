@@ -1,7 +1,9 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
+
 import { randomUUID } from "node:crypto";
+import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- the deployment catalog is a Node module.
 import { declaredSecrets } from "../../../infra/check-configuration.mjs";
@@ -130,7 +132,13 @@ it("plans private slots and settles a painting after the caller disconnects", as
         medium: "picture",
         moment: "cave",
         limitMicrousd: paid.limitMicrousd,
-        automatic: true,
+        automatic: false,
+        shelf: {
+          scene: paintingScene(answer)!,
+          personal: false,
+          things: [] as string[],
+          personas: [] as string[],
+        },
       },
       input:
         JSON.stringify({ answer, digest, making: paid.making, limitMicrousd: paid.limitMicrousd }) +

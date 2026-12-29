@@ -94,7 +94,7 @@ caller the world does not trust is refused 401 `untrusted-host`.
 ## Identity and limits
 
 [Guest tokens](../private-games/hosted.md) are secret and name distinct principals (`guest:<sha256>`) and
-personas (`persona-guest-…`), never identity-linked. Guests have visitor commands only, a `public_scene`
+world-specific personas (`persona-guest-…`), never identity-linked. Use a player’s id only in the world that issued it. Guests have visitor commands only, a `public_scene`
 ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits), one
 IP-budget unit a request, and a default of 1,024 guests per town timeline (`world-full`).
 The [owner rule](../private-worlds.md) sets `guestLimit` (1–100,000) and `guestIdleDays` (default 14).
