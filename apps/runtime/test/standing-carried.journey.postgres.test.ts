@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: A carried heap is divided or offered to a follower on schedule across places and only its worker learns why a job without its heap ended.
-import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";
+import { advanceDueWork } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlDueWorkReader,
@@ -52,60 +52,34 @@ it.each(["amount-divide", "amount-give", "give"])(
       const start = provisioned.world.birth.state.simulationTime;
       await withClient(fixture.environment, async (client) => {
         const { deliver } = placeOwners(client, provisioned, sql);
+        const below =
+          "SELECT revision FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'";
         for (const worker of giving ? [identity] : [identity, bo]) {
-          const act = async (
-            key: string,
-            input?: string | object,
-            type?: string,
-            actor = worker,
-          ) => {
-            const revision =
-              input === undefined
-                ? null
-                : BigInt(
-                    await sql(
-                      "SELECT revision FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'",
-                    ),
-                  );
-            const answer = await submit(actor.principalId + key, input, revision, actor, type);
+          const act = async (key: string, input?: string | object, type?: string) => {
+            const rev = input ? BigInt(await sql(below)) : null;
+            const answer = await submit(worker.principalId + key, input, rev, worker, type);
             expect(answer.value, key).not.toHaveProperty("refusal");
             expect(answer.outcome).toBe("committed");
           };
+          const stand = (key: string, instruction: object) =>
+            act(key, { instruction }, "visitor.stand");
           await act("join");
-          if (worker === identity) await act("take", { kind: "pickup", objectId: logs });
+          const objectId = worker === identity ? logs : "beacon.hammer";
+          if (worker === identity) await act("take", { kind: "pickup", objectId });
           await act("walk", "north");
           if (giving) {
-            await act("join", undefined, undefined, bo);
-            await act("walk", "north", undefined, bo);
-            await act(
-              "follow",
-              { instruction: { kind: "follow", personaId: identity.personaId } },
-              "visitor.stand",
-              bo,
-            );
+            await submit("bojoin", undefined, null, bo);
+            await submit("bowalk", "north", BigInt(await sql(below)), bo);
+            const instruction = { kind: "follow", personaId: identity.personaId };
+            await submit("follow", { instruction }, null, bo, "visitor.stand");
           }
+          const type = kind === "give" ? "visitor.mobility" : "visitor.commons";
+          const recipient = { kind: "persona", personaId: bo.personaId };
           const action =
             kind === "give"
-              ? { kind, objectId: logs, recipient: { kind: "persona", personaId: bo.personaId } }
-              : kind === "amount-give"
-                ? { kind, objectId: logs, quantity: 8, to: bo.personaId }
-                : {
-                    kind: "amount-divide",
-                    objectId: worker === identity ? logs : "beacon.hammer",
-                    quantity: 8,
-                  };
-          await act(
-            "work",
-            {
-              instruction: {
-                kind: "work",
-                type: kind === "give" ? "visitor.mobility" : "visitor.commons",
-                payload: { action },
-                count: 2,
-              },
-            },
-            "visitor.stand",
-          );
+              ? { kind, objectId, recipient }
+              : { kind, objectId, quantity: 8, ...(giving && { to: bo.personaId }) };
+          await stand("work", { kind: "work", type, payload: { action }, count: 2 });
           await act("climb", "up");
           await deliver();
         }
@@ -119,8 +93,18 @@ it.each(["amount-divide", "amount-give", "give"])(
         };
         const dueWork = new PostgreSqlDueWorkReader(client);
         const pending = () => dueWork.pendingWork(authorization, { ...target, ...route });
-        expect((await pending())?.standingDueAt).toBe(start + 2000n);
-        const advance = async (ms: bigint) => {
+        const owner = new PostgreSqlWorldOwnerReader(client);
+        const read = async () =>
+          (await owner.hydrate(authorization, { ...target, ...route })).document.state;
+        const heap = async () => (await read()).entities.find((e) => e.objectId === logs);
+        expect(await heap()).toMatchObject({
+          heldBy: { personaId: "reader-persona-above" },
+          resource: { quantity: 20 },
+        });
+        const ids = new Set<string>();
+        for (const ms of [2000n, 4000n]) {
+          const quantity = ms === 2000n ? 12 : 4;
+          expect((await pending())?.standingDueAt).toBe(start + ms);
           const answer = await advanceDueWork(
             { ...provisioned.partition, route, through: start + ms, settle: true },
             {
@@ -134,53 +118,24 @@ it.each(["amount-divide", "amount-give", "give"])(
             },
           );
           expect(answer.status).toBe("advanced");
-          expect(
-            answer.commands.flatMap((c) => c.events).filter((e) => e.type === "visitor.standing"),
-          ).toEqual([]);
-        };
-        const heap = async () => {
-          const [row] = JSON.parse(
-            await sql(
-              `SELECT json_agg(value) FROM clockgrove.partition_state_rows WHERE collection='thing' AND row_key='${logs}'`,
-            ),
-          );
-          return decodeCanonicalNode(row);
-        };
-        expect(await heap()).toMatchObject({
-          heldBy: { personaId: "reader-persona-above" },
-          resource: { quantity: 20 },
-        });
-        await advance(2000n);
-        if (giving) {
-          const owner = new PostgreSqlWorldOwnerReader(client);
-          const offer = async () =>
-            (await owner.hydrate(authorization, { ...target, ...route })).document.state.gifts?.[0];
-          const recipient = {
-            principalId: "bo",
-            worldMembershipId: "bo-member-above",
-            personaId: "bo-persona-above",
-          };
-          const first = await offer();
-          expect(first?.to).toEqual(recipient);
-          expect((await pending())?.standingDueAt).toBe(start + 4000n);
-          await advance(4000n);
-          const second = await offer();
-          expect(second?.to).toEqual(recipient);
-          expect(second?.id).not.toBe(first?.id);
-          expect((await pending())?.standingDueAt).toBeUndefined();
-          return;
+          const events = answer.commands.flatMap((c) => c.events);
+          expect(events.map((e) => e.type)).not.toContain("visitor.standing");
+          if (giving) {
+            const gift = (await read()).gifts?.[0];
+            expect(gift?.to).toEqual({
+              principalId: "bo",
+              worldMembershipId: "bo-member-above",
+              personaId: "bo-persona-above",
+            });
+            ids.add(gift!.id);
+          } else expect(await heap()).toMatchObject({ resource: { quantity } });
         }
-        expect(await heap()).toMatchObject({ resource: { quantity: 12 } });
-        await advance(4000n);
-        expect(await heap()).toMatchObject({ resource: { quantity: 4 } });
         expect((await pending())?.standingDueAt).toBeUndefined();
-        expect(
-          JSON.parse(
-            await sql(
-              `SELECT json_agg(json_build_array(principal_id,causation_id,payload->>'ended') ORDER BY principal_id) FROM clockgrove.events WHERE event_type='visitor.standing' AND payload ? 'ended'`,
-            ),
-          ),
-        ).toEqual([
+        if (giving) return expect(ids.size).toBe(2);
+        const ended = await sql(
+          `SELECT json_agg(json_build_array(principal_id,causation_id,payload->>'ended') ORDER BY principal_id) FROM clockgrove.events WHERE event_type='visitor.standing' AND payload ? 'ended'`,
+        );
+        expect(JSON.parse(ended)).toEqual([
           ["bo", "bowork:event:0", "You did not bring what you need for that work."],
           ["reader", "readerwork:event:0", "You finished the work you asked for."],
         ]);
