@@ -284,8 +284,8 @@ export function appendControl(
   if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
   if (eventCount === 0) pursue();
   const learned: string[] = [];
-  if (sensory?.ownHearings.length && record.onHearing) {
-    const state = next ?? recorded(locked.document.state);
+  if (settlement && sensory?.ownHearings.length && record.onHearing) {
+    const state = next ?? recorded(settlement.current.state);
     const lessons = record.onHearing(state, sensory.ownHearings);
     if (lessons.length) {
       for (const event of lessons) {
