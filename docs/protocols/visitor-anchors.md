@@ -508,8 +508,8 @@ conditions and the exact effects available now. Hidden things use request-local
 references. Only an explicit referee permission can offer discovery.
 
 Keep the prepared context private. Reject receipts for another call, world or
-visitor. A changed revision or anchor, failed call or disallowed proposal leaves
-state unchanged. Recheck both the original offers and the current conditions,
+visitor. A changed anchor, failed call or disallowed proposal leaves state unchanged.
+Marks and discoveries survive unrelated revisions when the same offer still applies. Recheck both the original offers and the current conditions,
 since lighting can change without advancing the revision. Record the refusal
 cause in the outcome. A successful discovery records a private `visitor.sense`
 fact for the acting persona without a strike or revision change. A stronger non-breaking mark within the strike limit, permitted
@@ -527,6 +527,10 @@ strike and subsequent events in order without inference or force calculation.
 
 Keep the action, canonical pair and gateway receipt private, with unknown costs
 as null. Show the interpreted AI disclosure, explanation and any new mark grade.
+The mark answer and perceived damage history identify the target and tool by public handle.
+The first page of `play_recap` includes recent `attempts` with the player's own recorded
+`words` and `interpretation`, oldest first, up to the scene page size. A choice can
+have no scene event. Words kept apart for writing stay out of this list.
 
 A player's own words reach any act through `visitor.referee` over the authenticated
 world command route. Include `expected.partitionRevision` and a payload such as

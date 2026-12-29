@@ -18,6 +18,7 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
@@ -391,6 +392,10 @@ export async function readGuestPerceptions(
     }
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  const attempts =
+    page && !page.at && page.before === undefined && !isWorldWatcher(context)
+      ? await visitorAttempts(client, authorization, place, page.latest)
+      : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
@@ -407,6 +412,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(attempts.length && { attempts }),
     ...(follow && { next: Math.max(count, follow.after) }),
     ...(past && { past }),
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),

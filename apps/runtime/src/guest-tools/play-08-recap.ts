@@ -27,6 +27,7 @@ definePlayTool({
     const {
       opening,
       items: latest,
+      attempts,
       earlier,
     } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
       latest: RECAP_ITEMS,
@@ -44,6 +45,7 @@ definePlayTool({
         endsWhen: list(endsWhen).map(ending),
       })),
       latest,
+      ...(attempts && { attempts }),
       ...(typeof earlier === "string" && { earlier }),
     };
   },

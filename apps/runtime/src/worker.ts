@@ -2286,9 +2286,12 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       const targetId =
         (command.payload as { targetId?: string }).targetId ??
         (result.value.status === "committed" ? result.value.refereeTargetId : undefined);
-      if (!targetId) throw new TypeError("Missing visitor referee target handle.");
+      const toolId =
+        (command.payload as { toolId?: string }).toolId ??
+        (result.value.status === "committed" ? result.value.refereeToolId : undefined);
+      if (!targetId || !toolId) throw new TypeError("Missing visitor referee operand handle.");
       const payload = {
-        outcome,
+        outcome: { ...outcome, targetId, toolId },
         effect: { ...effect, transition: withoutLead({ ...effect.transition, targetId }) },
       };
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
@@ -2307,7 +2310,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
-    const { refereeTargetId: _target, ...value } = result.value;
+    const { refereeTargetId: _target, refereeToolId: _tool, ...value } = result.value;
     return { ...result, value, events: events.map(withoutPlace) };
   }
   return { ...result, events: events.map(withoutPlace) };

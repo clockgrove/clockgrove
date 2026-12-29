@@ -281,6 +281,8 @@ export interface RefereeEvidence {
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
+  /** A ruling made directly, with only the handles its author learned. */
+  readonly interpreted?: VisitorOffer["act"];
   readonly receipt: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
   readonly operandsReceipt?: Receipt;
@@ -415,7 +417,7 @@ export function settleVisitorReferee(
   const { request } = prepared;
   const { state } = current;
   let { pair } = prepared;
-  let publicTargetId: ObjectId | undefined;
+  let operands: VisitorRefereePair | undefined;
   const evidence: RefereeEvidence = {
     ...askedOf(prepared, reply),
     ...(pair && { pair }),
@@ -486,7 +488,7 @@ export function settleVisitorReferee(
     }
     return {
       state,
-      evidence,
+      evidence: { ...evidence, interpreted: { kind: "found", thing: discovery.found.id } },
       discovery: discovery.fact,
       outcome: { changed: true, reason: "You discovered something.", disclosure },
       effect: {
@@ -541,7 +543,7 @@ export function settleVisitorReferee(
       return notOffered();
     }
     pair = { toolId: tool.objectId, targetId: target.objectId };
-    publicTargetId = target.id;
+    operands = { toolId: tool.id, targetId: target.id };
     evidence.pair = pair;
     proposal = effect;
   }
@@ -569,8 +571,17 @@ export function settleVisitorReferee(
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
-    evidence,
-    ...(publicTargetId && { publicTargetId }),
+    evidence: operands
+      ? {
+          ...evidence,
+          interpreted: {
+            kind: lost ? "strike" : "mark",
+            ...operands,
+            ...(!lost && { grade: condition!.mark! }),
+          },
+        }
+      : evidence,
+    ...(operands && { operands }),
     outcome: {
       changed: true,
       reason: transition.killed
@@ -840,7 +851,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
       if (chosen === "none")
-        return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
+        return {
+          ...fitsNone(menu!),
+          visitorDenial: "policy-denied",
+          referee: { ...evidence, interpreted: { kind: "none" } },
+        };
       if ("operands" in chosen)
         return {
           ...unfit(chosen),
@@ -933,7 +948,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
               }),
           lifecycle,
           receipt: {
-            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...("operands" in settled &&
+              settled.operands && {
+                refereeTargetId: settled.operands.targetId,
+                refereeToolId: settled.operands.toolId,
+              }),
             ...(transition?.lost && { lost: transition.lost }),
           },
           ...(support?.notices.length

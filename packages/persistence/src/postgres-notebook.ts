@@ -10,6 +10,45 @@ import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visito
 
 type VisitorScope = Parameters<typeof authorizeReader>[2];
 
+/** A choice can precede an act with a different command id or leave no scene event at all.
+ * Read the author's decision, never the model receipt, canonical pair or held writing. */
+export function visitorAttempts(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  latest: number,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT evidence->>'action' AS words, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation
+       FROM clockgrove.authority_decisions d
+       JOIN clockgrove.command_receipts r USING (tenant_id, command_id, authority_decision_id)
+       CROSS JOIN LATERAL (SELECT d.inputs->'referee' AS evidence) decision
+       WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+         AND r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
+         AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
+         AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7
+         AND evidence ? 'action' AND evidence ?| ARRAY['chosen','interpreted']
+       ORDER BY r.committed_at DESC, r.command_id DESC LIMIT $8`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        scope.spaceId,
+        scope.worldMembershipId,
+        scope.personaId,
+        latest,
+      ],
+    );
+    return rows.reverse() as {
+      words: string;
+      interpretation: Readonly<Record<string, string | number>>;
+    }[];
+  });
+}
+
 /** Private birth opens an undo line even before the first act (open_undo_line). */
 export function keepsNotebook(
   client: PostgreSqlClient,
