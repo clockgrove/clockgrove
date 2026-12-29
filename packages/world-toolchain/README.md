@@ -68,7 +68,7 @@ npx clockgrove media draw "Chart gallery" --out gallery.png
 npx clockgrove media sound "Chart gallery"
 npx clockgrove media check gallery.png
 npx clockgrove media check voice-memo.m4a
-npx clockgrove media paint "Chart gallery" --limit-microusd 100000
+npx clockgrove media paint "Chart gallery" --limit-microusd 360000
 npx clockgrove media line "Welcome home." --limit-microusd 10000
 ```
 
@@ -76,7 +76,7 @@ npx clockgrove media line "Welcome home." --limit-microusd 10000
 
 The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
 
-Paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.10 and $0.01 above). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
+Paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.01 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
 Keep the full limit reserved if spending is unknown. If the limit is too low, `paint` returns the same drawing shown above for `draw`.
 Check prints the open-world refusal or accepted words using your pack’s filters.
 It defaults to zero budget. To send M4A audio to providers, supply the same key and limit. Photos default to off. Also pass `--allow-unmatched-photos` and set `ANTHROPIC_API_KEY`, `AWS_REGION`,

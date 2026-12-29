@@ -75,9 +75,9 @@ it.concurrent("plans a private factory alongside upload keys, bucket and route",
       allowanceMicrousd: 2_000_000,
       limitMicrousd: 100_000,
       making: {
-        painter: route("openai/gpt-image-2.6-sunburst"),
+        painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80_000 },
         sound: route("elevenlabs/eleven-text-to-sound-v3"),
-        reader: { maxMicrousd: 20000 },
+        reader: { maxMicrousd: 26000 },
       },
     },
   };

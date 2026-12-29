@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
+  FIXED_ACT_LENGTHS,
   isCharacter,
   type UseCondition,
   type WorldBehaviorPolicy,
@@ -156,6 +157,12 @@ declare module "../family.js" {
 
 export const tendingFamily: VisitorFamily<"tending"> = {
   id: "tending",
-  timeless: ["show"],
-  lengths: { show: 0, feed: 10_000, lead: 10_000, unlead: 10_000, bind: 60_000 },
+  timeless: Object.keys(FIXED_ACT_LENGTHS.tending),
+  lengths: {
+    ...FIXED_ACT_LENGTHS.tending,
+    feed: 10_000,
+    lead: 10_000,
+    unlead: 10_000,
+    bind: 60_000,
+  },
 };

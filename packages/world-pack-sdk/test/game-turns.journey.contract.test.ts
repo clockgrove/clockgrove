@@ -171,6 +171,26 @@ it("reserves round advancement for the sole game starting with a play world", as
     turns: { ...turns, phases: [turns.phases[0], turns.phases[1], sealed] },
   };
   expect(await validate("play", [ordered])).toMatchObject({ ok: true });
+  // This port supplies only configurable lengths. Fixed acts are still valid orders.
+  const fixed = [
+    "show",
+    "pass",
+    "play-piece",
+    "say",
+    "whisper",
+    "listen",
+    "touch",
+    "lay",
+    "draw-card",
+    "smell",
+    "taste",
+  ];
+  const trade = { ...sealed, orders: { ...sealed.orders, kinds: fixed } };
+  expect(
+    await validate("play", [
+      { ...game, turns: { ...turns, acts: [...turns.acts, ...fixed], phases: [trade] } },
+    ]),
+  ).toMatchObject({ ok: true });
   const { turns: _, ...other } = game;
   for (const result of [
     await validate("own", [game]),

@@ -303,10 +303,15 @@ to a character counts as `ask` for the visitor. The requested act belongs to the
 Set `oneLessonPerRead: true` on a living entity to teach each reader only the first
 unknown lesson in declaration order per reading. Otherwise reading teaches all available lessons.
 
-Set `teaching` on a living skill to `shown` (requires light) or `told` to keep
-its first source in the learner’s `look.knowHow`. The act form also keeps
-sources and defaults to `told`. Reading gives `read` and practice gives
-`worked-out`. Starting knowledge has no inferred source.
+Use `"workedOutBy": { "kind": "sound-stopped", "soundId": "hum" }` or
+`sound-returned` for a standing sound. The actor must hear that change.
+The lesson names the change kind without identifying the sound's origin.
+
+Living lessons keep their first `source` in `look.knowHow`. Teaching defaults
+to `told` or can be `shown` (requires light). Reading gives `read` and practice
+gives `worked-out`. The `by` field names the teacher, reading material or act
+and any known target. Starting knowledge has no inferred source.
+The actor's answer lists newly `learned` lesson IDs.
 
 In a living world, `readsScript` teaches the matching `script` phrase on any
 thing. The visitor body's `reads` still lists scripts everyone knows.

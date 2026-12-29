@@ -23,6 +23,7 @@ import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { gestureScope, goingScope, presentScope, type Scope, togetherScope } from "../scopes.js";
+import { wayHelpDenial } from "../together.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { passageHeld, spokenFastenings } from "../visitor/fastenings.js";
 import { decideTeaching } from "../visitor/know-how.js";
@@ -69,11 +70,10 @@ export function characterRooms(
     frameId: frames.get(id)!,
     exits: exits
       .filter(
-        ({ to, way, name }) =>
-          (!state || !passageHeld(policy, state, id, name)) &&
-          ids.has(to) &&
-          !way?.high &&
-          !way?.steady,
+        (exit) =>
+          (!state || !passageHeld(policy, state, id, exit.name)) &&
+          ids.has(exit.to) &&
+          !wayHelpDenial(exit),
       )
       .map(({ to }) => to),
   }));
@@ -216,13 +216,13 @@ function carryingTo(
   if (input.people === undefined) return refuse("payload.toSpaceId");
   const { policy, possessions } = input.people;
   const exits = policy.spaces.find(({ id }) => id === spaceId)?.exits ?? [];
-  for (const { name, to, way } of exits) {
-    if (to !== toSpaceId || way?.high || way?.steady) continue;
+  for (const exit of exits) {
+    if (exit.to !== toSpaceId || wayHelpDenial(exit)) continue;
     const decided = decideLiftCarried(
       policy,
       { state, possessions },
       { person: characterHolder(objectId), spaceId, roles: [] },
-      { spaceId: decodeOpaqueId(toSpaceId, "SpaceId"), frameId, exit: name },
+      { spaceId: decodeOpaqueId(toSpaceId, "SpaceId"), frameId, exit: exit.name },
       input.people.roles ?? {},
     );
     if (decided.ok) return decided.events[0];

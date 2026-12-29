@@ -1,6 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, isCharacter } from "@clockgrove/domain";
-import { passageHeld, type VisitorMap } from "@clockgrove/kernel";
+import { passageHeld, type VisitorMap, wayHelpDenial } from "@clockgrove/kernel";
 import { outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_DECISION, VISITOR_SPEECH, VISITOR_TRANSITION } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
@@ -137,8 +137,7 @@ export function decideEncounter(
       ?.exits.find((exit) => exit.name === effect.exit);
     if (
       !way ||
-      way.way?.high ||
-      way.way?.steady ||
+      wayHelpDenial(way) ||
       passageHeld(policy, after.state, resident.spaceId, way.name) ||
       outOfPlace(behavior.policy, after.state, decodeOpaqueId(way.to, "SpaceId"))
     )

@@ -30,7 +30,10 @@ export interface WayHelp {
  * Why a way that needs a second person cannot be taken with the help at hand, with what would
  * work; undefined when it can. A `high` way needs a leg up, and a `steady` way someone steadying it.
  */
-export function wayHelpDenial(exit: Exit, help: WayHelp): CarryingRefusal | undefined {
+export function wayHelpDenial(
+  exit: Exit,
+  help: WayHelp = { legUp: false, steadied: false },
+): CarryingRefusal | undefined {
   const way = exit.way ?? {};
   if (way.high && !help.legUp)
     return {

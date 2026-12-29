@@ -74,7 +74,7 @@ export function recoverPlayer(
       : split;
   if (!entities) return;
   changed ||= entities !== split;
-  const { standing, coverId, ...rest } = body;
+  const { standing, ...rest } = body;
   const turn =
     1 +
     (state.visitors ?? []).reduce(

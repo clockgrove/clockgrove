@@ -32,7 +32,7 @@ import {
 } from "../hold-for.js";
 import { type HoldAction, holdingFor, holdOffers, readHold, replayHold } from "../holding-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
-import { movableKinds, namedApart, offer } from "../offers.js";
+import { movable, namedApart, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import {
   helpAtWay,
@@ -114,7 +114,6 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const map = { ...installedMap(act.installed), spaces: policy.spaces };
     const lifter = lifterOf(act);
     const others = othersIn(scene);
-    const movable = movableKinds(policy);
     const lifts = openLifts(state);
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
     return [
@@ -122,7 +121,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       ...holdOffers(scene),
       ...residentHoldOffers(scene),
       ...things.flatMap(({ id, name, objectId, held, entity }) =>
-        held || !movable.has(entity.archetypeId.split("@")[0]!) || peopleToLift(map, objectId) < 2
+        held || !movable(policy, entity) || peopleToLift(map, objectId) < 2
           ? []
           : others.flatMap(({ id: personId, name: who, person }) => {
               const manner =

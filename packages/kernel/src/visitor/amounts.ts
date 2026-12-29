@@ -13,6 +13,7 @@ import {
   countInWords,
   createWorldState,
   DomainValidationError,
+  personaHolder,
   type VisitorAmountFact,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -22,13 +23,7 @@ import { divideAmount } from "../world/amount-rules.js";
 import { canCount } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
-import {
-  bodyOf,
-  type CarryingMap,
-  carriedLoad,
-  STRENGTH_GRAMS,
-  VISITOR_BODY_KIND,
-} from "./loads.js";
+import { type CarryingMap, carryingFor, STRENGTH_GRAMS } from "./loads.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import {
   ceilingOf,
@@ -341,9 +336,10 @@ export function canCarry(
   { state, possessions }: MobilityState,
   personaId: WorldPersonaId,
 ): boolean {
-  if (!policy.carrying) return true;
-  const held = visitorInventory(possessions, personaId);
-  return carriedLoad(policy, state, bodyOf(policy, VISITOR_BODY_KIND), held).band !== "too-much";
+  const capacity = carryingFor(policy, state, personaHolder(personaId));
+  return (
+    !capacity.checked || capacity.load(visitorInventory(possessions, personaId)).band !== "too-much"
+  );
 }
 
 /**
@@ -359,12 +355,12 @@ export function mostApart(
 ): number {
   const rest = resource!.quantity - 1;
   const each = amountKind(policy, resource!.kind)?.mass ?? 0;
-  if (!policy.carrying || each === 0) return rest;
-  const body = bodyOf(policy, VISITOR_BODY_KIND);
-  const load = carriedLoad(policy, state, body, visitorInventory(possessions, personaId));
+  const capacity = carryingFor(policy, state, personaHolder(personaId));
+  if (!capacity.checked || each === 0) return rest;
+  const load = capacity.load(visitorInventory(possessions, personaId));
   const whole = load.things.find((thing) => thing.objectId === objectId);
   if (!whole?.rolled) return rest;
-  const [, heavy] = STRENGTH_GRAMS[body.strength];
+  const [, heavy] = STRENGTH_GRAMS[load.body.strength];
   const free = Math.floor(heavy - (load.felt - Math.ceil(whole.mass / 4)));
   // The most `n` for which ceil((mass - n * each) / 4) + n * each is no more than `free`.
   return Math.min(rest, Math.floor((4 * free - whole.mass) / (3 * each)));

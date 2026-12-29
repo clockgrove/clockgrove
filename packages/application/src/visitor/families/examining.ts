@@ -178,7 +178,12 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         changed: followed(state, lifecycle),
         remaining: act.locked.document.schedules,
       }),
-      receipt: { examined: looked.examined },
+      receipt: {
+        examined: looked.examined,
+        ...(looked.learned?.length && {
+          learned: looked.learned.map((event) => event.payload.knowHow),
+        }),
+      },
     });
     const source = seenBy(recorded, act.eventId, commandId);
     return withPerceptions(act, append, state, (perceivers, options) =>

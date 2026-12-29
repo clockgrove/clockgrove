@@ -78,7 +78,7 @@ it("previews the Chart gallery and reports player refusals and spending from the
     stderr: expect.stringContaining("Choose a fresh --out path. Spent 0 micro-USD."),
   });
   for (const [action, subject, limit] of [
-    ["paint", place, "100000"],
+    ["paint", place, "360000"],
     ["line", "Welcome home.", "10000"],
   ] as const) {
     const args = [action, subject];

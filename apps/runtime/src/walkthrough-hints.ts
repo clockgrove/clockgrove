@@ -6,11 +6,9 @@ import {
   type GameHintLevel,
   type GamesState,
   type OpenGame,
-  personaHolder,
   samePerson,
 } from "@clockgrove/domain";
 import {
-  crossingHelpDenial,
   decideLivingSense,
   decideVisitorAction,
   decideVisitorMobility,
@@ -20,7 +18,7 @@ import {
   MAXIMUM_WAIT_MS,
   type MobilityAction,
   type MobilityState,
-  meetsExitRequirement,
+  moveDenial,
   recordFlame,
   replayVisitorSense,
   settleGames,
@@ -266,13 +264,8 @@ function advance(read: SightedRead, at: Position, act: Act) {
   if (act.kind === "move") {
     const move = decideVisitorAction(policy, here, act, { ...visitor, state, possessions });
     if (!move.ok || move.transition?.kind !== "moved") return;
-    const exit = visitorSpace(policy, here)!.exits.find((e) => e.name === act.exit)!;
     const inventory = visitorInventory(possessions, personaId);
-    if (
-      crossingHelpDenial(state, here, exit, personaHolder(personaId)) ||
-      (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
-    )
-      return;
+    if (moveDenial({ policy, state, personaId, senses }, move.transition, inventory)) return;
     here = move.spaceId;
     senses = replayVisitorSense(senses, { ...move.transition, personaId });
     if (!inventory.length) return { here, senses, state, possessions };

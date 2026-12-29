@@ -208,14 +208,16 @@ describe("a look around brings a checked painting", () => {
     const prompt = ink.requests[0]?.prompt ?? "";
     for (const fact of [
       "by lantern light",
-      "«Long cave»",
-      "«Bat hall»",
-      "«Coin», painted once with the number 2",
-      "«Rope»",
-      "«Lantern», a light, burning",
-      "a gauge on the light, labelled «Lantern», showing the number 7",
+      '"Long cave"',
+      '"Bat hall"',
+      '"Coin", painted once with the number 2',
+      '"Rope"',
+      '"Lantern", a light, burning',
+      'a gauge on the light, labelled "Lantern", showing the number 7',
     ])
       expect(prompt).toContain(fact);
+    // The painter letters whatever marks a name is written between.
+    expect(prompt).not.toMatch(/[«»]/u);
     expect(prompt).not.toContain(ink.look?.style.slice(0, 20));
     for (const [index, before] of [
       [0, undefined],

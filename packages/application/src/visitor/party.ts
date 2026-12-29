@@ -9,12 +9,11 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  crossingHelpDenial,
   decideLiftCarried,
   decideVisitorAction,
   departureClearance,
   followBinding,
-  meetsExitRequirement,
+  moveDenial,
   sensesOf,
   type VisitorTransition,
   visitorInventory,
@@ -50,15 +49,14 @@ function permitted(act: VisitorAct, body: VisitorBody, moved: Move, joint: boole
       from,
       { kind: "move", exit },
       { state, personaId, senses, possessions: current.possessions },
-    ).ok ||
-    (way.requires && !meetsExitRequirement(state, inventory, senses.burning, way.requires))
+    ).ok
   )
     return;
   // The joint move has already weighed all hands and checked their support together.
   if (joint) return [];
   if (
     borneBy(state, personaHolder(personaId), from) ||
-    crossingHelpDenial(state, from, way, personaHolder(personaId))
+    moveDenial({ policy, state, personaId, senses }, moved, inventory)
   )
     return;
   if (!inventory.length) return [];

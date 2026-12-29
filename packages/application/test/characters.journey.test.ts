@@ -4,6 +4,7 @@
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
 //   only what may cross, is settled under the shelter they leave, and replays to the same place;
+//   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together
 
@@ -22,14 +23,20 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  BROUGHT_ARCHETYPES,
+  broughtItem,
+  broughtObjectId,
   createDeterministicIdSource,
   createWorldSchedules,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
+  PIECE_ARCHETYPE,
   recordDiscovery,
   sensesOf,
   serializeNamedRandomState,
+  type VisitorMap,
   visitorsOf,
+  withDamage,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -45,6 +52,7 @@ import { fasteningFamily } from "../src/visitor/families/fastening.js";
 import { knowingFamily } from "../src/visitor/families/knowing.js";
 import { tendingFamily } from "../src/visitor/families/tending.js";
 import { visitorScene } from "../src/visitor/offers.js";
+import { visitorChoices } from "../src/world-command/choices.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const hall = "hall" as SpaceId;
@@ -798,6 +806,133 @@ it("tells whoever talks with a led animal that it is led away", async () => {
     ["dog", "bo", "character", "I am being led away."],
   ]);
   expect(moved.state.exchanges).toBeUndefined();
+});
+
+const photo = broughtObjectId("12345678-1234-1234-1234-123456789abc");
+const shard = "cup.shard" as ObjectId;
+const cargo = createWorldState({
+  ...world,
+  entities: [
+    ...world.entities,
+    thing(photo, { archetypeId: BROUGHT_ARCHETYPES.photo }),
+    thing(shard, {
+      archetypeId: PIECE_ARCHETYPE,
+      physics: { mass: 10, material: "glass", shape: "box", movable: true, breakable: true },
+      damage: {
+        cause: "fall",
+        piece: {
+          from: "cup",
+          name: "shard",
+          description: "A glass shard.",
+          heap: false,
+          depth: 1,
+          secret: [],
+        },
+      },
+    }),
+  ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
+} as never);
+const cargoMap = (fixed?: string) =>
+  withDamage(
+    {
+      ...policy,
+      brought: [
+        broughtItem(undefined, { objectId: photo, mediaKind: "photo", mediaId: "picture" }),
+      ],
+      mobility: {
+        ...policy.mobility,
+        archetypes: [
+          ...policy.mobility.archetypes,
+          ...(fixed ? [{ id: fixed, mobility: "anchored" }] : []),
+        ],
+      },
+    } as unknown as VisitorMap,
+    cargo,
+  );
+
+it.each([photo, shard])("cargo mobility lets the keeper leave with %s", async (id) => {
+  const gone = await live("character.go", { toSpaceId: "yard", reason: "The bell." }, cargo, [], {
+    by: "keeper",
+    holds: { [id]: "keeper" },
+    map: cargoMap(),
+  });
+  expect(gone.refusal).toBeUndefined();
+  expect([gone.of("keeper")?.spaceId, gone.of(id)?.spaceId]).toEqual(["yard", "yard"]);
+});
+
+it("cargo mobility keeps a fixed piece in the hall even with a portable photo", async () => {
+  const map = cargoMap("clockgrove.piece");
+  const together = (map: VisitorMap) =>
+    live("character.go", { toSpaceId: "yard", reason: "The bell." }, cargo, [], {
+      by: "keeper",
+      holds: { [photo]: "keeper", [shard]: "keeper" },
+      map,
+    });
+  expect((await together(cargoMap())).of(shard)?.spaceId).toBe("yard");
+  const stayed = await together(map);
+  expect(stayed.refusal?.[0]).toBe("precondition-failed");
+  expect(stayed.state.entities.find(({ objectId }) => objectId === shard)?.spaceId).toBe("hall");
+});
+
+it("cargo mobility offers the loose photo for pickup and leaves the fixed piece out", () => {
+  const map = cargoMap("clockgrove.piece");
+  const request = fixtureRequest(
+    { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
+    "choices",
+    [],
+  );
+  const person = { callerKind: "person", authentication: { method: "issuer-token" } };
+  const identity = { ...visitor, worldMembershipId: "member" };
+  const offered: unknown[] = [];
+  const { ready } = visitorChoices(
+    [
+      {
+        ...request,
+        authorization: { ...request.authorization, ...person },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...request.authorityDecision.inputs,
+            ...person,
+            ...identity,
+            grants: ["runtime:world-command"],
+          },
+        },
+        command: {
+          ...request.command,
+          attribution: {
+            ...request.command.attribution,
+            ...identity,
+            effectiveActorId: visitor.personaId,
+          },
+        },
+      },
+      {
+        document: { state: cargo, randomState: RANDOM, schedules: idleSchedules(cargo) },
+        visitorAnchor: hall,
+        holdings: { possessions: [], presentPersonas: [] },
+        revision: cargo.revision,
+        coveredHeadSequence: 0n,
+        schedules: [],
+        packContentHash: pack.contentHash,
+      },
+      { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts },
+      { ...pack, policy: behavior },
+    ] as never,
+    {
+      people: [],
+      extra: [],
+      shown: new Map([photo, shard].map((id) => [id, { id }])),
+      available: ({ act }) => {
+        if (act.kind !== "pickup") return false;
+        offered.push(act);
+        return true;
+      },
+    },
+  );
+  const pickup = { kind: "pickup", objectId: photo };
+  expect(offered).toEqual([pickup]);
+  expect(ready.map(({ act }) => act)).toEqual([pickup]);
 });
 
 it("sends a character by its own rule with what it holds and leads, unless it is led, promised or sent", async () => {
