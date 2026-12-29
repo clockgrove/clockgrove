@@ -1,6 +1,6 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-desk-svg-pictures.md).
-import { changes, LIGHT, person, seen } from "./alt.js";
+import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import type { SeenPerson, SeenThing, View } from "./view.js";
 
@@ -151,9 +151,10 @@ function styled(view: View, look: Look, captionChanges: boolean): string | undef
   token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
-  if (captionChanges && view.since) {
+  const captions = captionChanges && view.since ? changesIn(view.since, view.light) : [];
+  if (captions.length > 0) {
     const lines = lined(
-      `Since your last look: ${changes(view)}`,
+      `Since your last look: ${captions.join(", ")}`,
       Math.max(1, width - 2 * EDGE),
       14,
     );
