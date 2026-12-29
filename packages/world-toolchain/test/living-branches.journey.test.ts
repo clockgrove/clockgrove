@@ -91,7 +91,17 @@ it("checks seeded starts, resident replies and confirmed death through living co
                 pieces: [hammer, "beacon.chair"],
                 leaveOnExit: false,
                 characters: [
-                  { actorId: "beacon.master", model: { alias: "choose", maxCostMicrousd: 1 } },
+                  {
+                    actorId: "beacon.master",
+                    // Replay outcome zero takes the winning piece, leaving the chair as the other reply.
+                    moves: [
+                      {
+                        type: "visitor.mobility",
+                        payload: { action: { kind: "pickup", objectId: hammer } },
+                      },
+                    ],
+                    model: { alias: "choose", maxCostMicrousd: 1 },
+                  },
                 ],
                 phases: [{ id: "take", rule: "ordered", end: { count: 1 } }],
               },
