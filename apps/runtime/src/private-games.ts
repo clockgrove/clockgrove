@@ -1022,7 +1022,8 @@ export function openPrivateGames(options: {
     }
     const { turns } = sharedReplay(journal, viewer, remember);
     for (const prior of turns.values()) remember(prior);
-    return { before, seen: history.add(current) };
+    const seen = history.add(current);
+    return { ...(before && { before }), ...(seen && { seen }) };
   }
   /** Replay the same recorded choices as a recap. Only this visitor's turns can become panels. */
   function privatePanels(journal: readonly GameEvent[], viewer: string, answer: object) {
