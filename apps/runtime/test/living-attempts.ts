@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { executeWorldCommand, RefereePrepared, VISITOR_REFEREE } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
-import { emptyVisitorSenses } from "@clockgrove/kernel";
+import { canonicalBytes, emptyVisitorSenses } from "@clockgrove/kernel";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import {
   FIXTURE_SCOPE,
@@ -60,6 +60,17 @@ export async function prepare(scene: string, action: string, index: number) {
     ...birth.state,
     entities: birth.state.entities.map((e) => (held.includes(e.objectId) ? { ...e, spaceId } : e)),
   });
+  const command = {
+    ...request.command,
+    type: VISITOR_REFEREE,
+    expected: { partitionRevision: state.revision },
+    attribution: {
+      ...request.command.attribution,
+      ...identity,
+      effectiveActorId: identity.personaId,
+    },
+    payload: { schemaVersion: 1, action },
+  };
   try {
     const result = await executeWorldCommand(
       {
@@ -74,17 +85,9 @@ export async function prepare(scene: string, action: string, index: number) {
             grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
           },
         },
-        command: {
-          ...request.command,
-          type: VISITOR_REFEREE,
-          expected: { partitionRevision: state.revision },
-          attribution: {
-            ...request.command.attribution,
-            ...identity,
-            effectiveActorId: identity.personaId,
-          },
-          payload: { schemaVersion: 1, action },
-        },
+        command,
+        commandBytes: canonicalBytes(command),
+        route: request.route!,
       },
       {
         visitors: { policy, contentHash, spaceDefinitions: spaces },
