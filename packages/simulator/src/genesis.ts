@@ -32,6 +32,7 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
+  type PersonFacts,
   packOfPlace,
   plantStageIndex,
   plotDisagreement,
@@ -345,7 +346,7 @@ interface SourceFacts {
   readonly actorLoc: ReadonlyMap<string, string>;
   readonly structure?: NonNullable<WorldState["structure"]>;
   /** What each character knows how to do as the world begins, by the visitor policy. */
-  readonly known: ReadonlyMap<string, readonly string[]>;
+  readonly known: ReadonlyMap<string, PersonFacts>;
 }
 
 /** Reads initial knowledge, supports and fire settings from the validated visitor policy. */
@@ -363,7 +364,7 @@ function readVisitorFacts(
   let ties: SourceFacts["ties"];
   let waters: SourceFacts["waters"];
   let latches: SourceFacts["latches"] = new Map();
-  const known = new Map<string, readonly string[]>();
+  const known = new Map<string, PersonFacts>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
@@ -398,8 +399,25 @@ function readVisitorFacts(
               fastened: visitor.fastenings!.find((f) => f.id === driver.fasteningId)!.fastened,
             },
     }));
-    for (const { id, knownBy = [] } of visitor.knowHow ?? [])
-      for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
+    for (const { id, knownBy = [], learnedBy = [] } of visitor.knowHow ?? []) {
+      function give(
+        who: string,
+        cause?: NonNullable<PersonFacts["startingLessons"]>[number]["cause"],
+      ) {
+        const prior = known.get(who);
+        known.set(who, {
+          ...prior,
+          knowHow: [...(prior?.knowHow ?? []), id].sort(compareUtf16),
+          ...(cause && {
+            startingLessons: [...(prior?.startingLessons ?? []), { id, cause }].sort((a, b) =>
+              compareUtf16(a.id, b.id),
+            ),
+          }),
+        });
+      }
+      for (const who of knownBy) give(who);
+      for (const { actorId, cause } of learnedBy) give(actorId, cause);
+    }
   });
   return {
     known,
@@ -724,8 +742,8 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     if (!isCharacter(state.entities.find(({ objectId }) => objectId === id)))
       refuse("INVALID_INITIAL_STATE", "manifest.policies", `${id} knows how, but is no character`);
   const entities = state.entities.map((entity) => {
-    const knowHow = facts.known.get(entity.objectId);
-    return knowHow ? { ...entity, knowHow } : entity;
+    const knowledge = facts.known.get(entity.objectId);
+    return knowledge ? { ...entity, ...knowledge } : entity;
   });
   return withSections(
     pack,

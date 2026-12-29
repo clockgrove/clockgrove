@@ -8,11 +8,10 @@ import { declaredSecrets } from "../../../infra/check-configuration.mjs";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { bindFactory, factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
-import art from "../../media-desk/test/fixtures/painting/answers.json" with { type: "json" };
 import { containerFactory, type FactoryState, mediaSlot } from "../src/media-container.js";
 import type { RuntimeScope } from "../src/types.js";
 import { worldMediaStore } from "../src/world-media-store.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -26,7 +25,11 @@ it("plans private slots and settles a painting after the caller disconnects", as
     /mediaFactory/,
   );
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
-  expect(localFactory("{}", undefined)).toEqual({});
+  const noLook = {
+    pictureLookDigest: "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    thingIds: [],
+  };
+  expect(localFactory("{}", undefined)).toEqual(noLook);
   expect(() => localFactory(JSON.stringify({ paid }), undefined)).toThrow(/VERCEL/);
   expect(() => factoryDeployment(config, { secrets: [] }, {}, "/repo")).toThrow(/VERCEL/);
   expect(declaredSecrets(config).VERCEL_AI_GATEWAY_API_KEY).toBe("runtime/model-gateway");
@@ -57,7 +60,12 @@ it("plans private slots and settles a painting after the caller disconnects", as
   });
   const digest = deployment.plan.digest;
   expect(digest).toMatch(/^[a-f0-9]{64}$/u);
-  expect(JSON.parse(worker.vars.WORLD_MEDIA)).toEqual({ maxInstances: 3, paid, digest });
+  expect(JSON.parse(worker.vars.WORLD_MEDIA)).toEqual({
+    maxInstances: 3,
+    paid,
+    digest,
+    ...noLook,
+  });
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

@@ -148,18 +148,27 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         { id: lost.id, act: "plot-water", status: "waiting" },
         { id: taken.id, act: "plot-water", status: "waiting" },
       ]);
+      const gone = await plot(call, "plot-water", { quantity: 1 });
+      const unreadable = await plot(call, "plot-water", { quantity: 1 });
       const back = (await call("shared_join", { token })).value;
       expect(back).toMatchObject({
         token,
-        outcome: { status: "waiting", act: "join", doing, ahead: 5 },
+        outcome: { status: "waiting", act: "join", doing, ahead: 7 },
       });
       expect(back.outcome.text).toMatch(/still busy .*plot claim/u);
       expect(await done()).toBe("plot-claim");
-      return { body, commandId, third, lost: [lost.id, taken.id], scope };
+      return { body, commandId, third, gone, unreadable, lost: [lost.id, taken.id], scope };
     });
 
     // The place is moved while they wait, so the epochs they were sent under are stale.
     await sql("UPDATE clockgrove.timeline_partitions SET routing_epoch = routing_epoch + 1");
+
+    // The queue survives even when a request names a vanished place or loses its trusted context.
+    await sql(`UPDATE clockgrove.waiting_acts
+      SET request = replace(request::text, to_json(space_id)::text, '"wick.gone"')::jsonb
+      WHERE command_id = '${asked.gone.id}'`);
+    await sql(`UPDATE clockgrove.waiting_acts SET request = '${JSON.stringify(encodeCanonicalNode({}))}'
+      WHERE command_id = '${asked.unreadable.id}'`);
 
     // Nobody asks again: the place's next owner finds the acts and gives them their turns.
     await serve("resume", async (world, call) => {
@@ -175,7 +184,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       expect((await acts())[1].status).toBe("waiting");
       await pass(TURN);
       await expect
-        .poll(async () => (await acts())[5].status, { timeout: 30_000 })
+        .poll(async () => (await acts())[7].status, { timeout: 30_000 })
         .not.toBe("waiting");
       const turnedOut = await acts();
       expect(turnedOut).toEqual([
@@ -192,6 +201,12 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         ...asked.lost.map((id) =>
           expect.objectContaining({ id, status: "refused", code: "world_command_failed" }),
         ),
+        expect.objectContaining({ id: asked.gone.id, status: "refused", code: "space_not_found" }),
+        expect.objectContaining({
+          id: asked.unreadable.id,
+          status: "refused",
+          code: "world_command_failed",
+        }),
         expect.objectContaining({ act: "join", status: "committed" }),
       ]);
       // A client of the world's own API reads the same.

@@ -352,6 +352,9 @@ importers:
       '@clockgrove/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@clockgrove/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@clockgrove/model-gateway':
         specifier: workspace:*
         version: link:../../packages/model-gateway
@@ -380,6 +383,9 @@ importers:
       '@clockgrove/application':
         specifier: workspace:*
         version: link:../../packages/application
+      '@clockgrove/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@clockgrove/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

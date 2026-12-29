@@ -287,6 +287,15 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | OverseenWorld | undefined> {
+    const result = await this.entryDecision(authorization, way);
+    return result === "removed" ? undefined : result;
+  }
+
+  /** A denied return by world ID may carry a notice for this principal only. */
+  async entryDecision(
+    authorization: RuntimeAuthorizationContext,
+    way: { readonly invitation: string } | { readonly worldId: string },
+  ): Promise<EnteredWorld | OverseenWorld | "removed" | undefined> {
     const words = "invitation" in way ? await digest(way.invitation) : null;
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
@@ -298,7 +307,8 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
           : [authorization.tenantId, way.worldId, null],
       ),
     );
-    return rows[0] as EnteredWorld | OverseenWorld | undefined;
+    const decision = rows[0] as EnteredWorld | OverseenWorld | { as: "removed" } | undefined;
+    return decision?.as === "removed" ? "removed" : decision;
   }
 
   async invite(

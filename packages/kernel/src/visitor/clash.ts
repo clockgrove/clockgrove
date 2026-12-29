@@ -6,6 +6,7 @@ import {
   serializeNamedRandomState,
 } from "../random.js";
 import { amountDecision } from "./amounts.js";
+import { ashUseDenial } from "./ash.js";
 import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
@@ -73,6 +74,8 @@ export function prepareClash(
   const left = group(fight.left),
     right = group(fight.right);
   if (!left || !right) return unavailable;
+  const ash = ashUseDenial(state, left.objectId, right.objectId);
+  if (ash) return ash;
   if (!left.allowed || !right.allowed) return refuse("no-harm", "Both groups must allow strikes.");
   const denied = consentDenial(policy, state, visitor, [left.objectId, right.objectId]);
   if (denied) return denied;

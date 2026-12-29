@@ -23,6 +23,7 @@ export function arrivalEvidence(
   people: WorldKernelInput["people"],
   actor: WorldEntity,
   spaceId: SpaceId,
+  exit?: string,
 ) {
   if (!people) return {};
   const { policy, possessions } = people;
@@ -32,6 +33,7 @@ export function arrivalEvidence(
     actor,
     spaceId,
     heldByCharacter(possessions, actor.objectId),
+    { exit },
   );
   const events = state.fastenings?.forceEvents;
   if (!events || !residentUses(policy, actor, "sight") || visitorDark(policy, spaceId, state))

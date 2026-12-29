@@ -210,6 +210,39 @@ export function visitorSince(
   });
 }
 
+/** Scope a player's remembered introductions to this stay and the current undo line. */
+export function recognitionVisit(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  head: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values, cut } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT event_id, partition_sequence::text AS sequence,
+              (SELECT max(through_sequence)::text FROM clockgrove.taken_back
+                WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=$4) AS undone
+         ${lineage} AND event_type='VisitorTransition' AND partition_sequence <= $10
+           AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+           AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+         ORDER BY partition_sequence DESC LIMIT 1`,
+      [...values, head.toString()],
+    );
+    const visit = rows[0] as
+      | { event_id: string; sequence: string; undone: string | null }
+      | undefined;
+    if (!visit) return undefined;
+    const after = BigInt(visit.sequence) - 1n;
+    return {
+      entry: visit.event_id,
+      undone: visit.undone,
+      after: cut && BigInt(cut.sequence) > after ? BigInt(cut.sequence) : after,
+    };
+  });
+}
+
 /** Decision: as many visits to one place as are looked back at for what the caller saw of it. */
 const VISITS = 16;
 

@@ -1,4 +1,5 @@
 import type {
+  ArtifactStore,
   EncodedPartitionCognition,
   LockedPartitionState,
   RuntimeAuthorizationContext,
@@ -127,6 +128,7 @@ export class PostgreSqlWorldOwnerReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
+    readonly historyArtifacts?: ArtifactStore,
   ) {}
 
   /** Directions can recall the player's own observations even when the walk was taken back. */

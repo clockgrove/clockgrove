@@ -7,6 +7,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { isAsh } from "./ash.js";
 import { sensesOf, visitorsOf } from "./bodies.js";
 import { visitorDark } from "./light.js";
 import { fitDenial } from "./loads.js";
@@ -109,6 +110,7 @@ export function recallPlacement(
   const fits =
     box?.containment &&
     box.spaceId === home.spaceId &&
+    !isAsh(state, box.objectId) &&
     loose(entities, box, moving) &&
     state.entities.filter(
       (t) => t.containment?.containerId === box.objectId && t.objectId !== objectId,

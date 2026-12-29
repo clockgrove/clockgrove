@@ -22,10 +22,11 @@
     "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
     "test:long-run": "vitest run --config vitest.long-run.config.ts",
-    "test:live": "vitest run --config vitest.config.ts test/actor-model-route.journey.test.ts test/referee-attempts.journey.test.ts"
+    "test:live": "vitest run --config vitest.config.ts test/actor-model-route.journey.test.ts test/living-referee-attempts.journey.test.ts"
   },
   "dependencies": {
     "@clockgrove/application": "workspace:*",
+    "@clockgrove/client": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/domain": "workspace:*",
     "@clockgrove/kernel": "workspace:*",

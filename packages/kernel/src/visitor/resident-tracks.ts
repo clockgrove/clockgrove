@@ -1,9 +1,19 @@
-import type { SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { wayHelpDenial } from "../together.js";
-import { passageHeld } from "./fastenings.js";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { residentWay } from "./characters.js";
 import { walkMarks } from "./footprints.js";
 import { bodyKind, type CarryingMap } from "./loads.js";
+
+// Order moves include descendants. Each cargo root already weighs everything inside it.
+function cargoRoots(state: WorldState, actor: WorldEntity, inventory: readonly ObjectId[]) {
+  const cargo = new Set<string>(inventory);
+  cargo.delete(actor.objectId);
+  return inventory.filter((id) => {
+    if (id === actor.objectId) return false;
+    const parent = findEntity(state.entities, id)?.containment?.containerId;
+    return parent === undefined || !cargo.has(parent);
+  });
+}
 
 /** A destination-only walk takes the first usable way there. */
 export function residentTracks(
@@ -11,24 +21,26 @@ export function residentTracks(
   state: WorldState,
   actor: WorldEntity | undefined,
   spaceId: SpaceId,
-  inventory: readonly string[],
-  crossing?: "departs" | "arrives",
+  inventory: readonly ObjectId[],
+  { crossing, exit }: { crossing?: "departs" | "arrives"; exit?: string | undefined } = {},
 ) {
   if (!policy?.facts || !actor) return {};
   const fromSpaceId = actor.spaceId;
-  const way = policy.spaces
-    .find((room) => room.id === fromSpaceId)
-    ?.exits.find(
-      (exit) =>
-        exit.to === spaceId &&
-        !wayHelpDenial(exit) &&
-        (crossing === "arrives" || !passageHeld(policy, state, fromSpaceId, exit.name)),
+  let way = exit;
+  if (way === undefined) {
+    const cargo = cargoRoots(state, actor, inventory);
+    const own = cargo.filter(
+      (id) => findEntity(state.entities, id)?.containment?.containerId !== actor.objectId,
     );
+    way = residentWay(policy, state, actor, spaceId, [{ body: actor, cargo, own }], {
+      arriving: crossing === "arrives",
+    })?.name;
+  }
   return way
     ? walkMarks(
         policy,
         state,
-        { kind: "moved", fromSpaceId, spaceId, exit: way.name, ...(crossing && { crossing }) },
+        { kind: "moved", fromSpaceId, spaceId, exit: way, ...(crossing && { crossing }) },
         bodyKind(actor),
         inventory,
       )

@@ -11,4 +11,9 @@ A player’s `look.you` gives their id, name and kind. `people` lists others the
 ## Shared things
 
 A visible player's `people[].carrying` lists hidden finds they carry openly by name and public id.
-Hearing a voice in darkness reveals no inventory. Giving a find teaches its recipient the thing.
+In darkness a look keeps names learned during this visit by sight, voice, contact or a direct
+introduction. Silent presence alone reveals nobody. The same rule applies to an owner’s name
+and to `leader`. Hearing a voice reveals no inventory. Giving a find teaches its recipient the thing.
+
+An unseen resident asking for help with a lift appears as “Someone”. Use the `accept` or
+`decline` action in `lifts` as given. Its anonymous handle expires with that invitation.

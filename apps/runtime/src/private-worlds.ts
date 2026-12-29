@@ -105,7 +105,7 @@ export interface PrivateWorldsPort {
     text: string,
     operation?: string,
   ): Promise<boolean>;
-  enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
+  enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | "removed" | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
    * too much of it is left, `WorldCatchingUpError`.
@@ -283,7 +283,8 @@ export function privateWorldsPort(
       return entered;
     },
     enter: async (context, way) => {
-      const entered = await letIn(context, way);
+      const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
+      if (entered === "removed") return entered;
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
     },
@@ -479,6 +480,8 @@ export async function privateWorldAnswer(
         ? { worldId: words(fields.privateWorldId, "privateWorldId") }
         : { invitation: words(fields.invitation, "invitation") },
     );
+    if (entered === "removed")
+      return refuse(403, "player-removed", "You were removed from this world.");
     return entered === undefined
       ? refuse(403, "not-invited", "That invitation is not to a world you can enter now.")
       : answer(200, {

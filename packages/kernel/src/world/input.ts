@@ -149,6 +149,8 @@ export interface WorldKernelInput
   readonly passages?: Pick<VisitorMap, "spaces" | "fastenings" | "mobility">;
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
+  /** The passage selected for a resident walking under its own power. */
+  readonly residentExit?: string;
   /** The rooms of the world's other places, given to whoever may leave this one. */
   readonly otherRooms?: readonly OtherRoom[];
   /** The player a `place.depart` sends, whom no command names: their own way there is the act. */

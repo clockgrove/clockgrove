@@ -4,7 +4,11 @@ import { DeskFixture } from "./desk-request.js";
 type Clip = { audio: string; type: string; transcript: { words: string }[] };
 export class MediaDeskSounds extends DeskFixture {
   last?: number;
-  message(answer: Answer, before?: Answer, { asked = false } = {}) {
+  message(
+    answer: Answer,
+    before?: Answer,
+    { asked = false } = {},
+  ): { answer: Answer; clip: Promise<Clip | null> } {
     const at = (this.options.now ?? Date.now)();
     const due = asked || this.last === undefined || at - this.last >= 30 * 60000;
     this.last = at;
