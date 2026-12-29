@@ -90,7 +90,14 @@ function configure(
       await replace(path, {
         ...visitors,
         livingOnly: true,
-        mobility: {...visitors.mobility!, archetypes:[...visitors.mobility!.archetypes,{id:"beacon.keeper-kind",mobility:"world"},{id:"beacon.pilot-kind",mobility:"world"}]},
+        mobility: {
+          ...visitors.mobility!,
+          archetypes: [
+            ...visitors.mobility!.archetypes,
+            { id: "beacon.keeper-kind", mobility: "world" },
+            { id: "beacon.pilot-kind", mobility: "world" },
+          ],
+        },
         carrying: true,
         ...(mode === "work"
           ? { workActs: ["pickup"], actLengths: { pickup: 2000 } }
@@ -254,9 +261,14 @@ it.each(["work", "round", "unguarded-round"] as const)(
           ).value,
         ).toMatchObject({ status: "committed" });
       }
-      const through = mode === "work"
-        ? BigInt(await sql("SELECT payload->>'due' FROM clockgrove.events WHERE command_id='work' AND event_type='visitor.standing'"))
-        : BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 4000n;
+      const through =
+        mode === "work"
+          ? BigInt(
+              await sql(
+                "SELECT payload->>'due' FROM clockgrove.events WHERE command_id='work' AND event_type='visitor.standing'",
+              ),
+            )
+          : BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 4000n;
       const result = await withClient(fixture.environment, (client) =>
         advanceDueWork(
           { ...provisioned.partition, through, settle: true },
@@ -270,7 +282,13 @@ it.each(["work", "round", "unguarded-round"] as const)(
           },
         ),
       );
-      expect(result.status, JSON.stringify(result.commands.map(c=>c.value),(_,v)=>typeof v==="bigint"? String(v):v)).toBe("advanced");
+      expect(
+        result.status,
+        JSON.stringify(
+          result.commands.map((c) => c.value),
+          (_, v) => (typeof v === "bigint" ? String(v) : v),
+        ),
+      ).toBe("advanced");
       if (mode === "work") {
         expect(
           await sql(

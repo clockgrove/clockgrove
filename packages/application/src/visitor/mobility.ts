@@ -522,7 +522,7 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
       act.spaceId,
       act.senses,
       objectId,
-      {visitor:act,residentId:taking},
+      { visitor: act, residentId: taking },
     )
   )
     return {

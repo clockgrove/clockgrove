@@ -1400,7 +1400,13 @@ export class PostgreSqlActorDocuments {
       `SELECT source_id, belief->>'episodeId' AS episode_id
          FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[])
         WHERE belief#>>'{deed,doer,personId}' = ANY($5::text[])`,
-      [tenantId, sessionId, wanted.map(item=>item.beliefId), wanted.map(item=>item.revision), [...quiet]],
+      [
+        tenantId,
+        sessionId,
+        wanted.map((item) => item.beliefId),
+        wanted.map((item) => item.revision),
+        [...quiet],
+      ],
     );
     for (const row of rows as { source_id: string; episode_id: string }[]) {
       silent.add(row.source_id);

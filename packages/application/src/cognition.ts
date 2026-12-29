@@ -25,7 +25,7 @@ import { beliefIdOf, canonicalBytes, deedIdOf, sha256Hex } from "@clockgrove/ker
  * first account of the event, without inferring a doer from names or world truth. */
 export function witnessedDeedBeliefs(worldId: string, actorId: string, eventId: string) {
   const subject = deedIdOf(worldId, eventId);
-  return DEED_KINDS.map(relation => ({
+  return DEED_KINDS.map((relation) => ({
     beliefId: beliefIdOf(worldId, actorId, { subject, relation, object: actorId }),
     revision: 1,
   }));

@@ -26,12 +26,14 @@ async function configure(source: FixtureSource) {
     },
   ]);
   const map = "policies/visitors.json";
-  const visitors = parseVisitorPolicy(decodeResource(source.resources[map]!,map));
-  await putResource(source,"policies",map,{
-    ...visitors, livingOnly:true,
-    entities: visitors.entities.map(item => {
-      if(item.id === "beacon.desk") return {...item,toolUses:["consume"]};
-      if(item.id === objectId) return {...item,targetUses:["consume"],visitorUses:["consume"]};
+  const visitors = parseVisitorPolicy(decodeResource(source.resources[map]!, map));
+  await putResource(source, "policies", map, {
+    ...visitors,
+    livingOnly: true,
+    entities: visitors.entities.map((item) => {
+      if (item.id === "beacon.desk") return { ...item, toolUses: ["consume"] };
+      if (item.id === objectId)
+        return { ...item, targetUses: ["consume"], visitorUses: ["consume"] };
       return item;
     }),
   });
@@ -92,8 +94,14 @@ it("guards amounts used up or taken into the visitor's hands", async () => {
     expect((await submit("drop", { kind: "drop", objectId }, revision)).value).toMatchObject({
       status: "committed",
     });
-    const consume = await submit("consume",{use:"consume",toolId:"beacon.desk",targetId:objectId},revision+1n,identity,"visitor.use");
-    expect(consume.value).toMatchObject({status:"refused",refusal:{code:"guarded"}});
+    const consume = await submit(
+      "consume",
+      { use: "consume", toolId: "beacon.desk", targetId: objectId },
+      revision + 1n,
+      identity,
+      "visitor.use",
+    );
+    expect(consume.value).toMatchObject({ status: "refused", refusal: { code: "guarded" } });
     expect(consume.events).toEqual([]);
     await guarded("combine", { kind: "amount-join", objectId, withObjectId });
   });
