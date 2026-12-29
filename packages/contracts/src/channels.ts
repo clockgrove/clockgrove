@@ -1,7 +1,11 @@
+import { boundedId as decodeChannelId } from "./bounded-id.js";
+
+export { decodeChannelId };
+
 import type { BrowserScope } from "./browser-protocol.js";
 import type { ConversationSessionParticipant } from "./conversations.js";
 import type { PrincipalId } from "./ids.js";
-import { ContractDecodeError, exactKeys, literal, record, string } from "./validation.js";
+import { ContractDecodeError, exactKeys, literal, record } from "./validation.js";
 
 /**
  * Where a client carries a conversation: an opaque handle the client chooses. The engine stores and
@@ -46,13 +50,6 @@ export interface InboundEnvelope {
   readonly replyMetadata: { readonly messageId: string } | null;
   readonly authorityMode: "member";
   readonly idempotencyKey: string;
-}
-
-export function decodeChannelId(value: unknown, path: string): string {
-  const id = string(value, path);
-  if (id.trim() !== id || new TextEncoder().encode(id).length > 1024)
-    throw new ContractDecodeError(path, "ID length out of range");
-  return id;
 }
 
 export function decodeConversationChannel(value: unknown, path: string): ConversationChannel {

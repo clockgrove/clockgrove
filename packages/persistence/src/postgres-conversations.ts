@@ -76,6 +76,7 @@ import {
   type OfferShowRequest,
   ownsUpTo,
   type PartitionId,
+  REPLY_MESSAGE_ID_SUFFIX,
   type ReplySource,
   resolveDocumentPath,
   type SpaceId,
@@ -192,13 +193,13 @@ const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voic
       AND q.message_id=conversation_messages.message_id) AS moderation_shadow,
   (SELECT f.outcome_code FROM clockgrove.conversation_turn_fibers f
     WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
-      AND f.message_id=left(conversation_messages.message_id,-6) AND conversation_messages.role='actor'
-      AND right(conversation_messages.message_id,6)=':reply'
+      AND f.message_id=left(conversation_messages.message_id,-${REPLY_MESSAGE_ID_SUFFIX.length}) AND conversation_messages.role='actor'
+      AND right(conversation_messages.message_id,${REPLY_MESSAGE_ID_SUFFIX.length})='${REPLY_MESSAGE_ID_SUFFIX}'
       AND f.outcome_code IN ('model_unavailable','model_steps_exhausted','cost_budget_exhausted','tool_calls_exhausted','usage_refused')) AS service_outcome,
   EXISTS(SELECT 1 FROM clockgrove.conversation_turn_fibers f
     WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
-      AND f.message_id=left(conversation_messages.message_id,-6) AND conversation_messages.role='actor'
-      AND right(conversation_messages.message_id,6)=':reply'
+      AND f.message_id=left(conversation_messages.message_id,-${REPLY_MESSAGE_ID_SUFFIX.length}) AND conversation_messages.role='actor'
+      AND right(conversation_messages.message_id,${REPLY_MESSAGE_ID_SUFFIX.length})='${REPLY_MESSAGE_ID_SUFFIX}'
       AND f.research_artifact_id IS NOT NULL) AS tool_calls_recorded,
   (SELECT f.referral FROM clockgrove.conversation_turn_fibers f
     WHERE f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
@@ -585,7 +586,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     });
     const commandOf = new Map<string, TalkCommandOutcome>();
     for (const row of commandRows)
-      commandOf.set(`${row.input_message_id}:reply`, {
+      commandOf.set(`${row.input_message_id}${REPLY_MESSAGE_ID_SUFFIX}`, {
         capability: String(row.tool),
         commandId: nullable(row.command_id),
         status: row.status === "succeeded" ? "committed" : "refused",
@@ -3159,7 +3160,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     checkpoint: () => Promise<TurnFiber | undefined>,
   ): Promise<TurnFiber | undefined> {
     const { scope, sessionId, messageId } = request;
-    const replyId = `${messageId}:reply`;
+    const replyId = `${messageId}${REPLY_MESSAGE_ID_SUFFIX}`;
     const sequence = count + 1;
     const replyArtifact = attempt.replyArtifact;
     return this.transaction(participant, async () => {
@@ -3348,7 +3349,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const rows = await this.transaction(participant, async () => {
       const found = await this.client.query(
         `SELECT ${MESSAGE_COLUMNS} FROM clockgrove.conversation_messages
-          WHERE tenant_id = $1 AND session_id = $2 AND message_id IN ($3, $3 || ':reply')
+          WHERE tenant_id = $1 AND session_id = $2 AND message_id IN ($3, $3 || '${REPLY_MESSAGE_ID_SUFFIX}')
           ORDER BY sequence`,
         [request.scope.tenantId, request.sessionId, request.messageId],
       );

@@ -50,7 +50,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const inspect = (messageId: string) => post("runs/inspect", { sessionId, messageId });
       const input = "é".repeat(509);
       const reply = `${input}:reply`;
-      expect((await talk(input + "x")).status).toBe(400);
+      expect((await talk(`${input}x`)).status).toBe(400);
       expect(
         (
           await owner.sql(`SELECT
@@ -74,7 +74,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       ]);
       const walk = decodeRunWalk((await inspect(reply)).body);
       expect(walk.runs.map((run) => run.inputMessageId)).toEqual([input]);
-      expect((await inspect(input + "x:reply")).status).toBe(400);
+      expect((await inspect(`${input}x:reply`)).status).toBe(400);
     });
   },
 );
