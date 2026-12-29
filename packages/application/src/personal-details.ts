@@ -21,7 +21,8 @@ export function checkSpeechAudience(act: VisitorAct) {
   const whisper = command.type === "visitor.whisper";
   const emote = command.type === "visitor.emote";
   const { recipient } = command.payload as {recipient?:{personaId?:string;characterId?:string}};
-  const visitors = visitorsOf(state);
+  // A live speech step loads the speaker alone into state. Its roster still covers the whole room.
+  const visitors = act.locked.live?.visitors ?? visitorsOf(state);
   const player = visitors.standing(spaceId).some(other => {
     if (other.personaId === act.personaId) return false;
     if (whisper) return recipient?.personaId === other.personaId;

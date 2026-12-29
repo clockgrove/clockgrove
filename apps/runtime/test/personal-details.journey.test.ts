@@ -879,7 +879,7 @@ describe("personal details at the runtime's doors", () => {
     const pick = vi.fn<ShadowDecider["pick"]>(async request => {await promise; return scripted(request);});
     const submit = vi.fn(async ({command}) => ({commandId:command.commandId,outcome:"committed",value:{status:"committed"},events:[]}));
     const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},async (input:unknown) => {
-      checkSpeechAudience({...speaker, state:{...definition.state,visitors},policy:definition.policy,request:input} as never);
+      checkSpeechAudience({...speaker, locked:{}, state:{...definition.state,visitors},policy:definition.policy,request:input} as never);
       return submit(input as never);
     });
     const say = {kind:"say",text:PHONE} as const;
