@@ -1,4 +1,4 @@
-import type { GameCondition, WorldBehaviorPolicy } from "@clockgrove/domain";
+import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -113,7 +113,13 @@ export function checkLivingRoles(
 
   function canCarry(
     id: string,
-    action: "pickup" | "give" | "crossSpace" | "placeInContainer" | "drop" = "pickup",
+    action:
+      | "pickup"
+      | "give"
+      | "crossSpace"
+      | "placeInContainer"
+      | "removeFromContainer"
+      | "drop" = "pickup",
   ) {
     const actor = actors?.get(id);
     const profile = actor && profiles.get(actor.kind);
@@ -232,6 +238,51 @@ export function checkLivingRoles(
     "play",
     ...uses,
   ]);
+  function canTarget(act: string, thing: string) {
+    const entity = entities.get(thing);
+    const way = () => policy.spaces.some((room) => room.exits.some((exit) => exit.name === thing));
+    switch (act) {
+      case "pickup":
+      case "drop":
+      case "give":
+      case "placeInContainer":
+      case "removeFromContainer":
+        return (
+          entity &&
+          !residents.has(thing) &&
+          canCarry(thing, act) &&
+          (act === "removeFromContainer" || canCarry(thing))
+        );
+      case "fasten":
+      case "unfasten":
+        return policy.fastenings?.some(({ on }) =>
+          "entityId" in on
+            ? on.entityId === thing
+            : on.exit === thing || returnExit(policy.spaces, on.spaceId, on.exit) === thing,
+        );
+      case "force":
+      case "pry":
+        // A brace can hold a passage without a latch. Ordinary tool use also permits prying.
+        return (
+          way() ||
+          policy.fastenings?.some(({ on }) => "entityId" in on && on.entityId === thing) ||
+          (act === "pry" &&
+            entity?.targetUses?.includes("pry") &&
+            entity.visitorUses?.includes("pry"))
+        );
+      case "write":
+        return thing.startsWith("brought.");
+      case "play":
+        return thing.startsWith("brought.") || entity?.media;
+      case "brace":
+        return way();
+      case "light":
+      case "extinguish":
+        return entity?.light;
+      default:
+        return directed.has(act);
+    }
+  }
   function checkAct(when: GameCondition, at: string) {
     switch (when.is) {
       case "not":
@@ -244,18 +295,10 @@ export function checkLivingRoles(
       case "acted":
         if (actKinds && (!acts.has(when.act) || when.act === "use"))
           report(code, at + ".act", "expected a living act or declared tool use");
-        if (
-          when.thing !== undefined &&
-          (!directed.has(when.act) ||
-            (when.act === "write" && !when.thing.startsWith("brought.")) ||
-            (when.act === "play" &&
-              !when.thing.startsWith("brought.") &&
-              !entities.get(when.thing)?.media) ||
-            (when.act === "brace" &&
-              !policy.spaces.some((room) => room.exits.some((exit) => exit.name === when.thing))) ||
-            ((when.act === "light" || when.act === "extinguish") &&
-              !entities.get(when.thing)?.light))
-        )
+        if (when.thing === undefined) {
+          if ((when.act === "fasten" || when.act === "unfasten") && !policy.fastenings?.length)
+            report(code, at + ".act", "expected a declared fastening");
+        } else if (!canTarget(when.act, when.thing))
           report(code, at + ".thing", "this act cannot target that subject");
         break;
     }

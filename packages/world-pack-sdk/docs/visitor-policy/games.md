@@ -68,6 +68,10 @@ A delivery to a room needs a movable thing. Combine `player-holds` and `player-i
 to require arrival with it in hand. A standalone possession point may precede a permanent
 deposit. The route report can show an optional point as unattainable.
 
+For an `acted` point, a named load must be movable and permitted for that action.
+`fasten` and `unfasten` need a declared fastening on the named thing or passage.
+A braced way can also be forced, and a tool can pry a thing that permits that use.
+
 A condition, at most 128 in a game, is one of:
 
 | `is` | Fields | Holds when |

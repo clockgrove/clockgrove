@@ -202,6 +202,17 @@ it("scores plain sight and arrival hearing, and a fresh examination of a previou
 it("rejects impossible acts and subjects inside nested game conditions", async () => {
   for (const [when, field] of [
     [{ is: "acted", act: "invented" }, "act"],
+    [{ is: "acted", act: "drop", thing: shelf }, "thing"],
+    [{ is: "acted", act: "pickup", thing: shelf }, "thing"],
+    [{ is: "acted", act: "give", thing: shelf }, "thing"],
+    [{ is: "acted", act: "placeInContainer", thing: shelf }, "thing"],
+    [{ is: "acted", act: "removeFromContainer", thing: shelf }, "thing"],
+    [{ is: "acted", act: "drop", thing: "cave.stone" }, "thing"],
+    [{ is: "acted", act: "give", thing: "cave.stone" }, "thing"],
+    [{ is: "acted", act: "fasten", thing: lamp }, "thing"],
+    [{ is: "acted", act: "unfasten", thing: lamp }, "thing"],
+    [{ is: "acted", act: "force", thing: lamp }, "thing"],
+    [{ is: "acted", act: "fasten" }, "act"],
     [{ is: "acted", act: "wait", thing: lamp }, "thing"],
     [{ is: "acted", act: "light", thing: shelf }, "thing"],
     [{ is: "acted", act: "play", thing: shelf }, "thing"],
