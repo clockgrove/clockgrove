@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { parse } from "yaml";
 import { ready, reconcile } from "../../scripts/ci/tier1-repair.mjs";
 import { diagnose, failedTests, history, replay, trace } from "../../scripts/ci/tier1-trace.mjs";
 
@@ -66,18 +67,61 @@ it("traces recorded runs, alerts Pendulum, retries survivors and closes on green
       updates = [],
       references = [];
     const fixes = new Map();
+    const workflow = (name) =>
+      parse(
+        readFileSync(
+          path.resolve(import.meta.dirname, `../../.github/workflows/${name}.yml`),
+          "utf8",
+        ),
+      );
+    // Pendulum's red branch route trusts the Actions job token for alert writes.
+    const writers = Object.values(workflow("qualification").jobs).flatMap((job) =>
+      job.steps
+        .filter((step) => step.run === "node scripts/ci/nightly-tier1.mjs report")
+        .map((step) => ({ permission: job.permissions?.issues, token: step.env?.GH_TOKEN })),
+    );
+    expect(writers).toHaveLength(1);
+    expect(writers[0].permission).toBe("write");
+    const actor = writers[0].token === "${{ github.token }}" ? "github-actions[bot]" : undefined;
+    const labels = workflow("pendulum").env.PENDULUM_RED_FIX_LABELS.split(/,\s*/u);
+    function expectRepairable(alert, editor) {
+      expect(alert).toMatchObject({
+        type: "Bug",
+        labels: ["P0", "tier1-red"],
+        state: "open",
+        author: "github-actions[bot]",
+        editor,
+      });
+      expect(alert.assignees ?? []).toEqual([]);
+      expect(labels.filter((label) => alert.labels.includes(label))).toEqual(["tier1-red"]);
+      expect(
+        references.findLast((event) => event.event === "labeled" && event.label === "tier1-red")
+          ?.actor,
+      ).toBe("github-actions[bot]");
+      expect(alert.body).toContain(file);
+    }
     const github = {
       timeline: () => references,
       alert: () => issues.find((issue) => issue.state === "open"),
       read: (id) => fixes.get(id),
       context: (id) => (id === 41 ? { body: "Closes #39" } : undefined),
-      create: (issue) => issues.push({ ...issue, number: issues.length + 1, state: "open" }),
+      create: (issue) => {
+        for (const label of issue.labels) references.push({ event: "labeled", label, actor });
+        return issues.push({
+          ...issue,
+          number: issues.length + 1,
+          state: "open",
+          author: actor,
+          editor: null,
+        });
+      },
       comment: (id, body) => comments.push([id, body]),
       update: (id, fields) => {
         updates.push(fields);
         Object.assign(issues[id - 1], fields);
+        if ("body" in fields) issues[id - 1].editor = actor;
         if (fields.state === "open")
-          references.push({ event: "reopened", created_at: "2026-12-29T11:00:00Z" });
+          references.push({ event: "reopened", actor, created_at: "2026-12-29T11:00:00Z" });
       },
     };
     const scheduled = {
@@ -90,17 +134,7 @@ it("traces recorded runs, alerts Pendulum, retries survivors and closes on green
     reconcile(scheduled, github);
     expect(issues).toHaveLength(1);
     const [alert] = issues;
-    expect(alert).toMatchObject({ type: "Bug", labels: ["P0", "tier1-red"], state: "open" });
-    const workflow = readFileSync(
-      path.resolve(import.meta.dirname, "../../.github/workflows/pendulum.yml"),
-      "utf8",
-    );
-    const labels = workflow
-      .match(/PENDULUM_RED_FIX_LABELS: ([^#\n]+)/u)[1]
-      .trim()
-      .split(/,\s*/u);
-    expect(labels.filter((label) => alert.labels.includes(label))).toEqual(["tier1-red"]);
-    expect(alert.body).toContain(file);
+    expectRepairable(alert, null);
     expect(alert.body).toContain(name);
     expect(alert.body).toContain(`Merge ${merge}`);
     expect(alert.body).toContain("https://github.com/clockgrove/clockgrove/pull/41");
@@ -117,6 +151,7 @@ it("traces recorded runs, alerts Pendulum, retries survivors and closes on green
     reconcile(dispatched, github);
     expect(issues).toHaveLength(1);
     expect(comments).toContainEqual([1, first]);
+    expectRepairable(alert, "github-actions[bot]");
     expect(alert.body).toContain("runs/52");
     expect(alert.body).toContain("https://github.com/clockgrove/clockgrove/issues/39");
     const completed = { state: "closed", state_reason: "completed" };
@@ -150,6 +185,8 @@ it("traces recorded runs, alerts Pendulum, retries survivors and closes on green
       { state: "closed", state_reason: "not_planned" },
       { state: "open", state_reason: "reopened" },
     ]);
+    expectRepairable(alert, "github-actions[bot]");
+    expect(references.at(-1)).toMatchObject({ event: "reopened", actor: "github-actions[bot]" });
     expect(alert.body).toContain("clock");
     expect(alert.body).not.toContain("lantern light");
     expect(ready(alert, github)).toBe(false);

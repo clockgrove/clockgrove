@@ -301,6 +301,12 @@ it("runs every tier 1 runtime file in exactly one of five shares, evenly by seco
   expect(shares).toEqual([1, 2, 3, 4, 5]);
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
   // The existing workflow and the separately delivered matrix expression must agree.
+  if (workflow.includes("  trace-tier1:\n")) {
+    expect(workflow).toContain("name: tier1 (${{ matrix.share }}/${{ strategy.job-total }})");
+    expect(workflow).toContain(
+      "test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}\n",
+    );
+  }
   const expanded = workflow.replaceAll("${{ strategy.job-total }}", String(shares.length));
   expect(expanded).toContain(`name: tier1 (\${{ matrix.share }}/${shares.length})`);
   expect(expanded).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
