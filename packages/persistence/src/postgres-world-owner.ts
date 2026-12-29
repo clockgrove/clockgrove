@@ -331,7 +331,7 @@ export class PostgreSqlWorldOwnerReader {
         ],
       ),
     );
-    const clocks = rows.reverse().map((row) => {
+    const clocks = [...rows].reverse().map((row) => {
       const { clock, release } = record(row, "clock");
       return { policy: decodeTimelineClockPolicy(decodeCanonicalNode(clock)), release };
     });

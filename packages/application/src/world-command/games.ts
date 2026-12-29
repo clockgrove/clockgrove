@@ -208,7 +208,12 @@ function residentAct(event: JournalEventDraft) {
       : told.onRound
         ? objectId
         : undefined;
-  if (typeof actor !== "string" || actor === "clockgrove:rule" || type === "resident.stepped")
+  if (
+    type === "character.left" ||
+    typeof actor !== "string" ||
+    actor === "clockgrove:rule" ||
+    type === "resident.stepped"
+  )
     return [];
   return [
     {

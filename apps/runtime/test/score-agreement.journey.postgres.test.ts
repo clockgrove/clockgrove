@@ -48,6 +48,7 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
     (await call("shared_sleep", { token: friend.token, allowSkip: true })).value.outcome.status,
   ).toBe("committed");
   const answer = await wait();
+  expect(answer).toHaveProperty("waited");
   expect(answer.scoreChanges).toMatchObject([{ gameId: "game-1", worth: 4, act: "world" }]);
   const why = async (token: string) =>
     (await call("play_why", { token, gameId: "game-1" })).value.score;

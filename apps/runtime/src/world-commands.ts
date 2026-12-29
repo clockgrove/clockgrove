@@ -889,6 +889,7 @@ type UntoldClock =
   | "catchUpCapMs"
   | "forkPauseBoundMs"
   | "wait"
+  | "agreement"
   | "slowestSpeedPercent"
   | "slowed"
   // A player is told their own of these, as `clockChanges`.

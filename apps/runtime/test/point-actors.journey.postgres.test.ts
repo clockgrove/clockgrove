@@ -38,7 +38,7 @@ it("names the resident on rounds", async (ctx) => {
         {
           actorId: keeper,
           startSpaceId: hall,
-          intervalMs: 10000,
+          intervalMs: 140000,
           steps: [{ kind: "go", exit: "north" }],
         },
       ],
@@ -46,6 +46,7 @@ it("names the resident on rounds", async (ctx) => {
     },
   });
   await act({ kind: "go", exit: "north" });
+  await act({ kind: "rest", minutes: 1 });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
     { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
