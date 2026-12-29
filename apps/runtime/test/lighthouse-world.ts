@@ -79,6 +79,17 @@ async function lighthouse(
     ...(games && { games }),
     ...(effects && {
       fastenings: [
+        ...(hum
+          ? [
+              {
+                id: "tower-lock",
+                kind: "lock",
+                on: { spaceId: "beacon.upper", exit: "up" },
+                word: "Seabird",
+                withstands: 30,
+              },
+            ]
+          : []),
         {
           id: "catch",
           kind: "latch",

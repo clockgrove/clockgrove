@@ -161,6 +161,18 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       );
       expect(JSON.stringify(listened.world.lines)).not.toContain(id);
       expect(JSON.stringify(listened.world.lines)).not.toContain("Why?");
+      // The world opens the tower lock at its word. Only the speaker is in the lit gallery.
+      for (const action of [
+        { kind: "carry", act: "pickup", thingId: target },
+        { kind: "light", target },
+        { kind: "go", exit: "north" },
+        { kind: "say", text: "Seabird" },
+      ]) {
+        const turn = await tool("play_act", { token, action });
+        expect(turn.outcome.status).toBe("committed");
+      }
+      expect((await play({})).effects).toMatchObject([{ name: "A door." }]);
+      expect((await play({}, other.token)).effects).toEqual([]);
     },
     { factory, hum: true, effects: true },
   );
