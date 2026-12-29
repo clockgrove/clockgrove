@@ -53,9 +53,11 @@ export function numbers(most: number, least: number) {
 
 type Answer = Extract<VisitorOperands, { given: unknown }>;
 export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOffer> {
-  if (listed.unseen || listed.resident) return;
+  if (listed.unseen) return;
   if (listed.whole) {
-    yield { ...listed, payload: { ...listed.payload, [listed.whole]: words } };
+    yield { ...listed, says: listed.says + ": " + words, payload: { ...listed.payload, [listed.whole]: words,
+      ...(listed.type === "visitor.say" && listed.resident && {actorId: listed.resident.id}),
+    } };
     return;
   }
   if (!listed.asks) {
@@ -80,8 +82,7 @@ export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOf
     switch (ask.kind) {
       case "one":
         if (!ask.needed) yield* bind(index + 1, answer, description);
-        for (const [i, item] of ask.of.entries())
-          if (!item.resident)
+        for (const i of ask.of.keys())
             yield* bind(
               index + 1,
               { ...answer, picked: { ...answer.picked, [field]: i } },
@@ -89,17 +90,22 @@ export function* bound(listed: VisitorOffer, words: string): Generator<VisitorOf
             );
         break;
       case "amount":
-        for (const n of numbers(ask.most, 1)) yield* give(n, ` (${field} ${n})`);
+        // A trade offer is preflighted by its family with one unit. The
+        // selected offer gets its quantities separately, after admission.
+        if (listed.act.kind === "trade-offer") yield* give(1);
+        else for (const n of numbers(ask.most, 1)) yield* give(n, ` (${field} ${n})`);
         break;
       case "some": {
         const keep = ask.keep ?? [];
-        if (ask.orNone || keep.length) yield* give(keep);
-        for (const item of ask.of) yield* give([...keep, item.value], " " + item.value);
+        if (ask.orNone) yield* give(keep);
+        else if(ask.of.length) yield* give([...keep, ask.of[0]!.value]);
         break;
       }
       case "words":
-        if (!ask.apart)
-          yield* give({ from: 0, to: Math.min(ask.most ?? words.length, words.length) });
+        {
+          const text = [...words].slice(0, ask.most).join("");
+          yield* give({ from: 0, to: text.length }, ask.apart ? "" : ": " + text);
+        }
     }
   }
   yield* bind(0, { given: {}, picked: {} }, "");
@@ -120,4 +126,26 @@ export function* tableOffers(scene: VisitorScene) {
         });
       }
     }
+}
+
+// Only the selected offer needs these answers. Keep unnamed members out of
+// the questions and carry them forward exactly as the visitor family asks.
+export function* selectOperands(listed: VisitorOffer, payload: VisitorOffer["payload"]): Generator<Record<string,string>, VisitorOffer["payload"], string | undefined> {
+  const values: Record<string, number | string[]> = {};
+  for (const [field, ask] of Object.entries(listed.asks ?? {})) {
+    if (ask.kind === "amount" && listed.act.kind === "trade-offer") {
+      const options = Object.fromEntries(numbers(ask.most,1).map(n=>[String(n),field+" "+n]));
+      const reply = yield options;
+      if(reply && Object.hasOwn(options,reply)) values[field] = Number(reply);
+    }
+    if (ask.kind === "some") {
+      const chosen = [];
+      for (const item of ask.of) {
+        const reply = yield {yes:item.asks+" Yes",no:item.asks+" No"};
+        if(reply === "yes") chosen.push(item.value);
+      }
+      if(chosen.length || ask.orNone) values[field]=[...(ask.keep ?? []),...chosen];
+    }
+  }
+  return Object.keys(values).length ? {...payload,action:{...payload.action as object,...values}} : payload;
 }

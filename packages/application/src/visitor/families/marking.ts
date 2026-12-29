@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { decideReply, decideWriting, validSpeechText, WRITING_LENGTH } from "@clockgrove/kernel";
+import { actingHolder, decideReply, decideWriting, validSpeechText, WRITING_LENGTH } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
@@ -79,7 +79,7 @@ export const markingFamily: VisitorFamily<"marking"> = {
     const held = things.filter((thing) => thing.held);
     return [
       // Only where the attempt's own words are kept out of its record: a writing's never go in one.
-      ...(act.referee?.words?.held === undefined ? [] : held).flatMap(({ id, name }) =>
+      ...(act.referee?.words?.held === undefined && actingHolder(act).kind !== "character" ? [] : held).flatMap(({ id, name }) =>
         decideWriting(act.policy, act.current, act, id, marksOf(act)).ok
           ? [
               offer(

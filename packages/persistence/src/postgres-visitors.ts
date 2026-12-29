@@ -197,7 +197,7 @@ async function readBrought(
 }
 
 /** What is written on this lineage's brought things, and which of them answer one still in the world. */
-async function readMarks(client: PostgreSqlClient, scope: Route, cut: Cut | undefined) {
+export async function readMarks(client: PostgreSqlClient, scope: Route, cut: Cut | undefined) {
   const { rows } = await client.query(
     `SELECT payload->>'objectId' AS thing,count(*) FILTER (WHERE event_type='visitor.written')::int AS written,
        bool_or(event_type='visitor.replied'${notWithdrawn(scope, "events.payload->>'answers'")}) AS answering

@@ -28,12 +28,13 @@ export interface CharacterChoice {
   readonly gameId: string;
   readonly phase: string;
   readonly index: number;
+  readonly operand?: string;
   readonly state: string;
   readonly options: Record<string, string>;
 }
 
-function choiceKey({ gameId, phase, seat, index }: CharacterChoice) {
-  return JSON.stringify({ gameId, phase, actorId: seat.actorId, index });
+function choiceKey({ gameId, phase, seat, index, operand }: CharacterChoice) {
+  return JSON.stringify({ gameId, phase, actorId: seat.actorId, index, operand });
 }
 
 async function ask(model: CharacterModel, commandId: string, key: string, choice: CharacterChoice) {
