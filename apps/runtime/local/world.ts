@@ -140,6 +140,7 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    scheduled(): Promise<void>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
@@ -1054,6 +1055,7 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                scheduled: async () => { await (await runtime.getWorker()).scheduled({ cron: "* * * * *" }); },
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),

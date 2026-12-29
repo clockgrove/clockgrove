@@ -322,7 +322,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'kept_worlds', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_media', 'none'),
-  ('clockgrove_birth', 'expired_objects', 'none');
+  ('clockgrove_birth', 'expired_objects', 'none'),
+  ('clockgrove_birth', 'expired_play', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
 DO $$

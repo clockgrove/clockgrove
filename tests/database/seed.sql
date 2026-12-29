@@ -478,6 +478,7 @@ INSERT INTO clockgrove_birth.expired_media (tenant_id, digest, sender, upload, s
   ('tenant-a', clockgrove.media_world_digest('tenant-a', 'gone'), 'principal-a', false, 'item-a'),
   ('tenant-b', clockgrove.media_world_digest('tenant-b', 'gone'), 'principal-b', true, 'ticket-b');
 
+INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest('tenant-a', 'gone'));
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

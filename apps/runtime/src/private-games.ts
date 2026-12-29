@@ -22,7 +22,7 @@ import {
   sha256Hex,
   visitorHandle,
 } from "@clockgrove/kernel";
-import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import { currentTrace, freshTraceId, withTrace, PostgreSqlKeptWorldStore } from "@clockgrove/persistence";
 import {
   authoredMedia,
   authoredShown,
@@ -869,6 +869,7 @@ export function openPrivateGames(options: {
    * the definition's names, as `privateGamePersonalDetailsWorld` gives them.
    */
   personalDetails?: PersonalDetailsPort<{ readonly principalId: string }>;
+  livingConnection?: () => import("./player-media-intake.js").Intake["connect"] | undefined;
   /** The local database and command slot become available after this game host opens. */
   worldMedia?: () => WorldMedia | undefined;
   /** Upload consent and intake are independent of turn generation. */
@@ -1157,6 +1158,9 @@ export function openPrivateGames(options: {
     ...guestWorld(claims.world),
   });
 
+  // Same UTF-8 input as clockgrove.media_world_digest.
+  const playDigest = (worldId: string) => fingerprint(guestScope().tenantId + "\0" + worldId);
+
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
   function passGuest(holder: { subject: string; id: string | null }) {
     if (holder.id !== null) return { subject: holder.subject, world: undefined };
@@ -1194,6 +1198,19 @@ export function openPrivateGames(options: {
     return json({ error: "invalid-body" }, 400);
   }
 
+  async function passActivity(world: GuestWorld | undefined, verified: IssuedToken) {
+    if (!world || world.worldId === options.scope.worldId) return;
+    // Same principal as admit_world_guest. A token alone is not proof of a live player seat.
+    const { issuer, subject } = verified;
+    await options.livingConnection?.()?.((client) =>
+      new PostgreSqlKeptWorldStore(client).markPlayed({
+        tenantId: decodeOpaqueId(options.scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(`guest:${fingerprint(issuer + "\n" + subject)}`, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] }
+      }, world.worldId, null)
+    );
+  }
+
   /**
    * `POST /v1/private-games/passes`: a few words that carry the guest who asks into another app as
    * the same visitor, in the game `gameId` names or else the shared space. Only this answer holds
@@ -1222,7 +1239,7 @@ export function openPrivateGames(options: {
     // token. Keep that identity together for the lifetime of the one-use pass.
     const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject: passSubject, id: gameId },
+      { viewer: await viewerId(verified), subject: passSubject, id: gameId, world: world ? playDigest(world.worldId) : null },
       { credential, expiresAt },
     );
     if (!issued)
@@ -1232,6 +1249,7 @@ export function openPrivateGames(options: {
             { code: "unknown-game", reason: "You are not playing a game with that id." },
             404,
           );
+    await passActivity(world, verified);
     return json({ ...issued, expiresAt: new Date(issued.expiresAt).toISOString() });
   }
 
@@ -1293,6 +1311,7 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
+    if (answered && holder.id === null) await passActivity(world, carried);
     return answered ?? refusedPass();
   }
 
@@ -1819,6 +1838,13 @@ export function openPrivateGames(options: {
         body: JSON.parse(stored.body),
       });
     }
+    if (path === "/internal/retire-worlds" && request.method === "POST") {
+      const digests: unknown = await request.json();
+      if (!Array.isArray(digests) || !digests.every((d) => typeof d === "string" && /^[a-f0-9]{64}$/u.test(d)))
+        return json({ error: "invalid-body" }, 400);
+      store.retireWorlds(digests);
+      return new Response(null, { status: 204 });
+    }
     if (
       (path === "/internal/guest-actions" || path === "/internal/member-actions") &&
       request.method === "POST"
@@ -1829,10 +1855,12 @@ export function openPrivateGames(options: {
         if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
       } catch {}
       let owner: string;
+      let digest: string;
       if (path === "/internal/member-actions") {
         // Internal binding only. MCP has authenticated the principal and checked the destination.
         const scope = guestWorld(value.scope);
         if (!scope || typeof value.member !== "string") return json({ error: "invalid-body" }, 400);
+        digest = playDigest(scope.worldId);
         owner = fingerprint(
           JSON.stringify([
             "member",
@@ -1850,6 +1878,7 @@ export function openPrivateGames(options: {
         // A key belongs to the guest in the world their token plays in: the same key in another world is
         // another act, and neither its answer nor its kept bytes cross over.
         const { tenantId, worldId, timelineId } = tokenScope(verified);
+        digest = playDigest(worldId);
         owner = fingerprint(
           JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
         );
@@ -1868,7 +1897,7 @@ export function openPrivateGames(options: {
       const sensitive = await screenSensitiveText([key], authoredValues);
       if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
-      const at = (step: GuestActionStep) => store.guestAction(owner, key, asked, step);
+      const at = (step: GuestActionStep) => store.guestAction(digest, owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {

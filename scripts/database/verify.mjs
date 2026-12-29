@@ -27,6 +27,7 @@ const birthTables = [
   "kept_worlds",
   "expired_media",
   "expired_objects",
+  "expired_play",
   "world_invitations",
 ];
 
