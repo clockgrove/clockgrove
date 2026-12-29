@@ -195,8 +195,7 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
 function residentAct(event: JournalEventDraft, departures: Map<string, string>) {
   const { payload, type, eventId } = event;
   if (!isRecord(payload) || !payload.kernelEvent) return [];
-  if (!event.ruleFiringId && !type.startsWith("resident.") && !type.startsWith("character."))
-    return [];
+  if (!type.startsWith("resident.") && !type.startsWith("character.")) return [];
   const told = plainValue(decodeCanonicalNode(payload.kernelEvent as never));
   if (!isRecord(told) || !isRecord(told.payload)) return [];
   const { actorId, objectId, spaceId } = told.payload;
@@ -367,11 +366,8 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [
-        ...(gameEvidence ?? []),
-        ...recent.flatMap((event) => residentAct(event, departures)),
-        ...hearings,
-      ],
+      evidence: [...(gameEvidence ?? []), ...hearings],
+      residentActs: recent.flatMap((event) => residentAct(event, departures)),
       ...(agreement &&
         time > from &&
         time <= locked.clockPolicy!.simulationAnchor && {

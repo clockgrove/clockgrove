@@ -83,6 +83,8 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  /** Physical causes only. A scheduled act does not count as a player move. */
+  readonly residentActs?: GameWorld["evidence"];
   readonly agreement?: EndedGame["source"];
   readonly eventSequence?: (eventId: string) => string | undefined;
   readonly evidence?: readonly (GamePerson &
@@ -493,8 +495,8 @@ function contributionSource(
   pieces: PiecesOf | undefined,
 ): EndedGame["source"] {
   if (ending.when.is === "elapsed") return world.agreement;
-  if (!world.evidence?.length) return undefined;
-  const evidence = world.evidence;
+  const evidence = [...(world.evidence ?? []), ...(world.residentActs ?? [])];
+  if (!evidence.length) return undefined;
   // An alternative needs the first successful contribution, a conjunction needs the last.
   const completing = (all: boolean, indices: number[]) => {
     const found = indices.filter((index) => index >= 0);
@@ -524,7 +526,9 @@ function contributionSource(
                   inside(world, fact.container, condition.container))
             : fact.act === "removeFromContainer";
         case "thing-in":
-          return fact.act !== "move" || fact.space === condition.space;
+          return fact.act === "move"
+            ? (fact.space === condition.space) === positive
+            : fact.act === "drop" || fact.act === "resident.dropped";
         case "thing-state":
         case "amount":
           return true;
@@ -1172,8 +1176,11 @@ export function gamesView(
       name: score.name,
       yours: mine.score,
       changes,
-      ...(others.some((p) => p.changes?.length) && { sharedChanges, unseenWorth }),
-      ...((truncated || unseenWorth) && { unseenWorth }),
+      ...(others.some((p) => p.changes?.length)
+        ? { sharedChanges, unseenWorth }
+        : truncated || unseenWorth
+          ? { unseenWorth }
+          : {}),
       ...(truncated && { truncated: true }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(maximum !== undefined && { maximum }),
