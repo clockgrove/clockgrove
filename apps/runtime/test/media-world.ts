@@ -1,6 +1,4 @@
-import {sweepPlayerMedia} from "../src/player-media-store.js";
 import { createHash } from "node:crypto";
-
 import { once } from "node:events";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
@@ -20,6 +18,7 @@ import {
   type LocalWorldReady,
   runLocalWorld,
 } from "../local/world.js";
+import { sweepPlayerMedia } from "../src/player-media-store.js";
 import { eventClient } from "./guest-shared-world.js";
 import type { standInDesk } from "./media-desk-stand-in.js";
 import { withClient } from "./world-fixture.js";
@@ -51,7 +50,7 @@ async function lighthouse(bringing: object, mobility?: object): Promise<string> 
 }
 
 export interface MediaWorld {
-  cleanup():Promise<void>;
+  cleanup(): Promise<void>;
   readonly live: LocalWorldReady;
 
   readonly logs: readonly string[];
@@ -154,7 +153,12 @@ export async function mediaWorld(
         });
       };
       await journey({
-        async cleanup(){await sweepPlayerMedia(run=>withClient(fixture.environment,run),desk.playerMedia.bucket);},
+        async cleanup() {
+          await sweepPlayerMedia(
+            (run) => withClient(fixture.environment, run),
+            desk.playerMedia.bucket,
+          );
+        },
         live,
         logs,
 

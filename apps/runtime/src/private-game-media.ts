@@ -33,8 +33,11 @@ import {
   refusedUpload,
   type SentFile,
 } from "./media-desk.js";
-import { type PlayerMediaEnvironment, playerMediaAccess } from "./player-media-access.js";
-import { checkPlayerMedia } from "./player-media-intake.js";
+import {
+  checkPlayerMedia,
+  type PlayerMediaEnvironment,
+  playerMediaAccess,
+} from "./player-media-intake.js";
 import { playerMediaStore } from "./player-media-store.js";
 import { deskSender, everBrought } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
@@ -253,7 +256,7 @@ export async function answerGameMedia(
         const current = await input.current();
         const keep = current?.keep === "file" && input.keep === "file" ? "file" : "words";
         // A crash after PostgreSQL commits but before SQLite publishes the item leaves cleanup due.
-        media.reserve(item, sender, world);
+        media.reserve(item, gameId, viewer, world);
         const finished = await account.finish(item, sender, result.cost, {
           result: keep,
           async record(_client, key) {
@@ -328,17 +331,17 @@ export async function answerGameMedia(
     {} as RuntimeAuthorizationContext,
     file,
   );
-  if (route === "erase") await sweepGameMedia(store, desk);
+  if (route === "erase") await sweepGameMedia(store, desk.intake);
   return answer;
 }
 
-export async function sweepGameMedia(store: GameStore, { intake }: DeskAccess) {
+export type GameCleanup = Pick<DeskAccess["intake"], "connect" | "bucket">;
+// The game retains its removal until storage confirms deletion. The world also
+// records the removal in PostgreSQL, so losing the game cannot lose the retry.
+export async function sweepGameMedia(store: GameStore, intake: GameCleanup) {
   for (const job of store.media.due(20)) {
     try {
-      await playerMediaStore(intake.connect, job.world, intake.allowanceMicrousd).drop(
-        job.item,
-        job.sender,
-      );
+      await playerMediaStore(intake.connect, job.world, 0).drop(job.item, job.sender);
       await intake.bucket.delete("player-media/" + job.item);
       store.media.done(job);
     } catch {

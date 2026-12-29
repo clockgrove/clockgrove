@@ -1,6 +1,7 @@
 // Test client for the separate deploy until it is retired.
 
 import { importJWK, type JWK, jwtVerify, SignJWT } from "jose";
+import { now as wallClock } from "../../runtime/src/clock.js";
 import {
   MAX_WORDS,
   type MediaFilters,
@@ -10,7 +11,6 @@ import {
   validTimes,
   type WorldMode,
 } from "../../runtime/src/media-desk.js";
-import { now as wallClock } from "../../runtime/src/clock.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";

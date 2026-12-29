@@ -11,6 +11,7 @@ const SWEEP_MS = 60 * 1000;
 export function openPrivateGames(
   options: Omit<HandlerOptions, "store" | "guest" | "environment"> & {
     directory: string;
+    cleanup?: () => import("../src/private-game-media.js").GameCleanup | undefined;
     now: () => number;
   },
 ) {
@@ -28,7 +29,8 @@ export function openPrivateGames(
   const sweep = () => {
     sweeping ??= (async () => {
       store.expiry();
-      if (mediaDesk) await sweepGameMedia(store, mediaDesk);
+      const cleanup = options.cleanup?.() ?? mediaDesk?.intake;
+      if (cleanup) await sweepGameMedia(store, cleanup);
     })()
       // The next sweep tries again; the store keeps what is left to do.
       .catch(() => undefined)

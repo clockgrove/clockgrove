@@ -183,7 +183,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
       compatibilityFlags: ["nodejs_compat"],
       cf: false,
       durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
-      r2Buckets: ["ASSETS_BUCKET", "PLAYER_MEDIA_BUCKET"],
+      r2Buckets: ["ASSETS_BUCKET", "ARTIFACTS_BUCKET"],
       hyperdrives: { HYPERDRIVE: hostedConnection },
       serviceBindings: {
         MEDIA_CHECK_SLOT: (request: Request) => desk.playerMedia.slot.fetch(request),
@@ -242,7 +242,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
   const passed = await tool("game_media_bring", { ...ada, uploadId });
   const { item } = passed.upload;
   expect(passed).toMatchObject({ upload: { state: "passed" }, words: WORDS, kept: "file" });
-  const files = await world.getR2Bucket("PLAYER_MEDIA_BUCKET");
+  const files = await world.getR2Bucket("ARTIFACTS_BUCKET");
   const keyOfItem = "player-media/" + item;
   expect(await (await files.get(keyOfItem)).text()).toBe(PICTURE);
 
@@ -548,12 +548,13 @@ it("erases a game's files and words when it expires, retrying bucket removal aft
     const { token, answer } = await hosted("", undefined, {});
     const id = `/${answer.gameId}`;
     await brought(hosted, id, token);
-    const superseded = new PrivateGameHost({ storage }, settings);
+    const { PLAYER_MEDIA: _disabled, ...withoutUploads } = settings;
+    const superseded = new PrivateGameHost({ storage }, withoutUploads);
     offset = 16 * DAY;
     desk.state.down = true;
     await superseded.alarm();
     const words = () => storage.db.prepare("SELECT count(*) AS n FROM game_media").get()?.n;
-    const left = () => storage.db.prepare("SELECT count(*) AS n FROM game_media_removals").get()?.n;
+    const left = () => storage.db.prepare("SELECT count(*) AS n FROM media_desk_jobs").get()?.n;
     expect([words(), left(), desk.files.size]).toEqual([0, 1, 1]);
     // The object asks to be woken within the minute; its alarm is set on the platform's clock.
     const wait = (await storage.getAlarm())! - Date.now();

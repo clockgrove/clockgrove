@@ -203,7 +203,7 @@ export interface LocalWorldOptions {
   readonly mediaSearch?: { readonly url: string; readonly key: string };
   readonly playerMedia?:
     | {
-        settings: import("../src/player-media-access.js").PlayerMediaSettings;
+        settings: import("../src/player-media-intake.js").PlayerMediaSettings;
         slot?: { fetch(request: Request): Promise<Response> };
         bucket?: import("../src/cloudflare-entry.js").R2BucketBinding;
         asset?: (id: string) => Promise<Response>;
@@ -564,6 +564,13 @@ export async function runLocalWorld(
         );
       games = openPrivateGames({
         worldMedia: () => privateMedia,
+        cleanup: () =>
+          playerStorage && playerConnection
+            ? {
+                bucket: playerStorage,
+                connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
+              }
+            : undefined,
         ...settings,
         scope,
         spaces,
@@ -1017,8 +1024,7 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
-            if (files && !files.bucket)
-              playerStorage = await runtime.getR2Bucket("ARTIFACTS_BUCKET");
+            if (!files?.bucket) playerStorage = await runtime.getR2Bucket("ARTIFACTS_BUCKET");
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             if (options.onGuestFixture) {
               const open = (url: string) => {

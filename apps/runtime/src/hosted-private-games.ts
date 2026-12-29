@@ -7,6 +7,7 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
 import type { EngineEnvironment } from "./engine-telemetry.js";
+import { withHyperdrivePostgreSqlClient } from "./hyperdrive-postgres.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import {
   type MediaDeskSettings,
@@ -155,7 +156,8 @@ export class PrivateGameHost {
    */
   private due(): number | undefined {
     const expiry = this.store.expiry();
-    const desk = this.desk && this.store.media.next();
+    const desk =
+      this.environment.ARTIFACTS_BUCKET && this.environment.HYPERDRIVE && this.store.media.next();
     return expiry === undefined || desk === undefined ? (expiry ?? desk) : Math.min(expiry, desk);
   }
 
@@ -183,7 +185,12 @@ export class PrivateGameHost {
    */
   async alarm(): Promise<void> {
     this.store.expiry();
-    if (this.desk) await sweepGameMedia(this.store, this.desk);
+    const { ARTIFACTS_BUCKET: bucket, HYPERDRIVE: database } = this.environment;
+    if (bucket && database)
+      await sweepGameMedia(this.store, {
+        bucket,
+        connect: (run) => withHyperdrivePostgreSqlClient(database.connectionString, run),
+      });
     const next = this.due();
     if (next !== undefined) await this.state.storage.setAlarm(toPlatform(next));
   }

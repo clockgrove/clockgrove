@@ -10,13 +10,20 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import { capBringing, decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local command fixtures have no declarations.
 import { command, file } from "../../media-factory/test/fixture.mjs";
-import { PostgreSqlMediaItems, PostgreSqlMediaUploads } from "../src/media-desk.js";
-import { takePlayerMedia } from "../src/player-media-intake.js";
+import {
+  answerMedia,
+  type MediaDeskPort,
+  mediaNotice,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaUploads,
+} from "../src/media-desk.js";
+
 import { playerMediaStore } from "../src/player-media-store.js";
 import type { RuntimeScope } from "../src/types.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -70,25 +77,36 @@ it("keeps only the checked recording and charges the governing world's media all
       bytes: Buffer,
       revoked: boolean | "lowered" = false,
     ) {
-      const upload = randomUUID();
-      expect(
-        await connect((client) =>
-          new PostgreSqlMediaUploads(client).issue(
-            authorization,
-            scope,
-            { id: upload, kind: "sound", lifetimeS: 600 },
-            limits,
-          ),
-        ),
-      ).toBeUndefined();
-      const result = await takePlayerMedia(
-        {
+      const context = { principalId: authorization.principalId } as TrustedExecutionContext;
+      const view = (level: "full" | "words") =>
+        capBringing(
+          {
+            level,
+            search: "room",
+            filters: { violence: false, hate: false, badLanguage: null },
+            recording: { ...limits, becomes: "a tape", needsPlayer: true },
+          },
+          undefined,
+        );
+      let current: ReturnType<typeof view> | undefined = view(keep === "file" ? "full" : "words");
+      const port: MediaDeskPort = {
+        mode: async () => "invited",
+        bringing: async () => current,
+        uploads: (run) => connect((client) => run(new PostgreSqlMediaUploads(client))),
+        items: (run) => connect((client) => run(new PostgreSqlMediaItems(client))),
+        intake: {
           connect,
           allowanceMicrousd,
           limitMicrousd: 3000,
           slot() {
             starts++;
-            return { fetch: run };
+            return {
+              async fetch(request) {
+                const reply = await run(request);
+                if (revoked) current = revoked === "lowered" ? view("words") : undefined;
+                return reply;
+              },
+            };
           },
           providers: {
             judge: { model: "recorded", input: 1, output: 2 },
@@ -96,6 +114,14 @@ it("keeps only the checked recording and charges the governing world's media all
             billing: { kind: "duration", microusdPerMinute: 1000 },
           },
           bucket: {
+            async get(key) {
+              return {
+                arrayBuffer: async () => new Uint8Array(await readFile(join(root, key))).buffer,
+              };
+            },
+            async delete(key) {
+              await rm(join(root, key), { force: true });
+            },
             async put(key, value, options) {
               expect(options).toEqual({
                 sha256: createHash("sha256").update(value).digest("hex"),
@@ -105,24 +131,36 @@ it("keeps only the checked recording and charges the governing world's media all
             },
           },
         },
+      };
+      const agree = (await mediaNotice(current)).version;
+      expect(
+        (await answerMedia(port, "consent", { scope, agree }, context, authorization)).status,
+      ).toBe(200);
+      const result = await answerMedia(
+        port,
+        "send",
+        { scope, kind: "sound" },
+        context,
+        authorization,
         {
-          scope,
-          authorization,
-          kind: "sound",
-          mode: "invited",
-          keep,
-          upload,
-          filters: { violence: false, hate: false, words: null },
-          current: async () =>
-            revoked === true ? undefined : { keep: revoked === "lowered" ? "words" : keep, limits },
-          signal: new AbortController().signal,
           body: new Blob([new Uint8Array(bytes)]).stream(),
+          length: String(bytes.length),
         },
       );
+      expect(result.status).toBe(200);
+      const upload = (result.body.upload as { uploadId: string }).uploadId;
+      const collected = await answerMedia(
+        port,
+        "collect",
+        { scope, uploadId: upload },
+        context,
+        authorization,
+      );
+      expect(collected.body.upload).toEqual(result.body.upload);
       const row = await connect((client) =>
         new PostgreSqlMediaUploads(client).find(authorization, scope, upload),
       );
-      return { ...result, ...row };
+      return { ...row, appealToken: result.body.appealToken };
     }
     try {
       await mkdir(directory);
