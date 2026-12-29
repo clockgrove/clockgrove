@@ -400,7 +400,7 @@ async function answerWords(
       (word, from, to) => spans.find((span) => span.from < to && span.to > from)?.label ?? word,
     ),
   });
-  if ("ok" in found) return found;
+  if ("ok" in found) return { ...found, pickedOffer: index };
   if (found.status === "failed")
     return {
       ok: true,

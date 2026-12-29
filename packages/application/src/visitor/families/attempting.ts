@@ -277,7 +277,9 @@ export function prepareVisitorReferee(
 
 /** The private record of one ruling: the words, what was chosen for them, and the call's receipt. */
 export interface RefereeEvidence {
-  /** Absent when they were, or may have been, to be written on a thing: nothing but it keeps them. */
+  /** Route for a refusal before dispatch. */
+  readonly partitionId?: string;
+  /** Absent when picked for writing: nothing but the thing keeps the writing. */
   readonly action?: string;
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
@@ -302,9 +304,7 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
 function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
-  const apart = picked
-    ? takesApart(picked)
-    : reply.status === "failed" && menu?.acts.some(takesApart);
+  const apart = picked && takesApart(picked);
   return {
     ...(!apart && { action }),
     receipt: record,
@@ -415,7 +415,10 @@ function interpretation(
   reply: Reply,
 ): VisitorOffer["act"] {
   const undecided = { kind: "undecided" };
-  if (reply.status !== "completed") return undecided;
+  if (reply.status !== "completed") {
+    const picked = pickedOf(request.menu, reply);
+    return picked && takesApart(picked) ? picked.act : undecided;
+  }
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undecided;
   if (proposal.kind === "none") return { kind: "none" };
@@ -704,6 +707,7 @@ export type PreparedReferee = Parameters<typeof settleVisitorReferee>[1];
 export type RefereeAnswer =
   | {
       readonly ok: false;
+      readonly pickedOffer?: number;
       readonly code?: "referee-off" | "referee-budget" | "referee-unavailable";
       readonly reason: string;
     }
@@ -850,38 +854,48 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   offers: () => [],
   run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
+    const action = named.action ?? act.referee?.words?.held;
+    if (action === undefined) return refused(unavailable);
+    const undecided = {
+      action,
+      interpreted: { kind: "undecided" },
+      partitionId: act.request.route?.partitionId,
+    };
     const held = heldBy(act);
-    if (!held.ok) return held.refusal;
+    if (!held.ok) return { ...held.refusal, referee: undecided };
     const context: Context = {
       policy: act.policy,
       current: act.current,
       lifecycle: act.behavior.policy.lifecycle,
       visitor: act,
     };
-    const action = named.action ?? act.referee?.words?.held;
-    if (action === undefined) return refused(unavailable);
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);
     const decision = act.locked.refereeDecision;
-    if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
+    if (!confirm.matches() || (confirmed && !decision))
+      return { ...confirm.mismatch(), referee: undecided };
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
         (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
-      return tired || prepare(act, context, referee);
+      return { ...(tired || prepare(act, context, referee)), referee: undecided };
     }
     const { answer } = decision;
-    if (!answer.ok)
+    if (!answer.ok) {
+      const picked =
+        answer.pickedOffer === undefined
+          ? undefined
+          : decision.prepared.request.menu?.acts[answer.pickedOffer];
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
-        referee: {
-          ...(!decision.prepared.request.menu?.acts.some(takesApart) && { action }),
-          interpreted: { kind: "undecided" },
-        },
+        referee: picked
+          ? { chosen: picked.act, ...(!takesApart(picked) && { action }) }
+          : undecided,
         // The journal classifies dispatch failures as unavailable even for a more specific player refusal.
         visitorDenial: "unavailable",
       };
+    }
     const { reply } = answer;
     const { request } = decision.prepared;
     const prepared = { ...decision.prepared, request: { ...request, action } };

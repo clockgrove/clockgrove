@@ -143,3 +143,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.media_desk_closed(text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.media_desk_closed(text, text, text) TO clockgrove_runtime;
+
+-- A recap can quote only its author's surviving writing, never the whole attempt or another mark.
+CREATE FUNCTION clockgrove.own_writing(t text, w text, written_event text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT mark.words
+    FROM clockgrove.events e JOIN clockgrove.media_writings mark
+      ON (mark.tenant_id, mark.world_id, mark.writing_id, mark.object_id) =
+         (t, w, e.payload->>'writingId', e.payload->>'objectId')
+   WHERE clockgrove.has_runtime_context(t) AND (e.tenant_id,e.world_id,e.event_id) = (t,w,written_event)
+     AND e.event_type = 'visitor.written' AND mark.principal_id = clockgrove.runtime_principal_id()
+     AND e.principal_id = mark.principal_id
+     AND NOT clockgrove.media_desk_closed(t,w,e.payload->>'mediaId')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.own_writing(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.own_writing(text,text,text) TO clockgrove_runtime;

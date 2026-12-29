@@ -532,7 +532,10 @@ The first page of `play_recap` includes recent `attempts` with the player's own 
 `words` and `interpretation`, oldest first, up to the scene page size. A choice can
 have no scene event. Include earlier places the author can still observe. A failed
 call or invalid proposal is `undecided`, a ruling of no effect is `none`, and a refused
-discovery names no hidden thing. Words withheld for writing are `null` beside the choice.
+discovery names no hidden thing. Taken-back acts and decisions are omitted before paging.
+For a writing, `words` quotes only the screened writing on the thing (`writing: "written"`).
+After erasure it is null with `writing: "gone"`. A refused writing has null words,
+`writing: "refused"` and a reason. Only the author gets these attempts.
 
 A player's own words reach any act through `visitor.referee` over the authenticated
 world command route. Include `expected.partitionRevision` and a payload such as

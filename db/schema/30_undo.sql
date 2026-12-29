@@ -11,6 +11,7 @@ CREATE TABLE clockgrove.undo_lines (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   line bigint DEFAULT 0 NOT NULL CHECK (line >= 0),
+  out_of_play tstzmultirange DEFAULT '{}' NOT NULL,
   PRIMARY KEY (tenant_id, timeline_id),
   UNIQUE (tenant_id, world_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
@@ -1226,7 +1227,10 @@ BEGIN
   DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND (p.point_id > point.point_id OR (NOT point.saved AND p.point_id = point.point_id));
   DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
     AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen));
-  UPDATE clockgrove.undo_lines l SET line = l.line + 1 WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
+  -- Eventless decisions follow the same boundary as waiting acts. Rewinding further merges intervals.
+  UPDATE clockgrove.undo_lines l SET line = l.line + 1,
+    out_of_play = l.out_of_play + tstzmultirange(tstzrange(point.acted_at, statement_timestamp(), '[)'))
+    WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
   PERFORM clockgrove.renew_firings(t, tl, point.acted_at, went);
   PERFORM set_config('app.taking_back', '', true);
 

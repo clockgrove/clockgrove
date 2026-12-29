@@ -11,7 +11,7 @@ import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visito
 type VisitorScope = Parameters<typeof authorizeReader>[2];
 
 /** A choice can precede an act with a different command id or leave no scene event at all.
- * Read the author's decision, never the model receipt, canonical pair or held writing. */
+ * Read the author's decision, and resolve writing only from the surviving mark. */
 export function visitorAttempts(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -22,23 +22,48 @@ export function visitorAttempts(
   return withClientTransaction(client, { authorization }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
-      `SELECT evidence->>'action' AS words, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation
+      `WITH recent AS (
+       SELECT evidence->>'action' AS action, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation,
+              r.committed_at, r.command_id, child.command_id AS played,
+              coalesce(child.result#>>'{value,refusal,reason}', r.result#>>'{value,refusal,reason}') AS refusal
        FROM clockgrove.authority_decisions d
        JOIN clockgrove.command_receipts r USING (tenant_id, command_id, authority_decision_id)
        CROSS JOIN LATERAL (SELECT d.inputs->'referee' AS evidence) decision
+       CROSS JOIN LATERAL (SELECT coalesce(r.referee_dispatch#>>'{route,partitionId}', evidence->>'partitionId') AS part) route
+       LEFT JOIN clockgrove.command_receipts child ON evidence ? 'chosen'
+         AND child.tenant_id=r.tenant_id AND child.command_id=r.command_id||':act'
+         AND child.target_address->>'worldId'=$2 AND child.target_address->>'timelineId'=$3
+         AND child.attribution->>'principalId'=r.attribution->>'principalId'
+         AND child.attribution->>'personaId'=r.attribution->>'personaId'
+       LEFT JOIN clockgrove.undo_lines u ON u.tenant_id=d.tenant_id AND u.timeline_id=d.timeline_id
        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
          AND evidence IS NOT NULL
+         AND (u.line IS NULL OR u.line=0 OR (
+           NOT (u.out_of_play @> r.committed_at)
+           AND NOT coalesce(u.out_of_play @> child.committed_at, false)
+           AND NOT EXISTS (
+             SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back g USING (tenant_id,timeline_id,partition_id)
+             WHERE e.tenant_id=$1 AND e.timeline_id=$3 AND e.command_id IN (r.command_id,child.command_id)
+               AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+           )))
          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
-         AND ((r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
+         AND ((part=$4 AND r.routed_space_id=$5
                AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7)
            OR ($9 AND EXISTS (
              SELECT 1 FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id()) m
               WHERE r.attribution->>'worldMembershipId'=m.membership_id
                 AND r.attribution->>'personaId'=m.persona_id
-                AND clockgrove.visitor_authorized($1,$2,$3,r.referee_dispatch#>>'{route,partitionId}',
+                AND clockgrove.visitor_authorized($1,$2,$3,part,
                   r.routed_space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
            )))
-       ORDER BY r.committed_at DESC, r.command_id DESC LIMIT $8`,
+       ORDER BY r.committed_at DESC, r.command_id DESC LIMIT $8)
+       SELECT recent.*, wrote.event_id IS NOT NULL AS written,
+              CASE WHEN wrote.event_id IS NOT NULL THEN clockgrove.own_writing($1,$2,wrote.event_id)
+                   ELSE action END AS words
+       FROM recent LEFT JOIN clockgrove.events wrote ON interpretation->>'kind'='write'
+         AND wrote.tenant_id=$1 AND wrote.world_id=$2 AND wrote.timeline_id=$3 AND wrote.command_id=played
+         AND wrote.event_type='visitor.written' AND wrote.principal_id=clockgrove.runtime_principal_id()
+       ORDER BY recent.committed_at, recent.command_id`,
       [
         scope.tenantId,
         scope.worldId,
@@ -51,10 +76,24 @@ export function visitorAttempts(
         acrossPlaces && !cut,
       ],
     );
-    return rows.toReversed() as {
-      words: string | null;
-      interpretation: Readonly<Record<string, string | number>>;
-    }[];
+    return (
+      rows as {
+        words: string | null;
+        interpretation: Readonly<Record<string, string | number>>;
+        written: boolean;
+        refusal: string | null;
+      }[]
+    ).map(({ words, interpretation, written, refusal }) => ({
+      words,
+      interpretation,
+      ...(interpretation.kind === "write" &&
+        (written
+          ? { writing: words === null ? "gone" : "written" }
+          : {
+              writing: "refused",
+              reason: refusal ?? "The writing did not pass the checks to be put on the thing.",
+            })),
+    }));
   });
 }
 

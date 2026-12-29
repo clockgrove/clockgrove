@@ -26,7 +26,7 @@ import {
   poster,
   type World,
 } from "./guest-shared-world.js";
-import { type Case, type FamilyWords, PHOTO } from "./guest-word-case.js";
+import { act, type Case, type FamilyWords, PHOTO } from "./guest-word-case.js";
 import { wickerfold } from "./wickerfold-world.js";
 
 const tallowmere = fileURLToPath(new URL("../../../worlds/tallowmere", import.meta.url));
@@ -78,9 +78,13 @@ const lighthouseFor = {
   }),
 };
 
+const UNSIGNED = "I scribble Daffodil on my snap.";
 const NONE = "I turn the lighthouse into a swan.";
 const refereeScript: RefereeScript = Object.assign(
-  { [NONE]: { kind: "none" } },
+  {
+    [NONE]: { kind: "none" },
+    [UNSIGNED]: act("write", { target: "*" }, { first: "none", a0_last: "none" }),
+  },
   ...said.map(({ says, script }) => ({ [says.words]: says.picks, ...script })),
 );
 
@@ -131,11 +135,24 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     );
     expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
     expect(kept?.referee.action).toBe(apart ? undefined : words);
-    if (apart)
+    if (apart) {
       expect((await world.call("play_recap", { token })).value.attempts.at(-1)).toEqual({
-        words: null,
+        words: NOTE,
+        writing: "written",
         interpretation: became ?? picks.act,
       });
+      const refused = (await world.call("shared_attempt", { token, text: UNSIGNED })).value.outcome;
+      expect(refused).toMatchObject({
+        code: "no-effect",
+        reason: expect.stringContaining("leave something out"),
+      });
+      expect((await world.call("play_recap", { token })).value.attempts.at(-1)).toEqual({
+        words: null,
+        writing: "refused",
+        reason: refused.reason,
+        interpretation: became ?? picks.act,
+      });
+    }
   }
 }
 
@@ -207,8 +224,10 @@ it("turns a guest's own words into one act of every family, or none", {
     WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,e::text,d::text) LIKE $1`;
   // The words they said aloud are found where a writing's are not.
   expect(await read(recorded, ["%kettle%"], guest!.principal_id)).not.toEqual([{ holding: 0 }]);
-  for (const part of [NOTE, "Rosebud"])
+  for (const part of [NOTE, "Rosebud", "Daffodil"])
     expect(await read(recorded, [`%${part}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
+  const witness = (await call("shared_join")).value.token;
+  expect((await call("play_recap", { token: witness })).value).not.toHaveProperty("attempts");
   // Words that would tear it up are only warned of: it is torn by naming the thing on the player's yes.
   const warned = (await call("shared_attempt", { token, text: TEAR })).value.outcome;
   expect(warned).toMatchObject({ status: "refused", code: "confirmation-required" });
@@ -217,8 +236,14 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(tear.value.outcome.status).toBe("committed");
   expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
 
+  const afterTear = (await call("play_recap", { token })).value.attempts;
+  expect(afterTear).toContainEqual({
+    words: null,
+    writing: "gone",
+    interpretation: { kind: "write", target: expect.any(String) },
+  });
+  expect(JSON.stringify(afterTear)).not.toContain(NOTE);
   // With someone else in the world, the part they divided off can be claimed as their own.
-  await call("shared_join");
   await sayEach(world, token, casesOf("company"));
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
