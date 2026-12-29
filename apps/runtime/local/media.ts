@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { frameLimit, isJob, jobTimeout, runCheck, runMedia } from "../../media-factory/runner.mjs";
+import { mediaRetrySeconds } from "../src/world-media.js";
 import type { localSpend } from "./spend.js";
 
 type Command = (
@@ -19,7 +20,11 @@ export function localMedia(
     const job = new URL(request.url).pathname.slice(1);
     const refuse = (status: number) => new Response(null, { status });
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
-    if (busy) return refuse(503);
+    if (busy)
+      return new Response(null, {
+        status: 503,
+        headers: { "Retry-After": String(mediaRetrySeconds) },
+      });
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
     const deadline = new AbortController();
     let streaming = false;
