@@ -4,7 +4,7 @@
 // test-reason: Poll, push, waiting and reconnection share a real town and a private world.
 import { expect, it } from "vitest";
 import { adminSql } from "./admin-sql.js";
-import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 
 it("follows only the player's items and endings across disconnects", { timeout: 60_000 }, async ({
   onTestFinished,
@@ -154,7 +154,7 @@ it("follows only the player's items and endings across disconnects", { timeout: 
 });
 
 it("replays a personal ending once in a world with separate places", async ({ onTestFinished }) => {
-  const { call, feed } = await (await guestWorlds(onTestFinished))("places", true, undefined, {
+  const running = await (await guestWorlds(onTestFinished))("places", true, undefined, {
     time: "play",
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
     facts: [
@@ -196,6 +196,7 @@ it("replays a personal ending once in a world with separate places", async ({ on
       ],
     },
   });
+  const { call, feed } = running;
   const { token } = (await call("play_join")).value;
   const options = { name: "visitor.outcome", arguments: { token }, delivery: "poll" } as const;
   const before = await feed.subscribe(options);
@@ -236,7 +237,20 @@ it("replays a personal ending once in a world with separate places", async ({ on
     eventIds: [expect.any(String)],
   });
   expect((await follow(items.next)).items).toEqual([]);
-  const replay = await feed.subscribe({ ...options, cursor });
+  const crossing = (await call("play_act", { token, action: { kind: "go", exit: "up" } })).value;
+  expect(crossing.outcome).toMatchObject({
+    status: "committed",
+    crossing: { spaceId: "beacon.tower" },
+  });
+  const journal = journalOf(running);
+  await expect
+    .poll(async () => (await journal.events()).map(({ type }) => type))
+    .toContain("place.arrived");
+  const upstairs = (
+    await call("play_view_perceptions", { token: crossing.token, after: start.next })
+  ).value;
+  expect(upstairs.items.slice(0, items.items.length)).toEqual(items.items);
+  const replay = await feed.subscribe({ ...options, arguments: { token: crossing.token }, cursor });
   expect((await replay[Symbol.asyncIterator]().next()).value.data).toEqual({ outcome: "ended" });
   await replay.cancel();
 });
