@@ -438,16 +438,14 @@ export function settleVisitorReferee(
   // other proposals, in particular destructive ones.
   const later = state.revision !== prepared.revision;
   const proposed = reply.status === "completed" && reply.value.proposal;
-  if (
-    visitor.spaceId !== request.spaceId ||
-    (later &&
-      !(
-        proposed &&
-        typeof proposed === "object" &&
-        "kind" in proposed &&
-        (proposed.kind === "mark" || proposed.kind === "found")
-      ))
-  )
+  const recheck =
+    proposed &&
+    typeof proposed === "object" &&
+    "kind" in proposed &&
+    (proposed.kind === "mark" || proposed.kind === "found");
+  if (recheck && visitor.spaceId && visitor.spaceId !== request.spaceId)
+    return unchanged("You are no longer in the place where you tried that.", "unknown-target");
+  if (visitor.spaceId !== request.spaceId || (later && !recheck))
     return unchanged("The scene changed before the action could take effect.", undefined, true);
   const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
@@ -535,6 +533,11 @@ export function settleVisitorReferee(
         lifecycle,
       );
       if (!check.changed && check.code) return unchanged(check.reason, check.code);
+      if (later)
+        return unchanged(
+          tool ? "You can no longer see the target." : "You can no longer see the tool.",
+          "unknown-target",
+        );
       return notOffered();
     }
     pair = { toolId: tool.objectId, targetId: target.objectId };

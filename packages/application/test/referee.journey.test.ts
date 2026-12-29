@@ -217,6 +217,11 @@ it("settles marks and finds after another visitor acts and names what prevents t
     state: { revision: 9n, weather: { rainIntensity: 1 } },
     effect: { transition: { ...pair, condition: { mark: 1, damageEventId: eventId } } },
   });
+  const moved = { ...rainy, visitor: { ...visitor, spaceId: "hall" as SpaceId } };
+  expect(settleVisitorReferee(moved, prepared, find, eventId).outcome).toMatchObject({
+    code: "unknown-target",
+    reason: "You are no longer in the place where you tried that.",
+  });
   const taken = {
     ...rainy,
     current: {
