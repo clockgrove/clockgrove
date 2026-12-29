@@ -8,11 +8,10 @@ import {
   identifiableItem,
   lookAsVisitor,
   type VisitorMap,
-  visitorBodySenses,
-  visitorDark,
   visitorInView,
   visitorItem,
   visitorItemById,
+  visitorSight,
   waysToTry,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
@@ -134,11 +133,7 @@ export function namedApart(
 export function carriedFinds(act: VisitorAct) {
   const { policy, current, spaceId, senses } = act;
   const finds = new Map<string, Named & { item: VisitorMap["entities"][number] }>();
-  if (
-    !hidesVisitorItems(policy) ||
-    !visitorBodySenses(policy).includes("sight") ||
-    visitorDark(policy, spaceId, current.state, senses)
-  )
+  if (!hidesVisitorItems(policy) || !visitorSight(policy, spaceId, current.state, senses).visible)
     return finds;
   for (const [id, seen] of visitorInView(policy, current, act, spaceId, undefined, true) ?? []) {
     if (!seen.carriedOpenly) continue;
@@ -171,8 +166,7 @@ export function visitorScene(
   );
   const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
   if (!look.ok) return undefined;
-  const sight = visitorBodySenses(policy).includes("sight");
-  const lit = sight && !visitorDark(policy, spaceId, state, senses);
+  const { visible: lit } = visitorSight(policy, spaceId, state, senses);
   const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
     ([id, { entity, held, loose }]): SceneThing[] => {
       const view = namedApart(policy, act, id, lit, held, entity);

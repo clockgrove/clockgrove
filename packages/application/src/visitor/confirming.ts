@@ -4,12 +4,13 @@ import {
   knownVisitorItem,
   sha256Hex,
   type VisitorUseTransition,
-  visitorDark,
   visitorInView,
   visitorItemById,
+  visitorSight,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
+
 import type { DamageNotice } from "./damage.js";
 import type { VisitorPayload } from "./family.js";
 
@@ -129,8 +130,9 @@ export function confirming(
 /** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
 function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   if (!notices.some(({ change }) => change.to === "fallen")) return [];
-  const { policy, state, spaceId, senses } = act;
-  if (visitorDark(policy, spaceId, state, senses)) return [];
+  const { state, spaceId, senses } = act;
+  const policy = { ...act.policy, ...(act.installed.facts && { facts: act.installed.facts }) };
+  if (!visitorSight(policy, spaceId, state, senses).visible) return [];
   const visible = visitorInView(policy, act.current, act, spaceId);
   const name = (id: string) => {
     const item = visible?.has(id) && visitorItemById(policy, id);

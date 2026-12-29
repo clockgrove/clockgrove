@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import {
   applyVisitorTradeFact,
+  countedHandle,
   decideVisitorTrade,
   heldAmounts,
   resolveVisitorParty,
@@ -126,10 +127,15 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         ),
       ]),
     ];
+    const map = handsMap(act.installed);
+    const limit = (thing: ReturnType<typeof heldAmounts>[number]) =>
+      countedHandle(map, state, act, thing) ? thing.resource!.quantity : Number.MAX_SAFE_INTEGER;
     const held = (kind: string) => {
       const plot = visitorTradeHolder(behavior, state, personaId, kind);
       const store = plot && state.entities.find(({ objectId }) => objectId === plot.objectId);
-      return (store ?? heldAmounts(act.current, personaId, kind)[0])?.resource?.quantity;
+      if (store) return store.resource?.quantity;
+      const thing = heldAmounts(act.current, personaId, kind)[0];
+      return thing && limit(thing);
     };
     const given = (kind: string, most: number) =>
       ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
@@ -161,11 +167,12 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           : [];
       });
     // Without being named, food or water comes from the plot, so what they carry of it is named.
-    const carried = heldAmounts(act.current, personaId).flatMap(({ objectId, resource }) => {
-      const { kind, quantity } = resource!;
+    const carried = heldAmounts(act.current, personaId).flatMap((thing) => {
+      const { objectId, resource } = thing;
+      const { kind } = resource!;
       const name = nameOf(objectId);
       return name !== undefined && visitorTradeHolder(behavior, state, personaId, kind)
-        ? [{ objectId, name, kind, quantity }]
+        ? [{ objectId, name, kind, quantity: limit(thing) }]
         : [];
     });
     const partners = [...things.filter(({ entity }) => entity.needs), ...people];
@@ -175,6 +182,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           const most = held(give) ?? 1;
           // What cannot be split is offered all together, so its quantity is not theirs to say.
           const whole = declared(give)?.splits === false;
+          if (whole && most === Number.MAX_SAFE_INTEGER) return [];
           return goodsOf(id)
             .filter((want) => want !== give)
             .flatMap((want) => {

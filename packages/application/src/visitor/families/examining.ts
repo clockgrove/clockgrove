@@ -8,8 +8,8 @@ import {
   perceiveVisitorSpeech,
   type SpeechSource,
   validSpeechText,
-  visitorBodySenses,
   visitorDark,
+  visitorSight,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -97,9 +97,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       : undefined;
   },
   offers({ things, people, personaId, place, policy, state, spaceId, act }) {
-    const visible =
-      visitorBodySenses(policy).includes("sight") &&
-      !visitorDark(policy, spaceId, state, act.senses);
+    const visible = visitorSight(policy, spaceId, state, act.senses).visible;
     const targets = [
       ...things,
       { id: "here", name: place.name },

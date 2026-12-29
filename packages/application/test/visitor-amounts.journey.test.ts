@@ -44,8 +44,8 @@ import {
   settleVisitorReferee,
   type WorldCommandAppend,
 } from "../src/index.js";
-import { operandQuestions } from "../src/visitor/operands.js";
 import type { VisitorOffer } from "../src/visitor/offers.js";
+import { operandQuestions } from "../src/visitor/operands.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const yard = "yard" as SpaceId;
@@ -210,7 +210,7 @@ function theYard({
   comes = amounts,
 }: Yard = {}) {
   const holders: Yard["held"] = { logs: "ada", stick: "ada", purse: "bob", ...besides };
-  let refusal: {code:string;reason:string}|undefined;
+  let refusal: { code: string; reason: string } | undefined;
   let state: WorldState = createWorldState({
     ...start,
     visitors: ["ada", "bob"].map((personaId, index) => ({
@@ -315,7 +315,7 @@ function theYard({
     warningId = request.command.commandId;
     warningActHash = (append.stableResult as { refusal?: { actHash?: string } }).refusal?.actHash;
     if (append.outcome === "rejected") {
-      refusal=(append.stableResult as {refusal:{code:string;reason:string}}).refusal;
+      refusal = (append.stableResult as { refusal: { code: string; reason: string } }).refusal;
       return refusal.code;
     }
     // The journaled events alone leave the world and the hands the act did.
@@ -328,12 +328,15 @@ function theYard({
     expect(state.revision.toString()).toBe((append.stableResult as { revision: string }).revision);
     return append.stableResult as { made: string; lost: object };
   };
-  const menu=(personaId:"ada"|"bob")=>      act(personaId, "visitor.referee", { action: "What now?" }).then(
-        () => expect.unreachable("nobody was asked"),
-        (asked: { prepared: { request: { menu: { acts: readonly VisitorOffer[] } } } }) =>
-asked.prepared.request.menu.acts);
+  const menu = (personaId: "ada" | "bob") =>
+    act(personaId, "visitor.referee", { action: "What now?" }).then(
+      () => expect.unreachable("nobody was asked"),
+      (asked: { prepared: { request: { menu: { acts: readonly VisitorOffer[] } } } }) =>
+        asked.prepared.request.menu.acts,
+    );
   return {
-    menu, refusal:()=>refusal,
+    menu,
+    refusal: () => refusal,
     confirm: () => ({ confirmCommandId: warningId }),
     act: act as (
       personaId: "ada" | "bob",
@@ -344,11 +347,12 @@ asked.prepared.request.menu.acts);
       act(personaId, "visitor.commons", { action }) as Promise<{ made: string } & string>,
     /** What `personaId`'s own words can become on amounts and trades, with the most of each amount. */
     offers: (personaId: "ada" | "bob") =>
-menu(personaId).then(acts=>acts.flatMap(({ act: { kind }, says, asks = {} }) =>
-            /^(amount|trade)-/u.test(kind)
-              ? [[says, ...Object.values(asks).map((ask) => "most" in ask && ask.most)]]
-              : [],
-          ),
+      menu(personaId).then((acts) =>
+        acts.flatMap(({ act: { kind }, says, asks = {} }) =>
+          /^(amount|trade)-/u.test(kind)
+            ? [[says, ...Object.values(asks).map((ask) => "most" in ask && ask.most)]]
+            : [],
+        ),
       ),
     /** What `personaId` counts in their own hands. */
     hands(personaId: "ada" | "bob") {
@@ -876,23 +880,36 @@ it("remembers a hidden trade receipt and can divide it", async () => {
   ).toHaveProperty("made");
 });
 
-it("limits counting in darkness to a body with touch",async()=>{
- for(const touch of [true,false]){
- const map={...policy,spaces:policy.spaces.map(room=>({...room,dark:true})),bodySenses:touch?["touch"]:["sight"]};
- const world=theYard({map});
- const action={kind:"amount-divide",objectId:"logs",quantity:21};
- await world.change("ada",action);
- expect(world.refusal()).toMatchObject({reason:"Take a whole number, and fewer than there are."});
- const menu=await world.menu("ada");
- const divide=menu.find(({act})=>act.kind==="amount-divide")!;
- expect(divide.says).toBe(touch?"divide some off from logs (20 logs)":"divide some off from logs");
- const questions=operandQuestions(divide,"divide all");
- expect(Object.keys(questions)).toHaveLength(touch?2:16);
- expect(JSON.stringify(questions).includes("19 when they mean all")).toBe(touch);
- for(const [kind,field,limit] of [["amount-divide","quantity",19],["amount-give","quantity",20],["amount-make","times",6],["trade-offer","giveQuantity",20]] as const){
- const offer=menu.find(({act,asks})=>act.kind===kind && asks?.[field]);
- expect(offer?.asks?.[field]).toMatchObject({most:touch?limit:Number.MAX_SAFE_INTEGER});
- }
- expect(await world.change("ada",{...action,quantity:4})).toHaveProperty("made");
- }
+it("limits counting in darkness to a body with touch", async () => {
+  for (const touch of [true, false]) {
+    const map = {
+      ...policy,
+      spaces: policy.spaces.map((room) => ({ ...room, dark: true })),
+      bodySenses: touch ? ["touch"] : ["sight"],
+    };
+    const world = theYard({ map });
+    const action = { kind: "amount-divide", objectId: "logs", quantity: 21 };
+    await world.change("ada", action);
+    expect(world.refusal()).toMatchObject({
+      reason: "Take a whole number, and fewer than there are.",
+    });
+    const menu = await world.menu("ada");
+    const divide = menu.find(({ act }) => act.kind === "amount-divide")!;
+    expect(divide.says).toBe(
+      touch ? "divide some off from logs (20 logs)" : "divide some off from logs",
+    );
+    const questions = operandQuestions(divide, "divide all");
+    expect(Object.keys(questions)).toHaveLength(touch ? 2 : 16);
+    expect(JSON.stringify(questions).includes("19 when they mean all")).toBe(touch);
+    for (const [kind, field, limit] of [
+      ["amount-divide", "quantity", 19],
+      ["amount-give", "quantity", 20],
+      ["amount-make", "times", 6],
+      ["trade-offer", "giveQuantity", 20],
+    ] as const) {
+      const offer = menu.find(({ act, asks }) => act.kind === kind && asks?.[field]);
+      expect(offer?.asks?.[field]).toMatchObject({ most: touch ? limit : Number.MAX_SAFE_INTEGER });
+    }
+    expect(await world.change("ada", { ...action, quantity: 4 })).toHaveProperty("made");
+  }
 });
