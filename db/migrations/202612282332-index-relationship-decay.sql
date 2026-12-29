@@ -63,14 +63,19 @@ CREATE TRIGGER replace_relationship_decay AFTER INSERT ON clockgrove.actor_relat
 -- Event payloads are still read through the caller's ordinary cognition policies.
 CREATE FUNCTION clockgrove.due_relationships(t text,w text,tl text,cutoff bigint)
 RETURNS SETOF text LANGUAGE sql STABLE STRICT SECURITY DEFINER
--- A small, recently refreshed table can look cheaper to scan even when no edge is due.
-SET enable_seqscan TO off
 SET search_path TO pg_catalog, pg_temp AS $$
   SELECT event_id FROM (
     SELECT r.revision_event_id AS event_id FROM clockgrove.actor_relationships r
      WHERE r.tenant_id=t AND r.world_id=w AND r.timeline_id=tl
        AND r.magnitude > 0 AND r.payload->>'cause' <> 'owner-death'
        AND (r.payload->>'simulationTime')::bigint <= cutoff
+       -- Probe the first deadline once. A range plan can otherwise scan a
+       -- small table of refreshed edges just to discover that none are due.
+       AND (SELECT (first_edge.payload->>'simulationTime')::bigint
+              FROM clockgrove.actor_relationships first_edge
+             WHERE first_edge.tenant_id=t AND first_edge.world_id=w AND first_edge.timeline_id=tl
+               AND first_edge.magnitude > 0 AND first_edge.payload->>'cause' <> 'owner-death'
+             ORDER BY (first_edge.payload->>'simulationTime')::bigint LIMIT 1) <= cutoff
     UNION ALL
     SELECT p.revision_event_id FROM clockgrove.fork_relationship_decay p
      WHERE p.tenant_id=t AND p.timeline_id=tl AND p.simulation_time <= cutoff
