@@ -76,6 +76,8 @@ const wireStructure = structureShape(spatialTransformWireSchema);
 const damage = z
   .strictObject({
     cause: event,
+    /** The holder took the damage, so none of its stores bears it. */
+    holder: z.literal(true).optional(),
     uses: materialQuantitySchema.optional(),
     fallen: event.optional(),
     step: z.enum(["whole", "marked", "cracked"]).optional(),
