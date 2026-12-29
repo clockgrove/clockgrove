@@ -54,6 +54,7 @@ import {
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
+import { type PassConnection, playerStay } from "./guest-shared.js";
 import {
   carriesAsset,
   MEDIUM_KINDS,
@@ -110,7 +111,6 @@ import {
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { availableMedia, type WorldMedia, worldTurn } from "./world-media.js";
-import { type PassConnection, playerStay } from "./world-passes.js";
 
 const rules = new Map(
   Object.entries({
@@ -1160,13 +1160,8 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
-  // Same principal as clockgrove_management.admit_world_guest, without granting entry.
-  const currentStay = async (token: IssuedToken) =>
-    playerStay(
-      options.passConnection,
-      "guest:" + (await fingerprint(token.issuer + "\n" + token.subject)),
-      tokenScope(token),
-    );
+  const currentStay = (token: IssuedToken) =>
+    playerStay(options.passConnection, token, tokenScope(token));
   function passGuest(holder: { subject: string; id: string | null }) {
     if (holder.id !== null) return { subject: holder.subject, world: undefined, stay: undefined };
     try {
