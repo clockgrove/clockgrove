@@ -806,41 +806,48 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
 
 /** Internal requests go to the same definition store as the players' MCP calls. */
 function internalGames(env: RuntimeEnvironment, member = false) {
-    const games = env.PRIVATE_GAME_DO;
-    const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
-      .PRIVATE_GAMES;
-    return local && (!member || hasMemberPlay(env))
-        ? (inner: Request) => local.fetch(inner)
-        : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
-          ? (inner: Request) => {
-              const headers = new Headers(inner.headers);
-              headers.set(ADMITTED_HEADER, "1");
-              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-                ownerObject(env, games, digest),
-              );
-            }
-          : undefined;
+  const games = env.PRIVATE_GAME_DO;
+  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
+    .PRIVATE_GAMES;
+  return local && (!member || hasMemberPlay(env))
+    ? (inner: Request) => local.fetch(inner)
+    : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
+      ? (inner: Request) => {
+          const headers = new Headers(inner.headers);
+          headers.set(ADMITTED_HEADER, "1");
+          return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+            ownerObject(env, games, digest),
+          );
+        }
+      : undefined;
 }
 
 /** The local server drains deletions too, without scheduling idle expiry on its own. */
-export async function drainExpiredPlay(env: RuntimeEnvironment, client?: PostgreSqlClient): Promise<void> {
+export async function drainExpiredPlay(
+  env: RuntimeEnvironment,
+  client?: PostgreSqlClient,
+): Promise<void> {
   if (!client) {
     if (env.HYPERDRIVE?.connectionString && internalGames(env))
-      await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (connection) => drainExpiredPlay(env, connection));
+      await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (connection) =>
+        drainExpiredPlay(env, connection),
+      );
     return;
   }
-      const games = internalGames(env);
-      if (games) {
-        await withClientTransaction(client, {}, async () => {
-          const { rows } = await client.query("SELECT clockgrove.take_expired_play(20) AS digest");
-          if (!rows.length) return;
-          const response = await games(new Request("https://games/internal/retire-worlds", {
-            method: "POST",
-            body: JSON.stringify(rows.map((row) => (row as {digest: string}).digest)),
-          }));
-          if (response.status !== 204) throw new Error("World play cleanup failed");
-        });
-      }
+  const games = internalGames(env);
+  if (games) {
+    await withClientTransaction(client, {}, async () => {
+      const { rows } = await client.query("SELECT clockgrove.take_expired_play(20) AS digest");
+      if (!rows.length) return;
+      const response = await games(
+        new Request("https://games/internal/retire-worlds", {
+          method: "POST",
+          body: JSON.stringify(rows.map((row) => (row as { digest: string }).digest)),
+        }),
+      );
+      if (response.status !== 204) throw new Error("World play cleanup failed");
+    });
+  }
 }
 
 /**

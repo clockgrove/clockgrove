@@ -107,13 +107,18 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect(otherPass).toBeTruthy();
   const [directory] = await readdir(state);
   using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
-  const retained = () => db.prepare(`SELECT
+  const retained = () =>
+    db
+      .prepare(`SELECT
     (SELECT count(*) FROM guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
-    (SELECT count(*) FROM guest_passes) AS passes`).get();
+    (SELECT count(*) FROM guest_passes) AS passes`)
+      .get();
   expect(retained()).toEqual({ answers: 1, passes: 2 });
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
   await fixture!.scheduled();
-  expect(await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'")).toBe("0");
+  expect(
+    await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'"),
+  ).toBe("0");
   expect(retained()).toEqual({ answers: 0, passes: 1 });
   expect((await call("use_pass", { pass })).value.error).toBe("pass-refused");
   const recovered = (await call("play_start", retry)).value;

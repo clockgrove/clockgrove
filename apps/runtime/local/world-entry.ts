@@ -28,6 +28,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  drainExpiredPlay,
   guestCitations,
   guestGazette,
   guestMcpCharge,
@@ -37,7 +38,6 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
-  drainExpiredPlay,
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,

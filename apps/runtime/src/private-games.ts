@@ -22,7 +22,12 @@ import {
   sha256Hex,
   visitorHandle,
 } from "@clockgrove/kernel";
-import { currentTrace, freshTraceId, withTrace, PostgreSqlKeptWorldStore } from "@clockgrove/persistence";
+import {
+  currentTrace,
+  freshTraceId,
+  PostgreSqlKeptWorldStore,
+  withTrace,
+} from "@clockgrove/persistence";
 import {
   authoredMedia,
   authoredShown,
@@ -1203,11 +1208,18 @@ export function openPrivateGames(options: {
     // Same principal as admit_world_guest. A token alone is not proof of a live player seat.
     const { issuer, subject } = verified;
     await options.livingConnection?.()?.((client) =>
-      new PostgreSqlKeptWorldStore(client).markPlayed({
-        tenantId: decodeOpaqueId(options.scope.tenantId, "TenantId"),
-        principalId: decodeOpaqueId(`guest:${fingerprint(issuer + "\n" + subject)}`, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] }
-      }, world.worldId, null)
+      new PostgreSqlKeptWorldStore(client).markPlayed(
+        {
+          tenantId: decodeOpaqueId(options.scope.tenantId, "TenantId"),
+          principalId: decodeOpaqueId(
+            `guest:${fingerprint(issuer + "\n" + subject)}`,
+            "PrincipalId",
+          ),
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+        },
+        world.worldId,
+        null,
+      ),
     );
   }
 
@@ -1239,7 +1251,12 @@ export function openPrivateGames(options: {
     // token. Keep that identity together for the lifetime of the one-use pass.
     const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject: passSubject, id: gameId, world: world ? playDigest(world.worldId) : null },
+      {
+        viewer: await viewerId(verified),
+        subject: passSubject,
+        id: gameId,
+        world: world ? playDigest(world.worldId) : null,
+      },
       { credential, expiresAt },
     );
     if (!issued)
@@ -1840,7 +1857,10 @@ export function openPrivateGames(options: {
     }
     if (path === "/internal/retire-worlds" && request.method === "POST") {
       const digests: unknown = await request.json();
-      if (!Array.isArray(digests) || !digests.every((d) => typeof d === "string" && /^[a-f0-9]{64}$/u.test(d)))
+      if (
+        !Array.isArray(digests) ||
+        !digests.every((d) => typeof d === "string" && /^[a-f0-9]{64}$/u.test(d))
+      )
         return json({ error: "invalid-body" }, 400);
       store.retireWorlds(digests);
       return new Response(null, { status: 204 });

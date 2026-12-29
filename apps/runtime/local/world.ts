@@ -1055,7 +1055,9 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
-                scheduled: async () => { await (await runtime.getWorker()).scheduled({ cron: "* * * * *" }); },
+                scheduled: async () => {
+                  await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+                },
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),

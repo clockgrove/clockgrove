@@ -699,7 +699,11 @@ export function openGameStore(db: GameSql, now: () => number) {
           db.query("DELETE FROM guest_actions WHERE world = ?", digest);
           db.query("DELETE FROM guest_passes WHERE world = ?", digest);
           // A late answer or an outstanding guest token must not recreate either row.
-          db.query("INSERT OR IGNORE INTO retired_worlds VALUES (?, ?)", digest, time + 365 * DAY_MS);
+          db.query(
+            "INSERT OR IGNORE INTO retired_worlds VALUES (?, ?)",
+            digest,
+            time + 365 * DAY_MS,
+          );
         }
       });
     },
@@ -804,7 +808,13 @@ export function openGameStore(db: GameSql, now: () => number) {
      * instead. `answer` keeps the first answer and ends the claim; `release` ends the holder's claim
      * with none. With no step, the key is `running` while claimed, else `free`.
      */
-    guestAction(world: string, owner: string, key: string, request: string, step: GuestActionStep = {}) {
+    guestAction(
+      world: string,
+      owner: string,
+      key: string,
+      request: string,
+      step: GuestActionStep = {},
+    ) {
       return db.transaction((): GuestActionState => {
         const time = now();
         if (retired(world)) return { state: "reused" };
@@ -828,7 +838,15 @@ export function openGameStore(db: GameSql, now: () => number) {
         };
         if ("claim" in step) {
           if (running) return { state: "running" };
-          claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time, world);
+          claimGuestAction(
+            owner,
+            key,
+            request,
+            step.claim,
+            time + GUEST_ACTION_CLAIM_MS,
+            time,
+            world,
+          );
           return { state: "run", createdAt: Number(row?.created_at ?? time), ...kept() };
         }
         // The holder works only within its request lifetime, a margin before its claim expires.
@@ -1067,7 +1085,12 @@ export function openGameStore(db: GameSql, now: () => number) {
      * Undefined when they are not in that game, or their token ended meanwhile.
      */
     async issuePass(
-      { viewer, subject, id, world }: { viewer: string; subject: string; id: string | null; world: string | null },
+      {
+        viewer,
+        subject,
+        id,
+        world,
+      }: { viewer: string; subject: string; id: string | null; world: string | null },
       token: { credential: string; expiresAt: number },
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
