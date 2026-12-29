@@ -4,6 +4,7 @@ import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/c
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { isCharacter } from "./characters.js";
+import { entityIsActive } from "./ecology/ecology.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import { leaveTracks, type Track } from "./footprints.js";
 import { holderKey } from "./ownership.js";
@@ -556,6 +557,37 @@ function withPerson(
   };
 }
 
+export function exposed(entity: WorldEntity) {
+  return !entity.containment?.containerId && entityIsActive(entity);
+}
+
+export function heldAtBody(state: Pick<WorldState, "entities">, body: VisitorBody, id: string) {
+  const thing = findEntity(state.entities, id);
+  return (
+    thing?.spaceId === body.spaceId &&
+    exposed(thing) &&
+    thing.heldBy?.kind === "persona" &&
+    thing.heldBy.personaId === body.personaId
+  );
+}
+
+/** Cover belongs to the spot. Inventory travels with the persona, even away from another body. */
+export function afterBodyPlacement(
+  state: Pick<WorldState, "entities">,
+  body: VisitorBody,
+  moved: boolean,
+): VisitorBody {
+  if (moved && body.coverId) {
+    const { coverId, ...rest } = body;
+    body = rest;
+  }
+  if (!body.needs?.worn.length) return body;
+  const worn = body.needs.worn.filter((id) => heldAtBody(state, body, id));
+  return worn.length === body.needs.worn.length
+    ? body
+    : { ...body, needs: { ...body.needs, worn } };
+}
+
 /** The world after its bearers took `payload`'s thing through a way. */
 export function afterSharedCarry(
   state: WorldState,
@@ -582,27 +614,33 @@ export function afterSharedCarry(
   const turns = new Map<string, number>();
   for (const { personaId, turn } of state.visitors ?? [])
     turns.set(personaId, Math.max(turn, turns.get(personaId) ?? 0));
+  const placed = { entities: withEntities(entities, changed) };
   const visitors = state.visitors?.map((body): VisitorBody => {
     const { personaId, crossings } = body;
-    if (body.spaceId !== fromSpaceId || !includes(bearers, personaHolder(personaId))) return body;
+    if (!includes(bearers, personaHolder(personaId))) return body;
+    if (body.spaceId !== fromSpaceId) return afterBodyPlacement(placed, body, false);
     const turn = turns.get(personaId)! + 1;
     turns.set(personaId, turn);
     const known = crossings.some(
       (one) => one.fromSpaceId === fromSpaceId && one.spaceId === spaceId && one.exit === exit,
     );
-    return {
-      ...body,
-      spaceId,
-      turn,
-      ...(fromSpaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
-      ...rememberedPlaces(body, payload.views?.[visitorKey(body)]),
-      crossings: known ? crossings : [...crossings, way],
-      ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
-    };
+    return afterBodyPlacement(
+      placed,
+      {
+        ...body,
+        spaceId,
+        turn,
+        ...(fromSpaceId !== spaceId && { moves: (body.moves ?? 0) + 1 }),
+        ...rememberedPlaces(body, payload.views?.[visitorKey(body)]),
+        crossings: known ? crossings : [...crossings, way],
+        ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
+      },
+      true,
+    );
   });
   return {
     ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId, false, exit), state),
-    entities: withEntities(entities, changed),
+    ...placed,
     ...(visitors && { visitors }),
   };
 }

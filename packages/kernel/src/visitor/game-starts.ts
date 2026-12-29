@@ -15,6 +15,7 @@ import {
   samePerson,
   type WorldState,
 } from "@clockgrove/domain";
+import { withPlacedBody } from "./bodies.js";
 import { exposed } from "./light.js";
 
 export function availableStarts(game: GameDeclaration, open?: OpenGame) {
@@ -109,7 +110,7 @@ export function placePlayer(
       return;
     if (item.spaceId !== spaceId) moving.add(id);
   }
-  let placed = visitors;
+  let placed = body;
   if (spaceId !== body.spaceId) {
     if (borneBy(state, holder)) return;
     for (const item of state.entities)
@@ -121,27 +122,23 @@ export function placePlayer(
         moving.add(item.objectId);
     const turn =
       1 + visitors.reduce((n, v) => (v.personaId === by.personaId ? Math.max(n, v.turn) : n), 0);
-    placed = visitors.map((v) =>
-      v === body
-        ? {
-            ...v,
-            spaceId,
-            turn,
-            moves: (v.moves ?? 0) + 1,
-            ...(v.needs && { needs: clearExposure(v.needs) }),
-          }
-        : v,
-    );
+    placed = {
+      ...body,
+      spaceId,
+      turn,
+      moves: (body.moves ?? 0) + 1,
+      ...(body.needs && { needs: clearExposure(body.needs) }),
+    };
   }
   const entities = moving.size
     ? relocated(state, moving, { spaceId, frameId: placement.frameId as SpatialFrameId })
     : state.entities;
   if (!entities) return;
-  return createWorldState({
+  const next = {
     ...state,
-    visitors: placed,
     entities: items.size
       ? entities.map((item) => (items.has(item.objectId) ? { ...item, heldBy: holder } : item))
       : entities,
-  });
+  };
+  return placed === body ? createWorldState(next) : withPlacedBody(next, placed);
 }
