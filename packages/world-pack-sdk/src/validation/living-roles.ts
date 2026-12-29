@@ -1,4 +1,9 @@
-import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import {
+  type GameCondition,
+  gameActFields,
+  returnExit,
+  type WorldBehaviorPolicy,
+} from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -215,6 +220,48 @@ export function checkLivingRoles(
   const uses = policy.entities.flatMap((item) => item.toolUses ?? []);
   if (policy.playerNeeds?.harmSteps?.blow) uses.push("strike");
   const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
+  // Some actions share a clock length but teach their own lesson.
+  if (actKinds && policy.knowHow) {
+    const practice = new Set([
+      ...acts,
+      "strike",
+      "open",
+      "pry",
+      "consume",
+      "condition",
+      "harm-agreement",
+      "eat",
+      "drink",
+      "wear",
+      "remove",
+      "observe",
+      "treat",
+      "injure",
+      "lasting",
+      "fatal",
+      "sing",
+      "hum",
+      "whistle",
+      "call",
+      "knock",
+      "clap",
+      "noise",
+      "game-start",
+      "game-invite",
+      "game-join",
+      "game-give-up",
+      "game-agree",
+      ...Object.keys(gameActFields),
+    ]);
+    forEachEntry(policy.knowHow, ({ workedOutBy }, i) => {
+      if (workedOutBy?.kind === "act" && !practice.has(workedOutBy.act))
+        report(
+          code,
+          path + ".knowHow[" + i + "].workedOutBy.act",
+          "expected a visitor act or action kind",
+        );
+    });
+  }
   const directed = new Set([
     "pickup",
     "drop",

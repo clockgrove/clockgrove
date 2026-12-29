@@ -227,6 +227,46 @@ it.each([
   });
 });
 
+it("rejects meal relief without a possible meal", async () => {
+  const tiredness = { limit: 2, restMs: 10000, easeOnEat: true };
+  for (const needs of [{}, { playerNeeds: {} }]) {
+    expect(
+      await validateWorldPack(await source({ ...policy, ...needs, tiredness }, false, true), ports),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[0].tiredness.easeOnEat" },
+    });
+  }
+});
+
+it("checks practice against timed acts and concrete actions including wait", async () => {
+  const id = "beacon.larder";
+  const check = async (act: string) =>
+    validateWorldPack(
+      await source(
+        {
+          ...policy,
+          entities: [{ id, name: "Larder", description: "Food." }],
+          knowHow: [
+            {
+              id: "care",
+              name: "first aid",
+              opens: [{ use: "open", targetId: id }],
+              workedOutBy: { kind: "act", act },
+            },
+          ],
+        },
+        true,
+      ),
+      { ...ports, visitorActKinds: ["move", "care"] },
+    );
+  for (const act of ["move", "eat", "wait"]) expect((await check(act)).ok).toBe(true);
+  expect(await check("waait")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].knowHow[0].workedOutBy.act" },
+  });
+});
+
 it("leaves player needs absent even with resident wellbeing", async () => {
   expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
   expect((await validateWorldPack(await source(policy, false, true), ports)).ok).toBe(true);

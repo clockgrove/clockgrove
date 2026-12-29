@@ -14,7 +14,8 @@ export function checkGameNeeds(
   behavior: WorldBehaviorPolicy | null,
   awaitingProposals = false,
 ) {
-  if (!policy.games?.some((game) => game.needs?.length)) return;
+  const needs = policy.games?.some((game) => game.needs?.length);
+  if (!needs && !policy.tiredness?.easeOnEat) return;
   const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
   const fact = (id: string, name: PlainFactRecord["fact"]) => values.get(`${id}\n${name}`)?.value;
   const material = (id: string) => {
@@ -94,6 +95,32 @@ export function checkGameNeeds(
       default:
         return true; // Authored tool uses were checked with the declaration.
     }
+  }
+  if (policy.tiredness?.easeOnEat) {
+    const hasMeal = policy.entities.some(({ id, visitorUses }) => {
+      const actor = actors.get(id);
+      if (!actor) return false;
+      if (
+        policy.playerNeeds &&
+        actor.resourceKind === "food" &&
+        tools.some((tool) => tool.id === id)
+      )
+        return true;
+      if (actor.character && usable("feed", id)) return true;
+      return (
+        visitorUses?.includes("consume") &&
+        (actor.resourceKind === "food" ||
+          (behavior && amountKind(behavior, actor.resourceKind)?.food) ||
+          fact(id, "food")) &&
+        policy.entities.some((item) => item.id !== id && item.toolUses?.includes("consume"))
+      );
+    });
+    if (!hasMeal && !awaitingProposals)
+      report(
+        "INVALID_POLICY",
+        path + ".tiredness.easeOnEat",
+        "expected food that can be eaten, consumed or fed",
+      );
   }
   forEachEntry(policy.games, ({ needs }, i) => {
     needs?.forEach(({ when }, j) => {
