@@ -106,7 +106,7 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect((await call("play_join", { invitation: watch.invitation })).value.error).toBe(
     "not-invited",
   );
-  const { invitation } = await ok("play_invite", { token: own.token });
+  const { invitation } = await ok("play_invite", { token: own.token, personId: personaId });
   expect((await ok("play_join", { token, invitation })).personaId).toBe(personaId);
   await ok("play_leave", { token });
   expect((await ok("play_remove", { token: own.token, personId: personaId })).removed).toBe(true);

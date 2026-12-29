@@ -43,6 +43,7 @@ import {
   VISITOR_FASTENING,
   VISITOR_HEARING,
   VISITOR_HOLDING,
+  VISITOR_JOIN,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -1203,6 +1204,13 @@ export class RuntimeWorker {
         if (!prepared.ready) return refusal(note, "world_not_ready", 409);
       }
       note.authorization = "authorized";
+      // These refusals leave no receipt to settle a provisional invitation.
+      const { command, scope } = input;
+      const refuseBeforeSubmit = async (response: Response) => {
+        if (command.type === VISITOR_JOIN && !options.preview && prepared.stored === undefined)
+          await this.bindings.privateWorlds?.cancelEntry(scope, context);
+        return response;
+      };
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(
           decoded.sensitive,
@@ -1211,9 +1219,10 @@ export class RuntimeWorker {
           note,
           prepared.authored,
         );
-        if (refused !== undefined) return refused;
+        if (refused !== undefined) return await refuseBeforeSubmit(refused);
       }
-      if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
+      if (decoded.refused !== undefined)
+        return await refuseBeforeSubmit(refusal(note, decoded.refused, 409));
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
         // Only play time needs the owner to finish living through an act. A town clock
@@ -1234,11 +1243,13 @@ export class RuntimeWorker {
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";
-        return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
+        return await refuseBeforeSubmit(
+          jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409),
+        );
       }
       if (decoded.writing !== undefined) {
         const unsafe = this.freeTextSafety(context, note);
-        if (unsafe !== undefined) return unsafe;
+        if (unsafe !== undefined) return await refuseBeforeSubmit(unsafe);
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       const heard = decoded.heard;
@@ -1283,7 +1294,7 @@ export class RuntimeWorker {
         );
         if (held !== undefined) {
           if (held.status === 503 && residentOnly) note.dropped = true;
-          return held;
+          return await refuseBeforeSubmit(held);
         }
       }
       if (decoded.seen !== undefined) {

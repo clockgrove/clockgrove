@@ -382,6 +382,20 @@ export class WorldStartRefusedError extends Error {
   }
 }
 
+export interface WorldInvitationOptions {
+  readonly singleUse?: boolean;
+  readonly personId?: string;
+  readonly starting?: boolean;
+  readonly capacity?: number;
+}
+export type WorldInvitationResult =
+  | { readonly validUntil: string }
+  | "withdrawn"
+  | "refused"
+  | "one"
+  | "world-full"
+  | "world-over";
+
 /** The operator's rule for the worlds people keep. Idle days left out are 14 for a guest, else 365. */
 export interface WorldStartRule {
   readonly worldsPerPerson: number;
@@ -413,13 +427,14 @@ export interface KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | OverseenWorld | undefined>;
-  /** The leader replaces this kind of invitation, or withdraws it with null. */
+  /** The leader issues an invitation, or withdraws all of this kind with null. */
   invite(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
     kind: EnteredWorld["as"],
     invitation: string | null,
-  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
+    options?: WorldInvitationOptions,
+  ): Promise<WorldInvitationResult>;
   /** A player read or acted. `waiting`: a game there now waits on a player, so it never expires. */
   markPlayed(
     authorization: RuntimeAuthorizationContext,
