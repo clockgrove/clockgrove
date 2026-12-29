@@ -1,13 +1,17 @@
 // test-tier: 1
-// test-seconds: 18
+// test-seconds: 45
 // test-claim: Both starts require a player for a key, nested act fields replay, and overtaken waits and talk leave later speech unread.
 // test-reason: The guest action store, MCP tools and PostgreSQL perception cursor must agree across overlapping calls.
 import { expect, it } from "vitest";
 import { guestWorlds, line } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("starts nothing for a key alone through either tool", async ({ onTestFinished }) => {
-  const { call } = await (await guestWorlds(onTestFinished))("starts", true);
+  const { call, fixture } = await (await guestWorlds(onTestFinished))("starts", true);
+  const count = async () =>
+    Number(await truthOf(fixture as never)("SELECT count(*) FROM clockgrove_birth.kept_worlds"));
   for (const tool of ["start_world", "play_start"]) {
+    const before = await count();
     const key = "ours";
     const refused = await call(tool, { key });
     expect(refused).toMatchObject({
@@ -15,11 +19,12 @@ it("starts nothing for a key alone through either tool", async ({ onTestFinished
       value: { ok: false, status: 409, error: "token-needed", token: expect.any(String) },
     });
     const { token } = refused.value;
-    expect((await call("play_worlds", { token })).value.worlds).toEqual([]);
+    expect(await count()).toBe(before);
     const first = await call(tool, { token, key });
     expect(first.error).toBe(false);
     expect(first.value.world.worldId).toEqual(expect.any(String));
     expect((await call(tool, { token, key })).value.world).toEqual(first.value.world);
+    expect(await count()).toBe(before + 1);
   }
 });
 
@@ -52,6 +57,7 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
   let skew = 0;
   let pause: (() => Promise<void>) | undefined;
   const { call, world } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
+    tellDeeds: true,
     privateGameNow: () => Date.now() + skew,
     onGuestAction(step) {
       if (step !== "claim") return;
@@ -88,7 +94,10 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
     await call("shared_say", { token: other.token, text });
     release.resolve();
     const late = await lost;
-    expect(winner.value.outcome.status).toBe(key === "talk" ? "committed" : "waited");
+    expect(
+      winner.value.outcome?.status,
+      key + " " + winner.value.error + " " + winner.value.reason,
+    ).toBe(key === "talk" ? "committed" : "waited");
     expect(late.value.outcome).toEqual(winner.value.outcome);
     expect((await call("shared_wait", { token })).value.speech).toEqual([
       line(other.personaId, text),

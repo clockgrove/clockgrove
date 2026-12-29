@@ -611,7 +611,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
-        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true }, held);
+        const { opening, ...unread } = await perceptions(
+          token,
+          scope,
+          look,
+          { entering: true },
+          held,
+        );
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
       if (!consumes) return { outcome, look };
