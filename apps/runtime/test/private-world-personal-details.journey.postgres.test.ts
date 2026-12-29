@@ -178,11 +178,7 @@ journey("checks the locked audience before speaking or dropping unjudged words",
     });
   };
   const atEntry = (text = "outage-example") =>
-    post(
-      "guests/talk",
-      { actorId: "beacon.master", messageId: crypto.randomUUID(), text },
-      PERSON,
-    );
+    post("guests/talk", { actorId: "beacon.master", messageId: crypto.randomUUID(), text }, PERSON);
   // The town owner oversees this world before being invited. An ordinary
   // observe-only membership also sees the public scene without joining.
   const owner = `world_id='${scope.worldId}' AND principal_id='principal-runtime'`;
@@ -190,13 +186,17 @@ journey("checks the locked audience before speaking or dropping unjudged words",
   expect(await atEntry()).toMatchObject(held);
   await town.sql(`UPDATE clockgrove.world_memberships SET roles='{member}' WHERE ${owner}`);
   expect(await atEntry()).toMatchObject(held);
-  expect(await atEntry(phone)).toMatchObject({status: 422, body: {outcome: "confirm"}});
-  await town.sql(`UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-observe') WHERE ${owner}`);
+  expect(await atEntry(phone)).toMatchObject({ status: 422, body: { outcome: "confirm" } });
+  await town.sql(
+    `UPDATE clockgrove.world_memberships SET grants=array_remove(grants,'runtime:world-observe') WHERE ${owner}`,
+  );
   expect(await atEntry()).toMatchObject({
     status: 200,
     body: { said: null, reply: { text: "I can't talk just now." } },
   });
-  await town.sql(`UPDATE clockgrove.world_memberships SET roles='{world-overseer}', grants=array_append(grants,'runtime:world-observe') WHERE ${owner}`);
+  await town.sql(
+    `UPDATE clockgrove.world_memberships SET roles='{world-overseer}', grants=array_append(grants,'runtime:world-observe') WHERE ${owner}`,
+  );
   await invite("watch");
   expect(await atEntry()).toMatchObject({
     status: 503,

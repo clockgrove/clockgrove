@@ -131,8 +131,15 @@ function visitorDoor(
   const door = runtime("observer", port, {
     worldCommands: {
       prepare: async () => ({
-        ready: true, tenantMember: true,
-        ...(prepared() && { judgement: { watchedEntry: false, call: crypto.randomUUID(), world: () => ({names: [], places: [], open: false}) } }),
+        ready: true,
+        tenantMember: true,
+        ...(prepared() && {
+          judgement: {
+            watchedEntry: false,
+            call: crypto.randomUUID(),
+            world: () => ({ names: [], places: [], open: false }),
+          },
+        }),
       }),
       submit,
       submitUnheard,
@@ -963,13 +970,16 @@ describe("personal details at the runtime's doors", () => {
       submit,
       { pick, retain: (work) => retained.push(work) },
       async (input: { command: { commandId: string }; unheardOnly: string }) => {
-        checkSpeechAudience({
-          ...speaker,
-          locked: {},
-          state: { ...definition.state, visitors },
-          policy: definition.policy,
-          request: input,
-        } as never, input.unheardOnly === "watched");
+        checkSpeechAudience(
+          {
+            ...speaker,
+            locked: {},
+            state: { ...definition.state, visitors },
+            policy: definition.policy,
+            request: input,
+          } as never,
+          input.unheardOnly === "watched",
+        );
         return submit(input);
       },
       () => prepared,
