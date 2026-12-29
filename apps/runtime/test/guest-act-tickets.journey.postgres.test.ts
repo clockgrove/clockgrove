@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 10
+// test-seconds: 31
 // test-claim: Guest acts carry signed confirmations and corrections through the same dispatch, including new acts.
 // test-reason: The native judge boundary signs real tickets and PostgreSQL records each accepted command.
 import { expect, it, vi } from "vitest";
@@ -105,11 +105,19 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         "correction",
       );
       await clear("shared_order", { characterId: "beacon.pilot", ...errand }, "confirmation");
+      expect(
+        await town.sql(`SELECT payload->>'objectId' FROM clockgrove.events
+        WHERE world_id='${scope.worldId}' AND event_type='order.given'
+          AND payload #>> '{order,task,kind}'='tell' AND payload #>> '{order,task,text}'='${phone}'
+        ORDER BY 1`),
+      ).toBe("beacon.master\nbeacon.pilot");
       for (const kind of ["say", "emote"]) {
         await clear("play_act", { action: { kind, text: phone } }, "confirmation");
         await clear("shared_" + kind, { text: phone }, "correction");
       }
       await clear("play_act", { action: { kind: "announce", notice: phone } }, "correction");
+      for (const [kind, act] of playedActs)
+        expect(act.properties, kind).not.toHaveProperty("ticket");
       const say = (text: string) => play("play_act", { action: { kind: "say", text } });
       expect(await say(phone)).toMatchObject({ code: "personal-details" });
       expect(await say("Call me tomorrow.")).toMatchObject({ status: "committed" });

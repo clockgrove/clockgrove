@@ -960,10 +960,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             perform: (token, scope, kind, payload, listener) =>
               shared.perform(token, scope, kind, payload, listener, share),
             ask: (path, token, body) => shared.ask(path, token, body, share),
-            send: (serve, path, token, body, _, turn) =>
-              shared.send(serve, path, token, body, share, turn),
+            send: (serve, path, token, body, original, turn) =>
+              shared.send(serve, path, token, body, serve === "runtime" ? share : original, turn),
           };
-    return spec.run(play, args as Args, context);
+    return spec.run(play, args as Args, play === shared ? context : { ...context, shared: play });
   };
   keepRun(name, run);
   if (played)
