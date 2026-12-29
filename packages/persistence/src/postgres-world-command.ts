@@ -1184,7 +1184,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               step({
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
                 ...(warningActHash ? { warningActHash } : {}),
-                ...(opened.characterAnswer && {
+                ...(opened.characterAnswer != null && {
                   characterAnswers: opened.characterAnswer as NonNullable<
                     LockedPartitionState["characterAnswers"]
                   >,

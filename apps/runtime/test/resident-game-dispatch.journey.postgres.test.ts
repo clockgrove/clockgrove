@@ -90,6 +90,12 @@ it("chooses once after a player's words and once after a deadline", async () => 
                     {
                       actorId: "beacon.master",
                       fallback: "take",
+                      moves: [
+                        {
+                          type: "visitor.mobility",
+                          payload: { action: { kind: "pickup", objectId: "beacon.hammer" } },
+                        },
+                      ],
                       model: { alias: "choose", maxCostMicrousd: 1 },
                     },
                   ],
@@ -160,6 +166,10 @@ it("chooses once after a player's words and once after a deadline", async () => 
         `SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='scratch' AND referee_answer->>'ok'='true' AND character_answer ? 'gameCharacters'`,
       ),
     ).toBe("1");
+    expect(
+      await sql(`SELECT payload#>>'{action,objectId}' FROM clockgrove.events
+       WHERE command_id='scratch' AND event_type='visitor.mobility' AND payload#>>'{action,kind}'='pickup'`),
+    ).toBe("beacon.axe-01");
     const system = {
       ...authorization,
       principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),

@@ -170,15 +170,18 @@ export async function runWorldCommand(
   const sealed = installed?.games?.some((game) =>
     game.turns?.phases.some(({ rule }) => rule === "sealed"),
   );
-  const settles = command.type === "world.game-deadline" && sealed;
+  const deadline = command.type === "world.game-deadline" && isTrustedId(command.commandId);
+  const settles = deadline && sealed;
+  const deadlineActs =
+    settles || (deadline && installed?.games?.some((game) => game.turns?.characters?.length));
   const spaces =
-    goes || timedMap || leaves || settles
+    goes || timedMap || leaves || deadlineActs
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
     goes ||
     timedMap ||
-    settles ||
+    deadlineActs ||
     placementPolicy?.standingSounds?.length ||
     (placeMessage && "crossing" in placeMessage && installed?.carrying) ||
     (placementPolicy &&
@@ -419,8 +422,7 @@ export async function runWorldCommand(
             visitorDenial: "policy-denied",
           });
         const model =
-          (visit || (command.type === "world.game-deadline" && isTrustedId(command.commandId))) &&
-          ports.journal.recordRefereeAnswer
+          (visit || deadline) && ports.journal.recordRefereeAnswer
             ? ports.characterModel
             : undefined;
         const clock = request.trustedWallTime ?? ports.wallTime;
@@ -515,7 +517,7 @@ export async function runWorldCommand(
             runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked),
           );
         }
-        if (command.type === "world.game-deadline" && isTrustedId(command.commandId)) {
+        if (deadline) {
           const due = appendControl(journalRequest, locked, command.type, null);
           if (!settles || !behavior || !installed) return settled(due);
           return settled(
