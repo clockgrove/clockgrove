@@ -16,7 +16,7 @@ import {
   decodeMixDistance,
   decodePrivateGameLight,
   decodePrivateGamePerson,
-} from "./private-games.js";
+} from "./perceived.js";
 import {
   decodeOutcome,
   type VisitorAction,
