@@ -49,6 +49,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
+import { anonymousDoorResolver, doorResolvers } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   assignedStartOf,
@@ -166,10 +167,12 @@ import {
   claimedThing,
   contactOf,
   describeHandling,
+  doorChange,
   giftChanges,
   holdChanges,
   placedThing,
   thingAct,
+  unseenDoorTarget,
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
@@ -830,6 +833,7 @@ export async function readScenePerceptions(
   context: TrustedExecutionContext,
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
+    readonly worldMedia?: string | undefined;
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
     /**
      * The world reads this for a member who is away, whose own senses then decide what is perceived.
@@ -1131,6 +1135,23 @@ export async function readScenePerceptions(
   const readFacts = () => reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
   const factsOf = () => (facts ??= readFacts());
+  // Only the selected sound can cross the sight boundary. Read the trusted style
+  // lazily so a normal scene read never parses the world's media assets.
+  let acts: Record<string, Record<string, unknown>> | undefined;
+  function anonymousDoor(kind?: string, target?: string) {
+    if (!kind || !target || !request.worldMedia) return doorResolvers.door;
+    if (!acts) {
+      const settings: { look?: { radio?: { acts?: typeof acts } } } = JSON.parse(
+        request.worldMedia,
+      );
+      acts = settings.look?.radio?.acts ?? {};
+    }
+    const choices = acts[kind];
+    const effect = choices && Object.hasOwn(choices, target) ? choices[target] : undefined;
+    return anonymousDoorResolver(
+      typeof effect === "string" || effect === null ? effect : undefined,
+    );
+  }
   let secretElements: ReadonlySet<string> | undefined;
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
   /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
@@ -2212,6 +2233,20 @@ export async function readScenePerceptions(
       event.type === VISITOR_FASTENING ||
       event.type === VISITOR_USE
     ) {
+      // Sight can identify the latch. Hearing is a separate decision at the event cut.
+      const door = doorChange(event);
+      const audible =
+        door &&
+        !media &&
+        actingPersona &&
+        actingPersona !== personaId &&
+        before.visitors?.some((v) => v.personaId === actingPersona && v.spaceId === spaceId) &&
+        (await bodySensesOf()).includes("hearing") &&
+        (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
+      const anonymousLatch = () => {
+        const target = visitors && unseenDoorTarget(event, visitors, spaceId);
+        return anonymousDoor(door, target);
+      };
       const projectHandling = async () => {
         const actor = actingPersona;
         if (!visitors || !actor || !(await sees())) return;
@@ -2286,7 +2321,12 @@ export async function readScenePerceptions(
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: "visitor-handling@1",
+            resolverVersion:
+              audible && act && door
+                ? act.targetId || act.exit
+                  ? doorResolvers[door]
+                  : anonymousLatch()
+                : "visitor-handling@1",
             reasonCode: "space-contents",
             modality: "sight",
             simulationTime: event.simulationTime,
@@ -2294,6 +2334,7 @@ export async function readScenePerceptions(
             detailLevel: "full",
             description,
             ...(act && act.targetId && { targetId: act.targetId }),
+            ...(audible && act && act.exit && { targetId: act.exit }),
           },
           act ? { personId: act.resident ?? actor, placeId: spaceId } : undefined,
         );
@@ -2301,6 +2342,20 @@ export async function readScenePerceptions(
       };
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
+      if (audible && !described && !change && door !== "force") {
+        await emit(event.partitionSequence, event, "sound", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: anonymousLatch(),
+          reasonCode: "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: "You hear a latch move.",
+        });
+      }
       if (described && event.type === VISITOR_USE) continue;
       if (event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
@@ -2346,7 +2401,7 @@ export async function readScenePerceptions(
         );
         continue;
       }
-      const speakerPersonaId = actingPersona;
+      const speakerPersonaId: WorldPersonaId | undefined = actingPersona;
       if (
         request.after !== undefined &&
         event.principalId === principalId &&
@@ -2594,7 +2649,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_SOUND) {
-      const makerId = actingPersona;
+      const makerId: WorldPersonaId | undefined = actingPersona;
       if (!makerId) continue;
       // A shared guest is told of its own sound by the act's answer.
       if (
@@ -2625,7 +2680,12 @@ export async function readScenePerceptions(
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
-          resolverVersion: "visitor-sound@1",
+          // A visible local force already sounded with the handling. A crash alone
+          // says nothing about the target or whether it gave way.
+          resolverVersion:
+            sound.forcing && makerId !== personaId && (far || !(await seesChange(undefined)))
+              ? anonymousDoor("force", sound.doorTarget)
+              : "visitor-sound@1",
           reasonCode: far ? "nearby-peer" : "space-contents",
           modality: "sound",
           simulationTime: event.simulationTime,
@@ -2638,7 +2698,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_EXAMINED) {
-      const lookerId = actingPersona;
+      const lookerId: WorldPersonaId | undefined = actingPersona;
       const { objectId, spaceId: lookedAt } = decodeVisitorExamined(event);
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;
