@@ -39,6 +39,7 @@ import {
 } from "@clockgrove/application";
 import type {
   JournaledSource,
+  PartitionId,
   PrincipalId,
   SceneConnectionAttachment,
   SceneCueKind,
@@ -862,6 +863,13 @@ export async function readScenePerceptions(
       placed(event: StoredEvent, act: "drop" | "recalled", id: string, name?: string): void;
     };
     readonly guestEvidence?: {
+      /** A kept look supplies a committed cut, but only a subset of its world. */
+      readonly glance?: {
+        readonly partitionId: PartitionId;
+        readonly packContentHash: string;
+        readonly coveredHeadSequence: bigint;
+        readonly document: { readonly state: WorldState };
+      };
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
       transition?(before: WorldState, state: WorldState, event: StoredEvent): void;
@@ -927,7 +935,8 @@ export async function readScenePerceptions(
   );
   const visitors = declared ? parseVisitorPolicy(declared.value) : undefined;
   if (!policy && !visitors && !request.describe) return { disabled: true, frames: [] };
-  const stored = request.stored ?? (await reader.hydrate(authorization, audience));
+  const glance = request.guestEvidence?.glance;
+  const stored = request.stored ?? glance ?? (await reader.hydrate(authorization, audience));
   if (stored.packContentHash !== installed.contentHash)
     throw new AuthorizationRefusedError("scene pack changed");
   const head = stored.coveredHeadSequence;
@@ -1160,7 +1169,13 @@ export async function readScenePerceptions(
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
-  const finish = () => ({ cursor, start: { cursor, state, sequence: head }, frames });
+  // A glance omits distant bodies and things. Resume only from a complete world image.
+  let resumeState = glance ? undefined : state;
+  const finish = () => ({
+    cursor,
+    ...(resumeState && { start: { cursor, state: resumeState, sequence: head } }),
+    frames,
+  });
   if (
     request.after === undefined
       ? !request.cursor || request.cursor === cursor
@@ -1284,7 +1299,11 @@ export async function readScenePerceptions(
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
-    undefined,
+    glance
+      ? (complete) => {
+          resumeState = complete;
+        }
+      : undefined,
     request.guestEvidence?.replayed,
   )) {
     if (page?.complete()) return finish();

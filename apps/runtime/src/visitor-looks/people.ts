@@ -122,6 +122,14 @@ export async function recognisedLook<T extends Look>(
             describe: false,
             cues: [],
             guestEvidence: {
+              ...(!stored && {
+                glance: {
+                  partitionId,
+                  packContentHash: look.resources.contentHash,
+                  coveredHeadSequence: head,
+                  document: { state: look.state },
+                },
+              }),
               page: { through: head, complete: () => false },
               introduced(id) {
                 introductions.add(id);
@@ -144,7 +152,7 @@ export async function recognisedLook<T extends Look>(
             },
           },
         );
-        // A glance can race a newer hydrated head. Only retain an exact, gap-free cut.
+        // Only retain an exact, gap-free cut.
         if (result.start?.sequence === head && result.frames.length === 0) {
           remembered.delete(key);
           remembered.set(key, { start: result.start, names: introductions });
