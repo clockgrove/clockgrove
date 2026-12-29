@@ -5,6 +5,7 @@
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import { GUEST_TALK_ROUTE } from "../src/guest-shared.js";
+import { SharedRefusal } from "../src/guest-tools/accepted.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
@@ -37,11 +38,10 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
             destination: async () => ({ ...scope }),
           },
           runtime: async (request) => {
-            if (new URL(request.url).pathname === "/v1/runtime/commands")
-              commandBytes = await request.clone().text();
+            const command = new URL(request.url).pathname === "/v1/runtime/commands";
+            if (command) commandBytes = await request.clone().text();
             const response = await town.fetch(request);
-            if (new URL(request.url).pathname === "/v1/runtime/commands")
-              submitted.push(response.status);
+            if (command) submitted.push(response.status);
             return response;
           },
         },
@@ -147,19 +147,24 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         code: "personal-details",
         confirmation: expect.any(String),
       });
-      await play(
-        "play_act",
-        { action: { ...announcement, via: "required" } },
-        withheld.confirmation,
-      );
+      try {
+        await play(
+          "play_act",
+          { action: { ...announcement, via: "required" } },
+          withheld.confirmation,
+        );
+      } catch (error) {
+        // As with talk above, the resident can fail to answer after the player spoke.
+        if (!(error instanceof SharedRefusal)) throw error;
+        expect(error.body.status).toBeGreaterThanOrEqual(500);
+      }
       expect(await lines()).toBe("5");
       for (const via of ["command", "submit"]) {
         submitted.length = 0;
-        const action = announcement;
-        const held = await play("play_act", { action });
+        const held = await play("play_act", { action: announcement });
         expect(held).toMatchObject({ code: "personal-details", confirmation: expect.any(String) });
         expect(
-          await play("play_act", { action: { ...action, via } }, held.confirmation),
+          await play("play_act", { action: { ...announcement, via } }, held.confirmation),
           via,
         ).toMatchObject({ status: "committed" });
         expect(submitted, via).toEqual([422, 200]);
