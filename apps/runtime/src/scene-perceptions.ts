@@ -86,7 +86,7 @@ import {
   elementOutcomes,
   emptyVisitorSenses,
   FACT_SENSES,
-  feltOnLift,
+  feltByBearer,
   hasFullDetail,
   holdingPiece,
   identifiableItem,
@@ -2824,6 +2824,12 @@ export async function readScenePerceptions(
       continue;
     }
     if (isTogether(kernelEvent)) {
+      // A helper acting by standing agreement receives no command receipt.
+      const standing =
+        kernelEvent.type === "lift.raised" &&
+        entry.before.visitors?.find((body) => visitorKey(body) === visitorKey(identity))?.standing;
+      const agreedAhead =
+        standing && "instruction" in standing && standing.instruction.kind === "lift";
       // A guest's receipt describes its own act, but strips the physical notices.
       if (
         request.after !== undefined &&
@@ -2831,6 +2837,7 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId &&
+        !agreedAhead &&
         kernelEvent.type !== "lift.set-down"
       )
         continue;
@@ -2924,12 +2931,11 @@ export async function readScenePerceptions(
       // Earlier bearers receive no command receipt. Read the load before it left its support.
       const touch =
         kernelEvent.type === "lift.raised" && bears && map && placeIn(entry.before) === spaceId
-          ? feltOnLift(
+          ? feltByBearer(
               { ...map, facts: await factsOf() },
-              { state: entry.before, possessions: [] },
-              { spaceId, personaId, senses: visitor?.senses ?? emptyVisitorSenses },
+              entry.before,
               kernelEvent.payload.objectId,
-              "guided",
+              "something",
             )
           : undefined;
       await emit(

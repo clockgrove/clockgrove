@@ -143,7 +143,7 @@ it("lets a guest answer an unseen lift request without naming the load", async (
       },
     }),
     facts: [
-      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "mass", value: 20000, secret: true },
       { subject: chest, fact: "people", value: 2 },
       { subject: chest, fact: "size", value: "two-person" },
     ],
@@ -178,5 +178,12 @@ it("lets a guest answer an unseen lift request without naming the load", async (
       personId: request.bearers[0].id,
     });
     expect(reply.value.outcome).toMatchObject({ status: "committed" });
+    if (kind === "accept")
+      expect(reply.value.outcome.examined).toMatchObject({
+        targetId: request.objectId,
+        name: "something",
+        text: "It is heavy.",
+      });
+    else expect(reply.value.outcome.examined).toBeUndefined();
   }
 });

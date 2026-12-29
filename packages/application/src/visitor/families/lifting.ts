@@ -6,6 +6,7 @@ import {
   decideLiftAccept,
   decideLiftAsk,
   decideLiftDecline,
+  feltByBearer,
   feltOnLift,
   type Lifter,
   mannerOf,
@@ -238,7 +239,9 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             )
           : decideLiftDecline(state, lifter.person, found.first, other);
     const felt = () =>
-      feltOnLift(map, current, act, found.first, anonymous ? "guided" : "contained");
+      anonymous
+        ? feltByBearer(map, state, found.first, lifting.objectId)
+        : feltOnLift(map, current, act, found.first, "together");
     if (!decided.ok) {
       if (
         lifting.kind !== "decline" &&

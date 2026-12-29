@@ -28,7 +28,7 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
       },
     }),
     facts: [
-      { subject: chest, fact: "mass", value: 20_000 },
+      { subject: chest, fact: "mass", value: 20_000, secret: true },
       { subject: chest, fact: "people", value: 2 },
       { subject: chest, fact: "size", value: "two-person" },
     ],
@@ -62,16 +62,19 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
   const evening = await act(friend.token, "shared_sleep", { minutes: 480 });
   expect(evening.speech).toContainEqual(expect.objectContaining({ private: true, text: request }));
   expect((await clock()) - morning).toBe(28_800_000);
-  const { look } = await act(friend.token, "shared_commons", {
+  const { look, outcome } = await act(friend.token, "shared_commons", {
     kind: "lift",
     personId: helper.personaId,
     objectId: chest,
   });
+  expect(outcome.examined.text).toBe("It is heavy.");
   expect(look.lifts).toMatchObject([
     { state: "carrying", people: 2, bearers: [{ id: friend.personaId }, { id: helper.personaId }] },
   ]);
   expect(look).not.toHaveProperty("standing");
-  expect((await back()).standing).toEqual({ private: true, ended: "You lifted it together." });
+  const returned = await back();
+  expect(returned.perceived).toContainEqual(expect.stringContaining("It is heavy."));
+  expect(returned.standing).toEqual({ private: true, ended: "You lifted it together." });
   await act(friend.token, "shared_commons", { kind: "let-go" });
   await stand({ kind: "follow", personaId: friend.personaId }, "walk");
   for (const [exit, place] of [
@@ -85,5 +88,7 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
     expect(look).not.toHaveProperty("standing");
   }
   await act(friend.token, "shared_sleep", { minutes: 60 });
-  expect((await back()).standing).toEqual({ private: true, ended: night });
+  const returned = await back();
+  expect(returned.perceived).toContainEqual(expect.stringContaining("It is heavy."));
+  expect(returned.standing).toEqual({ private: true, ended: night });
 });

@@ -257,43 +257,63 @@ export function feltOnLift(
   current: MobilityState,
   visitor: Here,
   id: ObjectId,
-  contact: "pickup" | "contained" | "guided" = "pickup",
+  contact: "pickup" | "together" | { containerId: ObjectId } = "pickup",
 ): Examined | undefined {
   if (!visitorBodySenses(policy).includes("touch")) return;
   const hidden = THING_FACTS_SENSED.touch.filter(
     (fact) => visitorFactRecord(policy, id, fact)?.secret,
   );
   if (!hidden.length) return;
-  // A confirmed bearer has a hand on the load even when guided to an unnamed thing.
-  const reached =
-    contact === "guided"
-      ? undefined
-      : visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
-  const entity =
-    contact === "guided"
-      ? current.state.entities.find(
-          (thing) => thing.objectId === id && thing.spaceId === visitor.spaceId,
-        )
-      : reached && !reached.held && (reached.loose || contact === "contained")
-        ? reached.entity
-        : undefined;
-  if (!entity) return;
+  const reached = visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
+  if (!reached || reached.held) return;
+  if (contact === "pickup" && !reached.loose) return;
+  if (
+    typeof contact === "object" &&
+    reached.entity.containment?.containerId !== contact.containerId
+  )
+    return;
   const item = visitorItemById(policy, id);
   const view =
-    contact === "guided"
-      ? { id: "pending-lift", name: "something" }
-      : item &&
-        visitorItem(
-          policy,
-          visitor,
-          item,
-          !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
-        );
+    item &&
+    visitorItem(
+      policy,
+      visitor,
+      item,
+      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+      reached.entity,
+    );
   if (!view) return;
+  return liftReading(policy, current.state, reached.entity, view.id, view.name, hidden);
+}
+
+/** A bearer guided to the load by another can feel it without learning its identity. */
+export function feltByBearer(policy: CarryingMap, state: WorldState, id: ObjectId, handle: string) {
+  if (!visitorBodySenses(policy).includes("touch")) return;
+  const entity = state.entities.find((thing) => thing.objectId === id);
+  if (!entity) return;
+  return liftReading(
+    policy,
+    state,
+    entity,
+    handle,
+    "something",
+    THING_FACTS_SENSED.touch.filter((fact) => visitorFactRecord(policy, id, fact)?.secret),
+  );
+}
+
+function liftReading(
+  policy: CarryingMap,
+  state: WorldState,
+  entity: WorldState["entities"][number],
+  targetId: string,
+  name: string,
+  hidden: readonly (typeof THING_FACTS_SENSED.touch)[number][],
+): Examined | undefined {
+  const id = entity.objectId;
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
-    if (current.state.elements?.things[id]?.ash && fact !== "mass") continue;
+    if (state.elements?.things[id]?.ash && fact !== "mass") continue;
     const injury = fact === "condition" ? visibleInjury(policy, entity, true).injury : undefined;
     const value = injury ?? visitorFact(policy, id, fact);
     if (value === undefined) continue;
@@ -305,7 +325,7 @@ export function feltOnLift(
       continue;
     const felt =
       fact === "mass"
-        ? feltMass(policy, current.state, id, true)
+        ? feltMass(policy, state, id, true)
         : fact === "material"
           ? (entity.physics?.material ?? value)
           : value;
@@ -314,8 +334,8 @@ export function feltOnLift(
   }
   if (!facts.length) return;
   return {
-    targetId: view.id,
-    name: view.name,
+    targetId,
+    name,
     facts,
     text: facts.map(({ words }) => words).join(" "),
   };

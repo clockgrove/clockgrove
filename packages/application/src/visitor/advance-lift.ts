@@ -99,7 +99,7 @@ export function advanceLift(
   if (!result.ok) return;
   const warning = confirmFalls(act, result.record.notices);
   if (warning) return warning;
-  const examined = feltOnLift(policy, act.current, act, objectId, "contained");
+  const examined = feltOnLift(policy, act.current, act, objectId, "together");
   const append = act.append(VISITOR_TRANSITION, null, {
     ...result.record,
     ...(examined && { receipt: { examined } }),

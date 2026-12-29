@@ -586,7 +586,7 @@ export function moveThing(
           act.current,
           act,
           action.objectId,
-          action.kind === "pickup" ? "pickup" : "contained",
+          action.kind === "pickup" ? "pickup" : { containerId: action.containerId },
         )
       : undefined;
   if (!moved.ok) {
