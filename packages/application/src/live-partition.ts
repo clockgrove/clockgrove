@@ -220,6 +220,12 @@ export class LivePartition {
     return this.encode({ schedules, randomState });
   }
 
+  /** Room membership for sounds reaching beyond the selected place during an act. */
+  occupants(room: string): readonly string[] {
+    if (!this.#world) throw new TypeError("the partition's world is not live");
+    return this.#world.occupants(room);
+  }
+
   /** The thing with this id as the world stands, read alone where the world is live. */
   thing(objectId: string): WorldState["entities"][number] | undefined {
     return this.#world === undefined

@@ -1,8 +1,8 @@
 import { decodePerceptionRecorded, type ObjectId } from "@clockgrove/contracts";
 import {
-  entityIsActive,
   findEntity,
   helpingResidents,
+  isCharacter,
   openExchanges,
   orderCarriedBy,
   pendingTaskOf,
@@ -47,12 +47,7 @@ export function meetResidents(
   const events = [...step.events];
   const acts: WorldCommandAppend[] = [];
   const resident = (id: string) => findEntity(after.state.entities, id);
-  const actors = learners
-    .filter((id) => {
-      const actor = resident(id);
-      return actor?.needs && entityIsActive(actor);
-    })
-    .sort();
+  const actors = learners.filter((id) => isCharacter(resident(id))).sort();
   const beliefs = Map.groupBy(evidence.beliefs, (b) => b.provenance.ownerActorId);
   const ties = Map.groupBy(evidence.relationships, (edge) => edge.fromActorId);
   const known = new Map(

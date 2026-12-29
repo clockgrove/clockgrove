@@ -12,7 +12,7 @@ import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
-import { visitorDark } from "./light.js";
+import { litFrom, visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 import { type HolderLookup, visitorInView } from "./reach.js";
@@ -320,13 +320,8 @@ function look(
  * whose flames light it. Things anywhere else cannot change what the look sees.
  */
 export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string[] {
-  if (!visitorSpace(policy, anchor)?.dark) return [anchor];
-  return [
-    anchor,
-    ...policy.spaces
-      .filter((space) => space.id !== anchor && space.lights?.includes(anchor))
-      .map((space) => space.id),
-  ];
+  const sources = litFrom(policy, anchor);
+  return sources ? [anchor, ...sources.filter((id) => id !== anchor)] : [anchor];
 }
 
 /**

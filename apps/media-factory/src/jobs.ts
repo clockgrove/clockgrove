@@ -1,9 +1,9 @@
 import { budget } from "./budget.js";
 import type { Paid } from "./calls.js";
 import { type MakingJobs, makingJobs } from "./making.js";
-import { type Look, parseLook } from "./picture/look.js";
+import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
-import { createSounds } from "./picture/sounds.js";
+import { CLIP_SECONDS, createSounds } from "./picture/sounds.js";
 import type { Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
 
@@ -150,7 +150,13 @@ async function sound(
   const mixer = localMixer();
   ready?.();
   if (body.kind === "clip") {
-    const sounds = await createSounds(look, mixer);
+    let source: Pick<Look, "sounds"> | undefined = look;
+    if (!look?.sounds.size && body.preview === true) {
+      const { previewWind } = await import("./radio/set.js");
+      const bytes = previewWind(CLIP_SECONDS);
+      source = { sounds: new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }])) };
+    }
+    const sounds = await createSounds(source, mixer);
     if (!sounds) return { error: "no-sounds" };
     const clip = await sounds.clip(body.answer, body.before, body.seen);
     if (typeof clip === "string") return { error: clip };

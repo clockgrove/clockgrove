@@ -2,6 +2,8 @@
 // test-seconds: 9
 // test-claim: Only a watching owner with a remembered wrong and a declared guard stops a pickup.
 
+import { advanceDueWork } from "@clockgrove/application";
+import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
@@ -10,8 +12,9 @@ import {
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const hammer = "beacon.hammer";
 const axe = "beacon.axe-01";
@@ -19,7 +22,17 @@ const owner = "beacon.master";
 const take = { kind: "pickup", objectId: hammer };
 const drop = { kind: "drop", objectId: hammer };
 
-function configure(mode: "guard" | "unseen" | "undeclared" | "carrying" | "lamplight") {
+function configure(
+  mode:
+    | "guard"
+    | "unseen"
+    | "undeclared"
+    | "carrying"
+    | "lamplight"
+    | "work"
+    | "round"
+    | "unguarded-round",
+) {
   return async ({ manifest, resources }: FixtureSource) => {
     const path = "policies/behavior.json";
     const behavior = decodeResource(resources[path]!, path) as { policy: { ownership: object } };
@@ -66,7 +79,46 @@ function configure(mode: "guard" | "unseen" | "undeclared" | "carrying" | "lampl
         },
       });
     }
-    if (mode === "undeclared") return;
+    if (mode === "work" || mode === "round" || mode === "unguarded-round") {
+      const clock = "policies/clock.json";
+      await replace(clock, {
+        ...(decodeResource(resources[clock]!, clock) as object),
+        time: "play",
+      });
+      const path = "policies/visitors.json";
+      const visitors = parseVisitorPolicy(decodeResource(resources[path]!, path));
+      await replace(path, {
+        ...visitors,
+        livingOnly: true,
+        mobility: {
+          ...visitors.mobility!,
+          archetypes: [
+            ...visitors.mobility!.archetypes,
+            { id: "beacon.keeper-kind", mobility: "world" },
+            { id: "beacon.pilot-kind", mobility: "world" },
+          ],
+        },
+        carrying: true,
+        ...(mode === "work"
+          ? { workActs: ["pickup"], actLengths: { pickup: 2000 } }
+          : {
+              residentRounds: [
+                {
+                  actorId: "beacon.pilot",
+                  startSpaceId: "beacon.gallery",
+                  intervalMs: 1000,
+                  steps: [
+                    { kind: "go", exit: "south" },
+                    { kind: "take", objectId: axe },
+                    { kind: "swap", leaveId: axe, objectId: hammer },
+                    { kind: "take", objectId: hammer },
+                  ],
+                },
+              ],
+            }),
+      });
+    }
+    if (mode === "undeclared" || mode === "unguarded-round") return;
     if (mode === "unseen") {
       const senses = "policies/perception.json";
       const policy = decodeResource(resources[senses]!, senses) as { policy: object };
@@ -174,3 +226,85 @@ it("cannot guard a remembered belonging after the light goes out", async () => {
     ]);
   });
 });
+
+it.each(["work", "round", "unguarded-round"] as const)(
+  "checks the watching owner at completion of %s",
+  async (mode) => {
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const { submit, sql, provisioned, target, route } = await visitorFixture(
+        fixture,
+        "sight",
+        undefined,
+        true,
+        configure(mode),
+      );
+      await submit("join");
+      expect((await submit("first", take, 0n)).value).toMatchObject({ status: "committed" });
+      expect((await submit("return", drop, 1n)).value).toMatchObject({ status: "committed" });
+      if (mode === "work") {
+        expect(
+          (
+            await submit(
+              "work",
+              {
+                instruction: {
+                  kind: "work",
+                  type: "visitor.mobility",
+                  payload: { action: take },
+                  count: 1,
+                },
+              },
+              null,
+              undefined,
+              "visitor.stand",
+            )
+          ).value,
+        ).toMatchObject({ status: "committed" });
+      }
+      const through =
+        mode === "work"
+          ? BigInt(
+              await sql(
+                "SELECT payload->>'due' FROM clockgrove.events WHERE command_id='work' AND event_type='visitor.standing'",
+              ),
+            )
+          : BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 4000n;
+      const result = await withClient(fixture.environment, (client) =>
+        advanceDueWork(
+          { ...provisioned.partition, through, settle: true },
+          {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            dueWork: new PostgreSqlDueWorkReader(client),
+            ...new PostgreSqlCommandOwner(client).behaviorPorts(provisioned.authorization, {
+              ...target,
+              spaceId: route.spaceId,
+            }),
+          },
+        ),
+      );
+      expect(
+        result.status,
+        JSON.stringify(
+          result.commands.map((c) => c.value),
+          (_, v) => (typeof v === "bigint" ? String(v) : v),
+        ),
+      ).toBe("advanced");
+      if (mode === "work") {
+        expect(
+          await sql(
+            "SELECT payload->>'ended' FROM clockgrove.events WHERE event_type='visitor.standing' AND payload ? 'ended'",
+          ),
+        ).toBe("The owner is here and guarding their belongings.");
+      } else {
+        expect(
+          await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='resident.stepped'"),
+        ).toBe("4");
+        expect(
+          await sql(
+            "SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('resident.took','resident.dropped')",
+          ),
+        ).toBe(mode === "round" ? "resident.took" : "resident.took,resident.dropped,resident.took");
+      }
+    });
+  },
+);

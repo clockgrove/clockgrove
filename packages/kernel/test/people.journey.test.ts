@@ -89,11 +89,12 @@ const RULES = {
 const MEMBERS: VisitorRoles = { '["ada","ada","ada"]': [], '["bo","bo","bo"]': [] };
 
 /** Four people, a loom and a beam in one room; Jo alone knows the ferry knot. */
-async function workshop(more: object = {}) {
+async function workshop(more: object = {}, lamp = false) {
   const policy = { ...RULES, ...more } as never;
   const movable = { containment: { kind: "object", capacity: 1 } } as object;
   const talker = { conversationMode: "cognitive" } as object;
   const base = await spatialFixture([
+    ...(lamp ? [mover("lamp", [0n, 0n], { ...movable, burning: true, heldBy: ada })] : []),
     mover("jo", [0n, 0n], { ...talker, knowHow: ["ferry-knot"] }),
     mover("loom", [0n, 0n], movable),
     mover("mae", [0n, 0n], talker),
@@ -249,6 +250,21 @@ async function workshop(more: object = {}) {
     },
   };
 }
+
+it("shared light from Ada’s lamp lets Jo show Bo the ferry knot", async () => {
+  const lesson = {
+    spaces: [{ ...thing("zone"), exits: [], dark: true }],
+    entities: [...RULES.entities, { ...thing("lamp"), light: true }],
+    knowHow: RULES.knowHow.map((skill) => ({ ...skill, teaching: "shown" })),
+  };
+  const teach = { knowHow: "ferry-knot", toId: "bo" };
+  const dark = await workshop(lesson);
+  dark.character("jo", "character.teach", teach);
+  expect(dark.ties(bo)).toBe("know-how");
+  const lit = await workshop(lesson, true);
+  expect(lit.character("jo", "character.teach", teach)).toEqual(["person.learned"]);
+  expect(lit.ties(bo)).toBeUndefined();
+});
 
 it("refuses a use until it is taught, by a character or a visitor alike", async () => {
   const { ties, teach, character } = await workshop();

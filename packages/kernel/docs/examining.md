@@ -7,12 +7,14 @@ thing, the place or another player and learn plain facts ([vocabulary](../../wor
 ## Places and players
 
 Name the current place by `here` or its id, or another player here by their persona id. Existing
-thing matches take precedence. A body with sight in the light sees another player's declared hands,
+thing matches take precedence. Cover screens a player even from someone who knows their name or id. A body with sight in the light sees another player's declared hands,
 reach, strength and height, and their directly held things by the names the observer sees. Contents
 and hidden identities stay out of sight.
 
 Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
 Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.
+Combined examination includes the room description, visible fresh tracks and ways with their
+current holds, and sounds within earshot. Exposed rain can be heard even without a declared sky.
 
 ## What is told
 
@@ -62,15 +64,15 @@ that isn't there is.
 
 ## Trying a lift
 
-A pickup reveals secret mass, size, material and unaltered condition to the lifter by touch.
+A pickup, removal from a container or shared lift reveals secret mass, size, material and unaltered condition to the lifter by touch.
 The private answer carries the facts on success or their words with a refusal for weight or an
-anchored object. Neither the movement event nor a later look reveals them. A player can whisper
+anchored object. When a load goes up together, each bearer feels it. Asking alone tells nothing. Neither the movement event nor a later look reveals them. A player can whisper
 what they learned to another player.
 
 ## Who sees it
 
 `examiningWitnesses` gives the living characters who see the visitor look, those with needs alone included: by sight,
-in the same room, and nobody in the dark. The
+in the same room, excluding bodies without sight. Neither a close look nor a failed gesture has a witness in darkness. The
 [event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
 
 

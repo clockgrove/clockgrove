@@ -82,10 +82,12 @@ import {
   characterSeat,
   comesIn,
   commonsVisitorMap,
+  declaredActors,
   elementImpressions,
   elementOutcomes,
   emptyVisitorSenses,
   FACT_SENSES,
+  feltByBearer,
   hasFullDetail,
   holdingPiece,
   identifiableItem,
@@ -1036,7 +1038,7 @@ export async function readScenePerceptions(
         .filter(
           (entry) =>
             entry.conversationMode ||
-            policy?.actors.includes(entry.objectId) ||
+            (policy && declaredActors(policy).has(entry.objectId)) ||
             (entry.needs !== undefined &&
               (state.lifecycle === undefined || entry.lifecycle?.status !== "dead")),
         )
@@ -2823,6 +2825,12 @@ export async function readScenePerceptions(
       continue;
     }
     if (isTogether(kernelEvent)) {
+      // A helper acting by standing agreement receives no command receipt.
+      const standing =
+        kernelEvent.type === "lift.raised" &&
+        entry.before.visitors?.find((body) => visitorKey(body) === visitorKey(identity))?.standing;
+      const agreedAhead =
+        standing && "instruction" in standing && standing.instruction.kind === "lift";
       // A guest's receipt describes its own act, but strips the physical notices.
       if (
         request.after !== undefined &&
@@ -2830,6 +2838,7 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId &&
+        !agreedAhead &&
         kernelEvent.type !== "lift.set-down"
       )
         continue;
@@ -2920,6 +2929,16 @@ export async function readScenePerceptions(
             .filter(seenPerson)
             .map((one) => (one.kind === "persona" ? one.personaId : shown(one.objectId)?.id)),
         ]);
+      // Earlier bearers receive no command receipt. Read the load before it left its support.
+      const touch =
+        kernelEvent.type === "lift.raised" && bears && map && placeIn(entry.before) === spaceId
+          ? feltByBearer(
+              { ...map, facts: await factsOf() },
+              entry.before,
+              kernelEvent.payload.objectId,
+              "something",
+            )
+          : undefined;
       await emit(
         event.partitionSequence,
         event,
@@ -2934,7 +2953,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: light ? text + " " + light : text,
+          description: [text, light, touch?.text].filter(Boolean).join(" "),
           ...(targetId && { targetId }),
         },
         undefined,

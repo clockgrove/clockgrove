@@ -16,7 +16,10 @@ it("takes a shared load out of an open chest on the last yes", async () => {
         item.id === containerId ? { ...item, discoverBy: "touch" } : item,
       ),
     }),
-    [{ subject: objectId, fact: "people", value: 2, status: "confirmed" }],
+    [
+      { subject: objectId, fact: "mass", value: 1800, secret: true, status: "confirmed" },
+      { subject: objectId, fact: "people", value: 2, status: "confirmed" },
+    ],
   );
   for (const who of ["ada", "bo", "cal"] as const) {
     await world.join(who);
@@ -25,7 +28,9 @@ it("takes a shared load out of an open chest on the last yes", async () => {
   const hand = (kind: string) =>
     world.act("ada", "visitor.mobility", { action: { kind, objectId, containerId: "Chest" } });
   expect((await hand("placeInContainer")).types).toContain("visitor.mobility");
-  expect((await hand("removeFromContainer")).code).toBe("too-much");
+  const attempt = await hand("removeFromContainer");
+  expect(attempt.code).toBe("too-much");
+  expect(attempt.refusal?.reason).toContain("It has some weight to it.");
   const ask = await world.play(["ada", { kind: "lift", objectId, personId: PLAYERS.bo }]);
   expect(ask.types).toEqual(["lift.asked"]);
   expect(world.thing(objectId)?.containment?.containerId).toBe(containerId);
@@ -33,6 +38,7 @@ it("takes a shared load out of an open chest on the last yes", async () => {
     "bo",
     { kind: "accept", help: "lift", objectId, personId: PLAYERS.ada },
   ]);
+  expect(answer).toMatchObject({ examined: { text: "It has some weight to it." } });
   expect(answer.types).toEqual(["lift.answered", "lift.raised"]);
   expect(world.thing(objectId)?.containment).toEqual({ kind: "object", capacity: 1 });
   expect(world.lifts()).toMatchObject([
@@ -44,4 +50,23 @@ it("takes a shared load out of an open chest on the last yes", async () => {
   expect((await world.play(["ada", { kind: "let-go" }])).types).toEqual(["lift.set-down"]);
   expect(world.thing(objectId)?.containment?.containerId).toBeUndefined();
   expect((await claim()).types).toContain("visitor.commons");
+});
+
+it("tells the asker when even their share is too heavy", async () => {
+  const objectId = decodeOpaqueId("beacon.hammer", "ObjectId");
+  const world = await living(
+    (policy) => ({ ...policy, carrying: true }),
+    [
+      { subject: objectId, fact: "mass", value: 150000, secret: true, status: "confirmed" },
+      { subject: objectId, fact: "people", value: 2, status: "confirmed" },
+    ],
+  );
+  await world.join("ada");
+  await world.join("bo");
+  const attempt = await world.play(["ada", { kind: "lift", objectId, personId: PLAYERS.bo }]);
+  expect(attempt.refusal).toMatchObject({
+    code: "too-much",
+    reason: expect.stringContaining("It is far too heavy to lift."),
+  });
+  expect(attempt.types).toEqual([]);
 });

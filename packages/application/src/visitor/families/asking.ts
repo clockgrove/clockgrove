@@ -360,6 +360,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;
     }
+    if (decided.outcome === "used" && decided.transition.use === "consume") {
+      const denial = guardedPickup(act, decided.transition.targetId, characterId);
+      if (denial) return denial;
+    }
     if (decided.outcome === "switch") {
       if (asked.act.kind !== "light" && asked.act.kind !== "extinguish")
         throw new Error("Only a light request can produce a switch");

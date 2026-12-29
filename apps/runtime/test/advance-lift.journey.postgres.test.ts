@@ -1,19 +1,32 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Only the named player can use an offline helper’s lift agreement, once and under current roles.
+//   Recovery of the missed lifts respects the keeper’s installed senses.
 import { verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { perceptionReplayPorts } from "../src/perceptions.js";
+import { catchUpDeath, perceptionReplayPorts } from "../src/perceptions.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("raises a joint load once on the agreed player’s request", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const world = await visitorFixture(fixture, "bearing");
+    // Leave the perception cursor behind the commands until the death recovery pass.
+    const world = await visitorFixture(fixture, "bearing", undefined, false, async (source) => {
+      const recording = await buildVisitorWorldSource(true);
+      const path = "policies/perception.json";
+      source.manifest.policies.push(
+        recording.manifest.policies.find((entry: { path: string }) => entry.path === path),
+      );
+      source.resources[path] = recording.resources[path]!;
+      source.manifest.facts = [
+        { subject: "beacon.keeper-kind", fact: "senses", status: "confirmed", value: ["hearing"] },
+      ];
+    });
     const { sql, submit, identity, target, route, authorization } = world;
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
@@ -126,6 +139,21 @@ it("raises a joint load once on the agreed player’s request", async () => {
         ...authorization,
         principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
       };
+      const through = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
+      await catchUpDeath(client, new PostgreSqlArtifactStore(client))(
+        verifier,
+        { ...target, ...route },
+        through,
+      );
+      expect(
+        JSON.parse(
+          await sql(`SELECT json_agg(json_build_array(payload->>'modality', payload->>'detailLevel', payload->'perceived'->'actorIds'))
+        FROM clockgrove.cognitive_events WHERE actor_id='beacon.master' AND payload->>'sourceEventType'='lift.raised'`),
+        ),
+      ).toEqual([
+        ["sound", "reduced", null],
+        ["sound", "reduced", null],
+      ]);
       const replay = await verifyPartitionReplay(
         verifier,
         { ...target, ...route },

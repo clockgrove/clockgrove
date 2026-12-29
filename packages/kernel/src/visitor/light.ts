@@ -1,10 +1,10 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
-import { fasteningCondition } from "./fastenings.js";
+import { lidStates } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
-import type { VisitorMap } from "./map.js";
-import { indexedSpaces } from "./rooms.js";
+import type { VisitorMap, VisitorSpace } from "./map.js";
+import { indexedSpaces, visitorSpace } from "./rooms.js";
 import { openings } from "./spans.js";
 import { op, visit } from "./steps.js";
 
@@ -14,7 +14,31 @@ export function exposed(entity: WorldEntity) {
   );
 }
 
-/** The spaces lit by what burns. A lookup reads only flames and their containers. */
+function burns(state: Pick<WorldState, "elements">, entity: WorldEntity, lit: boolean) {
+  const material = state.elements?.things[entity.objectId];
+  return !material?.ash && (lit || material?.heat === "burning");
+}
+
+/** A pursuer needs the particular flame, even in daylight. */
+export function heldLightReaches(
+  policy: VisitorMap,
+  state: WorldState,
+  entity: WorldEntity,
+  target: string,
+) {
+  return (
+    burns(state, entity, !!entity.burning) &&
+    exposed(entity) &&
+    lightTargets(indexedSpaces(openings(policy, state)).get(entity.spaceId)).includes(target)
+  );
+}
+
+/** Only the source room and its direct openings receive light. */
+export function lightTargets(room: VisitorSpace | undefined): readonly string[] {
+  return room ? [room.id, ...(room.lights ?? [])] : [];
+}
+
+/** The spaces lit by what burns. A lookup reads just the flames and their enclosing boxes. */
 // package-export
 export function burningSpaces(
   state: WorldState | ThingLookup,
@@ -22,59 +46,68 @@ export function burningSpaces(
   policy?: VisitorMap,
   sourceId?: string,
 ) {
-  const visible = (entity: WorldEntity) => {
-    if (exposed(entity)) return true;
-    const id = entity.containment?.containerId;
-    if (!id || (entity.lifecycle && entity.lifecycle.status !== "active")) return false;
-    // Only an explicit open lid exposes a contained flame. A bar overrides the latch.
-    const lid = policy?.fastenings?.find(
-      (item) => "entityId" in item.on && item.on.entityId === id && item.to === undefined,
-    );
-    if (
-      !lid ||
-      fasteningCondition(state.fastenings ?? {}, lid) === "fastened" ||
-      state.fastenings?.bars?.some((bar) => bar.targetId === id)
-    )
-      return false;
-    const box = typeof state === "function" ? state(id) : findEntity(state.entities, id);
-    return box && exposed(box);
-  };
-  if (typeof state === "function") {
-    const sources = new Set<string>(senses.burning);
-    for (const { id } of state.elements?.fuels ?? [])
-      if (state.elements?.things[id]?.heat === "burning") sources.add(id);
-    return [...sources].flatMap((id) => {
-      if (sourceId && id !== sourceId) return [];
-      const entity = state(id);
-      // Physical settlement shares the pre-act flame ids across both versions.
-      // A process can spend the last fuel without moving the light.
-      return entity &&
-        !state.elements?.things[id]?.ash &&
-        (entity.burning || state.elements?.things[id]?.heat === "burning") &&
-        visible(entity)
-        ? [entity.spaceId]
-        : [];
-    });
-  }
+  return flameRooms(state, senses.burning, policy, sourceId);
+}
+
+type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
+
+function flameRooms(
+  state: WorldState | ThingLookup,
+  ids: readonly string[],
+  policy?: Lids,
+  sourceId?: string,
+) {
   const burning = new Set<string>();
-  for (const id of senses.burning) {
+  for (const id of ids) {
     visit();
     op(burning.add(id));
   }
+  let lids: ReadonlyMap<string, boolean> | undefined;
   const spaces: SpaceId[] = [];
-  const candidates = sourceId ? [findEntity(state.entities, sourceId)] : state.entities;
-  for (const entity of candidates) {
-    if (!entity) continue;
-    visit();
-    if (
-      !state.elements?.things[entity.objectId]?.ash &&
-      (op(burning.has(entity.objectId)) ||
-        state.elements?.things[entity.objectId]?.heat === "burning") &&
-      visible(entity)
-    )
-      spaces.push(entity.spaceId);
+  function add(entity: WorldEntity, lit: boolean) {
+    if (!burns(state, entity, lit)) return;
+    const parent = entity.containment?.containerId;
+    if (!parent) {
+      if (exposed(entity)) spaces.push(entity.spaceId);
+      return;
+    }
+    // Only a declared open lid exposes a flame directly inside an exposed box.
+    if (!policy?.fastenings || (entity.lifecycle && entity.lifecycle.status !== "active")) return;
+    lids ??= lidStates(policy, state);
+    if (!lids.get(parent)) return;
+    const box = typeof state === "function" ? state(parent) : findEntity(state.entities, parent);
+    if (box && exposed(box)) spaces.push(entity.spaceId);
+  }
+  if (typeof state === "function") {
+    for (const { id } of state.elements?.fuels ?? [])
+      if (state.elements?.things[id]?.heat === "burning") burning.add(id);
+    for (const id of burning) {
+      if (sourceId && id !== sourceId) continue;
+      const entity = state(id);
+      // Physical settlement can spend the last fuel while sharing pre-act flame ids.
+      if (entity) add(entity, !!entity.burning);
+    }
+  } else {
+    const candidates = sourceId ? [findEntity(state.entities, sourceId)] : state.entities;
+    for (const entity of candidates) {
+      if (!entity) continue;
+      visit();
+      add(entity, op(burning.has(entity.objectId)));
+    }
   }
   return spaces;
+}
+
+/** Orders carry the result of litFrom, but the flames can move before the task is tried. */
+export function darkFrom(
+  state: WorldState,
+  ids: readonly string[],
+  policy: Lids | undefined,
+  sources: readonly string[] | undefined,
+) {
+  return (
+    sources !== undefined && !flameRooms(state, ids, policy).some((room) => sources.includes(room))
+  );
 }
 
 /** Rooms whose darkness each call judges against the flames burning at that moment. */
@@ -98,14 +131,10 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
       if (!lit) {
         const flaming = burning();
         lit = new Set();
-        for (const id of flaming) {
-          visit();
-          op(lit.add(id));
-        }
         for (const space of policy.spaces) {
           visit();
           if (!op(flaming.has(space.id))) continue;
-          for (const id of space.lights ?? []) {
+          for (const id of lightTargets(space)) {
             visit();
             op(lit.add(id));
           }
@@ -124,10 +153,8 @@ export function litFrom(
   state?: Pick<WorldState, "fastenings">,
 ): readonly string[] | undefined {
   policy = openings(policy, state);
-  if (!indexedSpaces(policy).get(spaceId)?.dark) return undefined;
-  return policy.spaces.flatMap(({ id, lights }) =>
-    id === spaceId || lights?.includes(spaceId) ? [id] : [],
-  );
+  if (!visitorSpace(policy, spaceId)?.dark) return undefined;
+  return policy.spaces.flatMap((room) => (lightTargets(room).includes(spaceId) ? [room.id] : []));
 }
 
 // package-export

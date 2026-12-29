@@ -120,6 +120,7 @@ try {
   );
   await copyFile(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
   await copyFile(path.join(directory, "README.md"), path.join(stage, "README.md"));
+  await copyFile(path.join(directory, "lighthouse.png"), path.join(stage, "lighthouse.png"));
   const published = Object.fromEntries(
     [
       "name",
@@ -162,6 +163,7 @@ try {
       "examples/reference",
       "examples/fixture",
       "web",
+      "lighthouse.png",
       "THIRD_PARTY_NOTICES.txt",
     ],
   });

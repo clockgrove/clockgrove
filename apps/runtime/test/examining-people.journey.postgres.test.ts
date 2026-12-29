@@ -58,6 +58,7 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       senses: ["sight", "hearing"],
       words: "The ways on are two winding paths.",
     },
+    { fact: "sky", value: "rain", words: "Rain falls here.", senses: ["sight", "hearing"] },
   ]);
   expect(JSON.stringify(await examine(a, axe))).not.toContain(axeCondition);
   expect(await carry("pickup", "beacon.hammer")).toMatchObject({
@@ -103,5 +104,6 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       senses: ["touch"],
       words: "The ground here is polished slate.",
     },
+    { fact: "sky", value: "rain", words: "Rain falls here.", senses: ["hearing"] },
   ]);
 });

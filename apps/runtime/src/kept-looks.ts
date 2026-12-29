@@ -3,7 +3,6 @@ import type {
   RuntimeAuthorizationScope,
   VisitorLooker,
 } from "@clockgrove/application";
-import { perceptionNames } from "@clockgrove/application";
 
 import {
   type GlancedPlace,
@@ -13,14 +12,14 @@ import {
   type LookSeeds,
   type PlaceGlance,
 } from "@clockgrove/persistence";
-import { installedPerceptionPolicy } from "./scene-perceptions.js";
+
 import { installedVisitors } from "./visitors.js";
 
 /** An installed pack as looks read it. */
 export interface LookedPack {
   readonly resources: InstalledWorldResources;
   readonly installed: InstalledVisitorPolicy;
-  /** The things a look must be able to name, wherever they are: what sounds, and who perceives. */
+  /** The things a look must be able to name, wherever they are: what sounds. */
   readonly named: readonly string[];
 }
 
@@ -81,10 +80,9 @@ export class KeptLooks implements GlancedPlace {
     if (kept?.resources.contentHash === contentHash) return kept;
     const { resources, facts } = await read();
     const installed = installedVisitors(resources, facts);
-    const perception = installedPerceptionPolicy(resources);
+
     const named = [
       ...(installed.policy.standingSounds ?? []).flatMap(({ entityId }) => entityId ?? []),
-      ...(perception === undefined ? [] : perceptionNames(perception)),
     ];
     this.#pack = { resources, installed, named };
     return this.#pack;

@@ -1,27 +1,21 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { guestLabel, type WorldState } from "@clockgrove/domain";
 import { audibleStandingSounds } from "../../standing-sounds.js";
+import { screenedByCover } from "../../world/pursuit.js";
 import { sensesReaching, visitorBodySenses } from "../body-senses.js";
-import { visibleInjury } from "../damage-matter.js";
-import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
-import { forceMarks, livingDoor, thingFasteningHold } from "../fastenings.js";
+import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fastenings.js";
+import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
+import type { Examined } from "../lift-readings.js";
 import { burningSpaces, visitorDark } from "../light.js";
-import {
-  type CarryingMap,
-  feltMass,
-  VISITOR_BODY_KIND,
-  visitorFact,
-  visitorFactRecord,
-} from "../loads.js";
-import { type FactSense, type FactValue, factInWords, THING_FACTS_SENSED } from "../plain-facts.js";
+import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
+import type { FactSense } from "../plain-facts.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
 import { declaredFacts, type ExaminedFact, placeElementFacts } from "../sensed-facts.js";
 import {
-  ALTERED,
   EXAMINATION_SENSES,
   type ExaminationSense,
   type Reading,
@@ -55,15 +49,6 @@ function informative(
 
 function selected(available: readonly FactSense[], sense?: ExaminationSense) {
   return sense ? available.filter((by) => by === channel[sense]) : available;
-}
-
-/** What looking closely or lifting told one player. Nothing in it says that more was left untold. */
-export interface Examined {
-  /** The subject by the public handle this player names it by. */
-  readonly targetId: string;
-  readonly name: string;
-  readonly text: string;
-  readonly facts: readonly Reading[];
 }
 
 const PLACE = {
@@ -179,8 +164,8 @@ function surroundings(
       facts,
       text:
         [
-          ...(sense === "look" && description ? [description] : []),
-          ...(sense === "listen" ? sounds : []),
+          ...((!sense || sense === "look") && description ? [description] : []),
+          ...(!sense || sense === "listen" ? sounds : []),
           ...facts.map(({ words }) => words),
         ].join(" ") || "You notice nothing more about it.",
     },
@@ -188,6 +173,20 @@ function surroundings(
   if (target === "here" || target === spaceId) {
     const room = visitorSpace(policy, spaceId);
     if (!room) return unknown;
+    const description = available.includes("sight")
+      ? [
+          room.description,
+          describePrints(current.state, spaceId).trim(),
+          ...room.exits.map(({ name }) => {
+            const hold = livingDoor(policy, current.state, spaceId, name);
+            return hold && holdsFast(hold)
+              ? `The way ${name} is held shut.`
+              : `There is a way ${name}.`;
+          }),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
     return answer(
       spaceId,
       visible ? room.name : "Darkness",
@@ -196,7 +195,7 @@ function surroundings(
         ...placeElementFacts(policy, current.state, spaceId, available),
         ...localMarks(policy, current, visitor, available),
       ],
-      visible ? room.description : "",
+      description,
       soundsAt(policy, current.state, visitor, available),
     );
   }
@@ -204,7 +203,7 @@ function surroundings(
   const body = current.state.visitors?.find(
     (b) => b.personaId === target && b.spaceId === spaceId && b.steppedOut?.mode !== "out",
   );
-  if (!body) return unknown;
+  if (!body || screenedByCover(current.state, spaceId, body.coverId)) return unknown;
   const facts = declaredFacts(
     policy,
     VISITOR_BODY_KIND,
@@ -234,62 +233,6 @@ function surroundings(
     });
   }
   return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
-}
-
-/** Only a physical pickup attempt can reveal the hidden qualities of the thing itself. */
-export function feltOnLift(
-  policy: CarryingMap,
-  current: MobilityState,
-  visitor: Here,
-  id: ObjectId,
-): Examined | undefined {
-  if (!visitorBodySenses(policy).includes("touch")) return;
-  const hidden = THING_FACTS_SENSED.touch.filter(
-    (fact) => visitorFactRecord(policy, id, fact)?.secret,
-  );
-  if (!hidden.length) return;
-  const reached = visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
-  if (!reached?.loose || reached.held) return;
-  const item = visitorItemById(policy, id);
-  const view =
-    item &&
-    visitorItem(
-      policy,
-      visitor,
-      item,
-      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
-    );
-  if (!view) return;
-  const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
-  const facts: ExaminedFact[] = [];
-  for (const fact of hidden) {
-    if (current.state.elements?.things[id]?.ash && fact !== "mass") continue;
-    const injury =
-      fact === "condition" ? visibleInjury(policy, reached.entity, true).injury : undefined;
-    const value = injury ?? visitorFact(policy, id, fact);
-    if (value === undefined) continue;
-    if (
-      fact === "condition" &&
-      !injury &&
-      useConditions(reached.entity.useCondition).some((change) => ALTERED.has(change.value))
-    )
-      continue;
-    const felt =
-      fact === "mass"
-        ? feltMass(policy, current.state, id, true)
-        : fact === "material"
-          ? (reached.entity.physics?.material ?? value)
-          : value;
-    if (felt !== undefined)
-      facts.push({ fact, senses: ["touch"], ...factInWords(fact, felt as FactValue, strength) });
-  }
-  if (!facts.length) return;
-  return {
-    targetId: view.id,
-    name: view.name,
-    facts,
-    text: facts.map(({ words }) => words).join(" "),
-  };
 }
 
 /**

@@ -175,12 +175,19 @@ export function recoverDeathPages(
         run(async (client, artifacts) => {
           const ports = perceptionReplayPorts(client, artifacts, authorization);
           if (((await ports.store.cursor(authorization, scope)) ?? 0n) >= through) return;
-          const { perception } = new PostgreSqlCommandOwner(client).behaviorPorts(
+          const { behavior, perception } = new PostgreSqlCommandOwner(client).behaviorPorts(
             authorization,
             scope,
           );
-          const policy = await perception.policyFor();
-          if (policy === undefined) return;
+          const declared = await perception.policyFor();
+          if (declared === undefined) return;
+          // The gap before a death can contain joint lifts. Body facts live outside the policies.
+          const policy = declared.liftMap
+            ? {
+                ...declared,
+                liftMap: { ...declared.liftMap, facts: await behavior.visitorFactsFor() },
+              }
+            : declared;
           const beliefs = await perception.beliefPolicyFor();
           const relationships = await perception.relationshipPolicyFor();
           const live =

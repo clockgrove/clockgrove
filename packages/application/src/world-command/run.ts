@@ -1,8 +1,15 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, type LearnedCognition, placeOfSpace } from "@clockgrove/domain";
+import {
+  createWorldState,
+  findEntity,
+  type LearnedCognition,
+  observerCandidates,
+  placeOfSpace,
+} from "@clockgrove/domain";
 import {
   answerRecall,
   type BeliefPolicy,
+  declaredActors,
   executeWorldKernel,
   gamesMayStop,
   type HoldingsRead,
@@ -40,7 +47,7 @@ import { refused } from "../visitor/act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { handsMap } from "../visitor/mobility.js";
-import { isRecord } from "../visitor/reading.js";
+import { actionOf, isRecord } from "../visitor/reading.js";
 import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
@@ -78,7 +85,7 @@ import type {
   WorldCommandValue,
 } from "./types.js";
 import { undoneElsewhere } from "./undone-elsewhere.js";
-import { visitorAnswer, withdrawGone } from "./visit.js";
+import { meetingWitnesses, visitorAnswer, withdrawGone } from "./visit.js";
 
 type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
 
@@ -201,7 +208,17 @@ export async function runWorldCommand(
       : undefined;
   // Any act may set off another player's standing one, which residents may perceive.
   const perceives = behavior !== undefined || games !== undefined;
-  const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
+  const declared = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
+  // Recovery may be catching up a joint carry even when this command did not lift anything.
+  const liftMap = declared?.liftMap ?? installed;
+  const liftFacts =
+    declared && liftMap
+      ? (ports.visitors?.facts ?? facts ?? (await ports.behavior.visitorFactsFor?.()))
+      : undefined;
+  const perception =
+    declared && liftMap
+      ? { ...declared, liftMap: { ...liftMap, ...(liftFacts && { facts: liftFacts }) } }
+      : declared;
   const advances = games?.games?.some((game) =>
     game.turns?.phases.some((phase) => "advance" in phase && phase.advance),
   );
@@ -223,12 +240,13 @@ export async function runWorldCommand(
         };
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
-  const learners =
-    behavior === undefined ||
-    beliefs === undefined ||
-    (visit && (!seen || family?.unlearned?.includes(type)))
-      ? []
-      : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
+  const members = perception && declaredActors(perception);
+  const learns =
+    beliefs?.learning && members
+      ? (id: string) => members.has(id) && learningOn(beliefs, id)
+      : undefined;
+  const decides =
+    behavior && (!visit || (decision && !family?.unlearned?.includes(type))) && learns;
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -273,41 +291,83 @@ export async function runWorldCommand(
         }
       : undefined;
   const encounters =
-    beliefs &&
+    learns &&
     perception?.deeds &&
     (family?.id === "asking" ||
       perception.deeds.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch"))
-      ? perception.actors.filter((id) => learningOn(beliefs, id))
-      : [];
-  const fetchHelp =
-    encounters.length && installed && perception?.deeds?.encounters?.includes("fetch");
+      ? learns
+      : undefined;
+  const fetchHelp = encounters && installed && perception?.deeds?.encounters?.includes("fetch");
   const meetingSpaces = fetchHelp
     ? (spaces ?? ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
     : undefined;
   const meetingFacts = fetchHelp
     ? (facts ?? ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
     : undefined;
-  // A sealed round can settle someone else's pickup alongside the triggering act.
+  // A command can also settle a sealed choice, standing work or a resident round.
   const guards =
-    (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
-      ? perception.actors.filter((id) => learningOn(beliefs, id))
-      : [];
+    (family?.checksGuards ||
+      sealed ||
+      installed?.workActs?.length ||
+      (timedMap && placementPolicy?.residentRounds?.length)) &&
+    beliefs &&
+    perception?.deeds?.encounters?.includes("guard")
+      ? learns
+      : undefined;
+  const meeting =
+    encounters &&
+    ((locked: LockedPartitionState, dueActors: readonly string[]) => {
+      const state = locked.document.state;
+      // The partition route can differ from every room inside it. A clock step
+      // starts with the residents scheduled to act, including on continuation.
+      const rooms = new Set<string>();
+      if (locked.visitorAnchor) rooms.add(locked.visitorAnchor);
+      else
+        for (const id of dueActors) {
+          if (!encounters(id)) continue;
+          const room = findEntity(state.entities, id)?.spaceId;
+          if (room) rooms.add(room);
+        }
+      const inRoom = (room: string) =>
+        observerCandidates(state.entities, { room }).filter(encounters);
+      const holders = meetingWitnesses(journalRequest, locked, perception!, ports.visitors, () =>
+        [...rooms].flatMap(inRoom),
+      ).filter(encounters);
+      const actors = new Set(holders);
+      if (fetchHelp && holders.length && family?.id !== "speech")
+        for (const room of rooms)
+          for (const exit of installed?.spaces.find((s) => s.id === room)?.exits ?? [])
+            for (const helper of inRoom(exit.to)) actors.add(helper);
+      // A pickup may need a helper's ties. It cannot ask a helper outside sight for beliefs.
+      const action = actionOf(fields)?.kind;
+      const all = [...actors].sort();
+      return {
+        holders: action === "pickup" || action === "removeFromContainer" ? holders : all,
+        actors: all,
+      };
+    });
   const personaId = command.attribution.personaId;
   const discretion =
     family?.id === "discretion" &&
-    learners.length &&
+    learns &&
+    isRecord(fields) &&
+    typeof fields.characterId === "string" &&
+    learns(fields.characterId) &&
     personaId &&
     perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn")
-      ? { actors: learners, personaId }
+      ? { actors: [fields.characterId], personaId }
       : undefined;
   const learning =
-    request.clockCommand === undefined &&
-    (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
+    request.clockCommand === undefined && (meeting || decides || guards || discretion || lead)
       ? {
-          actorIds: learners,
-          ...(encounters.length && { encounters }),
+          actorIds: [],
+          ...(decides && { decides }),
+          ...(command.type === "world.advance" &&
+            isRecord(fields) &&
+            typeof fields.targetTime === "bigint" && { through: fields.targetTime }),
+          ...(meeting && { meeting }),
           ...(discretion && { discretion }),
-          ...(guards.length && { guards }),
+          ...(guards && { guardsProperty: guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }
             : {}),
@@ -525,7 +585,7 @@ export async function runWorldCommand(
         const folded: FoldedLearned =
           learning === undefined || beliefs === undefined || locked.learned === undefined
             ? {}
-            : foldLearned(learning.actorIds, locked.learned, beliefs);
+            : foldLearned(locked.learnedActors ?? learning.actorIds, locked.learned, beliefs);
         const over = refusedAfterTheEnd(journalRequest, locked);
         if (over) return visit ? visitorAnswer(journalRequest, locked, over) : over;
         const visitors =
@@ -716,7 +776,7 @@ export async function runWorldCommand(
                   perception: perceived,
                 },
                 standing,
-                encounters,
+                locked.encounterActors ?? [],
               )
             : standing,
         );
