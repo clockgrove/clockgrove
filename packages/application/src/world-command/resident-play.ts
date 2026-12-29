@@ -432,6 +432,7 @@ function* residentTurns(
             { actor: characterSeat(seat.actorId), kind, offset: current.events.length },
           );
           if (phase.rule === "sealed" || label === "game-pass") break;
+          if(menu.communication.has(move.type)) continue;
           const next = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!next?.turn?.seats.some((s) => samePerson(s, characterSeat(seat.actorId)) && !s.done))
             break;
