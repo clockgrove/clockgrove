@@ -56,6 +56,8 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
   await sql(`UPDATE clockgrove_birth.kept_worlds SET played_at=now()-interval '2 years'
     WHERE world_id='${worldId}'`);
   expect((await expireKeptWorlds(env))?.worlds).toBe(1);
+  // Retirement has only one queue. No sender or abandoned ticket is copied into a second one.
+  expect(await sql("SELECT count(*) FROM clockgrove_birth.expired_media")).toBe("0");
   const store = playerMediaStore(
     (run) => withClient(db.fixture.environment, run),
     { tenantId: TOWN, worldId: live },
