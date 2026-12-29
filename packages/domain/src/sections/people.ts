@@ -1,9 +1,11 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import { z } from "zod";
 import { declare } from "../events/declaration.js";
 import {
   characterHolder,
   type Lift,
   type PersonEventData,
+  type PersonFacts,
   reducePersonEvent,
   validateLifts,
   validateSupport,
@@ -16,11 +18,15 @@ import { listPart, validateOwnedPart } from "../state-checks.js";
 import { knowHowSchema, tiredUntilSchema } from "../visitor-body.js";
 import type { WorldEvent, WorldState } from "../world.js";
 
+const startingLessons = z
+  .array(z.strictObject({ id: z.string(), cause: z.enum(["taught", "read", "worked-out"]) }))
+  .min(1);
+
 declare module "../section.js" {
   interface WorldSections {
     people: {
       state: "lifts" | "waySupport";
-      thing: "knowHow" | "tiredUntil";
+      thing: "knowHow" | "startingLessons" | "tiredUntil";
       command: "lifts" | "waySupport";
       events: PersonEventData;
     };
@@ -35,6 +41,7 @@ declare module "../world.js" {
   interface WorldEntity {
     /** What a character knows and how tired it is: `PersonFacts`. */
     readonly knowHow?: readonly string[];
+    readonly startingLessons?: NonNullable<PersonFacts["startingLessons"]>;
     readonly tiredUntil?: SimTimeMs;
   }
 }
@@ -112,6 +119,15 @@ export const peopleSection: WorldSection<"people"> = {
   thing: {
     knowHow: {
       check: (thing) => validateOwnedPart(thing.knowHow, knowHowSchema.parse),
+      kept: () => true,
+    },
+    startingLessons: {
+      check(thing) {
+        const lessons = startingLessons.parse(thing.startingLessons);
+        knowHowSchema.parse(lessons.map(({ id }) => id)).forEach((id) => {
+          if (!thing.knowHow?.includes(id)) throw new Error("starting lesson must be known");
+        });
+      },
       kept: () => true,
     },
     tiredUntil: {

@@ -14,6 +14,7 @@ their facts:
 | Field | Holds |
 | --- | --- |
 | `knowHow` | the ids they know, sorted; absent while they know none |
+| `startingLessons` | a character’s explicitly sourced starting knowledge, sorted by lesson id |
 | `tiredUntil` | the [world time](../../../docs/world-and-play.md#time) by which they are wholly rested |
 
 `WorldState.lifts` lists each lift asked for or up, by its thing:
