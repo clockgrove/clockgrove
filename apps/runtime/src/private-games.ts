@@ -65,7 +65,7 @@ import {
   OPEN_WITHIN_S,
   readMediaSettings,
   sendFields,
-} from "./player-media.js";
+} from "./player-media-intake.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import {
   answerGameMedia,

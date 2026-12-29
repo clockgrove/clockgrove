@@ -11,7 +11,7 @@ import {
   type MediaUploadRow,
   type MediaUploads,
   type MediaWorld,
-} from "./player-media.js";
+} from "./player-media-intake.js";
 import type { GameSql, SqlValue } from "./private-game-store.js";
 
 type Row = Record<string, SqlValue>;

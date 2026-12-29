@@ -33,7 +33,7 @@ import {
   type PlayerMediaAccess,
   refusedUpload,
   type SentFile,
-} from "./player-media.js";
+} from "./player-media-intake.js";
 import { checkPlayerMedia, type PlayerMediaEnvironment } from "./player-media-intake.js";
 import { playerMediaStore } from "./player-media-store.js";
 import { everBrought, gameSender } from "./private-game-media-store.js";

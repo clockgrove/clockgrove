@@ -176,7 +176,7 @@ export async function lighthouseWorld(
     testOwner?: import("../local/world.js").LocalWorldOptions["testOwner"];
   } = {},
 ) {
-  const desk = await standInMedia(() => words);
+  const checks = await standInMedia(() => words);
 
   const pack = await lighthouse(hum, effects, hearing, art, tables);
   const logged: string[] = [];
@@ -202,7 +202,7 @@ export async function lighthouseWorld(
         }),
         ...factory,
         ...(uploads && {
-          playerMedia: desk.playerMedia,
+          playerMedia: checks.playerMedia,
         }),
       },
       ready.resolve,
@@ -217,11 +217,11 @@ export async function lighthouseWorld(
     if (!live) throw new Error("dev:world stopped before ready");
     const sql = async (statement: string): Promise<string> =>
       (await database.psqlQuery(fixture.tools, fixture.environment, statement)).trim();
-    /** The scheduled look at the desk, now, whatever waits for its next try. */
+    /** The scheduled withdrawal sweep, now, whatever waits for its next try. */
     const catchUp = async () => {
       await sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
       await recoverPlayerMedia({
-        ...desk.settings,
+        ...checks.settings,
         HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
       } as unknown as Parameters<typeof recoverPlayerMedia>[0]);
     };
@@ -232,12 +232,12 @@ export async function lighthouseWorld(
       const read = held.map((file) => readFile(path.join(file.parentPath, file.name)));
       return (await Promise.all(read)).some((bytes) => bytes.includes(text));
     };
-    await run({ ...(await opened(live)), desk, sql, catchUp, stored, logged });
+    await run({ ...(await opened(live)), uploads: checks, sql, catchUp, stored, logged });
   });
 }
 
 interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
-  readonly desk: Awaited<ReturnType<typeof standInMedia>>;
+  readonly uploads: Awaited<ReturnType<typeof standInMedia>>;
   readonly sql: (statement: string) => Promise<string>;
   readonly catchUp: () => Promise<void>;
   readonly stored: (text: string) => Promise<boolean>;
