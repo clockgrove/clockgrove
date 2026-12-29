@@ -584,6 +584,7 @@ export async function runLocalWorld(
           visitors.games
         );
       games = openPrivateGames({
+        passConnection: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
         worldMedia: () => privateMedia,
         cleanup: () =>
           playerConnection

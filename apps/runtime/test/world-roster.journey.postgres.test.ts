@@ -1,0 +1,84 @@
+// test-tier: 1
+// test-seconds: 15
+// test-claim: Current players alone see join order and transfer their stay, with one owner receipt per transfer.
+// test-reason: Multiple real guests cross MCP, the pass store and PostgreSQL membership and inspection.
+import { expect, it, onTestFinished } from "vitest";
+import { guestWorlds, poster } from "./guest-shared-world.js";
+
+it("limits the roster and passes to current stays and records successful carry-on", async () => {
+  const { call, world } = await (await guestWorlds(onTestFinished))("town", true, undefined, {
+    time: "either",
+    policy: { maximumPlayers: 6, steppedOutBody: "out" },
+  });
+  const play = async (name: string, args: Record<string, unknown>) => {
+    const { error, text, value } = await call(name, args);
+    expect(error, text).toBe(false);
+    return value;
+  };
+  const start = await play("play_start", { name: "Zoe", time: "play" });
+  const join = (name: string) => play("play_join", { name, invitation: start.invitation });
+  const ada = await join("Ada");
+  const ben = await join("Ben");
+  const roster = async (token: string) => (await play("play_look", { token, roster: true })).roster;
+  const leader = { id: start.personaId, name: "Zoe", leader: true };
+  const second = { id: ada.personaId, name: "Ada", leader: false };
+  const third = { id: ben.personaId, name: "Ben", leader: false };
+  await play("play_leave", { token: ada.token, stepOut: true });
+  expect(await roster(ben.token)).toEqual([leader, second, third]);
+  const watch = await play("play_invite", { token: start.token, kind: "watch" });
+  const watcher = await play("play_join", { invitation: watch.invitation });
+  const outside = async (token: string) => {
+    const answer = await call("play_look", { token, roster: true });
+    expect(answer.error).toBe(true);
+    expect(answer.value).not.toHaveProperty("roster");
+    expect((await call("make_pass", { token })).value).toMatchObject({
+      status: 403,
+      error: "pass-refused",
+    });
+  };
+  await outside(watcher.token);
+  const issue = async (token: string) => (await play("make_pass", { token })).pass;
+  const refuse = async (pass: string) =>
+    expect((await call("use_pass", { pass, endOld: true })).value).toEqual({
+      ok: false,
+      status: 403,
+      error: "pass-refused",
+      reason: "This pass can't be used.",
+    });
+  const old = await issue(start.token);
+  await play("play_leave", { token: start.token });
+  await outside(start.token);
+  await refuse(old);
+  expect(await roster(ben.token)).toEqual([{ ...second, leader: true }, third]);
+  const back = await play("play_join", { token: start.token, invitation: start.invitation });
+  await refuse(old);
+  expect(await roster(back.token)).toEqual([
+    { ...second, leader: true },
+    third,
+    { ...leader, leader: false },
+  ]);
+  const removed = await issue(ben.token);
+  await play("play_remove", { token: ada.token, personId: ben.personaId });
+  await outside(ben.token);
+  await refuse(removed);
+  const town = await play("play_join", { name: "Pat" });
+  const pass = await issue(town.token);
+  const carried = await play("use_pass", { pass });
+  expect(carried.personaId).toBe(town.personaId);
+  await refuse(pass);
+  const search = (credential: string) =>
+    poster(world.origin)(
+      "/v1/runtime/model-calls/search",
+      { version: 1, ...world.scope, clientReports: {}, limit: 10 },
+      credential,
+    );
+  expect((await search(carried.token)).status).toBe(403);
+  const page = await search(world.owner.credential);
+  expect(page.status).toBe(200);
+  expect(await page.json()).toMatchObject({
+    clientReports: {
+      reports: [{ operation: "carried-on", reportedBy: "runtime", personaId: town.personaId }],
+      nextBefore: null,
+    },
+  });
+});

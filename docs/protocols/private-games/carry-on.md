@@ -19,6 +19,8 @@ plain words that work once, for ten minutes. Unlike an
   a game its visitor is no longer in, answers the same 403
   `{"error":"pass-refused","reason":"This pass can't be used."}`.
 
+Living passes require a current player both when issued and when used. Stepping out preserves the stay. Leaving or removal ends it, even if the player returns. A failed membership check answers `pass-refused`. The owner's model call search with `clientReports: {}` includes each successful transfer as `carried-on`, reported by `runtime` with the player's world persona.
+
 The token that asked for the pass keeps working. `"endOld": true` ends that token, and no other of
 the visitor's: from then on it answers 401 `invalid-token` everywhere, the shared space included.
 Carrying on counts as the visitor's access: it restarts the 14-day interval and records a call. A
@@ -27,4 +29,4 @@ finished game can still be carried on, to read it. The client calls are
 `PrivateGameClient.carryOn(pass, {endOld?})`, which answers either shape: `answer` marks a game's,
 `scope` the shared space's.
 
-[word-budget]: # (330)
+[word-budget]: # (390)

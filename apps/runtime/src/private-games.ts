@@ -110,6 +110,7 @@ import {
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { availableMedia, type WorldMedia, worldTurn } from "./world-media.js";
+import { type PassConnection, playerStay } from "./world-passes.js";
 
 const rules = new Map(
   Object.entries({
@@ -839,6 +840,7 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
+  passConnection?: PassConnection | undefined;
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
   definition: PrivateGameDefinition & {
@@ -1158,13 +1160,28 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
+  // Same principal as clockgrove_management.admit_world_guest, without granting entry.
+  const currentStay = async (token: IssuedToken) =>
+    playerStay(
+      options.passConnection,
+      "guest:" + (await fingerprint(token.issuer + "\n" + token.subject)),
+      tokenScope(token),
+    );
   function passGuest(holder: { subject: string; id: string | null }) {
-    if (holder.id !== null) return { subject: holder.subject, world: undefined };
+    if (holder.id !== null) return { subject: holder.subject, world: undefined, stay: undefined };
     try {
-      const scoped = JSON.parse(holder.subject) as { subject: unknown; world: unknown };
+      const scoped = JSON.parse(holder.subject) as {
+        subject: unknown;
+        world: unknown;
+        stay: unknown;
+      };
       const world = guestWorld(scoped.world);
-      if (typeof scoped.subject === "string" && (scoped.world === undefined || world))
-        return { subject: scoped.subject, world };
+      if (
+        typeof scoped.subject === "string" &&
+        typeof scoped.stay === "string" &&
+        (scoped.world === undefined || world)
+      )
+        return { subject: scoped.subject, world, stay: scoped.stay };
     } catch {
       return undefined;
     }
@@ -1220,7 +1237,9 @@ export function openPrivateGames(options: {
     const { subject, expiresAt } = verified;
     // For living play the pass subject is the guest in the world of the verified
     // token. Keep that identity together for the lifetime of the one-use pass.
-    const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
+    const member = gameId === null ? await currentStay(verified) : undefined;
+    if (gameId === null && !member) return refusedPass();
+    const passSubject = member ? JSON.stringify({ subject, world, stay: member.stay }) : subject;
     const issued = await store.issuePass(
       { viewer: await viewerId(verified), subject: passSubject, id: gameId },
       { credential, expiresAt },
@@ -1270,6 +1289,8 @@ export function openPrivateGames(options: {
     const carried = await verifier.verifyToken(token);
     if ((await viewerId(carried)) !== holder.viewer) return refusedPass();
     const { issuer, subject } = carried;
+    const member = holder.id === null ? await currentStay(carried) : undefined;
+    if (holder.id === null && (!member || member.stay !== visitor.stay)) return refusedPass();
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)
@@ -1293,6 +1314,7 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
+    if (answered && member) await member.record();
     return answered ?? refusedPass();
   }
 
