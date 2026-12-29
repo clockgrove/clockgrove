@@ -92,7 +92,7 @@ it("guards amounts used up or taken into the visitor's hands", async () => {
     expect((await submit("drop", { kind: "drop", objectId }, revision)).value).toMatchObject({
       status: "committed",
     });
-    const consume = await submit("consume",{use:"consume",toolId:"beacon.desk",targetId:objectId},null,identity,"visitor.use");
+    const consume = await submit("consume",{use:"consume",toolId:"beacon.desk",targetId:objectId},revision+1n,identity,"visitor.use");
     expect(consume.value).toMatchObject({status:"refused",refusal:{code:"guarded"}});
     expect(consume.events).toEqual([]);
     await guarded("combine", { kind: "amount-join", objectId, withObjectId });
