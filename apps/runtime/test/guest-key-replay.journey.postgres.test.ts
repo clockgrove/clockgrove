@@ -3,6 +3,7 @@
 // test-claim: Both starts require a player for a key, nested act fields replay, and overtaken waits and talk leave later speech unread.
 // test-reason: The guest action store, MCP tools and PostgreSQL perception cursor must agree across overlapping calls.
 import { expect, it } from "vitest";
+import { GUEST_ACTION_CLAIM_MS } from "../src/private-game-store.js";
 import { guestWorlds, line } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -87,20 +88,15 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
         throw new Error("Act never claimed its key");
       }),
     ]);
-    // Past the store's six-minute lease, as in guest-action-keys.
-    skew += 6 * 60_000 + 1_000;
+    skew += GUEST_ACTION_CLAIM_MS + 1;
     const winner = await act();
     const text = "After " + key + ".";
     await call("shared_say", { token: other.token, text });
     release.resolve();
     const late = await lost;
-    expect(
-      winner.value.outcome?.status,
-      key + " " + winner.value.error + " " + winner.value.reason,
-    ).toBe(key === "talk" ? "committed" : "waited");
-    expect(late.value.outcome).toEqual(winner.value.outcome);
-    expect((await call("shared_wait", { token })).value.speech).toEqual([
-      line(other.personaId, text),
-    ]);
+    expect(winner.value.outcome?.status, key).toBe(key === "talk" ? "committed" : "waited");
+    expect.soft(late.value.outcome, key).toEqual(winner.value.outcome);
+    const heard = (await call("shared_wait", { token })).value.speech;
+    expect.soft(heard, key).toEqual([line(other.personaId, text)]);
   }
 });
