@@ -5,12 +5,11 @@ import {
   type Holder,
   type OwnershipPolicy,
   ownerOf,
-  owns,
-  sameOwner,
   type WorldState,
   withheldFrom,
   withheldFromDoers,
 } from "@clockgrove/domain";
+import { goesBack } from "../returns.js";
 import { screenedByCover } from "../world/pursuit.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
@@ -221,11 +220,7 @@ export function consentDenial(
     const theirs = withheldFromDoers(state, ownership, id, acting, policy.gameActor);
     if (theirs === undefined) continue;
     const { owner } = theirs;
-    if (receiver !== undefined) {
-      if (receiver.kind === "household" || receiver.kind === "side") {
-        if (sameOwner(owner, receiver)) continue;
-      } else if (owns(state, ownership, owner, receiver)) continue;
-    }
+    if (goesBack(state, ownership, owner, receiver)) continue;
     if (nameVisiblePlayer ? !visible(policy, state, taker, id) : hidden(policy, state, taker, id)) {
       if (!nameVisiblePlayer) return unseenProperty;
       withheld = true;
@@ -258,7 +253,7 @@ export function keptFromTrade(
 ): boolean {
   if (policy?.consent === undefined) return false;
   const owner = ownerOf(state, policy.ownership, id)?.owner;
-  if (owner?.kind === "side") return !owns(state, policy.ownership, owner, to);
+  if (owner?.kind === "side") return !goesBack(state, policy.ownership, owner, to);
   const theirs = withheldFrom(state, policy.ownership, id, from, policy.gameActor);
-  return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
+  return theirs !== undefined && !goesBack(state, policy.ownership, theirs.owner, to);
 }

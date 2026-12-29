@@ -11,18 +11,18 @@ import {
   ownerOf,
   owns,
   passedAlong,
-  sameOwner,
   type ThingOwner,
   type TradeSide,
   tradeParties,
   type WorldBehaviorPolicy,
-  type WorldEntity,
   type WorldState,
   withheldFrom,
   withheldFromDoers,
   withInside,
 } from "@clockgrove/domain";
+import { goesBack } from "../returns.js";
 import { thingsScope } from "../scopes.js";
+import { inventoryRoot } from "../visitor/possessions.js";
 import type { ActRun, WorldActs } from "./acts.js";
 import { executing } from "./executing.js";
 import type { WorldKernelInput } from "./input.js";
@@ -110,24 +110,6 @@ const INTO: Readonly<Record<string, string>> = {
   "resource.transfer": "toObjectId",
 };
 
-/** Whether what goes into `intoId` goes back to `owner`. */
-function goesBack(
-  state: WorldState,
-  policy: WorldBehaviorPolicy,
-  { owner }: ThingOwner,
-  intoId: unknown,
-): boolean {
-  const to = typeof intoId === "string" ? ownerOf(state, policy.ownership, intoId)?.owner : null;
-  if (!to || !owner) return false;
-  return (
-    sameOwner(owner, to) ||
-    (owner.kind !== "household" &&
-      owner.kind !== "side" &&
-      owns(state, policy.ownership, to, owner)) ||
-    (to.kind !== "household" && to.kind !== "side" && owns(state, policy.ownership, owner, to))
-  );
-}
-
 /** Who sent a command, as far as the world vouches for it. */
 type Sender = Partial<Pick<WorldKernelInput, "attribution" | "asMember">>;
 
@@ -213,14 +195,13 @@ function harmsOf(
 
 /** Whether a character has a thing on it: inside it, in its hands, or inside what is. */
 function hasOnIt(state: WorldState, characterId: string, thingId: string): boolean {
-  const passed = new Set<string>();
-  let id: string | undefined = thingId;
-  while (id !== undefined && id !== characterId && !passed.has(id)) {
-    passed.add(id);
-    const at: WorldEntity | undefined = state.entities.find(({ objectId }) => objectId === id);
-    id = at?.heldBy?.kind === "character" ? at.heldBy.objectId : at?.containment?.containerId;
-  }
-  return id === characterId;
+  return (
+    inventoryRoot(thingId, (id) => {
+      if (id === characterId) return undefined;
+      const at = state.entities.find(({ objectId }) => objectId === id);
+      return at?.heldBy?.kind === "character" ? at.heldBy.objectId : at?.containment?.containerId;
+    }) === characterId
+  );
 }
 
 /** The path at which a command harms what is another's without their yes. */
@@ -239,10 +220,15 @@ function harmPath(
     if (
       theirs === undefined ||
       !requiresConsent(shared, who, theirs) ||
-      goesBack(state, policy, theirs, into)
+      goesBack(
+        state,
+        policy.ownership,
+        theirs.owner,
+        typeof into === "string" ? ownerOf(state, policy.ownership, into)?.owner : undefined,
+      )
     )
       return false;
-    return !(to && theirs.owner && owns(state, policy.ownership, theirs.owner, to));
+    return !goesBack(state, policy.ownership, theirs.owner, to);
   })?.path;
 }
 

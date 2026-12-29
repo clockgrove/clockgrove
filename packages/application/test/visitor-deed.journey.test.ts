@@ -600,7 +600,7 @@ it("lets an owner see what they allowed taken, as theirs still", async () => {
   expect(keeper).toEqual([["took", { ...what, allowed: true }]]);
 });
 
-function jarAndBag() {
+function jarAndBag(rules = {}) {
   const bag = { objectId: "bag", spaceId: hall, archetypeId: "thing@1" };
   const start = createWorldState({
     ...birth,
@@ -617,18 +617,42 @@ function jarAndBag() {
   const { mobility, entities } = visitors(false);
   const allowed = { ...mobility.bindings[0]!.rules, placeInContainer: allow };
   const believed = (steps: readonly Act[], from = start, open = true) =>
-    acts(false, steps, from, {
-      carrying: true,
-      entities: [...entities, named("bag")],
-      mobility: {
-        ...mobility,
-        archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
-        bindings: [{ ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } }],
-        lids: [{ objectId: "bag", open }],
+    acts(
+      false,
+      steps,
+      from,
+      {
+        carrying: true,
+        entities: [...entities, named("bag")],
+        mobility: {
+          ...mobility,
+          archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+          bindings: [
+            { ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } },
+          ],
+          lids: [{ objectId: "bag", open }],
+        },
       },
-    });
+      rules,
+    );
   return { start, inBag, believed };
 }
+
+it("credits a household return to the jar's owner, live and on replay", async () => {
+  const family = { kind: "household", householdId: "keepers" };
+  const { inBag, believed } = jarAndBag({
+    ownership: {
+      ...ownership,
+      households: [{ id: family.householdId, members: ["keeper"] }],
+      belongings: [...ownership.belongings, { objectId: "bag", owner: family }],
+    },
+  });
+  expect(await believed([inBag("placeInContainer", ["jar"])])).toEqual({
+    keeper: [["returned", what]],
+    smith: [["returned", what]],
+    porter: [],
+  });
+});
 
 it("credits a kindness for a load left with its owner in an unowned bag", async () => {
   const { start, inBag, believed } = jarAndBag();

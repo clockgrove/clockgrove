@@ -49,6 +49,36 @@ export type MobilityAction =
       readonly exit?: string;
     };
 
+/** Follow the pre-move containment chain to the inventory root. */
+// package-export
+export function inventoryRoot<Id extends string>(id: Id, parent: (id: Id) => Id | undefined): Id {
+  const seen = new Set<Id>();
+  let root = id;
+  while (!seen.has(root)) {
+    seen.add(root);
+    const next = parent(root);
+    if (next === undefined) break;
+    root = next;
+  }
+  return root;
+}
+
+/** What crosses into the doer's hands, including the contents of anything carried. */
+// package-export
+export function inventoryMove(action: MobilityAction, carries: (id: ObjectId) => boolean) {
+  switch (action.kind) {
+    case "placeInContainer":
+      if (!carries(action.containerId)) return "put";
+      break;
+    case "pickup":
+    case "removeFromContainer":
+      break;
+    default:
+      return undefined;
+  }
+  return carries(action.objectId) ? "repack" : "take";
+}
+
 type Rule = MobilityAction["kind"] | "moveWithinSpace";
 interface Binding {
   readonly policyId: string;
