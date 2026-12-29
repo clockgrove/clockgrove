@@ -3,10 +3,14 @@
 // test-claim: Only the owner can inspect a witness's evidence and regard for recognized players.
 // test-reason: Guest actions and owner inspection share a running Worker and PostgreSQL world.
 
-import { decodeResidentBeliefs } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import {
+  decodeBrowserScope,
+  decodeOpaqueId,
+  WorldClient,
+} from "../../../packages/client/src/index.js";
 import { adminSql } from "./admin-sql.js";
-import { guestWorlds, journalOf, poster } from "./guest-shared-world.js";
+import { guestWorlds, poster } from "./guest-shared-world.js";
 
 it("audits the owner's read of a witness's beliefs and regard", async ({ onTestFinished }) => {
   const town = await (await guestWorlds(onTestFinished))("inspection", true, undefined, {
@@ -15,7 +19,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     policy: { livingOnly: true },
   });
   const { world, call } = town;
-  const { read } = journalOf(town);
+
   const actorId = "beacon.master";
   const inspect = (token: string) =>
     poster(world.origin)(
@@ -38,10 +42,15 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   const denied = await inspect(world.player.credential);
   expect(denied.status).toBe(403);
   expect(await denied.text()).not.toContain(player.personaId);
-  const response = await inspect(world.owner.credential);
-  const body = await response.json();
-  expect(response.status, JSON.stringify(body)).toBe(200);
-  const view = decodeResidentBeliefs(body);
+  const view = await new WorldClient(world.origin).inspectResidentBeliefs(
+    async () => world.owner.credential,
+    {
+      version: 1,
+      ...decodeBrowserScope(world.scope),
+      actorId: decodeOpaqueId(actorId, "ObjectId"),
+    },
+    new AbortController().signal,
+  );
   const name = "Guest " + player.personaId.slice(14, 20);
   const shoved = view.beliefs.filter((b) => b.revision.proposition.relation === "shoved");
   expect(shoved).toMatchObject([
@@ -51,7 +60,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
         confidence: 9000,
         deed: { source: "seen", doer: { personId: player.personaId } },
       },
-      perceptions: [{ modality: "sight" }],
+      perceptions: [{ modality: "sight", eventType: "visitor.use" }],
     },
   ]);
   expect(view.regard).toContainEqual(
@@ -64,9 +73,11 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   );
   expect(JSON.stringify(view)).not.toContain(other.personaId);
   expect(
-    await read(
-      "SELECT principal_id,decision,reason_code FROM clockgrove.inspector_accesses WHERE subject='decision-cognition' AND entry_id=$1 ORDER BY access_id",
-      [JSON.stringify(["resident", actorId])],
+    JSON.parse(
+      await adminSql(
+        town.fixture!.environment,
+        `SELECT json_agg(json_build_object('principal_id',principal_id,'decision',decision,'reason_code',reason_code) ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='decision-cognition' AND entry_id='["resident","beacon.master"]'`,
+      ),
     ),
   ).toMatchObject([
     { principal_id: world.owner.principalId, decision: "deny" },
