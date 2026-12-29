@@ -34,6 +34,8 @@ function guidance(test, read) {
     score = 0;
   for (const number of new Set([test.issue, test.pr])) {
     if (!Number.isSafeInteger(number) || number < 1) continue;
+    // Prefer the requesting issue over the PR proof table.
+    if (score >= 2) break;
     const body = read(number)?.body ?? "";
     const acceptance = body
       .split(/^##+\s+(?:Acceptance(?: criteria)?|What must be true)\s*$/imu)[1]

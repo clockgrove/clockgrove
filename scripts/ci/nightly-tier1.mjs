@@ -104,6 +104,9 @@ function failures() {
       "--dir",
       directory,
     ]);
+    // gh may flatten a single matching artifact.
+    if (existsSync(path.join(directory, "timings.json")))
+      return failedTests([JSON.parse(readFileSync(path.join(directory, "timings.json"), "utf8"))]);
     for (const folder of readdirSync(directory)) {
       if (!folder.startsWith(`test-timings-tier1-${id}-${attempt}-`)) continue;
       const artifact = JSON.parse(
@@ -135,8 +138,7 @@ function write(method, suffix, body) {
   );
 }
 const github = {
-  alert: () =>
-    api("issues?labels=tier1-red&state=open", "map(select(.pull_request == null)) | first // null"),
+  alert: () => api("issues?labels=tier1-red&state=open", "map(select(.pull_request == null))")[0],
   read: (number) => api(`issues/${number}`),
   context(number) {
     try {
@@ -171,14 +173,16 @@ function main(mode) {
     GITHUB_RUN_ATTEMPT,
     RUN_URL,
     TESTED_SHA = GITHUB_SHA,
-    RESULT,
+    RESULT = "failure",
     VERIFICATION,
   } = process.env;
   assert.equal(GITHUB_REPOSITORY, CLOCKGROVE_REPOSITORY);
   assert.equal(GITHUB_REF, "refs/heads/main");
   if (mode === "pending") {
     const alert = github.alert();
-    if (ready(alert, github.read)) console.log(Buffer.from(alert.body).toString("base64"));
+    // A queued schedule may predate the last repair. Let the next tick take it.
+    if (ready(alert, github.read) && api("branches/main", "{sha:.commit.sha}").sha === GITHUB_SHA)
+      console.log(Buffer.from(alert.body).toString("base64"));
     return;
   }
   if (mode === "trace") {
@@ -206,7 +210,7 @@ function main(mode) {
   }
   reconcile(
     {
-      sha: TESTED_SHA,
+      sha: /^[a-f0-9]{40}$/u.test(TESTED_SHA) ? TESTED_SHA : GITHUB_SHA,
       result: RESULT,
       url: RUN_URL,
       attempt: GITHUB_RUN_ATTEMPT,

@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 12
+// test-seconds: 8
 // test-claim: A failed main journey traces through Git and Vitest to independent repairs and closes only after automatic verification.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { ready, reconcile } from "../../scripts/ci/tier1-repair.mjs";
-import { diagnose, failedTests, history, trace } from "../../scripts/ci/tier1-trace.mjs";
+import { diagnose, failedTests, history, replay, trace } from "../../scripts/ci/tier1-trace.mjs";
 
 it("traces recorded runs, launches repairs together, retries survivors and closes on green", () => {
   const root = mkdtempSync(path.join(tmpdir(), "recorded-main-"));
@@ -110,8 +110,10 @@ it("traces recorded runs, launches repairs together, retries survivors and close
     expect(issues[3].body).toContain("clock");
     expect(issues[3].body).not.toContain("lantern light");
     github.update(4, completed);
+    const repaired = commit("Repair (#43)\n\nCloses #4", true);
+    expect(replay(root, { file, name })).toBe("passed");
     const passed = {
-      sha: commit("Repair (#43)", true),
+      sha: repaired,
       result: "success",
       url: "runs/54",
       attempt: 1,
