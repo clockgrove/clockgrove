@@ -115,8 +115,8 @@ export interface PrivateWorldsPort {
     context: TrustedExecutionContext,
     worldId: string,
     kind: EnteredWorld["as"],
-    invitation: string,
-  ): Promise<"invited" | "refused" | "one">;
+    invitation: string | null,
+  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
   configure(context: TrustedExecutionContext, worldId: string, rule: WorldStartRule): Promise<void>;
 }
 
@@ -310,13 +310,16 @@ function newInvitation(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 }
 
+const validUntil =
+  "No time limit. It ends when replaced or withdrawn, when a player is removed, or when this world ends.";
+
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   list: [],
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
-  invite: ["kind"],
+  invite: ["kind", "withdraw"],
   rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
 };
 
@@ -445,7 +448,7 @@ export async function privateWorldAnswer(
       const invitation = newInvitation();
       if ((await port.invite(context, entered.worldId, "play", invitation)) !== "invited")
         return answer(200, inside(entered));
-      return answer(200, { ...inside(entered), invitation });
+      return answer(200, { ...inside(entered), invitation, validUntil });
     } catch (error) {
       if (error instanceof ProvisioningCaseConflictError)
         return change
@@ -489,12 +492,16 @@ export async function privateWorldAnswer(
   }
   if (action === "invite") {
     const kind = choice(fields.kind ?? "play", ["play", "watch"] as const, "kind");
-    const invitation = newInvitation();
+    if (fields.withdraw !== undefined && typeof fields.withdraw !== "boolean")
+      throw new ContractDecodeError("withdraw", "expected a boolean");
+    const invitation = fields.withdraw ? null : newInvitation();
     const invited = await port.invite(context, scope.worldId, kind, invitation);
     if (invited === "refused") return leaderRefusal("not-yours", "You cannot invite others here.");
     if (invited === "one")
       return refuse(409, "one-person", "This world was started for one person alone.");
-    return answer(200, { kind, invitation });
+    return invited === "withdrawn"
+      ? answer(200, { kind, withdrawn: true })
+      : answer(200, { kind, invitation, validUntil });
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),

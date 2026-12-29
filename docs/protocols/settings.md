@@ -32,7 +32,7 @@ The SDK exports decodeSettingsView, decodeDeliveryConsentView and decodeActorMut
 
 Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](media-desk.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private games have [the same choices](private-games/media.md).
 
-For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. For the packaged CLI, [install the optional media peers](../../packages/world-toolchain/README.md) alongside Wrangler.
+For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. The packaged CLI fetches its matching factory when you enable media.
 
 For paid media, use this example as the value of `mediaFactory`. Review all prices before enabling it. Amounts are millionths of a US dollar. Supply `VERCEL_AI_GATEWAY_API_KEY` as an environment secret declared for `runtime/model-gateway`. In the reusable GitHub deploy workflow pass it as `AI_GATEWAY_API_KEY`. Locally save the same JSON without `maxInstances` in [a style file](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style), set the key and pass `--media-file style.json` and `--spend-cap` in dollars for the session.
 

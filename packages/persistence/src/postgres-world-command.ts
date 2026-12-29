@@ -126,8 +126,10 @@ import {
   admitVisitor,
   holdMediaWriting,
   lockedGoneThing,
+  parentCut,
   placeBrought,
   readGameTable,
+  readMarks,
   visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
@@ -567,6 +569,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             throw new AuthorizationRefusedError("removal refused");
           return player;
         };
+        const permanent = permanentDeparture(request.command);
+        const giveUpReturn = async (departing: boolean) => {
+          const { worldId, timelineId } = request.command.target;
+          const tenantId = request.authorization.tenantId;
+          if (!departing) await holdLine(this.client, { tenantId, timelineId });
+          const { rows } = await this.client.query(
+            "SELECT clockgrove.give_up_return($1,$2,$3,$4) AS allowed",
+            [tenantId, worldId, timelineId, departing],
+          );
+          if (!(rows[0] as { allowed: boolean }).allowed)
+            throw new AuthorizationRefusedError("permanent departure refused");
+        };
+        if (permanent) await giveUpReturn(false);
         const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
@@ -924,6 +939,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             locked.document.state.visitors?.filter(
               (body) => body.standing && "instruction" in body.standing,
             ) ?? [];
+          if (
+            !admitted.marks &&
+            visitorPolicy?.games?.some(
+              (game) => game.turns?.characters?.length && game.turns.acts.includes("write"),
+            )
+          ) {
+            admitted = {
+              ...admitted,
+              marks: await readMarks(
+                this.client,
+                place,
+                physicalBranch ? await parentCut(this.client, place) : undefined,
+              ),
+            };
+          }
           const asked = PlaceVisitors.asked(
             request,
             caller,
@@ -1337,6 +1367,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         if (request.writing !== undefined && append.outcome === "committed")
           await holdMediaWriting(this.client, request, request.writing);
+        if (append.outcome === "committed")
+          for (const writing of append.residentWritings ?? [])
+            await holdMediaWriting(this.client, request, writing);
         const appendCommand = () =>
           queryInParts(
             this.client,
@@ -1379,6 +1412,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ],
           );
         }
+        if (permanent && append.outcome === "committed") await giveUpReturn(true);
         if (removing) {
           if (append.outcome !== "committed") throw new AuthorizationRefusedError("leave refused");
           await removal(removing);
@@ -2136,4 +2170,12 @@ export async function readFatalQuestion(
     yes: { kind: "fatal" as const, confirm: text(row, "command_id") },
     no: "Leave the step unconfirmed.",
   };
+}
+
+/** A permanent departure needs the membership lock and revocation in the leave transaction. */
+export function permanentDeparture(command: JournalExecuteRequest["command"]) {
+  return (
+    command.type === "visitor.leave" &&
+    (command.payload as { permanent?: unknown } | null)?.permanent === true
+  );
 }

@@ -164,6 +164,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       "scripts/check-test-budget.mjs",
       "packages/world-toolchain/release/pack.mjs",
       "packages/world-toolchain/package.json",
+      "apps/media-factory/package.json",
       "packages/client/package.json",
       "packages/create-clockgrove/package.json",
       "package.json",
@@ -214,16 +215,21 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     await put(helper, "export default {};");
     await put(local, "{}");
     // Only the generator embeds the selected toolchain. The client never changes.
-    for (const name of ["client", "create-clockgrove"])
+    for (const name of ["client", "create-clockgrove", "media-factory"])
       await put(
-        `packages/${name}/release/pack.mjs`,
+        name === "media-factory"
+          ? "scripts/ci/media-factory-pack.mjs"
+          : `packages/${name}/release/pack.mjs`,
         `
         import { execFileSync } from "node:child_process";
         import { createHash } from "node:crypto";
         import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
         const [, , output, toolchain] = process.argv;
-        const { name, version, repository } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+        const source = import.meta.filename.endsWith("media-factory-pack.mjs") ? "../../apps/media-factory/package.json" : "../package.json";
+        const { name, version, repository } = JSON.parse(readFileSync(new URL(source, import.meta.url)));
         const manifest = { name, version, repository };
+        if (name === "@clockgrove/media-factory")
+          manifest.clockgroveRevision = execFileSync("git", ["rev-parse", "HEAD"], {encoding:"utf8"}).trim();
         mkdirSync(output + "/package", { recursive: true });
         if (toolchain) {
           copyFileSync(toolchain, output + "/package/toolchain.tgz");
@@ -243,7 +249,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       import childProcess from "node:child_process";
       import { syncBuiltinESMExports } from "node:module";
       const releases = new Map();
-      for (const dir of ["initial", "deploy", "docs", "local", "config"]) {
+      for (const dir of ["initial", "deploy", "docs", "local", "config", "helper"]) {
         if (dir === process.argv[3]) break;
         for (const entry of JSON.parse(readFileSync(dir + "/release.json")))
           releases.set(entry.name, { ...entry, path: process.cwd() + "/" + dir + "/" + entry.file });
@@ -279,6 +285,11 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     await put("scripts/ci/deploy.mjs", "export const disposable = true;");
     const revision = commit("scripts/ci/deploy.mjs");
     expect(await build("deploy")).toEqual([
+      {
+        name: "@clockgrove/media-factory",
+        version: "0.2.0",
+        file: "clockgrove-media-factory-0.2.0.tgz",
+      },
       { name: "clockgrove", version: "0.2.0", file: "clockgrove-0.2.0.tgz" },
       { name: "create-clockgrove", version: "0.2.0", file: "create-clockgrove-0.2.0.tgz" },
     ]);
@@ -297,14 +308,43 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     await put(config, 'import settings from "./settings"; export default { ...settings };');
     commit(config);
     expect(await build("config")).toEqual([
+      {
+        name: "@clockgrove/media-factory",
+        version: "0.3.0",
+        file: "clockgrove-media-factory-0.3.0.tgz",
+      },
       { name: "clockgrove", version: "0.3.0", file: "clockgrove-0.3.0.tgz" },
       { name: "create-clockgrove", version: "0.3.0", file: "create-clockgrove-0.3.0.tgz" },
     ]);
     await put(helper, 'export default { test: { name: "kernel" } };');
     commit(helper);
     expect(await build("helper")).toEqual([
+      {
+        name: "@clockgrove/media-factory",
+        version: "0.4.0",
+        file: "clockgrove-media-factory-0.4.0.tgz",
+      },
       { name: "clockgrove", version: "0.4.0", file: "clockgrove-0.4.0.tgz" },
       { name: "create-clockgrove", version: "0.4.0", file: "create-clockgrove-0.4.0.tgz" },
+    ]);
+    // An archive-only change needs a new pin even when deploy inputs stayed the same.
+    const packer = "scripts/ci/media-factory-pack.mjs";
+    await put(
+      packer,
+      (await readFile(file(packer), "utf8")).replace(
+        "const manifest = { name,",
+        "const manifest = { description: 'new factory', name,",
+      ),
+    );
+    commit(packer);
+    expect(await build("factory")).toEqual([
+      {
+        name: "@clockgrove/media-factory",
+        version: "0.5.0",
+        file: "clockgrove-media-factory-0.5.0.tgz",
+      },
+      { name: "clockgrove", version: "0.5.0", file: "clockgrove-0.5.0.tgz" },
+      { name: "create-clockgrove", version: "0.5.0", file: "create-clockgrove-0.5.0.tgz" },
     ]);
     // The digest follows a contract's meaning at the commit, not its text or the checkout.
     const contract = "packages/contracts/src/channels.ts";

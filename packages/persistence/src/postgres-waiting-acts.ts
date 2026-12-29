@@ -37,6 +37,8 @@ export interface WaitedAct {
   readonly commandId: CommandId;
   readonly act: string;
   readonly takes: bigint;
+  /** The journal's original command, only for an act that committed. */
+  readonly commandBytes?: Uint8Array;
   /** What came of it: its receipt or refusal; undefined while it waits. */
   readonly settled?:
     | { readonly refusal: WaitingActRefusal }
@@ -170,9 +172,9 @@ export async function readWaitedActs(
 ): Promise<readonly WaitedAct[]> {
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `SELECT command_id, act, takes, refusal, status, result, attribution FROM (
+      `SELECT command_id, act, takes, refusal, status, result, attribution, command_bytes FROM (
          SELECT waited.command_id, waited.act, waited.takes::text AS takes, waited.refusal,
-                waited.place, receipt.status, receipt.result, receipt.attribution,
+                waited.place, receipt.command_bytes, receipt.status, receipt.result, receipt.attribution,
                 row_number() OVER (PARTITION BY receipt.status = 'committed'
                                    ORDER BY waited.place DESC) AS nth
            FROM clockgrove.waiting_acts AS waited
@@ -204,6 +206,8 @@ export async function readWaitedActs(
       act: text(row, "act"),
       takes: BigInt(text(row, "takes")),
       ...(settled && { settled }),
+      ...(row.status === "committed" &&
+        row.command_bytes instanceof Uint8Array && { commandBytes: row.command_bytes }),
     };
   });
 }
