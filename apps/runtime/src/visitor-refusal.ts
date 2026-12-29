@@ -32,14 +32,15 @@ export function refusalHistory(
     if (!trial || !personaId || !worldMembershipId || context.callerKind !== "person") return;
     const [partitionId, through, possible] = trial;
     const authorization = worldAuthorization(context);
-    const { looked, consumed } = await guestScenePosition(client, authorization, {
+    const { looked, consumed, watchedFrom } = await guestScenePosition(client, authorization, {
       ...scope,
       partitionId,
       personaId,
       worldMembershipId,
     });
-    const after = looked !== null && (consumed === null || looked > consumed) ? looked : consumed;
-    if (after === null || after >= through) return;
+    if (looked === null && consumed === null) return;
+    // A look advances delivery, but doesn't undo what made this act impossible.
+    const after = watchedFrom ?? 0n;
     const stored = await reader.hydrate(authorization, scope);
     if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
     let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;

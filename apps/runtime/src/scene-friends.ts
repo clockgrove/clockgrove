@@ -1,3 +1,4 @@
+import type {DamageEffects} from "@clockgrove/kernel";
 import {
   decodeVisitorSense,
   type FasteningPayload,
@@ -16,7 +17,7 @@ import {
   type VisitorUsePayload,
   visitorOf,
 } from "@clockgrove/application";
-import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   giftFact,
   type HoldFact,
@@ -92,6 +93,13 @@ export function claimedThing(payload: unknown) {
   return pass?.action === "own-pass" && pass.by === "claim" ? pass.objectId : undefined;
 }
 
+function brokenDrop(event: StoredEvent) {
+  const {action, damage} = event.payload as MobilityPayload;
+  return action.kind === "drop" && damage && (decodeCanonicalNode(damage) as DamageEffects).changes.some(
+    change => change.objectId === action.objectId && change.to === "broken" && change.how === "fall"
+  );
+}
+
 /** A committed act with a resolved thing, never a command's guessed name or a lock id. */
 export function thingAct(
   event: StoredEvent,
@@ -128,6 +136,8 @@ export function thingAct(
     }
     case VISITOR_MOBILITY: {
       const { barTarget, spaceId, action, asked } = event.payload as MobilityPayload;
+      if (!asked && action.kind === "drop" && brokenDrop(event))
+        return act(action.objectId, spaceId, "dropped and broke", "drops and breaks");
       if (!asked && barTarget && action.kind === "drop")
         return act(barTarget, spaceId, "barred", "bars", action.objectId);
       return;
@@ -156,6 +166,7 @@ export function thingAct(
         | VisitorUsePayload
         | { use: "hit"; targetId: string; spaceId: string; asked?: never; condition?: never };
       if (asked || !use) return;
+      if (use === "shove") return act(targetId, spaceId, "shoved", "shoves");
       if (use === "tear") return act(targetId, spaceId, "tore up", "tears up");
       if (
         condition?.broken ||
@@ -261,6 +272,12 @@ export async function describeHandling(
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
   const who = resident ? handlingName(resident) : person(actor).name;
+  if (event.type === VISITOR_REFEREE) {
+    const { transition } = (event.payload as VisitorRefereePayload).effect;
+    if (!transition?.condition?.broken || transition.spaceId !== here) return;
+    const item = await shown(transition.targetId);
+    return {text: `${who} breaks ${handlingName(item)}.`, targetId:item?.id};
+  }
   if (event.type === VISITOR_USE) {
     const act = await visibleUse(event.payload, here, who, shown, person);
     return act && { ...act, resident: resident?.id };
@@ -377,7 +394,7 @@ export async function describeHandling(
       ) {
         return { text: `${who} fits ${what} into place.`, targetId, resident: resident?.id };
       }
-      return { text: `${who} drops ${what}.`, targetId, resident: resident?.id };
+      return { text: `${who} drops ${what}.${brokenDrop(event) ? " It breaks." : ""}`, targetId, resident: resident?.id };
     case "placeInContainer": {
       const box = await shown(action.containerId);
       return {

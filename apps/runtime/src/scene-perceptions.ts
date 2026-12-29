@@ -12,6 +12,7 @@ import {
   decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
+  type FasteningPayload,
   gameEndingOf,
   installedWorldBehaviorPack,
   type MobilityPayload,
@@ -26,6 +27,7 @@ import {
   VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
+  VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
@@ -734,7 +736,7 @@ function noteHandling(
   };
   if (event.type === VISITOR_SENSE) {
     const fact = decodeVisitorSense(event);
-    if (fact.kind === "light-changed") handled(fact.objectId, fact.burning ? "lit" : "put out");
+    if (fact.kind === "light-changed" && !fact.asked) handled(fact.objectId, fact.burning ? "lit" : "put out");
   }
   if (event.type === VISITOR_MOBILITY) {
     const { action, asked, fitPart, acceptedGiftId } = event.payload as MobilityPayload;
@@ -2136,10 +2138,10 @@ export async function readScenePerceptions(
       element &&
       actingPersona === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
-    if (visitors && !media && (boundary || (element && !ownContact))) {
+    if (visitors && !media && (boundary || (element && (!ownContact || handled)))) {
       const outcomes = elementOutcomes(before, at, element, boundary, exposure?.exposures);
       const light = element || outcomes.length ? illumination() : undefined;
-      let remainingLight = element && light && (await sees()) ? light : undefined;
+      let remainingLight = element && !ownContact && light && (await sees()) ? light : undefined;
       let canSee: boolean | undefined;
       for (const result of outcomes) {
         const id = result.subject;
@@ -2176,6 +2178,11 @@ export async function readScenePerceptions(
           thing.heldBy.personaId === personaId &&
           (await bodySensesOf()).includes("touch");
         const item = (visible || touching) && (await shownThing(world, visitor, id, true));
+        if (ownContact && element) {
+          if (item && result.flame !== undefined)
+            handled?.(event,item,result.flame ? "You lit" : "You put out");
+          continue;
+        }
         const who = element && actingPersona && item ? person(actingPersona) : undefined;
         const description = item
           ? touching && result.touch
@@ -2231,6 +2238,7 @@ export async function readScenePerceptions(
       event.type === VISITOR_SENSE ||
       claim ||
       event.type === VISITOR_FASTENING ||
+      event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE
     ) {
       // Sight can identify the latch. Hearing is a separate decision at the event cut.
@@ -2258,7 +2266,7 @@ export async function readScenePerceptions(
             (event.payload as { damage?: unknown }).damage
           ) &&
           !(
-            (event.type === VISITOR_SENSE || event.type === VISITOR_USE) &&
+            (event.type === VISITOR_SENSE || event.type === VISITOR_USE || event.type === VISITOR_MOBILITY) &&
             (event.payload as { asked?: string }).asked
           )
         )
@@ -2281,6 +2289,23 @@ export async function readScenePerceptions(
         const visible = await seesChange(light);
         const show = async (id: string) =>
           (await shownThing(at, visitor, id)) ?? shownThing(entry.before, visitor, id);
+        // Only the side with the brace sees it shift. A crash through a way
+        // doesn't identify the person on the other side.
+        if (visible && event.type === VISITOR_FASTENING) {
+          const {displaced} = event.payload as FasteningPayload;
+          for (const id of displaced ?? []) {
+            if (findEntity(entry.before.entities,id)?.spaceId !== spaceId) continue;
+            const item = await show(id);
+            if (!item) continue;
+            const description = `${handlingName(item)} shifts aside as the way is forced open.`;
+            request.guestEvidence?.changed?.(description,[item.id]);
+            await emit(event.partitionSequence,event,"handling",{
+              protocolVersion:1,type:"perception",cursor:position(event.partitionSequence),
+              resolverVersion:"visitor-handling@1",reasonCode:"space-contents",modality:"sight",
+              simulationTime:event.simulationTime,spaceId,detailLevel:"full",description,targetId:item.id,
+            });
+          }
+        }
         const act =
           visible &&
           (await describeHandling(
