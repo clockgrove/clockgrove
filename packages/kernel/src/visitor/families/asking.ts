@@ -176,7 +176,7 @@ export function decideAskedAct(
     const denied = exitDenial(state, spaceId, exit, carried, {
       person,
       who,
-      burning: senses?.burning,
+      ...(senses && { burning: senses.burning }),
     });
     if (denied) return unable(denied.reason);
     const laden = withContents(state.entities, [characterId, ...carried]).size > 1;

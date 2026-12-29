@@ -31,7 +31,7 @@ async function hall() {
             },
       ),
       entities: policy.entities.map((item) =>
-        item.id === keeper ? { ...item, manner: { heeds: ["go", "lift"] } } : item,
+        item.id === keeper ? { ...item, manner: { heeds: ["go", "lift", "take"] } } : item,
       ),
       mobility: {
         ...policy.mobility!,
@@ -83,12 +83,15 @@ it("explains missing help to the asker and lets the keeper take a steadied rope"
 
 it("checks the keeper's own hands on request", async () => {
   const { world, request } = await hall();
-  expect(
-    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } }))
-      .code,
-  ).toBeUndefined();
   const reason = "The keeper cannot take forge. Bring the hammer.";
   expect((await request("forge")).refusal).toMatchObject({ code: "declined", reason });
+  const took = await world.act("ada", "visitor.ask", {
+    characterId: keeper,
+    action: { kind: "take", objectId: hammer },
+  });
+  expect(took.refusal).toBeUndefined();
+  expect((await request("forge")).refusal).toBeUndefined();
+  for (const id of [keeper, hammer]) expect(world.thing(id)?.spaceId).toBe(to);
 });
 
 it("names the bearer missing the piece and moves both with help on the rope", async () => {
@@ -111,4 +114,29 @@ it("names the bearer missing the piece and moves both with help on the rope", as
   expect((await go("rope")).types).toContain("lift.carried");
   for (const id of [keeper, chest, hammer]) expect(world.thing(id)?.spaceId).toBe(to);
   expect(world.body("ada")?.spaceId).toBe(to);
+});
+
+it("refuses a second visitor without the piece whichever bearer leads", async () => {
+  const { world } = await hall();
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } }))
+      .code,
+  ).toBeUndefined();
+  await world.play(["ada", { kind: "lift", objectId: chest, personId: PLAYERS.bo }]);
+  const raised = await world.play([
+    "bo",
+    { kind: "accept", help: "lift", objectId: chest, personId: PLAYERS.ada },
+  ]);
+  expect(raised.types).toContain("lift.raised");
+  expect((await world.act("ada", "visitor.move", { exit: "forge" })).refusal).toMatchObject({
+    code: "state-condition",
+    reason: "Whoever lifts with you cannot take forge. Bring the hammer.",
+  });
+  expect((await world.act("bo", "visitor.move", { exit: "forge" })).refusal).toMatchObject({
+    code: "state-condition",
+    reason: "Bring the hammer.",
+  });
+  for (const player of ["ada", "bo"] as const)
+    expect(world.body(player)?.spaceId).toBe("beacon.hall");
+  expect(world.thing(chest)?.spaceId).toBe("beacon.hall");
 });

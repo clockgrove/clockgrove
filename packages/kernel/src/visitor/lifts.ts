@@ -623,7 +623,7 @@ export function decideLiftCarried(
     const denied = exitDenial(state, from, wayOn(map) ?? exit, heldIn(current, person), {
       person,
       crossing: bearers,
-      who: own ? undefined : who,
+      ...(!own && { who }),
     });
     if (denied) return refuse(denied.code, denied.reason);
     const roles = [...(own ? lifter.roles : [])];
