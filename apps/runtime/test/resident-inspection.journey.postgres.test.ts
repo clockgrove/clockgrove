@@ -12,7 +12,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   const town = await (await guestWorlds(onTestFinished))("inspection", true, undefined, {
     steadyWeather: true,
     tellDeeds: true,
-    policy: { actLengths: { pickup: 0 } },
+    policy: { livingOnly: true },
   });
   const { world, call } = town;
   const { read } = journalOf(town);
@@ -20,15 +20,14 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   const inspect = (token: string) =>
     poster(world.origin)(
       "/v1/runtime/residents/beliefs",
-      { version: 1, ...world.scope, spaceId: "beacon.hall", actorId },
+      { version: 1, ...world.scope, actorId },
       token,
     );
   const player = (await call("shared_join")).value;
   const other = (await call("shared_join")).value;
-  const { value } = await call("shared_carry", {
+  const { value } = await call("play_act", {
     token: player.token,
-    act: "pickup",
-    thingId: "beacon.hammer",
+    action: { kind: "shove", characterId: actorId },
   });
   expect(value.outcome).toMatchObject({ status: "committed" });
   expect((await inspect(world.owner.credential)).status).toBe(403);
@@ -44,13 +43,13 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   expect(response.status, JSON.stringify(body)).toBe(200);
   const view = decodeResidentBeliefs(body);
   const name = "Guest " + player.personaId.slice(14, 20);
-  const took = view.beliefs.filter((b) => b.revision.proposition.relation === "took");
-  expect(took).toMatchObject([
+  const shoved = view.beliefs.filter((b) => b.revision.proposition.relation === "shoved");
+  expect(shoved).toMatchObject([
     {
       words: expect.stringContaining(name),
       revision: {
         confidence: 9000,
-        deed: { source: "seen", thingId: "beacon.hammer", doer: { personId: player.personaId } },
+        deed: { source: "seen", doer: { personId: player.personaId } },
       },
       perceptions: [{ modality: "sight" }],
     },
@@ -59,8 +58,8 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     expect.objectContaining({
       personId: player.personaId,
       name,
-      response: "refuse",
-      wrongs: [took[0]!.revision.beliefId],
+      response: "avoid",
+      wrongs: [shoved[0]!.revision.beliefId],
     }),
   );
   expect(JSON.stringify(view)).not.toContain(other.personaId);

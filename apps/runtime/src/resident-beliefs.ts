@@ -71,14 +71,20 @@ export class PostgreSqlResidentBeliefsInspector {
       const {
         document: { state },
       } = await this.reader.hydrate(authorization, scope);
-      if (!state.entities.some((e) => e.objectId === actorId && e.spaceId === scope.spaceId))
-        throw new DecisionNotFoundError();
-      const { perception } = new PostgreSqlCommandOwner(
+      const { perception, behavior } = new PostgreSqlCommandOwner(
         this.client,
         undefined,
         undefined,
         this.reader,
       ).behaviorPorts(authorization, scope);
+      // A single-partition world journals every room under its one scope.
+      const resident = state.entities.find((e) => e.objectId === actorId);
+      if (
+        !resident ||
+        ((await behavior.behaviorFor()).policy.places !== undefined &&
+          resident.spaceId !== scope.spaceId)
+      )
+        throw new DecisionNotFoundError();
       const senses = await perception.policyFor();
       const policy = (await perception.relationshipPolicyFor()) ?? DEFAULT_RELATIONSHIP_POLICY;
       const { beliefs, relationships, episodes } = await new PostgreSqlDecisionCognitionReader(
