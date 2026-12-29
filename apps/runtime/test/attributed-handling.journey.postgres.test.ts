@@ -29,7 +29,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
         livingOnly: true,
         notebook: true,
         game: { fire: true },
-        actLengths: { pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
+        actLengths: { move: 0, ask: 0, pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
         entities: entities.map((item) =>
           item.id === hammer
             ? { ...item, light: true }
