@@ -37,7 +37,7 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   digest and issue time are stored. `validUntil` explains that there is no time limit. Replacement,
   withdrawal, removal or the end of the world ends it. The leader can send `withdraw: true` for
   that kind without issuing another. People already admitted stay.
-- A player can send `permanent: true` on `visitor.leave` to give up return rights across all places.
+- A player can send `permanent: true` on `visitor.leave` to give up return rights across all places. Another player must remain to lead.
   Even with `anyone`, only a play invitation issued after departure admits that person again.
   Their token still identifies them when presenting the new invitation.
 - Only the leader may invite or remove another player by persona id. The starter leads until leaving.

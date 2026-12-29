@@ -195,9 +195,9 @@ CREATE INDEX events_player_join_idx ON clockgrove.journal_events
   (tenant_id,timeline_id,principal_id,journal_position)
   WHERE event_type='VisitorTransition' AND payload->>'kind'='joined';
 
-CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
-RETURNS TABLE(id text, name text, self boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+CREATE FUNCTION clockgrove.world_leader_candidates(t text, w text, tl text)
+RETURNS TABLE(principal_id text, persona_id text, player_name text, starter boolean, latest bigint)
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
   WITH members AS (
     SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id,
            m.principal_id, m.membership_id, m.persona_id
@@ -224,7 +224,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       OFFSET 0
     ) e
     ORDER BY body.identity->>0, e.journal_position DESC
-  ), players AS MATERIALIZED (
+  )
     SELECT m.principal_id, m.persona_id,
       (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName') AS player_name,
       m.principal_id=k.person_id AND arrival.first IS NOT DISTINCT FROM arrival.latest AS starter,
@@ -245,6 +245,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       AND ((m.principal_id=k.person_id AND arrival.latest IS NULL) OR b.crossing
         OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
           WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.world_leader_candidates(text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
+RETURNS TABLE(id text, name text, self boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH players AS MATERIALIZED (
+    SELECT * FROM clockgrove.world_leader_candidates(t,w,tl)
   )
   -- Only players learn the leader's public identity. Never return the roster.
   SELECT persona_id, coalesce(player_name,persona_id), principal_id=clockgrove.runtime_principal_id()
@@ -415,6 +423,11 @@ BEGIN
       AND person NOT LIKE 'system:%'
     FOR UPDATE OF m;
   IF NOT FOUND THEN RETURN false; END IF;
+  -- A watcher or a player who can return but has left cannot invite anyone back.
+  IF NOT EXISTS (
+    SELECT FROM clockgrove.world_leader_candidates(t,w,tl) candidate
+    WHERE candidate.principal_id <> person
+  ) THEN RETURN false; END IF;
   IF departing THEN
     UPDATE clockgrove.world_memberships m SET revoked_at=clock_timestamp(), banned_at=statement_timestamp(),
            roles=array_append(m.roles,'player-left')

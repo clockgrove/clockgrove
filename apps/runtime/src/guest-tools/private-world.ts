@@ -172,7 +172,7 @@ defineSharedTool<{
   name: "shared_leave",
   commands: ["visitor.leave", "visitor.stand"],
   description:
-    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back unless you set permanent: true in a private world. Then only a new play invitation lets you return. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
+    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back unless you set permanent: true in a private world. Another player must remain to lead. Then only a new play invitation lets you return. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
   properties: {
     token: text,
     stepOut: { type: "boolean" },

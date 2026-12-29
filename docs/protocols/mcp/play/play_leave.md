@@ -5,7 +5,7 @@
 `play_leave {permanent?, stepOut?, peer?, follow?}`
 
 Normally `play_join` with the same token brings you back. Set `permanent: true` to leave a private
-world for good. To return, present a new play invitation issued after you left.
+world for good. Another player must remain to lead. To return, present a new play invitation issued after you left.
 Use `stepOut` separately for a pause.
 
 ## Stepping out while play moves time
