@@ -2,7 +2,8 @@
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
-import { crossingHelpDenial } from "../together.js";
+import { crossingHelpDenial, wayHelpDenial } from "../together.js";
+import { visitorsOf } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import {
@@ -187,11 +188,56 @@ export function moveDenial(
     .find(({ id }) => id === moved.fromSpaceId)
     ?.exits.find(({ name }) => name === moved.exit);
   if (!exit) return;
-  if (exit.way?.emptyHanded && (inventory.length || borneBy(state, person, moved.fromSpaceId)))
-    return { code: "state-condition", reason: "You must carry nothing to go that way." };
-  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, person);
-  if (denied) return denied;
-  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
-    return { code: "state-condition", reason: exit.requires.reason };
+  return exitDenial(state, moved.fromSpaceId, exit, inventory, { person, burning: senses.burning });
+}
+
+/** Judge one walker's own hands and support. Unattended routes cannot count on a helper. */
+export function exitDenial(
+  state: WorldState,
+  from: string,
+  exit: CarryingMap["spaces"][number]["exits"][number],
+  inventory: readonly string[],
+  walker?: {
+    readonly person: Holder;
+    readonly crossing?: readonly Holder[];
+    readonly burning?: readonly string[];
+    readonly who?: string;
+  },
+) {
+  const who = walker?.who;
+  if (
+    exit.way?.emptyHanded &&
+    (inventory.length || (walker && borneBy(state, walker.person, from)))
+  )
+    return {
+      code: "state-condition",
+      reason: `${who ?? "You"} must carry nothing to go that way.`,
+    };
+  const denied = walker
+    ? crossingHelpDenial(state, from, exit, walker.person, walker.crossing)
+    : wayHelpDenial(exit);
+  if (denied) {
+    if (!who) return denied;
+    const reason =
+      denied.code === "out-of-reach"
+        ? `${who} needs a leg up to take ${exit.name}.`
+        : `${who} needs someone to steady ${exit.name}.`;
+    return { code: denied.code, reason };
+  }
+  if (
+    exit.requires &&
+    !meetsExitRequirement(
+      state,
+      inventory,
+      walker?.burning ?? visitorsOf(state).burning(),
+      exit.requires,
+    )
+  )
+    return {
+      code: "state-condition",
+      reason: who
+        ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
+        : exit.requires.reason,
+    };
   return undefined;
 }

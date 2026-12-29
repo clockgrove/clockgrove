@@ -34,7 +34,7 @@ import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
 import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
 import { visitorItemById } from "../things.js";
-import { heldWords } from "../ways.js";
+import { exitDenial, heldWords } from "../ways.js";
 
 type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
 
@@ -173,6 +173,12 @@ export function decideAskedAct(
     if (climb) return unable(climb);
     const action = { kind: "crossSpace", ...crossing, exit: exit.name } as const;
     const carried = heldByCharacter(possessions, characterId);
+    const denied = exitDenial(state, spaceId, exit, carried, {
+      person,
+      who,
+      burning: senses?.burning,
+    });
+    if (denied) return unable(denied.reason);
     const laden = withContents(state.entities, [characterId, ...carried]).size > 1;
     const taken = laden
       ? decideVisitorMobility(policy, theirs, mover, action)

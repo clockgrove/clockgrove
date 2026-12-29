@@ -15,6 +15,7 @@ import type { VisitorMap } from "./map.js";
 import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
+import { exitDenial } from "./ways.js";
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
 
@@ -246,9 +247,9 @@ export function goingAlong(
   );
   if (!mayTake(policy, character, things, to, namedExit !== undefined)) return undefined;
   const takes = (exit: Exit) =>
-    walkers.every(({ body, cargo }) => {
+    walkers.every(({ body, cargo, own }) => {
       if (climbDenial(policy, body, exit)) return false;
-      if (exit.way?.emptyHanded && cargo.length) return false;
+      if (exitDenial(state, from, exit, exit.way?.emptyHanded ? cargo : own)) return false;
       if (!policy.carrying) return true;
       // They bear it already, so only the way is judged, with all that crosses it at once.
       const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };
@@ -262,8 +263,6 @@ export function goingAlong(
         (namedExit === undefined || exit.name === namedExit) &&
         exit.to === to &&
         !passageHeld(policy, state, from, exit.name) &&
-        !exit.way?.high &&
-        !exit.way?.steady &&
         takes(exit),
     )
   )

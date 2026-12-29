@@ -1,6 +1,6 @@
-import { crossingHelpDenial, helperDenial } from "../together.js";
+import { helperDenial } from "../together.js";
 import { passageHeld } from "./fastenings.js";
-import { heldWords } from "./ways.js";
+import { exitDenial, heldWords } from "./ways.js";
 // package-export: *
 
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
@@ -620,7 +620,11 @@ export function decideLiftCarried(
       if (stays) return refuse("will-not-climb", stays);
     }
     const map = person.kind === "persona" ? mapOf(person) : led;
-    const denied = crossingHelpDenial(state, from, wayOn(map) ?? exit, person, bearers);
+    const denied = exitDenial(state, from, wayOn(map) ?? exit, heldIn(current, person), {
+      person,
+      crossing: bearers,
+      who: own ? undefined : who,
+    });
     if (denied) return refuse(denied.code, denied.reason);
     const roles = [...(own ? lifter.roles : [])];
     if (person.kind === "persona") {

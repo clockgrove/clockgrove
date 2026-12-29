@@ -15,38 +15,65 @@ async function hall() {
       ...policy,
       carrying: true,
       spaces: policy.spaces.map(({ denyEntry: _, ...room }) =>
-        room.id !== "beacon.hall" ? room : {
-          ...room,
-          exits: [
-            { name: "wall", to, way: { high: true } },
-            { name: "rope", to, way: { steady: true } },
-            { name: "forge", to, requires: { entityId: hammer, state: "held", reason: "Bring the hammer." } },
-          ],
-        }),
-      entities: policy.entities.map((item) => item.id === keeper
-        ? { ...item, manner: { heeds: ["go", "lift"] } } : item),
+        room.id !== "beacon.hall"
+          ? room
+          : {
+              ...room,
+              exits: [
+                { name: "wall", to, way: { high: true } },
+                { name: "rope", to, way: { steady: true } },
+                {
+                  name: "forge",
+                  to,
+                  requires: { entityId: hammer, state: "held", reason: "Bring the hammer." },
+                },
+              ],
+            },
+      ),
+      entities: policy.entities.map((item) =>
+        item.id === keeper ? { ...item, manner: { heeds: ["go", "lift"] } } : item,
+      ),
       mobility: {
         ...policy.mobility!,
         archetypes: policy.mobility!.archetypes.map((kind) =>
-          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind),
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
       },
     }),
-    [{ subject: "visitor", fact: "hands", value: 3, status: "confirmed" }, { subject: chest, fact: "size", value: "two-person", status: "confirmed" }],
+    [
+      { subject: "visitor", fact: "hands", value: 3, status: "confirmed" },
+      { subject: chest, fact: "size", value: "two-person", status: "confirmed" },
+    ],
   );
   await world.join("ada");
   await world.join("bo");
-  const request = (exit: string) => world.act("ada", "visitor.ask", { characterId: keeper, action: { kind: "go", exit } });
+  const request = (exit: string) =>
+    world.act("ada", "visitor.ask", { characterId: keeper, action: { kind: "go", exit } });
   const steady = async () => {
-    await world.act("ada", "visitor.commons", { action: { kind: "steady", exit: "rope", personId: PLAYERS.bo } });
-    expect((await world.act("bo", "visitor.commons", { action: { kind: "accept", help: "steady", exit: "rope", personId: PLAYERS.ada } })).code).toBeUndefined();
+    await world.act("ada", "visitor.commons", {
+      action: { kind: "steady", exit: "rope", personId: PLAYERS.bo },
+    });
+    expect(
+      (
+        await world.act("bo", "visitor.commons", {
+          action: { kind: "accept", help: "steady", exit: "rope", personId: PLAYERS.ada },
+        })
+      ).code,
+    ).toBeUndefined();
   };
   return { world, request, steady };
 }
 
 it("explains missing help to the asker and lets the keeper take a steadied rope", async () => {
   const { world, request, steady } = await hall();
-  expect((await request("wall")).refusal).toMatchObject({ code: "declined", reason: "The keeper needs a leg up to take wall." });
-  expect((await request("rope")).refusal).toMatchObject({ code: "declined", reason: "The keeper needs someone to steady rope." });
+  expect((await request("wall")).refusal).toMatchObject({
+    code: "declined",
+    reason: "The keeper needs a leg up to take wall.",
+  });
+  expect((await request("rope")).refusal).toMatchObject({
+    code: "declined",
+    reason: "The keeper needs someone to steady rope.",
+  });
   expect(world.thing(keeper)?.spaceId).toBe("beacon.hall");
   await steady();
   expect((await request("rope")).code).toBeUndefined();
@@ -56,16 +83,24 @@ it("explains missing help to the asker and lets the keeper take a steadied rope"
 
 it("checks the keeper's own hands on request", async () => {
   const { world, request } = await hall();
-  expect((await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } })).code).toBeUndefined();
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } }))
+      .code,
+  ).toBeUndefined();
   const reason = "The keeper cannot take forge. Bring the hammer.";
   expect((await request("forge")).refusal).toMatchObject({ code: "declined", reason });
 });
 
 it("names the bearer missing the piece and moves both with help on the rope", async () => {
   const { world, steady } = await hall();
-  expect((await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } })).code).toBeUndefined();
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } }))
+      .code,
+  ).toBeUndefined();
   const reason = "The keeper cannot take forge. Bring the hammer.";
-  const raised = await world.act("ada", "visitor.commons", { action: { kind: "lift", objectId: chest, personId: keeper } });
+  const raised = await world.act("ada", "visitor.commons", {
+    action: { kind: "lift", objectId: chest, personId: keeper },
+  });
   expect(raised.refusal).toBeUndefined();
   expect(raised.types).toContain("lift.raised");
   const go = (exit: string) => world.act("ada", "visitor.move", { exit });
