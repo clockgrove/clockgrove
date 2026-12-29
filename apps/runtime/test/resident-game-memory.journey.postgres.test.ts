@@ -101,7 +101,7 @@ it("plays from a remembered whisper and sees another whisper without its words",
     await whisper("seen", "beacon.pilot", "silver bittern");
     const act = (key: string, action: object) =>
       submit(key, { action }, null, undefined, "visitor.commons");
-    await act("start", { kind: "game-start", game: "table" });
+    const { value } = await act("start", { kind: "game-start", game: "table" });
     // The oldest whisper became inaccessible before this decision.
     await sql(`CREATE TEMP TABLE fading AS SELECT * FROM clockgrove.cognitive_events
       WHERE actor_id='beacon.master' AND event_type='EpisodeRecorded' AND command_id='past';
@@ -114,7 +114,11 @@ it("plays from a remembered whisper and sees another whisper without its words",
     expect(
       await sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE event_id='fading'"),
     ).toBe("1");
-    await submit("take", { kind: "pickup", objectId: "beacon.axe-01" });
+    if (value.status !== "committed") throw new Error(JSON.stringify(value));
+    expect(
+      (await submit("take", { kind: "pickup", objectId: "beacon.axe-01" }, BigInt(value.revision)))
+        .value,
+    ).toMatchObject({ status: "committed" });
     expect(prompts).toHaveLength(1);
     const { state, options } = JSON.parse(prompts[0]!);
     expect(JSON.parse(state).memory.filter((m: Json) => m.event === "VisitorSpeech")).toEqual([
