@@ -105,7 +105,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         !act.state.elements?.things[objectId]?.ash && substance(map, entity),
     );
     const visitor = damageVisitor(act);
-    const tired = tooTired(act, personaHolder(act.personaId));
+    const tired = tooTired(act, actingHolder(act));
     const steps = map.playerNeeds?.harmSteps;
     const targets =
       steps?.residents && steps.blow

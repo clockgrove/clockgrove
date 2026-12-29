@@ -135,7 +135,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
             );
       }
     }
-    const tired = tooTired(act, personaHolder(act.personaId));
+    const tired = tooTired(act, actingHolder(act));
     const list = (
       target: string,
       name: string,
