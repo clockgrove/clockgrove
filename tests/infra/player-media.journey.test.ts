@@ -134,11 +134,11 @@ it("publishes only the world with separate containers, checks, and authored medi
     const config = schema.parse({ ...base, playerMedia, mediaFactory: { maxInstances: 2 } });
     expect(schema.safeParse({ ...base, mediaDesk: { parts: ["uploads"] } }).success).toBe(false);
     const env = {
-      PLAYER_MEDIA_OWNER: "a-test-owner-token",
-      ANTHROPIC_API_KEY: "anthropic-test",
-      AWS_ACCESS_KEY_ID: "aws-test",
-      AWS_SECRET_ACCESS_KEY: "aws-secret-test",
-      VERCEL_AI_GATEWAY_API_KEY: "gateway-test",
+      PLAYER_MEDIA_OWNER: crypto.randomUUID(),
+      ANTHROPIC_API_KEY: crypto.randomUUID(),
+      AWS_ACCESS_KEY_ID: crypto.randomUUID(),
+      AWS_SECRET_ACCESS_KEY: crypto.randomUUID(),
+      VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID(),
     };
     const declarations = {
       secrets: Object.entries(declaredSecrets(config)).map(([name, consumer]) => ({
@@ -179,7 +179,8 @@ it("publishes only the world with separate containers, checks, and authored medi
       if (args[0] === "r2") expect(await readFile(args[5]!)).toEqual(JPEG);
       else {
         const published = await readFile(args[2]!, "utf8");
-        expect(published).not.toMatch(/MEDIA_DESK|media-desk|a-test-owner-token/u);
+        expect(published).not.toMatch(/MEDIA_DESK|media-desk/u);
+        for (const value of Object.values(env)) expect(published).not.toContain(value);
         const { containers, durable_objects, vars } = JSON.parse(published);
         expect(containers).toMatchObject([
           { class_name: "MediaFactoryDO", max_instances: 2 },

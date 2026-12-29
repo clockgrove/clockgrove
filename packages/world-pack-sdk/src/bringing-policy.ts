@@ -18,8 +18,7 @@ const RULE_KEYS = {
   recording: ["becomes", "needsPlayer", "perVisitor", "worldTotal"],
 } as const;
 const FILTER_KEYS = ["violence", "hate", "badLanguage"];
-// Decision: the world signs the list into each player-media intake request, which the world takes only
-// up to 4,096 characters; 2,048 bytes of list leave room for the other claims at their longest.
+// Retain the pack’s 2 KiB limit to bound filter policy in each check request.
 const MAX_WORDS_JSON_BYTES = 2048;
 
 // Every refusal here is INVALID_POLICY, so keys are checked locally rather than with `exact`.
