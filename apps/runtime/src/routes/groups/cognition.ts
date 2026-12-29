@@ -81,18 +81,6 @@ export const cognitionRoutes: RouteGroup<"cognition"> = {
         ),
     }),
     route({
-      path: "/v1/runtime/actor-documents/change",
-      logs: "runtime_action_answered",
-      right: { grant: GOVERN_GRANT },
-      handle: documentChange,
-    }),
-    route({
-      path: "/v1/runtime/actor-mute",
-      logs: "runtime_action_answered",
-      right: { grant: GOVERN_GRANT },
-      handle: actorMute,
-    }),
-    route({
       path: "/v1/runtime/actors/household",
       logs: "causal_chain_inspection_answered",
       right: { grant: INSPECT_GRANT, access: "recorded-read" },
