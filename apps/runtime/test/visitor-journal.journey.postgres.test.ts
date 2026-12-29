@@ -512,7 +512,7 @@ it("settles private hearings with the act and replays each listener at the reque
         const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
         return new PostgreSqlCommandOwner({
           query(text, values) {
-            if (text.includes("JOIN clockgrove_birth.pack_artifact_resources"))
+            if (text.includes("resource.resource_kind = ANY($2::text[])"))
               projectionReads.push("pack");
             if (text.includes("event_type='visitor.hearing'")) projectionReads.push("hearings");
             if (text.includes("SELECT partition_sequence, NULL, NULL, event_bytes"))
@@ -542,8 +542,7 @@ it("settles private hearings with the act and replays each listener at the reque
     replayRanges.length = 0;
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect(replayRanges).toEqual([]);
-    expect(projectionReads).toContain("pack");
-    expect(projectionReads).toContain("hearings");
+    expect(projectionReads).toEqual(["pack", "hearings"]);
     expect(coldReads).toEqual(projectionReads);
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
