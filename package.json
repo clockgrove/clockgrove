@@ -7,7 +7,7 @@
   "engines": {
     "node": "26.15.0"
   },
-  "packageManager": "pnpm@12.9.1",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "check": "turbo run check --cache-dir=.turbo/cache --concurrency=4 && node scripts/repository-checks.mjs",
     "repo:accounting": "node scripts/repository-checks.mjs accounting",

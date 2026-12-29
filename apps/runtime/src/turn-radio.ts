@@ -106,6 +106,7 @@ export function radioRecord(look: Fields, result: Fields = {}) {
         lines.push({ text: text || "The sound changes.", change: item.change });
     }
   }
+  const completed = list(look.acts).flatMap(({ performed }) => (performed ? [performed] : []));
   const world = {
     place: place && {
       ...place,
@@ -124,12 +125,16 @@ export function radioRecord(look: Fields, result: Fields = {}) {
     carried: look.inventory ?? [],
     heard: look.withoutHearing ? [] : (look.heard ?? []),
     lines,
-    ...(look.withoutHearing ? { withoutHearing: true } : { performed: outcome?.performed }),
+    ...(look.withoutHearing
+      ? { withoutHearing: true }
+      : { performed: outcome?.performed, ...(completed.length && { completed }) }),
   };
   // A stationary act need not read the place aloud again. Never infer a prior
   // room or inventory from another request.
   return {
     world,
-    ...(outcome && { before: { ...world, performed: undefined, lines: [], heard: [] } }),
+    ...(outcome && {
+      before: { ...world, completed: undefined, performed: undefined, lines: [], heard: [] },
+    }),
   };
 }

@@ -95,6 +95,7 @@ import {
   dueLearners,
   type HeldLearnedCognition,
   PostgreSqlWorldCommandJournal,
+  permanentDeparture,
   proposalCitation,
   proposalRecorded,
   proposedEvaluation,
@@ -2159,6 +2160,7 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.authorityDecision.inputs.promotion === undefined &&
     // Both read what an earlier act's receipt holds: a referee's answer, or the act warned of.
     type !== "visitor.referee" &&
+    !permanentDeparture(request.command) &&
     !restoring(request.command) &&
     !(
       isVisitorCommand(type) &&

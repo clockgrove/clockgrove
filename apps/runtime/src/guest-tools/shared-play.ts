@@ -24,7 +24,14 @@ import {
 } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
-import { committedOutcome, lookedAct, performedOf, plain, waitingOutcome } from "./outcomes.js";
+import {
+  committedOutcome,
+  lookedAct,
+  performedOf,
+  plain,
+  receiptId,
+  waitingOutcome,
+} from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
@@ -306,10 +313,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
   }
 
-  async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
+  async function lookAt(
+    token: string,
+    scope: Fields,
+    placeId?: string,
+    includeEffect: (id: unknown) => boolean = () => true,
+  ): Promise<SharedLook> {
     const looked = await observe("/v1/runtime/visitors/look", token, scope);
     const seen = Array.isArray(looked.acts)
-      ? { ...looked, acts: list(looked.acts).map(lookedAct) }
+      ? {
+          ...looked,
+          acts: list(looked.acts).map((act) => lookedAct(act, includeEffect(act.commandId))),
+        }
       : looked;
     if (placeId !== undefined && placeId !== seen.spaceId)
       throw new SharedRefusal({
@@ -397,7 +412,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
-    if (value?.status === "committed") return committedOutcome(value, list(result?.events));
+    if (value?.status === "committed")
+      return committedOutcome(value, list(result?.events), result?.commandId);
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
     if (declined) return declined;
@@ -583,13 +599,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (outcome.crossing !== undefined)
       return { outcome, unobserved: { ok: false, error: "on-the-way" } };
     try {
-      const look = await lookAt(token, scope);
-      if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
+      const entering =
+        command?.entering && (outcome.status === "committed" || outcome.status === "waiting");
+      const consumes = entering || outcome.status === "committed" || outcome.status === "waited";
+      // Leave effects for the next feed read. A retried command already has its own cue.
+      const current = receiptId(committed);
+      const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
+      if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
-      if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
+      if (!consumes) return { outcome, look };
       const report = await words?.report?.(observe, token, scope, payload);
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.

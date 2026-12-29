@@ -1,4 +1,8 @@
-import { readWaitedActs, type WaitedAct } from "@clockgrove/persistence";
+import { guestScenePosition, readWaitedActs, type WaitedAct } from "@clockgrove/persistence";
+import { decodeCanonicalBytes } from "@clockgrove/simulator";
+import { guestCommands } from "../../guest-tools/listed-families.js";
+import { performedFromReceipt } from "../../guest-tools/outcomes.js";
+import { message } from "../../guest-tools/schema.js";
 import { VISITOR_DENIED } from "../../visitors.js";
 import { actsOf, type LookFamily } from "../family.js";
 
@@ -19,6 +23,7 @@ type LookedAct = { readonly commandId: string; readonly act: string } & (
   | { readonly status: "waiting" /** In simulation ms. */; readonly startsAt: string }
   | {
       readonly status: "committed";
+      readonly performed?: NonNullable<ReturnType<typeof performedFromReceipt>>;
       /** What its receipt told. */
       readonly value: Readonly<Record<string, unknown>>;
       readonly events: readonly {
@@ -67,6 +72,29 @@ function cameOf({ settled }: WaitedAct) {
   };
 }
 
+/** Only the effect leaves the server. A command can contain private words and attribution. */
+function newlyPerformed(one: WaitedAct, partitionId: string, after: bigint, head: bigint) {
+  if (!one.commandBytes || !one.settled || !("outcome" in one.settled)) return;
+  const { events, value } = one.settled.outcome.result;
+  const event = events[0];
+  if (
+    !event ||
+    event.partitionId !== partitionId ||
+    event.partitionSequence <= after ||
+    event.partitionSequence > head
+  )
+    return;
+  const decoded = decodeCanonicalBytes(one.commandBytes);
+  if (!decoded.ok) return;
+  const command = message(message(decoded.value)?.command);
+  if (typeof command?.type !== "string") return;
+  return performedFromReceipt(
+    guestCommands.get(command.type),
+    { payload: message(command.payload), listener: undefined },
+    value,
+  );
+}
+
 export const waitingLookFamily: LookFamily<"waiting"> = {
   id: "waiting",
   // Beside others the wait is held until each of them has given their word for it.
@@ -75,10 +103,17 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
     {
       order: 76,
       playerOnly: true,
-      async show({ client, authorization, visitor, state, clockPolicy }) {
+      async show({ client, authorization, visitor, state, clockPolicy, head, view }) {
         // Where time moves with play nobody is ever still busy.
         if (clockPolicy?.time === "play") return {};
         const waited = await readWaitedActs(client, authorization, visitor);
+        const position = waited.some((one) => one.commandBytes)
+          ? await guestScenePosition(client, authorization, visitor)
+          : undefined;
+        const after = [position?.looked, position?.consumed].reduce<bigint>(
+          (latest, at) => (at && at > latest ? at : latest),
+          0n,
+        );
         const busy = clockPolicy?.shared?.busy.find(
           ({ personaId }) => personaId === visitor.personaId,
         );
@@ -86,7 +121,13 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
         const acts = waited.map((one): LookedAct => {
           const { commandId, act, takes } = one;
           const settled = cameOf(one);
-          if (settled) return { commandId, act, ...settled };
+          if (settled) {
+            const performed =
+              settled.status === "committed" && settled.value.visitorSpaceId === view.spaceId
+                ? newlyPerformed(one, visitor.partitionId, after, head)
+                : undefined;
+            return { commandId, act, ...settled, ...(performed && { performed }) };
+          }
           const startsAt = free.toString();
           free = (free + takes) as typeof free;
           return { commandId, act, status: "waiting", startsAt };

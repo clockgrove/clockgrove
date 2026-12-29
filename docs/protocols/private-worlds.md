@@ -20,11 +20,11 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `list` | none | `worlds` with name, worldId, timelineId, spaceId, keeper and lastVisit |
-| `start` | `key`, `entry?`, `time?` | `world` (its scope), `worldName`, `as`, `entry`, `invitation` |
+| `start` | `key`, `entry?`, `time?` | `world` (its scope), `worldName`, `as`, `entry`, `invitation` and `validUntil` unless alone |
 | `start` | `operation`, `privateWorldId`, `confirmation?` | See below |
 | `enter` | `invitation` or `privateWorldId` | `world`, `worldName`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
-| `invite` | `kind?` | `kind`, `invitation` |
+| `invite` | `kind?`, `withdraw?` | `kind`, plus `invitation` and `validUntil` or `withdrawn: true` |
 | `remove` | `personId` | `removed` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?`, `guestLimit?` | `ok` |
 
@@ -34,7 +34,12 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
 - The same person and `key` get the same world again, with a new invitation only while leading. With another `time` they
   are refused.
 - An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
-  digest is stored. Whoever has its words may enter until it is replaced.
+  digest and issue time are stored. `validUntil` explains that there is no time limit. Replacement,
+  withdrawal, removal or the end of the world ends it. The leader can send `withdraw: true` for
+  that kind without issuing another. People already admitted stay.
+- A player can send `permanent: true` on `visitor.leave` to give up return rights across all places. Another player must remain to lead.
+  Even with `anyone`, only a play invitation issued after departure admits that person again.
+  Their token still identifies them when presenting the new invitation.
 - Only the leader may invite or remove another player by persona id. The starter leads until leaving.
   Then the earliest remaining joiner leads, counting from each player's latest join. Stepping out
   preserves that place. The original keeper still spends the quota slot. A player's look gives

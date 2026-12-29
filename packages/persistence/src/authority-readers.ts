@@ -198,6 +198,8 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           ],
         );
         if (row === undefined) return undefined;
+        // Voluntary departure bars re-entry too, but carries no removal notice.
+        if (Array.isArray(row.roles) && row.roles.includes("player-left")) return undefined;
         if (row.banned_at !== null && row.banned_at !== undefined)
           return {
             principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),

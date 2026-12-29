@@ -413,13 +413,13 @@ export interface KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | OverseenWorld | undefined>;
-  /** Makes `invitation` the world's one of its kind. Only the world's keeper may, and not where they keep it alone. */
+  /** The leader replaces this kind of invitation, or withdraws it with null. */
   invite(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
     kind: EnteredWorld["as"],
-    invitation: string,
-  ): Promise<"invited" | "refused" | "one">;
+    invitation: string | null,
+  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
   /** A player read or acted. `waiting`: a game there now waits on a player, so it never expires. */
   markPlayed(
     authorization: RuntimeAuthorizationContext,
