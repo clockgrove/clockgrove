@@ -32,10 +32,13 @@ export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
     return hasFullDetail(senseSubject(state, perception.policy, {spaceId,observerId,ceiling:"full"},
       undefined,eventId,emote?"sight":"sound"),observerId);
   });
-  if (player || (watchedEntry && !whisper && spaceId === policy.entrySpaceId)) throw new SpeechNeedsCheck(true);
+  // Watchers do not have bodies. They stand at the entry and never hear a whisper.
+  const watching = watchedEntry && !whisper && spaceId === policy.entrySpaceId &&
+    !(emote && usesVisitorSenses(policy) && visitorDark(policy,spaceId,state));
+  if (player || watching) throw new SpeechNeedsCheck(true);
   const {seen,heard} = visitorAudience(state,spaceId,act,perception?.policy);
-  if (whisper ? heard.some(id=>id===recipient?.characterId) : (emote ? seen : heard).length)
-    throw new SpeechNeedsCheck(false);
+  const resident = whisper ? heard.some(id=>id===recipient?.characterId) : (emote ? seen : heard).length > 0;
+  if (resident) throw new SpeechNeedsCheck(false);
 }
 
 /** The personal details a world's history must not keep (issue 1889). */

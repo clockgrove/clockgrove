@@ -73,7 +73,7 @@ accepted is not judged again: it joins or resumes its turn.
 Speech and emotes with no audience, including whispers with no listener, are checked after the
 response. The owner checks the audience under the action lock. With a listener it rolls back
 before the judge runs. A whisper's
-gesture does not give a bystander its words. If the judge cannot answer during [guest talk](guest-talk.md)
+gesture does not give a bystander its words. Watchers count at the entry place. If the judge cannot answer during [guest talk](guest-talk.md)
 and no other player would hear, the resident gives the authored line and the guest's words are dropped.
 
 Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
@@ -141,7 +141,7 @@ A hit answers `422` and never repeats the text or the detail:
 - `{ error: "personal-details", outcome: "confirm", kinds, reason, confirmation, correction }`
 - `{ error: "personal-details", outcome: "refused", kinds, reason, correction }`
 
-A judge that is missing, fails, throws or is late answers
+Outside the guest talk exception above, a judge that is missing, fails, throws or is late answers
 `503 { error: "personal-details-unavailable", reason }`.
 Nothing is kept; the sender may try again.
 

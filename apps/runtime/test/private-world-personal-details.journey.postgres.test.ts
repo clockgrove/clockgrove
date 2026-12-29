@@ -1,6 +1,7 @@
 // test-tier: 1
-// test-seconds: 9.6
+// test-seconds: 25
 // test-claim: The same guest-enabled pack asks friends once, refuses strangers and never confirms passwords or IDs.
+//   Moving into earshot or watching changes which words can go ahead during a judge outage.
 // test-reason: Admission, judge calls, signed tickets and committed speech cross the Worker and PostgreSQL.
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
@@ -184,14 +185,16 @@ journey("checks the locked audience before speaking or dropping unjudged words",
 
   await act("visitor.move", {exit:"north"});
   const epoch = await town.sql(`SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`);
-  const speak = async () => {
+  const speak = async (whisper = false) => {
     const command = advanceCommand(town.world, crypto.randomUUID(),0n,null);
     const {worldId,timelineId}=scope;
     return town.submit({...command,target:{...command.target,worldId,timelineId,id:worldId} as typeof command.target,
-      type:"visitor.say",payload:{schemaVersion:1,text:phone}}, {...scope,routingEpoch:epoch,authorityEpoch:epoch});
+      type:whisper?"visitor.whisper":"visitor.say",payload:{schemaVersion:1,text:phone,...(whisper && {recipient:{kind:"persona",personaId:"persona-person"}})}}, {...scope,routingEpoch:epoch,authorityEpoch:epoch});
   };
   expect((await speak()).status).toBe(200);
+  expect((await speak(true)).status).toBe(409);
   await act("visitor.move", {exit:"north"}, PERSON);
+  expect(await speak(true)).toMatchObject({status:422,body:{outcome:"confirm"}});
   expect(await speak()).toMatchObject({status:422,body:{outcome:"confirm"}});
   expect(await town.sql(`SELECT count(*) FROM clockgrove.events WHERE payload->>'text'='${phone}'`)).toBe("1");
 });

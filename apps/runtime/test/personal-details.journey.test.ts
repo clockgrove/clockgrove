@@ -1,8 +1,8 @@
 // test-tier: 0
-// test-seconds: 0.2
+// test-seconds: 1.2
 // test-claim: Heard text waits for the personal-details judge, asks once among invited players, is
 //   refused in an open space or for a password or id, and a correction ticket from its own sender
-//   lets it through
+//   lets it through. Held keys can be reused, private words do not wait and directions screen secrets.
 
 // Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
@@ -878,9 +878,9 @@ describe("personal details at the runtime's doors", () => {
     const {promise,resolve} = Promise.withResolvers<void>();
     const pick = vi.fn<ShadowDecider["pick"]>(async request => {await promise; return scripted(request);});
     const submit = vi.fn(async ({command}) => ({commandId:command.commandId,outcome:"committed",value:{status:"committed"},events:[]}));
-    const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},async (input:unknown) => {
+    const door = visitorDoor(submit, {pick,retain: work=>retained.push(work)},async (input:{command: {commandId:string}}) => {
       checkSpeechAudience({...speaker, locked:{}, state:{...definition.state,visitors},policy:definition.policy,request:input} as never);
-      return submit(input as never);
+      return submit(input);
     });
     const say = {kind:"say",text:PHONE} as const;
     const whisper = {kind:"whisper",recipient:{kind:"persona",personaId:"other"},text:PHONE} as const;
@@ -898,7 +898,7 @@ describe("personal details at the runtime's doors", () => {
   });
 
   it("screens player text in way-back requests without echoing it", async () => {
-    const visitorHint = vi.fn();
+    const visitorHint = vi.fn(async()=>({ok:true}));
     const door = runtime("operator",{}, {worldCommands:{visitorHint} as never});
     door.fixture.setWorldGrants([decodeOpaqueId("runtime:world-command","GrantRef")]);
     for(const [backTo,category] of [[["4111","1111","1111","1111"].join(" "),"payment-card"],[["ghp","_","Zq7".repeat(12)].join(""),"api-key"]] as const){

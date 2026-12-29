@@ -29,6 +29,7 @@ import { HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
 import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
+import type { VisitorAct } from "../visitor/act.js";
 import { checkSpeechAudience } from "../personal-details.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
@@ -629,7 +630,7 @@ export async function runWorldCommand(
             visit && anchor !== undefined && equipped
               ? {
                   admitted: visit,
-                  ...(request.unheardOnly && { inspect: (act: Parameters<typeof checkSpeechAudience>[0]) => checkSpeechAudience(act, request.unheardOnly === "watched") }),
+                  ...(request.unheardOnly && { inspect: (act: VisitorAct) => checkSpeechAudience(act, request.unheardOnly === "watched") }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),
                   installed: equipped,

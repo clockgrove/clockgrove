@@ -60,7 +60,10 @@ type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
 
 /** A personal-details answer: the command was held before anything was kept. */
 function personalDetailsHold(body: unknown) {
-  const error = message(body)?.error;
+  return heldCode(message(body)?.error);
+}
+
+function heldCode(error: unknown) {
   return error === "personal-details" || error === "personal-details-unavailable";
 }
 
@@ -811,7 +814,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
     const outcome = message(result.outcome);
-    const definiteHold = outcome?.status === "refused" && personalDetailsHold({ error: outcome.code });
+    const definiteHold = outcome?.status === "refused" && heldCode(outcome.code);
     if (definiteHold || outcome?.status === "pending" || outcome?.status === "waiting") {
       // A definite hold, unlike a lost reply, proves the withheld bytes never committed.
       await step({ step: definiteHold ? "held" : "release", holder }).catch(() => undefined);
@@ -863,7 +866,7 @@ export type SharedPlay = ReturnType<typeof sharedPlay>;
 export const after =
   " Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.";
 
-/** The token identifies the player separately. */
+/** The token identifies the player separately. A ticket can clear the same request. */
 function request(tool: string, args: Fields) {
   const { token: _token, ticket: _ticket, ...rest } = args;
   return orderedJson({ tool, ...rest });
@@ -962,6 +965,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
       return { answered: await run(context.shared, given as Args, context), fresh: true };
+    // play_act can carry a ticket even for a choice whose own tool only takes an id.
+    const clearance = typeof rest.ticket === "string" ? rest.ticket : undefined;
     let made: Fields | undefined;
     const answered = await context.shared.keyed(
       String(rest.token),
@@ -972,9 +977,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           {
             ...context.shared,
             act: (token, kind, payload, ticket) =>
-              context.shared.act(token, kind, payload, ticket, claim),
+              context.shared.act(token, kind, payload, ticket ?? clearance, claim),
             perform: (token, scope, kind, payload, listener, ticket) =>
-              context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
+              context.shared.perform(token, scope, kind, payload, listener, ticket ?? clearance, claim),
           },
           rest as Args,
           { ...context, key: chosen, claim },
