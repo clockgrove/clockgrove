@@ -2,6 +2,8 @@
 
 The world makes pictures and sound from a turn. It also accepts photos and recordings when the owner enables uploads and the pack permits them.
 
+The media owner can read the latest making refusal in `providerRefusal` on the existing `POST /v1/runtime/media/owner` report (`{"version":1,"op":"report"}`). Only fixed guidance appears there. A credit or key refusal pauses new paid submissions across the governing world for five minutes, the lost-job window. The next request tries once. A successful result clears the notice. Saved work and free drawings remain available.
+
 ## Turning it on
 
 Follow [Enable player files](../runbooks/player-media.md). The pack’s [bringing rules](../../packages/world-pack-sdk/docs/visitor-policy/bringing.md) choose the kinds and counts. Under `words` the world keeps only the description or transcript. Under `full` it can also keep a clean file. The world checks these rules again before attaching a result.
