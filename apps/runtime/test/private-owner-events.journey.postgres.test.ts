@@ -84,8 +84,6 @@ it("follows private play once across undo, resumed delivery and a full town", as
   const started = await save("started");
   const won = await save("won");
   const ended = await save("ended");
-  const delay = 2000;
-  const idle = await save("idle", delay);
   await sql(
     "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member'] WHERE principal_id='principal-runtime'",
   );
@@ -96,9 +94,6 @@ it("follows private play once across undo, resumed delivery and a full town", as
     "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member','owner'] WHERE principal_id='principal-runtime'",
   );
   await expect(subscribe("ended", won)).rejects.toMatchObject({ kind: "invalidParams" });
-  await expect(subscribe("idle", idle, "poll", delay + 1)).rejects.toMatchObject({
-    kind: "invalidParams",
-  });
   const { token, world: scope } = (await call("start_world", { entry: "one" })).value;
   const { token: second, world: other } = (await call("start_world", { entry: "one" })).value;
   expect((await call("shared_go", { token, exit: "north", key: "step" })).error).toBe(false);
@@ -146,6 +141,12 @@ it("follows private play once across undo, resumed delivery and a full town", as
     ).json()) as { worlds: { scope: typeof town; lastPlayedAtMs: number }[] };
   const before = await inspect();
   const quiet = before.worlds.toSorted((a, b) => a.lastPlayedAtMs - b.lastPlayedAtMs)[0]!;
+  // Use a threshold longer than any pause while the guests were playing.
+  const delay = Date.now() - Date.parse(await time(scope.worldId, "created_at", "worlds")) + 1000;
+  const idle = await save("idle", delay);
+  await expect(subscribe("idle", idle, "poll", delay + 1)).rejects.toMatchObject({
+    kind: "invalidParams",
+  });
   await sql("UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=110");
   const points: unknown[] = [];
   const port = privateWorldsPort(
