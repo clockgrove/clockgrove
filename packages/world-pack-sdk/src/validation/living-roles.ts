@@ -1,10 +1,6 @@
-import {
-  type GameCondition,
-  gameActFields,
-  returnExit,
-  type WorldBehaviorPolicy,
-} from "@clockgrove/domain";
+import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { uses as objectUses } from "../game/acts.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
 
@@ -224,10 +220,7 @@ export function checkLivingRoles(
   if (actKinds && policy.knowHow) {
     const practice = new Set([
       ...acts,
-      "strike",
-      "open",
-      "pry",
-      "consume",
+      ...objectUses,
       "condition",
       "harm-agreement",
       "eat",
@@ -246,12 +239,6 @@ export function checkLivingRoles(
       "knock",
       "clap",
       "noise",
-      "game-start",
-      "game-invite",
-      "game-join",
-      "game-give-up",
-      "game-agree",
-      ...Object.keys(gameActFields),
     ]);
     forEachEntry(policy.knowHow, ({ workedOutBy }, i) => {
       if (workedOutBy?.kind === "act" && !practice.has(workedOutBy.act))

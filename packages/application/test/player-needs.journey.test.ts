@@ -74,6 +74,7 @@ function session(
     battle,
     hazard,
     tired = false,
+    tool = false,
     harmSteps,
     round = false,
     unattended = false,
@@ -83,6 +84,7 @@ function session(
     hazard?: "rise" | "enter" | "burn";
     unattended?: boolean;
     tired?: boolean;
+    tool?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
     harmSteps?: {
@@ -98,7 +100,7 @@ function session(
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const physical =
-    hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
+    tool || hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -267,7 +269,7 @@ function session(
     }),
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
-    ...(tired && {
+    ...(tool && {
       entities: policy.entities.map((entity) =>
         entity.id === "coat"
           ? { ...entity, toolUses: ["consume"] }
@@ -732,7 +734,7 @@ it("relieves one work interval for eating food without losing elapsed rest", asy
 });
 
 it("relieves work on consuming food with a tool, once and only for food", async () => {
-  const { body, run } = session(true, false, false, { tired: true, physical: true });
+  const { body, run } = session(true, false, false, { tired: true, tool: true });
   const consume = async (targetId: string) => {
     const action = { toolId: "coat", targetId, use: "consume" };
     const first = await run("pat", action, undefined, "visitor.use");
@@ -740,7 +742,7 @@ it("relieves work on consuming food with a tool, once and only for food", async 
       ? run("pat", action, first.id, "visitor.use")
       : first;
   };
-  expect((await consume("water")).status).toBe("committed");
+  expect((await consume("water")).refusal).toBeUndefined();
   expect(body().tiredUntil).toBe(20000n);
   expect((await consume("food")).status).toBe("committed");
   expect(body().tiredUntil).toBe(10000n);

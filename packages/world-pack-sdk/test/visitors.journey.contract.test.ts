@@ -229,6 +229,38 @@ it.each([
 
 it("rejects meal relief without a possible meal", async () => {
   const tiredness = { limit: 2, restMs: 10000, easeOnEat: true };
+  const pack = await source(
+    {
+      ...policy,
+      tiredness,
+      playerNeeds: {},
+      entities: [{ id: "beacon.larder", name: "Larder", description: "Food." }],
+      mobility: {
+        archetypes: [{ id: "beacon.larder-kind", mobility: "world" }],
+        acceptsGifts: [],
+        bindings: [
+          {
+            policyId: "public",
+            policyVersion: "1",
+            scopeType: "world",
+            scopeId: "unit.visitors",
+            rules: { pickup: "allow", moveWithinSpace: "allow" },
+          },
+        ],
+      },
+    },
+    true,
+    true,
+  );
+  const bytes = await readFile(
+    new URL("../../../worlds/fixture/resources/archetypes/larder.json", import.meta.url),
+  );
+  pack.resources["larder.json"] = bytes;
+  pack.manifest.archetypes[0]!.sha256 = await ports.sha256(bytes);
+  const components = [{ type: "clockgrove.resource", version: 1 }];
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, components } }, ports),
+  ).toMatchObject({ ok: true });
   for (const needs of [{}, { playerNeeds: {} }]) {
     expect(
       await validateWorldPack(await source({ ...policy, ...needs, tiredness }, false, true), ports),
