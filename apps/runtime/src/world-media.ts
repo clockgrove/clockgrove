@@ -75,7 +75,9 @@ type Turn = {
   memory?: object;
   clip?: string;
   pending?(id: string): void;
-  story(): Promise<readonly object[] | undefined>;
+  story(): Promise<
+    readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
+  >;
   privateGame?: boolean;
   shelfPrivacy?: ShelfPrivacy;
   automatic: boolean;
@@ -290,7 +292,14 @@ async function render(
   if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
   if (form === "painting" && "light" in answer && answer.light === "dark")
     return missing("It is dark.");
-  const moments = form === "strip" ? await turn.story() : undefined;
+  const page = form === "strip" ? await turn.story() : undefined;
+  const moments = page && "moments" in page ? page.moments : page;
+  const sourceEvents =
+    form === "radio"
+      ? turn.sourceEvents
+      : page && "sourceEvents" in page
+        ? page.sourceEvents
+        : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
   const verb = audio ? "sound" : free ? "draw" : "paint";
@@ -405,7 +414,7 @@ async function render(
     const request: PaidJob["request"] = {
       holder,
       ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
-      ...(form === "radio" && turn.sourceEvents && { sourceEvents: turn.sourceEvents }),
+      ...(sourceEvents && { sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",

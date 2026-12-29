@@ -34,7 +34,10 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { sweepDeletedMedia } from "../src/cloudflare-entry.js";
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { sceneHistory } from "../src/scene-perception-history.js";
+import { story } from "../src/turn-art.js";
+import { worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { trustedTestContext } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { connectionString, type DatabaseFixture, withClient } from "./world-fixture.js";
 
@@ -166,6 +169,78 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     expect((await make(radio, play)).status).toBe("made");
     const collect = () => make({ ...radio, collect: true }, play);
     expect(await collect()).toEqual({ status: "kept", frame: Buffer.from("Words of hand") });
+    // The new view has no brought thing. Only the page can tie these words to the play.
+    const view = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    const eventId = heard.events[0]!.eventId;
+    const captions = ["At the door.", "A visitor plays a recording: “Words of hand”", "Away."];
+    for (const holder of ["guest", "member"]) {
+      const context = { ...trustedTestContext(), ...view, ...(holder === "guest" && identity) };
+      const items = captions.map((text, i) => ({
+        text,
+        category: "action",
+        eventIds: [i === 1 ? eventId : "other-" + i],
+      }));
+      let input = "";
+      const strip = await worldTurn(
+        {
+          store: () => make,
+          retain() {},
+          settings: { paid: { allowanceMicrousd: 100, limitMicrousd: 10, making: {} } },
+          service: {
+            fetch: async (_, init) => {
+              input = String(init?.body);
+              return new Response(
+                JSON.stringify({ type: "image/png", alt: captions[1], spentMicrousd: 1 }) +
+                  "\nimage",
+              );
+            },
+          },
+        },
+        {
+          scope: view,
+          holder,
+          answer: {},
+          automatic: false,
+          presents: "pictures",
+          grant: async () => ({ allowed: ["comic_strip"], granted: ["comic_strip"] }),
+          story: () =>
+            story(
+              {
+                guestPerceptions: async () => ({
+                  version: 1,
+                  perceived: captions,
+                  speech: [],
+                  items,
+                }),
+                notebook: async () => ({
+                  version: 1,
+                  entries: items.map(({ text, eventIds }) => ({
+                    kind: "perceived" as const,
+                    at: "0",
+                    about: [],
+                    text,
+                    eventId: eventIds[0]!,
+                  })),
+                }),
+              },
+              view,
+              context,
+            ),
+        },
+        "strip",
+      );
+      expect(strip.content[0]).toEqual({
+        type: "text",
+        text: "Picture description: " + captions[1],
+      });
+      expect(JSON.parse(input).chain.moments).toEqual(captions.map((caption) => ({ caption })));
+      expect(input).not.toContain(eventId);
+      expect(
+        await sql(
+          `SELECT array_to_string(things, ',') FROM clockgrove.world_media WHERE holder='${holder}' AND frame IS NOT NULL`,
+        ),
+      ).toBe(hand.thing);
+    }
     // The thing stays while the world still keeps its item, and leaves once that is erased.
     expect(
       (await submit("early", { thing: hand.thing }, null, identity, "visitor.withdraw")).value,
