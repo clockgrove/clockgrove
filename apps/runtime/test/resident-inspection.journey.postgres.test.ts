@@ -20,7 +20,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
   const inspect = (token: string) =>
     poster(world.origin)(
       "/v1/runtime/residents/beliefs",
-      { version: 1, ...world.scope, actorId },
+      { version: 1, ...world.scope, spaceId: "beacon.hall", actorId },
       token,
     );
   const player = (await call("shared_join")).value;
