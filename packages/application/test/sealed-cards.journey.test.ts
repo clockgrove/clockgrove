@@ -8,59 +8,72 @@ import { living, type Player } from "./living-lighthouse.js";
 
 it("settles a sealed discard before the other player draws it", async () => {
   const cards = ["7H", "7D", "3S", "2C", "JS", "5H", "9S", "7S", "4C", "7C"];
-  const acts = ["lay", "draw-card", "strike", "take", "wait", "smell", "taste"];
-  const world = await living((policy) => ({
-    ...policy,
-    holdings: [
-      {
-        id: "cards",
-        game: "rummy",
-        stream: "weather",
-        deal: 4,
-        outside: "count",
-        pieces: cards.map((id) => ({ id, name: id })),
-        piles: [{ id: "discard", face: "up" }],
-      },
-    ],
-    games: [
-      {
-        id: "rummy",
-        name: "Rummy",
-        about: "Trade cards.",
-        start: { on: "world" },
-        players: { min: 2, max: 2 },
-        turns: {
-          acts,
-          pieces: cards,
-          leaveOnExit: false,
-          phases: [
+  const table = (acts: string[]) =>
+    living((policy) => ({
+      ...policy,
+      holdings: [
+        {
+          id: "cards",
+          game: "rummy",
+          stream: "weather",
+          deal: 4,
+          outside: "count",
+          pieces: cards.map((id) => ({ id, name: id })),
+          piles: [{ id: "discard", face: "up" }],
+        },
+      ],
+      games: [
+        {
+          id: "rummy",
+          name: "Rummy",
+          about: "Trade cards.",
+          start: { on: "world" },
+          players: { min: 2, max: 2 },
+          turns: {
+            acts,
+            pieces: cards,
+            leaveOnExit: false,
+            phases: [
+              {
+                id: "trade",
+                rule: "sealed",
+                from: "everyone",
+                orders: { most: 3, kinds: acts },
+                conflicts: "none",
+                missing: "hold",
+                lengthMs: 200000,
+                deadlineMs: 259200000,
+                remindMs: 172800000,
+                advance: false,
+              },
+            ],
+          },
+          endings: [
             {
-              id: "trade",
-              rule: "sealed",
-              from: "everyone",
-              orders: { most: 3, kinds: acts },
-              conflicts: "none",
-              missing: "hold",
-              lengthMs: 200000,
-              deadlineMs: 259200000,
-              remindMs: 172800000,
-              advance: false,
+              id: "end",
+              name: "End",
+              how: "Wait.",
+              says: "Done.",
+              when: { is: "elapsed", ms: 1000000000 },
+              result: "win",
             },
           ],
         },
-        endings: [
-          {
-            id: "end",
-            name: "End",
-            how: "Wait.",
-            says: "Done.",
-            when: { is: "elapsed", ms: 1000000000 },
-            result: "win",
-          },
-        ],
-      },
-    ],
-  }));
+      ],
+    }));
+  await expect(table(["play"])).rejects.toThrow(
+    "Media play cannot be sealed. Use play-piece for a private piece",
+  );
+  const world = await table([
+    "lay",
+    "draw-card",
+    "strike",
+    "take",
+    "wait",
+    "smell",
+    "taste",
+    "play-piece",
+  ]);
   for (const who of ["ada", "bo"] as const) expect((await world.join(who)).refusal).toBeUndefined();
   const gameId = "game-1";
   const paused = createTimelineClockPolicy(
