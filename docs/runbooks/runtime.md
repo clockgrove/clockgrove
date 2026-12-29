@@ -722,7 +722,8 @@ Each advance runs one step, then up to 31 more while elapsed time plus the slowe
 1,000 ms. Calls may overrun by one step. Lagging places await ordered redelivery independently.
 The first decision day targets 3.1 physical events per resident, quiet days one across 2, 8 and
 64 places. Times are in ms. `perResident` averages physical events. `writes.byResident` counts
-physical and cognitive events per resident, with episodes counted once under cognition.
+physical and cognitive writes, including episodes. Physical writes count toward the resident
+actor or, absent one, the resident subject.
 `writes.total` includes shared events.
 
 [word-budget]: # (110)
