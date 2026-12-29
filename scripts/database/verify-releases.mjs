@@ -191,8 +191,9 @@ async function definition(tools, environment) {
 }
 
 /** Loads the rows `commit` of `main` kept as its representative world. */
+const fixture = "db/fixtures/current-schema.sql";
 const loadFixture = ({ tools, environment }, commit) =>
-  psql(tools, environment, git("show", `${commit}:db/fixtures/current-schema.sql`).toString(), [
+  psql(tools, environment, git("show", `${commit}:${fixture}`).toString(), [
     "--single-transaction",
   ]);
 
@@ -287,7 +288,15 @@ async function verifyFrom(server, commit, later, fresh) {
   // Upgrades on main that a new one is named before. A database deployed in between ran some of
   // them first, over other rows. A state with none of them runs the rest in the same order anyway.
   const overtaken = added < 0 ? [] : pending.slice(added).filter((name) => merged.has(name));
-  const between = later.filter(([, names]) => overtaken.some((name) => names.includes(name)));
+  // The queue assigns starts newest first. Claim fixtures before the first await so worker
+  // timing cannot pick an older start. A start may qualify for only some intermediate states.
+  const candidates = later.filter(({ names }) => overtaken.some((name) => names.includes(name)));
+  const blob = candidates.length && git("rev-parse", `${commit}:${fixture}`).toString().trim();
+  const between = candidates.filter(({ fixtures }) => {
+    if (fixtures.has(blob)) return false;
+    fixtures.add(blob);
+    return true;
+  });
   // Upgrade 3 added a column last that db/schema declares earlier, and is frozen: a database from
   // before it differs from a fresh one in the order of columns, and in nothing else.
   const lines = (schema) =>
@@ -299,6 +308,7 @@ async function verifyFrom(server, commit, later, fresh) {
           .sort();
 
   const databases = [];
+  const completed = [];
   const create = async (options) => {
     const database = `clockgrove_replay_${++replays}`;
     await psql(tools, server.environment, `CREATE DATABASE ${database} ${options}`);
@@ -309,7 +319,7 @@ async function verifyFrom(server, commit, later, fresh) {
     create(`TEMPLATE ${environment.PGDATABASE} OWNER clockgrove_migrator`);
 
   /** Deploys this checkout to a copy of `start`, after `state` of main when there is one. */
-  const replay = async (start, which, [state, names] = []) => {
+  const replay = async (start, which, { commit: state, names } = {}) => {
     const how = state ? `${which}, then from ${state.slice(0, 8)}` : which;
     const target = await copy(start);
     const deploys = [];
@@ -339,6 +349,7 @@ async function verifyFrom(server, commit, later, fresh) {
       `${from}: upgraded schema differs from fresh installation (${how})`,
       ["fresh:   ", "upgraded:"],
     );
+    completed.push(how);
     return { rows: between.length > 0 ? await rows(target) : [], deploys };
   };
 
@@ -357,7 +368,7 @@ async function verifyFrom(server, commit, later, fresh) {
       assertSame(
         twice.rows,
         once.rows,
-        `${from}: its rows depend on whether it was also deployed from ${state[0].slice(0, 8)} (${which})`,
+        `${from}: its rows depend on whether it was also deployed from ${state.commit.slice(0, 8)} (${which})`,
         ["deployed from both:", "deployed once:     "],
         sameRow(twice, once),
       );
@@ -365,7 +376,9 @@ async function verifyFrom(server, commit, later, fresh) {
   }
   for (const database of databases)
     await psql(tools, server.environment, `DROP DATABASE ${database}`);
-  console.log(`${from.replace("upgrading", "upgraded")}: equals a fresh installation`);
+  console.log(
+    `${from.replace("upgrading", "upgraded")}: equals a fresh installation (${completed.join("; ")})`,
+  );
 }
 
 // Decision: four databases at once, one per CPU of a CI runner.
@@ -382,7 +395,11 @@ export async function verifyReleases(tools, environment) {
     git("ls-files", "--others", "--exclude-standard", "--", ...paths).length;
   if (changed === 0) starts.length = Math.min(starts.length, 1);
   const server = { tools, environment, blobs: new Map() };
-  const states = starts.map((state) => [state, upgradesAt(state)]);
+  const states = starts.map((commit) => ({
+    commit,
+    names: upgradesAt(commit),
+    fixtures: new Set(),
+  }));
   const queue = starts.entries();
   const failures = [];
   await Promise.all(
