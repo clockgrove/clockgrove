@@ -659,6 +659,7 @@ export type WorldCommandValue =
         readonly spaceId?: SpaceId;
       };
       refereeTargetId?: ObjectId;
+      refereeToolId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
       inventory?: readonly string[];
