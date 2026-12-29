@@ -229,7 +229,14 @@ it("settles marks and finds after another visitor acts and names what prevents t
       ],
     },
   };
-  expect(settleVisitorReferee(taken, prepared, mark, eventId)).toMatchObject({
+  expect(settleVisitorReferee(taken, prepared, mark, eventId).outcome).toMatchObject({
+    changed: false,
+    code: "unknown-target",
+    reason: "Try listening or feeling around here.",
+  });
+  const plain = prepareVisitorReferee(context, call);
+  if (!plain.ok) throw new Error(plain.reason);
+  expect(settleVisitorReferee({ ...taken, policy }, plain, mark, eventId)).toMatchObject({
     state: later,
     takesNoTime: true,
     outcome: {

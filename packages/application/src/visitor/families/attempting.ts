@@ -464,21 +464,6 @@ export function settleVisitorReferee(
   let { proposal } = reply.value;
   const discovery = decideVisitorRefereeFound(policy, current, visitor, proposal);
   if (discovery) {
-    if (!discovery.changed) {
-      if (
-        discovery.code === "no-effect" &&
-        proposal &&
-        typeof proposal === "object" &&
-        "thing" in proposal &&
-        request.offers?.some((offer) => offer.kind === "found" && offer.thing === proposal.thing)
-      )
-        return unchanged("That discovery is no longer available here.", "no-effect");
-      return unchanged(discovery.reason, discovery.code);
-    }
-    if (pair) {
-      const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
-      if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
-    }
     if (
       !request.offers?.some(
         (offer) =>
@@ -490,6 +475,17 @@ export function settleVisitorReferee(
       )
     )
       return notOffered();
+    if (!discovery.changed)
+      return unchanged(
+        discovery.code === "no-effect"
+          ? "That discovery is no longer available here."
+          : discovery.reason,
+        discovery.code,
+      );
+    if (pair) {
+      const eligible = visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
+      if (!eligible.ok) return unchanged(eligible.reason, eligible.code);
+    }
     return {
       state,
       evidence,
@@ -508,7 +504,7 @@ export function settleVisitorReferee(
     if (!("toolId" in proposal) || !("targetId" in proposal) || Array.isArray(proposal))
       return notOffered();
     const { toolId, targetId, ...effect } = proposal;
-    const selected = request.offers?.find(
+    const selected: Offer | undefined = request.offers?.find(
       (offer: Offer) =>
         offer.toolId === toolId &&
         offer.targetId === targetId &&
@@ -516,7 +512,7 @@ export function settleVisitorReferee(
         Object.keys(offer).length === Object.keys(effect).length + 2 &&
         (offer.kind !== "mark" || ("grade" in effect && effect.grade === offer.grade)),
     );
-    if (!selected) return notOffered();
+    if (!selected?.toolId || !selected.targetId) return notOffered();
     const items = candidates(context);
     const tool = items.find((item) => item.id === toolId);
     const target = items.find((item) => item.id === targetId);
@@ -525,8 +521,8 @@ export function settleVisitorReferee(
       // denial as a named use, without authorizing a substitute by name.
       const found = findOperands(
         { policy, current, ...visitor, spaceId: request.spaceId },
-        selected.toolId!,
-        selected.targetId!,
+        selected.toolId,
+        selected.targetId,
       );
       if (!found.ok) return unchanged(found.reason, found.code);
       const check = decideVisitorReferee(
