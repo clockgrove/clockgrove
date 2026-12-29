@@ -6,7 +6,7 @@
 
 The place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../../packages/kernel/docs/commons.md#visitor-plots).
 
-A player’s `look.you` gives their id, name and kind. `people` lists others they recognise. A watcher has no `you`.
+A player’s `look.you` gives their id, name and kind. `people` lists others they recognise. `residents` lists by name whoever lives there and is in sight, each `kind: "inhabitant"`, with `proper` or `article` as the author reads the name. One marked `silent` can't be talked to. A watcher has no `you`.
 
 ## Shared things
 

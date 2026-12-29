@@ -4971,6 +4971,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
+        playerMentions: async (asked, caller) => {
+          const { scope, context } = await atHome(env, asked, caller);
+          const authorization = worldAuthorization(context);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            withClientTransaction(client, { authorization }, () => playerMentions(client, scope)),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);

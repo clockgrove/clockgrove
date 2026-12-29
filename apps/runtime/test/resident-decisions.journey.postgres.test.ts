@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: A witnessed encounter keeps a bounded private choice and replays its effect once.
+// test-claim: A witnessed encounter keeps a bounded private choice, made from the resident's own memories without player names, and replays its effect once.
 
 import {
   inspectCommand,
@@ -191,6 +191,7 @@ it("keeps a resident's reason private and replays the escape without inference",
       modelStatus: "invalid",
     });
     const cursor = (await read("")).cursor ?? "";
+    await submit("named", { text: `I am ${identity.personaId}.` }, null, identity, "visitor.say");
     const fled = await corner("escape");
     expect(await inspect(fled)).toMatchObject({
       actorId: "beacon.master",
@@ -212,7 +213,15 @@ it("keeps a resident's reason private and replays the escape without inference",
     expect(
       await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='character.left'"),
     ).toBe("1");
-    expect(calls[1]?.state).toBe(JSON.stringify({ visitor: action.label }));
+    const asked = JSON.parse(calls[1]!.state);
+    expect(asked.visitor).toBe(action.label);
+    expect(asked.memory).toMatchObject([
+      { event: "VisitorTransition", passage: { direction: "arrival" } },
+      ...["spent", "failed", "bad"].map(() => ({ words: action.label })),
+      { event: "VisitorSpeech", words: "I am visitor 1." },
+      { words: action.label },
+    ]);
+    expect(calls[1]?.state).not.toContain(identity.personaId);
     expect(calls[1]?.question).toMatchObject({
       options: { response_0: "Run away", response_1: "Bluff", response_2: "Stay quiet" },
     });

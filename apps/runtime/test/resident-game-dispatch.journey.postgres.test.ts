@@ -1,10 +1,20 @@
 // test-tier: 1
 // test-seconds: 5
-// test-claim: A character chooses after a free-text ruling and a timed-out turn, once each.
+// test-claim: A character chooses after a free-text ruling and a timed-out turn, once each, and the owner reads how.
 // test-reason: Real receipt claims, authority and replay span separate PostgreSQL transactions.
-import { executeGameDeadline, type WorldCommandPorts } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  executeGameDeadline,
+  inspectCommand,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  type WorldCommandPorts,
+} from "@clockgrove/application";
+import { type CommandId, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import {
+  PostgreSqlJournalRangeSource,
+  PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -154,9 +164,32 @@ async function play(loseAnswer: boolean) {
         undefined,
         "visitor.referee",
       );
-    const { value } = await scratch();
+    const privacyCeiling = decodePrivacyCeiling({
+      version: 1,
+      allowedCategories: ["public_scene", "operator_evidence"],
+    });
+    const decided = (id: CommandId) =>
+      withClient(fixture.environment, async (client) => {
+        const { events } = await inspectCommand({ ...authorization, privacyCeiling }, id, {
+          transactions: new PostgreSqlPersistenceTransactionPort(client),
+          events: (reader) =>
+            new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, reader),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+        });
+        return events.filter((e) => e.type === "visitor.decision").map((e) => e.payload);
+      });
+    const { value, events, commandId } = await scratch();
     if (value.status !== "committed") throw new Error(JSON.stringify(value));
     expect((await scratch()).value).toEqual(value);
+    expect(events.map((e) => e.type)).not.toContain("visitor.decision");
+    const seat = { actorId: "beacon.master", game: "table", gameId: "game-1", phase: "turn" };
+    const agree = "agree to stop the game of Table with visitor 1";
+    const offered = ["pick up Hammer", agree, "pick up Axe"];
+    expect(await decided(commandId)).toEqual([
+      { ...seat, offered, choice: "pick up Axe", modelStatus: "picked" },
+    ]);
     expect(rulings).toBe(1);
     expect(calls).toEqual(["beacon.master/scratch"]);
     expect(
@@ -208,6 +241,15 @@ async function play(loseAnswer: boolean) {
     expect(timed.outcome).toBe("committed");
     expect((await expire()).value).toEqual(timed.value);
     expect(calls).toEqual(["beacon.master/scratch", "beacon.master/" + timed.commandId]);
+    expect(await decided(timed.commandId)).toEqual([
+      {
+        ...seat,
+        offered: ["pick up Hammer", agree],
+        ...(loseAnswer
+          ? { choice: "pick up Hammer", modelStatus: "unavailable" }
+          : { choice: agree, modelStatus: "picked" }),
+      },
+    ]);
     if (loseAnswer) {
       expect(
         await sql(`SELECT payload#>>'{action,objectId}' FROM clockgrove.events

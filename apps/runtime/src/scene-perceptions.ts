@@ -162,6 +162,7 @@ import {
   handlingName,
   personalHarm,
   soundOfUse,
+  subjectName,
   visibleDamage,
   visibleNotice,
 } from "./scene-damage.js";
@@ -175,6 +176,7 @@ import {
   giftChanges,
   holdChanges,
   placedThing,
+  residentPlacement,
   thingAct,
   unseenDoorTarget,
 } from "./scene-friends.js";
@@ -549,7 +551,7 @@ function describeHolding(
     .map((one) => personaHolder(one.personaId as WorldPersonaId));
   const who = own
     ? "You"
-    : (residentPlayer(policy, fact.by)?.name ?? publicVisitor(state, fact.by.personaId).name);
+    : subjectName(residentPlayer(policy, fact.by) ?? publicVisitor(state, fact.by.personaId));
   if (fact.action === "laid" || fact.action === "drew") {
     const text =
       fact.action === "drew"
@@ -578,7 +580,9 @@ function describeHolding(
       text: `${who} ${did} you ${the(fact.piece)}.`,
       people,
     } as const;
-  const to = residentPlayer(policy, fact.to)?.name ?? publicVisitor(state, fact.to.personaId).name;
+  const to = handlingName(
+    residentPlayer(policy, fact.to) ?? publicVisitor(state, fact.to.personaId),
+  );
   return {
     own,
     alone: own,
@@ -617,12 +621,13 @@ function describeRound(
   if (fact.action === "game-closed") {
     const { round, by, chosen } = fact;
     const told = (chosen?.results ?? []).map(({ name, by: who, amount }) => {
-      const whose =
-        who && samePerson(who, reader)
+      const named =
+        who &&
+        (samePerson(who, reader)
           ? "you"
-          : who && (residentPlayer(policy, who)?.name ?? publicVisitor(state, who.personaId).name);
-      if (amount !== undefined) return `${whose} won with a bid of ${amount}`;
-      return whose ? `${name} went to ${whose}` : `${name} was chosen`;
+          : handlingName(residentPlayer(policy, who) ?? publicVisitor(state, who.personaId)));
+      if (amount !== undefined) return `${named} won with a bid of ${amount}`;
+      return named ? `${name} went to ${named}` : `${name} was chosen`;
     });
     const came = !chosen ? "" : told.length ? ` ${told.join("; ")}.` : " Nothing was chosen.";
     const why = by === "time" ? "its time was up" : "everyone's orders were in";
@@ -868,7 +873,16 @@ export async function readScenePerceptions(
     readonly mediaHistory?: {
       objectId: string;
       perceived(event: StoredEvent): void;
-      placed(event: StoredEvent, act: "drop" | "recalled", id: string, name?: string): void;
+      /** `resident`: who it was, as this visitor's senses name them, when it was no visitor. */
+      placed(
+        event: StoredEvent,
+        act: "drop" | "recalled" | "give" | "placeInContainer",
+        id: string,
+        resident?: Parameters<typeof nameReading>[0] & {
+          readonly id: string;
+          readonly name: string;
+        },
+      ): void;
     };
     readonly guestEvidence?: {
       /** The player look has already loaded the policies for this cut. */
@@ -887,6 +901,8 @@ export async function readScenePerceptions(
         state: WorldState,
         event: StoredEvent,
         onRound?: boolean,
+        /** Who asked a resident for this act, when this player asked or heard it asked. */
+        asker?: string,
       ): void;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
@@ -1350,21 +1366,49 @@ export async function readScenePerceptions(
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
-    request.guestEvidence?.transition?.(entry.before, at, event, kernelEvent?.onRound);
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     const person = (id: string, state = at) =>
       (id === actingPersona ? residentPlayer(visitors, event.attribution) : undefined) ??
       publicVisitor(state, id);
+    if (request.guestEvidence?.transition) {
+      let asker: string | undefined;
+      if (actingPersona && askedResident(event)) {
+        const room = placeIn(entry.before);
+        if (
+          event.principalId === principalId &&
+          actingPersona === personaId &&
+          event.attribution.worldMembershipId === worldMembershipId
+        )
+          asker = "You";
+        else if (
+          room &&
+          visitorsOf(entry.before).body(visitorOf(event.attribution))?.spaceId === room &&
+          (await bodySensesOf()).includes("hearing") &&
+          (!policy ||
+            perceivesVisitor(
+              entry.before,
+              policy,
+              { observerId, spaceId: room, ceiling: "full" },
+              event.eventId,
+              "sound",
+            ))
+        )
+          asker = person(actingPersona, entry.before).name;
+      }
+      request.guestEvidence.transition(entry.before, at, event, kernelEvent?.onRound, asker);
+    }
     const media = request.mediaHistory;
     const handled = request.notebook?.handled;
     const change =
       (handled || media) && visitors ? thingAct(event, entry.before, at, visitors) : undefined;
+    const passed = media && residentPlacement(event, kernelEvent, entry.before, at, media.objectId);
     // Placements outside the mobility commands have their own witnesses. Decide at
     // the event cut, while the former holder and both sides of a departure are known.
     if (
       media &&
       visitors &&
-      (event.type === VISITOR_COMMONS ||
+      (passed ||
+        event.type === VISITOR_COMMONS ||
         event.type === VISITOR_TRANSITION ||
         kernelEvent?.type === "lift.set-down" ||
         entry.before.holdsFor !== at.holdsFor) &&
@@ -1421,6 +1465,18 @@ export async function readScenePerceptions(
           ((await visible()) || (carrying && by.personaId === personaId))
         )
           media.placed(event, "drop", by.personaId);
+        else if (by.kind === "character" && (await visible())) {
+          const resident = await shownThing(entry.before, observer, by.objectId);
+          if (resident) media.placed(event, "drop", resident.id, resident);
+        }
+      } else if (passed) {
+        const { by, act, to } = passed;
+        const received = to?.kind === "persona" && to.personaId === personaId;
+        // Whoever asked for it has the answer, even in the dark.
+        if (received || (own && askedResident(event)) || (await visible())) {
+          const resident = await shownThing(entry.before, observer, by);
+          if (resident) media.placed(event, act, resident.id, resident);
+        }
       } else if (event.type === VISITOR_TRANSITION && actingPersona && !own) {
         const holder = prior?.heldBy;
         const held = holder?.kind === "persona" && holder.personaId === actingPersona;
@@ -1454,11 +1510,12 @@ export async function readScenePerceptions(
           if (hold.helper.kind === "persona") media.placed(event, "drop", hold.helper.personaId);
           else {
             const helper = await shownThing(entry.before, observer, hold.helper.objectId);
-            if (helper) media.placed(event, "drop", helper.id, helper.name);
+            if (helper) media.placed(event, "drop", helper.id, helper);
           }
         }
       }
     }
+    if (passed) continue;
     // A media read folds the whole scene but needs no descriptions of unrelated events.
     if (
       media &&
@@ -2107,7 +2164,7 @@ export async function readScenePerceptions(
         const who =
           left.kind === "persona"
             ? person(left.personaId, entry.before).name
-            : handlingName(await shownThing(entry.before, visitor, left.objectId), "Someone");
+            : subjectName(await shownThing(entry.before, visitor, left.objectId), "Someone");
         const load = visible && (await shownThing(entry.before, visitor, lift.objectId));
         await tellChange(
           `${leaving ? "You leave" : (visible ? who : "Someone") + " leaves"}, and ${load ? handlingName(load) : "the load"} is set down.`,
@@ -2135,7 +2192,7 @@ export async function readScenePerceptions(
           (await shownThing(at, visitor, id));
         await tellChange(
           who
-            ? `${handlingName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}`
+            ? `${subjectName(who)} carries a light ${to === spaceId ? "in" : "away"}. ${light}`
             : light,
           "sight",
           who ? who.id : undefined,
@@ -2156,7 +2213,7 @@ export async function readScenePerceptions(
           (mover
             ? person(mover.personaId, incoming ? at : entry.before).name
             : objectId &&
-              handlingName(await shownThing(incoming ? at : entry.before, visitor, objectId), ""));
+              subjectName(await shownThing(incoming ? at : entry.before, visitor, objectId), ""));
         await tellChange(
           who ? `${who} carries a light ${incoming ? "in" : "away"}. ${light}` : light,
           "sight",
@@ -2480,7 +2537,7 @@ export async function readScenePerceptions(
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: `${name ?? "Someone here"} says: ${JSON.stringify(text)}`,
+            description: `${subjectName(speaker, "Someone here")} says: ${JSON.stringify(text)}`,
             actorId: speakerActorId,
           },
           undefined,
@@ -2518,7 +2575,7 @@ export async function readScenePerceptions(
           visitors && speech.recipientActorId && visitorItemById(visitors, speech.recipientActorId);
         const name = recipient
           ? person(recipient).name
-          : item && visitorItem(visitors!, visitor, item, true)?.name;
+          : item && handlingName(visitorItem(visitors!, visitor, item, true), "");
         if (!name) continue;
         await emit(
           event.partitionSequence,
@@ -2929,7 +2986,7 @@ export async function readScenePerceptions(
       const { payload } = kernelEvent;
       if (payload.by !== "character" || payload.personaId !== personaId) continue;
       // Whoever it was talking with is told why, whatever their senses would show of its going.
-      const name = visitors?.entities.find(({ id }) => id === payload.actorId)?.name;
+      const talker = visitors?.entities.find(({ id }) => id === payload.actorId);
       await emit(event.partitionSequence, event, "exchange", {
         protocolVersion: 1,
         type: "perception",
@@ -2940,7 +2997,7 @@ export async function readScenePerceptions(
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: `${name ?? "Someone here"} breaks off your talk: ${quotation(payload.reason)}`,
+        description: `${subjectName(talker, "Someone here")} breaks off your talk: ${quotation(payload.reason)}`,
         actorId: payload.actorId,
       });
       continue;
@@ -2952,7 +3009,7 @@ export async function readScenePerceptions(
       if (order?.personaId !== personaId) continue;
       const { characterId, carrierId, word } = order;
       const tellerId = word === "letter" ? characterId : carrierId;
-      const name = visitors.entities.find(({ id }) => id === tellerId)?.name ?? "Someone here";
+      const teller = visitors.entities.find(({ id }) => id === tellerId);
       const text = orderReport(visitors, order);
       await emit(
         event.partitionSequence,
@@ -2972,7 +3029,12 @@ export async function readScenePerceptions(
           actorId: tellerId,
         },
         undefined,
-        { id: tellerId, name, text },
+        {
+          id: tellerId,
+          name: teller?.name ?? "Someone here",
+          ...(teller && nameReading(teller)),
+          text,
+        },
         [characterHolder(carrierId), characterHolder(characterId)],
       );
       continue;
@@ -3331,10 +3393,11 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
-    let description = describePerception(visitor ? publicLabels(visitor, !dark) : visitors, {
-      ...sensed,
-      type: kernelEvent.type,
-    });
+    let description = describePerception(
+      visitor ? publicLabels(visitor, !dark) : visitors,
+      { ...sensed, type: kernelEvent.type },
+      visitor !== undefined,
+    );
     if (sensed.detailLevel === "reduced") {
       await emit(event.partitionSequence, event, modality, {
         ...common,

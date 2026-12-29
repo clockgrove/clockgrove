@@ -202,9 +202,16 @@ export interface TurnFiberHost {
   ): Promise<boolean | undefined>;
   /**
    * The resident's authored line for a shared guest, whom every service outcome is answered with and
-   * told no cause; undefined for any other participant.
+   * told no cause; undefined for any other participant. What it holds against them comes first,
+   * except in a referral turn.
    */
-  plainLine?(participant: ConversationParticipant, fiber: TurnFiber): Promise<string | undefined>;
+  plainLine?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    referred?: boolean,
+  ): Promise<string | undefined>;
+  /** Whether the resident turns away the visitor speaking to it, whatever they ask. */
+  turnsAway?(participant: ConversationParticipant, fiber: TurnFiber): Promise<boolean>;
   /**
    * What this owner may do for the turn's member: the registry's grants for the member's runtime
    * grants. Undefined when the owner holds no trusted context (a recovered turn), which abandons
@@ -668,7 +675,9 @@ export class TurnFibers {
             if (
               said.length > 0 &&
               !current.messageId.startsWith("activation:") &&
-              asksHowKnown(input)
+              asksHowKnown(input) &&
+              (referral !== undefined ||
+                (await this.host.turnsAway?.(participant, current)) !== true)
             ) {
               // Its claims stay those it explains, so that asking again explains them again.
               const first = (count: number) =>
@@ -937,7 +946,7 @@ export class TurnFibers {
             const plain =
               reply.outcomeCode === undefined
                 ? undefined
-                : await this.host.plainLine?.(participant, current);
+                : await this.host.plainLine?.(participant, current, referral !== undefined);
             const { cut: _, ...unsaid } = reply;
             const answer =
               plain === undefined

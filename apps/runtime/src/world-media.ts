@@ -72,6 +72,8 @@ type Turn = {
   clip?: string;
   pending?(id: string): void;
   story(): Promise<readonly object[] | undefined>;
+  /** Players' names, which the factory keeps from its models. */
+  players?(): Promise<readonly string[]>;
   privateGame?: boolean;
   automatic: boolean;
 };
@@ -256,7 +258,14 @@ async function render(
           : moments
             ? turn.privateGame
               ? { panels: moments }
-              : { chain: { world: scope.worldId, visitor: holder, moments } }
+              : {
+                  chain: {
+                    world: scope.worldId,
+                    visitor: holder,
+                    moments,
+                    visitors: (await turn.players?.()) ?? [],
+                  },
+                }
             : form === "radio" && turn.radio
               ? turn.radio
               : { answer, ...(!audio && { before: turn.before }) })),

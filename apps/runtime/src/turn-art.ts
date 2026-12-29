@@ -1,7 +1,29 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
+import { guestLabel } from "@clockgrove/domain";
+import type { PlayerMention } from "@clockgrove/persistence";
 import type { VisitorReads } from "./routes/visitor-read.js";
 import type { RuntimeScope } from "./types.js";
+
+declare module "./routes/visitor-read.js" {
+  interface VisitorReads {
+    /** The world's players, only to take their names out of what a model is sent. */
+    playerMentions?(
+      scope: RuntimeScope,
+      context: TrustedExecutionContext,
+    ): Promise<readonly PlayerMention[]>;
+  }
+}
+
+/** The names the comic maker replaces with labels before it asks a model. */
+export async function comicPlayers(
+  reads: VisitorReads,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+) {
+  const players = (await reads.playerMentions?.(scope, context)) ?? [];
+  return players.flatMap(({ personaId, playerName }) => playerName ?? guestLabel(personaId) ?? []);
+}
 
 // The checked comic maker letters three to six panels. Read only the player's latest page.
 const PANELS = 6;
@@ -14,7 +36,11 @@ export async function story(
     const page = await reads.guestPerceptions?.(scope, context, { latest: PANELS });
     return page?.items.map((item) =>
       "speech" in item
-        ? { caption: item.speech.text, speaker: item.speech.speaker.name }
+        ? {
+            caption: item.speech.text,
+            speaker: item.speech.speaker.name,
+            kind: item.speech.speaker.kind,
+          }
         : { caption: item.text },
     );
   }
@@ -22,7 +48,7 @@ export async function story(
   if (page && "entries" in page)
     return page.entries.slice(-PANELS).map((entry) => ({
       caption: entry.text,
-      ...(entry.kind === "told" && { speaker: entry.by.name }),
+      ...(entry.kind === "told" && { speaker: entry.by.name, kind: entry.by.kind }),
     }));
   return undefined;
 }

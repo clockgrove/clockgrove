@@ -106,7 +106,7 @@ it.each([
   {
     helper: 8000,
     teller: 8000,
-    events: "character.called,character.arrived,social.told",
+    events: "character.called,character.arrived,social.told,social.told",
     account: "told|beacon.master|reader-persona",
   },
   { helper: 1000, teller: 8000, events: "", account: "" },
@@ -216,6 +216,12 @@ it.each([
           "SELECT payload->'deed'->>'source',payload->'deed'->>'tellerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE actor_id='beacon.pilot' AND payload->'proposition'->>'relation'='took'",
         ),
       ).toBe(account);
+      // Hearing the break never told the pilot who did it. Only a trusted account does.
+      expect(
+        await sql(
+          "SELECT payload->'deed'->>'source',payload->'deed'->'doer'->>'source',payload->'deed'->'doer'->>'tellerId',payload->'deed'->'doer'->>'personId' FROM clockgrove.actor_beliefs WHERE actor_id='beacon.pilot' AND payload->'proposition'->>'relation'='forced'",
+        ),
+      ).toBe(account ? `heard|${account}` : "heard|||");
       await expectHistoryReplayInert({
         sql,
         scope: { ...target, ...route },

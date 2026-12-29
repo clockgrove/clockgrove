@@ -1,3 +1,4 @@
+import { isCharacter } from "@clockgrove/domain";
 import { nameReading } from "@clockgrove/kernel";
 import type { LookFamily } from "../family.js";
 
@@ -6,8 +7,13 @@ declare module "../family.js" {
     speech: true;
   }
   interface LookFields {
-    /** The visible characters a visitor can talk with (`GUEST_TALK_ROUTE`). */
-    readonly residents: readonly { readonly id: string; readonly name: string }[];
+    /** Whoever lives here and is in sight. A visitor can talk (`GUEST_TALK_ROUTE`) with all but the silent. */
+    readonly residents: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly kind: "inhabitant";
+      readonly silent?: true;
+    }[];
   }
 }
 
@@ -18,17 +24,20 @@ export const speechLookFamily: LookFamily<"speech"> = {
       order: 20,
       playOnly: true,
       show({ view, state }) {
-        // The listed characters that converse in their own voice, as `addressed` admits them to a talk.
-        const residents = view.entities
-          .filter(({ id }) => {
-            const actor = state.entities.find((entity) => String(entity.objectId) === id);
-            return (
-              (actor?.conversationMode === "interpreted" ||
-                actor?.conversationMode === "cognitive") &&
-              (!actor.lifecycle || actor.lifecycle.status === "active")
-            );
-          })
-          .map(({ id, name, ...item }) => ({ id, name, ...nameReading(item) }));
+        const residents = view.entities.flatMap(({ id, name, ...item }) => {
+          const actor = state.entities.find((entity) => String(entity.objectId) === id);
+          if (!isCharacter(actor)) return [];
+          // Those that converse in their own voice, as `addressed` admits them to a talk.
+          const talks =
+            actor.conversationMode === "interpreted" || actor.conversationMode === "cognitive";
+          return {
+            id,
+            name,
+            ...nameReading(item),
+            kind: "inhabitant" as const,
+            ...(!talks && { silent: true as const }),
+          };
+        });
         return residents.length > 0 ? { residents } : {};
       },
     },

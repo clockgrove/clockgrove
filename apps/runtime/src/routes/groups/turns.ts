@@ -6,7 +6,7 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import { story } from "../../turn-art.js";
+import { comicPlayers, story } from "../../turn-art.js";
 import type { rememberLook, TurnAudio, TurnChoices, TurnLook } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
@@ -173,6 +173,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     radio: saved?.radio ?? turn.radio,
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),
+                    players: () => comicPlayers(server.bindings.worldCommands!, scope, context),
                     automatic: asked === "radio",
                   },
                   asked,
