@@ -18,6 +18,7 @@ import { sha256Hex } from "@clockgrove/persistence";
 import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
+  checkPlayerMedia,
   decodeMediaRequest,
   findersNotice,
   MEDIA_ROUTES,
@@ -31,10 +32,10 @@ import {
   type Openable,
   ownMedia,
   type PlayerMediaAccess,
+  type PlayerMediaEnvironment,
   refusedUpload,
   type SentFile,
 } from "./player-media-intake.js";
-import { checkPlayerMedia, type PlayerMediaEnvironment } from "./player-media-intake.js";
 import { playerMediaStore } from "./player-media-store.js";
 import { everBrought, gameSender } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";

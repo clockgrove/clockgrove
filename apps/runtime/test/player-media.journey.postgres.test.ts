@@ -74,7 +74,9 @@ it("checks files under world rules and accepts an appeal from the sender", async
         upload: { uploadId: string };
       };
       expect(upload).toMatchObject({ state: "unchecked", outcome: category, reason });
-      const { uploads: recent } = (await media(credential, "status")).body as { uploads: unknown[] };
+      const { uploads: recent } = (await media(credential, "status")).body as {
+        uploads: unknown[];
+      };
       expect(recent[0]).toEqual(upload);
       const { uploadId } = upload;
       expect((await media(credential, "collect", { uploadId })).body).toEqual({ upload });

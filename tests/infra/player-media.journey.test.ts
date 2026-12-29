@@ -133,7 +133,9 @@ it("publishes only the world with separate containers, checks, and authored medi
     const base = await fixture();
     const config = schema.parse({ ...base, playerMedia, mediaFactory: { maxInstances: 2 } });
     expect(schema.safeParse({ ...base, mediaDesk: { parts: ["uploads"] } }).success).toBe(false);
-    expect(schema.safeParse({ ...base, playerMedia: { ...playerMedia, parts: ["making"] } }).success).toBe(false);
+    expect(
+      schema.safeParse({ ...base, playerMedia: { ...playerMedia, parts: ["making"] } }).success,
+    ).toBe(false);
     const env = {
       PLAYER_MEDIA_OWNER: crypto.randomUUID(),
       ANTHROPIC_API_KEY: crypto.randomUUID(),

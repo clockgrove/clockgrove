@@ -302,4 +302,35 @@ export function playerMediaAccess(
 }
 
 // The shared upload API used by the private game host.
-export { FINISHED_UPLOADS_KEPT, MEDIA_ROUTES, MEDIUM_KINDS, NOT_OPENED, OPEN_WITHIN_S, answerMedia, answerUpload, carriesAsset, decodeMediaRequest, findersNotice, mediaFile, mediaOpening, ownMedia, readMediaSettings, refusedUpload, sendFields, type MediaAnswer, type MediaItem, type MediaItemState, type MediaItems, type MediaKind, type MediaPath, type MediaReceipt, type MediaRoute, type MediaUploadRow, type MediaUploads, type MediaWorld, type Openable, type PlayerMediaAccess, type SentFile } from "./player-media.js";
+export {
+  answerMedia,
+  answerUpload,
+  carriesAsset,
+  decodeMediaRequest,
+  FINISHED_UPLOADS_KEPT,
+  findersNotice,
+  MEDIA_ROUTES,
+  MEDIUM_KINDS,
+  type MediaAnswer,
+  type MediaItem,
+  type MediaItemState,
+  type MediaItems,
+  type MediaKind,
+  type MediaPath,
+  type MediaReceipt,
+  type MediaRoute,
+  type MediaUploadRow,
+  type MediaUploads,
+  type MediaWorld,
+  mediaFile,
+  mediaOpening,
+  NOT_OPENED,
+  OPEN_WITHIN_S,
+  type Openable,
+  ownMedia,
+  type PlayerMediaAccess,
+  readMediaSettings,
+  refusedUpload,
+  type SentFile,
+  sendFields,
+} from "./player-media.js";
