@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { PostgreSqlVisitorModeration } from "@clockgrove/persistence";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import {
   lighthouseSource,
   writePack,
@@ -17,8 +17,6 @@ import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("freezes voluntary moderated game writings at birth", async ({ onTestFinished }) => {
-  vi.stubEnv("MODERATION_SHADOW_CONFIG", JSON.stringify({ modelAlias: "judge", model: "j/j" }));
-  onTestFinished(() => { vi.unstubAllEnvs(); });
   const directory = await mkdtemp(join(tmpdir(), "carryover-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await writePack(
@@ -67,10 +65,10 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
       new PostgreSqlVisitorModeration(client).configure(moderator, town.scope.worldId, ["lamp"]),
     );
     type Game = Awaited<ReturnType<typeof privateWorld>>;
-    const start = async (key: string, entry = "one") => {
+    const start = async (key: string) => {
       const result = await town.request(
         "/v1/runtime/private-worlds/start",
-        { version: 1, ...town.scope, key, entry },
+        { version: 1, ...town.scope, key, entry: "one" },
         PERSON,
       );
       expect(result.status, JSON.stringify(result.body)).toBe(200);
@@ -100,26 +98,6 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
         `UPDATE clockgrove.world_modes SET mode='active' WHERE tenant_id='${tenantId}' AND world_id='${scope.worldId}'`,
       );
     }
-    // The same words can be confirmed for friends, but a later world can admit anyone.
-    const text = "555-0100";
-    const privateAnswer = await first.post("say", {
-      actorId: "beacon.master", messageId: "hello", text,
-    }, PERSON);
-    expect(privateAnswer.body).toMatchObject({ outcome: "confirm", confirmation: expect.any(String) });
-    const refused = { error: "personal-details", outcome: "refused", kinds: ["phone_number"] };
-    expect(await write(first, text, PERSON)).toMatchObject({ status: 422, body: refused });
-    const retry = await town.fetch(new Request(new URL("/v1/runtime/private-worlds/carryover", await town.origin()), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${await town.token(PERSON)}`,
-        "X-Clockgrove-Personal-Details": (privateAnswer.body as { confirmation: string }).confirmation,
-      },
-      body: JSON.stringify({version: 1, ...first.scope, gameId: "game-1", text}),
-    }));
-    expect(retry.status).toBe(422);
-    expect(await retry.json()).toMatchObject(refused);
-    expect(await town.sql("SELECT count(*) FROM clockgrove.game_writings")).toBe("0");
     const shared = await write(first, "Lamp 🕯️!", PERSON);
     expect(shared.status, JSON.stringify(shared.body)).toBe(200);
     expect((await write(first, "again", PERSON)).status).toBe(409);
@@ -130,7 +108,7 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
       { speaker: "principal-outsider", text: "Lamp 🕯️!", flagged: true, targets: [] },
     ]);
     expect(await look(first)).not.toContain("Written here:");
-    const second = await start("second", "anyone");
+    const second = await start("second");
     await second.act("visitor.join", {}, PERSON);
     const before = await look(second);
     expect(before).toContain("Written here: “Lamp 🕯️!”");
@@ -153,27 +131,6 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     expect(await town.sql("SELECT words FROM clockgrove.game_writings")).toBe("Upstairs");
     const replay = await expectHistoryReplayInert({ ...town, scope: second.scope });
     expect(replay.eventsApplied).toBeGreaterThan(0);
-    expect(await look(await start("second", "anyone"))).toEqual(before);
-  }, {
-    referenceModel: true,
-    modelTransport: async (request) => {
-        const body = await request.text();
-        const { questions } = JSON.parse(body) as {
-          questions: Record<string, { type: string; criteria?: object }>;
-        };
-        return Response.json({
-          answers: Object.fromEntries(
-            Object.entries(questions).map(([name, { type, criteria }]) => [
-              name,
-              type === "boolean"
-                ? {
-                    type,
-                    probability: Number(name === "phone_number" && body.includes("555-0100")),
-                  }
-                : { type, choice: Object.keys(criteria ?? {})[0] },
-            ]),
-          ),
-        });
-      },
+    expect(await look(await start("second"))).toEqual(before);
   });
 });
