@@ -81,7 +81,11 @@ const lighthouse = async (
       [CUT]: {
         kind: "act",
         act: { kind: "amount-divide", objectId: "beacon.axe-01" },
-        answers: { first: "4", a0_1: "0" },
+        // One who can't count the pile is asked every place a number could have.
+        answers: {
+          first: "4",
+          ...Object.fromEntries(Array.from({ length: 15 }, (_, place) => [`a0_${place + 1}`, "0"])),
+        },
       },
     },
   });
