@@ -11,7 +11,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
-import { readCapped } from "./media-desk.js";
+import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 

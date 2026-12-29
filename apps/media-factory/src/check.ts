@@ -32,7 +32,6 @@ function providers(body: Header) {
       },
     },
     "factory",
-    true,
   );
   const unused = async (): Promise<never> => {
     throw new Error("Unused provider");

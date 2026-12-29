@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
 import { decodeOpaqueId, exactKeys, literal, literalVersion, record } from "@clockgrove/contracts";
-import { mediaId } from "./media-desk.js";
+import { mediaId } from "./player-media.js";
 import { playerMediaStore } from "./player-media-store.js";
 
 export const MEDIA_OWNER_ROUTE = "/v1/runtime/media/owner";

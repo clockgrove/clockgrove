@@ -38,6 +38,6 @@ export async function finishDue(ports: MediaGonePorts, item?: string) {
 }
 
 /** Resume queued withdrawals even when new uploads are disabled. */
-export async function catchUpWithDesk(ports: MediaGonePorts) {
+export async function resumeWithdrawals(ports: MediaGonePorts) {
   return finishDue(ports);
 }

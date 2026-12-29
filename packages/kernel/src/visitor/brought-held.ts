@@ -23,7 +23,7 @@ function mediaInReach(policy: Place[0], current: MobilityState, visitor: Place[2
     current.state.entities.find((entity) => entity.objectId === objectId)?.useCondition?.broken
   )
     return { ok: false, code: "unplayable", reason: "It is already torn up." } as const;
-  // Only what a player brought names an item of the media desk.
+  // Only what a player brought names an item of the world.
   return { ok: true, objectId, mediaId: media.mediaId } as const;
 }
 

@@ -88,7 +88,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
               privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
             });
             await client.query(
-              `INSERT INTO clockgrove.media_desk_items
+              `INSERT INTO clockgrove.media_items
             (tenant_id,world_id,item_id,principal_id,kind,words,state)
             VALUES ($1,$2,$3,'principal-outsider','photo','a garden','kept')`,
               [scope.tenantId, scope.worldId, job],
@@ -114,13 +114,13 @@ it("keeps clean files only with their records and retries unconfirmed removals",
         removals: [],
       });
       const items = await owner.sql(
-        `SELECT coalesce(json_agg(item_id ORDER BY item_id),'[]') FROM clockgrove.media_desk_items
+        `SELECT coalesce(json_agg(item_id ORDER BY item_id),'[]') FROM clockgrove.media_items
            WHERE world_id='${scope.worldId}'`,
       );
       expect(JSON.parse(items)).toEqual([kept, retired].sort());
       expect(
         await owner.sql(
-          `SELECT principal_id || '/' || words FROM clockgrove.media_desk_items WHERE item_id='${kept}'`,
+          `SELECT principal_id || '/' || words FROM clockgrove.media_items WHERE item_id='${kept}'`,
         ),
       ).toBe("principal-outsider/a garden");
       const stopped = await begin();

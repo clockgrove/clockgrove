@@ -46,7 +46,7 @@ key goes along, and requests wait meanwhile. A deploy whose
 pack changes the definition starts a fresh store, which refuses earlier guest tokens.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
 Each store also keeps a Durable Object alarm at its next game's expiry, or its next
-[desk work](media.md) if sooner, which deletes
+[file cleanup](media.md) if sooner, which deletes
 expired games, their journals and calls on time. A store no request reaches any more, such
 as a superseded definition's, still retires its games so.
 

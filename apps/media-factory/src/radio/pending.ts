@@ -36,7 +36,7 @@ export function pendingRadio() {
         job.result ??= failed;
       });
       setTimeout(() => jobs.delete(clip), 2 * RADIO_DEADLINE_MS).unref();
-      // The desk owns the work after admission. A closed submission is not a cancellation.
+      // The factory owns the work after admission. A closed submission is not a cancellation.
       void radio.play(owner, turn, deadline).then(
         (made) => {
           job.result ??= typeof made === "string" ? failed : made;

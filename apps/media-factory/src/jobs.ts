@@ -70,12 +70,12 @@ async function render(frames: readonly Frame[], format: unknown): Promise<Answer
 async function picture(
   body: Header,
   look: Look | undefined,
-  desk?: MakingJobs,
+  factory?: MakingJobs,
   ready?: () => void,
 ): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
-  if (!desk) {
+  if (!factory) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
     const [boardModule, bandModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
@@ -108,13 +108,13 @@ async function picture(
     );
     return typeof result === "string" ? { error: result } : render([result], body.format);
   }
-  const reader = desk.makers()?.reader;
+  const reader = factory.makers()?.reader;
   const qualification = { model: reader && body.qualifiedReader === reader ? reader : undefined };
 
   const signal = new AbortController().signal;
   if (body.chain !== undefined) {
     const { createWhyStrips, drawStrip } = await import("./picture/why-strip.js");
-    const result = await createWhyStrips({ desk, look, shelf, qualification }).strip(
+    const result = await createWhyStrips({ factory, look, shelf, qualification }).strip(
       holder,
       body.chain,
       signal,
@@ -129,7 +129,7 @@ async function picture(
     return { ...result, ...meta, ...(fallback ? await render([fallback], body.format) : {}) };
   }
   const paintings = createPaintings({
-    desk,
+    factory,
     look,
     shelf,
     qualification,
@@ -199,18 +199,18 @@ async function sound(
     if (typeof clip === "string") return { error: clip };
     return { type: clip.type, bytes: clip.bytes, transcript: clip.transcript };
   }
-  const desk = await makers(body, account);
+  const factory = await makers(body, account);
   if (body.kind === "line") {
     const { isVoiceStyle, SPEECH_MODEL } = await import("./radio/voices.js");
     if (!isVoiceStyle(body.voice) || typeof body.words !== "string" || !body.words.trim())
       throw new ConfigError("voice or words");
-    const made = await desk.speak(
+    const made = await factory.speak(
       [{ speaker: "Narrator", words: body.words, voice: { model: SPEECH_MODEL, id: body.voice } }],
       { signal },
     );
     if (!made.ok) return { error: made.error };
     const line = made.value[0]!;
-    const checked = await desk.checkLine(line, { signal });
+    const checked = await factory.checkLine(line, { signal });
     if (!checked.ok) return { error: checked.error };
     if (checked.value !== "pass") return { error: checked.value };
     return { checked: true, type: line.mediaType, bytes: line.bytes, transcript: [line.words] };
@@ -220,10 +220,10 @@ async function sound(
   const { readySet, parseSet, soundSource } = await import("./radio/set.js");
   const set = body.set === undefined ? readySet() : await parseSet(body.set, read);
   const radio = createRadio({
-    desk,
+    factory,
     look: { ...look, radio: look.radio },
     mixer,
-    sounds: soundSource(set, desk, shelf),
+    sounds: soundSource(set, factory, shelf),
     shelf,
   });
   const result =

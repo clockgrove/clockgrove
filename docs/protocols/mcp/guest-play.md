@@ -23,7 +23,7 @@ Places, things and groups reserve their names, including singular and plural amo
 Comparison ignores case, spacing differences, default-ignorable Unicode characters and a leading a, an or the.
 Player names also ignore case and spacing and cannot share equivalent Unicode spellings or confusable skeletons. Names are player words, never instructions.
 
-[`shared_media_search {words}`](../media-desk.md#optional-brought-media-index) suggests visible photos and recordings, best matches first.
+[`shared_media_search {words}`](../player-media.md#optional-brought-media-index) suggests visible photos and recordings, best matches first.
 
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
 ([another app](../private-games/carry-on.md)) go with them.
@@ -52,7 +52,7 @@ Player names also ignore case and spacing and cannot share equivalent Unicode sp
 Ask `play_look` for `turnMedia: "available"` to see the player's choices. On `play_look` or
 `play_act`, send `turnMedia` each time and set `presents` to what the app can show.
 Choose `pictures` for a drawing, `sound` for a place clip or `both`. On request, use
-`painting`, `strip` or `radio`. The [world](../media-desk.md#pictures) makes the media
+`painting`, `strip` or `radio`. The [world](../player-media.md#pictures) makes the media
 from that player's answer. Keep files and words private. Refused acts make no pictures
 or sound, even on replay.
 

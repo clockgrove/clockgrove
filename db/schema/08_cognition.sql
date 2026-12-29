@@ -1712,13 +1712,13 @@ CREATE TABLE clockgrove.cognitive_search (
 
 ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
 
--- Deleting a brought photo or recording (issue 1930). A thing counts as erased once its desk item no
+-- Deleting a brought photo or recording (issue 1930). A thing counts as erased once its media item no
 -- longer holds words, whether its marker is still there or has gone.
 CREATE FUNCTION clockgrove.erased_brought_things(t text, w text) RETURNS TABLE(object_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT DISTINCT e.payload ->> 'objectId' FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
-     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_items AS kept
+     AND NOT EXISTS (SELECT 1 FROM clockgrove.media_items AS kept
        WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, e.payload ->> 'mediaId')
          AND kept.state IN ('kept', 'words'))
 $$;

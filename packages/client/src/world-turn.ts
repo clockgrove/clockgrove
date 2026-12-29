@@ -270,7 +270,7 @@ export interface WorldTurn {
   readonly perceived?: readonly WorldPerception[];
 }
 
-/** What the media desk is sent of a shared world turn, and nothing more of it. */
+/** What the world is sent of a shared world turn, and nothing more of it. */
 export const decodeWorldTurnRecord = fields(
   {
     place: fields({ id: string, name: string, description: string }),

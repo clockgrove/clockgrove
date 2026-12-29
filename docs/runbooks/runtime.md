@@ -612,7 +612,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
 
 | Cron | Runs |
 | --- | --- |
-| `*/5 * * * *` | the world-reactions sweep, provisioning, catch-up and ingestion reconcilers, research sweep, usage-webhook delivery, [media-deletion](../protocols/media-desk.md#deleting-it), [kept-world expiry](../protocols/kept-worlds.md#expiry) and moderation retention sweep, each settling independently |
+| `*/5 * * * *` | the world-reactions sweep, provisioning, catch-up and ingestion reconcilers, research sweep, usage-webhook delivery, [media-deletion](../protocols/player-media.md#deleting-it), [kept-world expiry](../protocols/kept-worlds.md#expiry) and moderation retention sweep, each settling independently |
 | `2,7,12,17,22,27,32,37,42,47,52,57 * * * *` | `sweepPartitionSnapshots` only, so a replay cut off at the CPU limit takes no recovery with it |
 
 - **What is due.** `clockgrove.snapshot_due_partitions` lists partitions of ready worlds with no open
@@ -1902,7 +1902,7 @@ server-to-client requests.
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
 | `world_start`, `world_enter`, `world_invite`, `play_remove` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
-| `media_status`, `media_collect`, `media_send` | `runtime:world-observe` and a persona ([media desk](../protocols/media-desk.md#routes)) |
+| `media_status`, `media_collect`, `media_send` | `runtime:world-observe` and a persona ([player files](../protocols/player-media.md#routes)) |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |
 

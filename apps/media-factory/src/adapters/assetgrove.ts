@@ -1,6 +1,6 @@
 // The Maker and the Mixer over Assetgrove's published library. It supplies the model routes,
 // reference labelling, the per-call spending cap, the speech, the line check, the mixing and the AI
-// marks; the desk adds up what calls spend together.
+// marks; the factory adds up what calls spend together.
 import {
   type Context,
   type Cost,
@@ -28,7 +28,7 @@ export { assetgroveMixer } from "./mixer.js";
 
 export interface AssetgroveRoute {
   readonly model: string;
-  /** The most one call may cost: the desk reserves it and the library caps the call at it. */
+  /** The most one call may cost: the factory reserves it and the library caps the call at it. */
   readonly maxCostMicrousd: number;
 }
 
@@ -42,7 +42,7 @@ export interface AssetgroveMakerConfig {
   readonly painter: AssetgroveRoute;
   readonly sound: AssetgroveRoute;
   readonly reader: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
-  /** The most one spoken line may cost. Without it, and `check`, the desk speaks nothing. */
+  /** The most one spoken line may cost. Without it, and `check`, the factory speaks nothing. */
   readonly speech?: Omit<AssetgroveRoute, "model">;
   /** The most one line's check may cost. */
   readonly check?: Omit<AssetgroveRoute, "model">;

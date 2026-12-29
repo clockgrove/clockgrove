@@ -14,7 +14,7 @@ export const EFFECT_MAX_S = 2;
 export const EFFECT_STARTS = [1, 3, 5, 7] as const;
 /** Decision: one small service; a mix measured well under a second gets ten. */
 export const MIX_DEADLINE_MS = 10_000;
-/** Decision: mixing is CPU work in the desk's one process, so two run at once. */
+/** Decision: mixing is CPU work in the factory's one process, so two run at once. */
 export const MIXES_AT_ONCE = 2;
 
 export interface ClipLine {
@@ -98,7 +98,7 @@ export interface Sounds {
   /**
    * The clip for this visitor's answer, given their previous answer and `seen` as a picture is.
    * `invalid` when either is not an answer a guest gets or they are two visitors'; `nothing` when the answer shows no place;
-   * `busy` while the desk is mixing as many as it may.
+   * `busy` while the factory is mixing as many as it may.
    */
   clip(
     answer: unknown,

@@ -11,7 +11,7 @@ CREATE TABLE clockgrove.player_media_checks (
   ceiling bigint NOT NULL CHECK (ceiling BETWEEN 1 AND 9007199254740991),
   state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','file','words','refused')),
   -- Fixed factory refusal categories keep counters bounded and content-free.
-  category text CHECK (category IN ('ticket','too-large','unsupported-type','photos-off',
+  category text CHECK (category IN ('too-large','unsupported-type','photos-off',
     'not-accepted','sexual-content','bank-card','id-document','personal-text','child','words',
     'no-words','violence','hate','bad-language','edited','check-failed','timeout','budget','busy','matched')),
   appeal text CHECK (appeal IN ('open','upheld','overturned')),
@@ -212,7 +212,7 @@ BEGIN
     -- Show the same page size as the withdrawal worker, including requests
     -- that have not yet reached object cleanup.
     'withdrawals',coalesce((SELECT jsonb_agg(page) FROM (
-      SELECT item_id AS item,tries AS attempts,next_at FROM clockgrove.media_desk_gone
+      SELECT item_id AS item,tries AS attempts,next_at FROM clockgrove.media_gone
         WHERE tenant_id=t AND world_id=w ORDER BY next_at,item_id LIMIT 20) page),'[]'),
     'removals',coalesce((SELECT jsonb_agg(page) FROM (
       SELECT job,attempts,next_at FROM clockgrove.player_media_removals
@@ -249,9 +249,9 @@ CREATE FUNCTION clockgrove.queue_player_media(t text,w text,id uuid) RETURNS boo
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
-  INSERT INTO clockgrove.media_desk_gone AS gone (tenant_id,world_id,item_id,principal_id)
+  INSERT INTO clockgrove.media_gone AS gone (tenant_id,world_id,item_id,principal_id)
     SELECT t,w,id::text,c.sender FROM clockgrove.player_media_checks c
-    JOIN clockgrove.media_desk_items i ON (i.tenant_id,i.world_id,i.item_id,i.principal_id)=(t,w,id::text,c.sender)
+    JOIN clockgrove.media_items i ON (i.tenant_id,i.world_id,i.item_id,i.principal_id)=(t,w,id::text,c.sender)
     WHERE c.tenant_id=t AND c.world_id=w AND c.job=id AND c.state IN ('file','words') AND i.state<>'erased'
     ON CONFLICT (tenant_id,world_id,item_id) DO UPDATE SET next_at=least(gone.next_at,statement_timestamp());
   RETURN FOUND;
@@ -269,7 +269,7 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_player_media() FROM PUBLIC;
-CREATE TRIGGER retire_player_media AFTER INSERT OR UPDATE OF state ON clockgrove.media_desk_items
+CREATE TRIGGER retire_player_media AFTER INSERT OR UPDATE OF state ON clockgrove.media_items
   FOR EACH ROW WHEN (NEW.state='erased') EXECUTE FUNCTION clockgrove.retire_player_media();
 -- Recovery can run after either upload binding has been disabled.
 CREATE FUNCTION clockgrove.player_media_attached(t text,w text,id uuid) RETURNS boolean

@@ -81,7 +81,7 @@ async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlCli
     expect(await act(ada, "north")).toEqual(["lift.carried"]);
 
     const item = randomUUID();
-    await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
+    await sql(`INSERT INTO clockgrove.media_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
       SELECT tenant_id,world_id,'${item}','reader','photo','words','${WORDS}' FROM clockgrove.worlds`);
     await act(ada, { item }, "visitor.bring");
     await act(ada, { target: broughtObjectId(item) }, "visitor.play");
