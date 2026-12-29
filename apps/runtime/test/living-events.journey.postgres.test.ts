@@ -11,7 +11,24 @@ it("follows only the player's items and endings across disconnects", { timeout: 
 }) => {
   const town = await (await guestWorlds(onTestFinished))("events", true, undefined, {
     time: "either",
-    policy: {
+    policy: ({ entities }) => ({
+      game: { fire: true },
+      actLengths: { pickup: 0, light: 0, move: 0 },
+      entities: entities.map((item) =>
+        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+      ),
+      standingSounds: [
+        {
+          id: "hum",
+          spaceId: "beacon.gallery",
+          radius: 1,
+          silentWhenBurningIn: ["beacon.hall"],
+          description: "A low hum",
+          fromByExit: { north: "from the north." },
+          stopped: "The hum stops.",
+          returned: "The hum returns.",
+        },
+      ],
       games: [
         {
           id: "climb",
@@ -31,7 +48,7 @@ it("follows only the player's items and endings across disconnects", { timeout: 
           ],
         },
       ],
-    },
+    }),
   });
   const { feed, world, call } = town;
   const ask = async (name: string, args: Record<string, unknown> = {}) => {
@@ -82,9 +99,16 @@ it("follows only the player's items and endings across disconnects", { timeout: 
   // Allow one local HTTP round trip outside the server wait.
   expect(Date.now() - began).toBeLessThan(500);
   await act(other.token, { kind: "carry", act: "pickup", thingId: "beacon.hammer" });
+  await act(other.token, { kind: "light", target: "beacon.hammer" });
   await act(other.token, { kind: "go", exit: "north" });
   const look = await ask("play_look", { token });
   expect(look.items[0]).toEqual(first);
+  expect(look.items).toContainEqual(
+    expect.objectContaining({
+      category: "hearing",
+      change: expect.objectContaining({ sound: "A low hum" }),
+    }),
+  );
   expect(look.items.length).toBeGreaterThanOrEqual(4);
   let after = cursor;
   for (const item of look.items) {
@@ -127,4 +151,64 @@ it("follows only the player's items and endings across disconnects", { timeout: 
   );
   await expect(revoked[Symbol.asyncIterator]().next()).rejects.toMatchObject(forbidden);
   await revoked.cancel();
+});
+
+it("replays a personal ending once in a world with separate places", async ({ onTestFinished }) => {
+  const { call, feed } = await (await guestWorlds(onTestFinished))("places", true, undefined, {
+    time: "play",
+    behavior: {
+      places: [
+        { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall"] },
+        { placeId: "beacon.above", spaces: ["beacon.store", "beacon.tower"] },
+      ],
+    },
+    policy: {
+      games: [
+        {
+          id: "visit",
+          name: "Visit",
+          about: "Visit the gallery.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "there",
+              name: "There",
+              how: "Go north.",
+              says: "You arrived.",
+              when: { is: "player-in", space: "beacon.gallery" },
+              result: "neither",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const { token } = (await call("play_join")).value;
+  const options = { name: "visitor.outcome", arguments: { token }, delivery: "poll" } as const;
+  const before = await feed.subscribe(options);
+  const cursor = before.cursor;
+  await before.cancel();
+  const follow = async (after: number) =>
+    (await call("play_view_perceptions", { token, after })).value;
+  const start = await follow(0);
+  for (const action of [
+    { kind: "game-start", game: "visit" },
+    { kind: "go", exit: "north" },
+  ]) {
+    expect((await call("play_act", { token, action })).value.outcome).toMatchObject({
+      status: "committed",
+    });
+  }
+  const items = await follow(start.next);
+  expect(items.items.filter((item: { private?: true }) => item.private)).toContainEqual({
+    category: "game",
+    private: true,
+    text: "You arrived. You neither won nor lost.",
+    eventIds: [expect.any(String)],
+  });
+  expect((await follow(items.next)).items).toEqual([]);
+  const replay = await feed.subscribe({ ...options, cursor });
+  expect((await replay[Symbol.asyncIterator]().next()).value.data).toEqual({ outcome: "ended" });
+  await replay.cancel();
 });

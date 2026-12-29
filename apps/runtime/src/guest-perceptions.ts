@@ -23,6 +23,7 @@ import {
   playerStays,
   presentVisitors,
   recordGuestVisit,
+  replayGuestEndings,
   visitorAttempts,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -172,7 +173,10 @@ export async function readGuestPerceptions(
   const stored = subscription?.stored ?? (await reader.hydrate(authorization, scope));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
+  const acrossPlaces =
+    (!again || follow) && stored.document.state.place && !isWorldWatcher(context);
+  const mergePlaces = follow && acrossPlaces;
+  const positions: { partition: string; sequence: string }[] = [];
   const position = await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
   let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
@@ -227,7 +231,7 @@ export async function readGuestPerceptions(
   const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
-  const through = page?.at === "last" ? head : consumed;
+  const through = follow || page?.at === "last" ? head : consumed;
   const read = async (
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -273,7 +277,7 @@ export async function readGuestPerceptions(
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow || changedThings) && {
             page: {
-              through: follow || changedThings ? head : through,
+              through: changedThings ? head : through,
               complete,
             },
           }),
@@ -303,7 +307,7 @@ export async function readGuestPerceptions(
             if (!admitted || (again && !follow && sequence > through)) return;
             // Count only what this player perceived. Activity elsewhere cannot move their cursor.
             if (subscription?.outcomes && !source.outcome) return;
-            if (follow && ++count <= follow.after) return;
+            if (follow && !mergePlaces && ++count <= follow.after) return;
             if (complete()) return;
             const seat = category === "game" && frame.reasonCode === "direct-target";
             if (seat && acrossPlaces) return;
@@ -356,6 +360,11 @@ export async function readGuestPerceptions(
               return;
             }
             const citation = guestCitation(eventId);
+            if (mergePlaces) {
+              positions.push({ partition: stored.partitionId, sequence: String(sequence) });
+              items.push({ ...item, eventIds: [citation] });
+              return;
+            }
             if (subscription) {
               subscription.received({ ...item, eventIds: [citation] }, count, source.outcome);
               return;
@@ -408,8 +417,12 @@ export async function readGuestPerceptions(
   };
   let past: Awaited<ReturnType<typeof read>>;
   const stays =
-    (page || eventIds) && partitioned ? await playerStays(client, authorization, place) : [];
-  if (stays.length) {
+    mergePlaces || ((page || eventIds) && partitioned)
+      ? await playerStays(client, authorization, place)
+      : [];
+  if (mergePlaces && subscription?.outcomes) {
+    // Only the seat query below is needed.
+  } else if (stays.length) {
     for (const stay of stays) {
       if (full() || (past && page?.at !== "last")) break;
       const there = { ...scope, spaceId: stay.spaceId };
@@ -434,6 +447,39 @@ export async function readGuestPerceptions(
     }
   } else if (through !== null && after !== null) {
     past = await read(scope, context, stored, after, through);
+  }
+  if (mergePlaces) {
+    const notices = await replayGuestEndings(client, authorization, place, head, positions);
+    const outcomes = new Map<string, string>();
+    let inserted = 0;
+    for (const row of notices) {
+      const fact = gameFactOf(row.fact);
+      const ending =
+        fact &&
+        gameEndingFor(fact, {
+          principalId: context.principalId,
+          worldMembershipId: row.membership_id,
+          personaId: row.persona_id,
+        });
+      if (!ending) continue;
+      outcomes.set(row.event_id, ending.result === "win" ? "won" : "ended");
+      items.splice(row.preceding + inserted++, 0, {
+        category: "game",
+        private: true,
+        text: gameNotice(ending),
+        eventIds: [row.event_id],
+      });
+    }
+    count = items.length;
+    items.splice(0, follow.after);
+    for (const item of items) {
+      if (subscription) {
+        subscription.received(item, follow.after + 1, outcomes.get(item.eventIds[0]!));
+        break;
+      }
+      if ("speech" in item) heard.push(item.speech);
+      else if (!item.private) perceived.push(item.text);
+    }
   }
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
@@ -545,7 +591,11 @@ export async function readVisitorPage(
     maxEvents > 1000
   )
     throw new AuthorizationRefusedError("visitor events refused");
-  const subject = digest([name, scope, principalId, worldMembershipId, personaId]);
+  const personal = name === "visitor.perception" || name === "visitor.outcome";
+  // Players keep their principal when a crossing changes their place membership.
+  const subject = personal
+    ? digest([name, scope.tenantId, scope.worldId, scope.timelineId, principalId])
+    : digest([name, scope, principalId, worldMembershipId, personaId]);
   const key = encoder.encode(secret);
   let previous: VisitorPosition | undefined;
   if (cursor !== null) {
@@ -567,7 +617,7 @@ export async function readVisitorPage(
     reader,
   ).lookWithState(scope, context);
   if (!look.ok) throw new AuthorizationRefusedError("visitor unavailable");
-  if (name === "visitor.perception" || name === "visitor.outcome") {
+  if (personal) {
     // The SDK attaches the new cursor only to the last occurrence of a batch.
     // Give each item its own checkpoint, including siblings of one journal event.
     const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
