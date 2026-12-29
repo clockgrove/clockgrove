@@ -7,10 +7,11 @@ import {
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
   mediaEntitlements,
+  mediaProviderRefusal,
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
-import { readCapped } from "./media-desk.js";
+import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -103,13 +104,14 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   const bytes = frame.subarray(end + 1);
   const spentMicrousd =
     typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
+  const providerRefusal = mediaProviderRefusal(header.providerRefusal);
   const panels = header.panels;
   let content: ReturnType<typeof blocksFor>;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
     // A refused panel has a valid bill but no verified strip to keep.
     const refused = panels.find((panel) => panel.why);
-    if (refused) return { spentMicrousd, why: refused.why, content: undefined };
+    if (refused) return { spentMicrousd, providerRefusal, why: refused.why, content: undefined };
     let offset = 0;
     content = panels.flatMap((panel) => {
       const length = panel.length;
@@ -124,6 +126,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   } else content = blocksFor(header, bytes, audio, clip, painting);
   return {
     spentMicrousd,
+    providerRefusal,
     reader: header.reader,
     qualifiedReader: header.qualifiedReader,
     checkFailure: header.checkFailure ?? header.why,
@@ -218,21 +221,26 @@ export async function mediaBill(
     return { spentMicrousd: 0 };
   }
   if (!frame) throw new Error("Incomplete command");
-  const { content, spentMicrousd, why, painted, reader, qualifiedReader, checkFailure } = unpack(
-    frame,
-    audio,
-    clip,
-  );
-  const qualification = { reader, qualifiedReader, checkFailure };
+  const {
+    content,
+    spentMicrousd,
+    why,
+    painted,
+    reader,
+    qualifiedReader,
+    checkFailure,
+    providerRefusal,
+  } = unpack(frame, audio, clip);
+  const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
   if (painting && (!painted || !content || why)) {
-    if (why === "budget" && spentMicrousd === 0)
+    if (!providerRefusal && why === "budget" && spentMicrousd === 0)
       return { ...qualification, spentMicrousd, rejection: "budget" as const };
     failed("The world couldn't verify the result.");
     return {
       spentMicrousd,
       ...qualification,
       rejection: "verification" as const,
-      ...(!why && content && !painted && { drawing: frame }),
+      ...((!why || providerRefusal) && content && !painted && { drawing: frame }),
     };
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
@@ -390,6 +398,10 @@ async function render(
         pending();
         return run(qualifiedReader);
       });
+    }
+    if (result.status === "paused") {
+      if (scene) collectedFailure?.();
+      return missing();
     }
     if (result.status === "failed") {
       if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");

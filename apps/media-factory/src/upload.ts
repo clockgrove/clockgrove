@@ -87,7 +87,7 @@ export function checksFor(
   }
 
   type Policy = { mode: WorldMode; filters: MediaFilters };
-  async function photo(ticket: Policy, held: Uint8Array, item: ItemCheck) {
+  async function photo(policy: Policy, held: Uint8Array, item: ItemCheck) {
     const { signal } = item;
     const options = { signal };
     const { judge, describe } = budgeted(item);
@@ -109,7 +109,7 @@ export function checksFor(
       if (item.stopped) throw item.stopped;
       if (screen.status !== "clear") throw new Refused("personal-text");
     }
-    const open = ticket.mode === "open";
+    const open = policy.mode === "open";
     if (findings.child && open) throw new Refused("child");
     const boxes = [...findings.faces, ...findings.plates];
     // An open world blurs every face and plate, so each must have a place in the picture: four
@@ -125,11 +125,11 @@ export function checksFor(
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
     // The author's filters run only once every fixed check has passed.
-    filtered(await within(signal, () => filterPhoto(findings, ticket.filters, judge, { signal })));
+    filtered(await within(signal, () => filterPhoto(findings, policy.filters, judge, { signal })));
     if (item.stopped) throw item.stopped;
     return { bytes: jpeg, words: words.text };
   }
-  async function sound(ticket: Policy, held: Uint8Array, item: ItemCheck) {
+  async function sound(policy: Policy, held: Uint8Array, item: ItemCheck) {
     const { signal } = item;
     const { judge, transcribe } = budgeted(item);
     const clean = await within(signal, () => cleanSound(held));
@@ -144,7 +144,7 @@ export function checksFor(
     if (item.stopped) throw item.stopped;
     if (words.status === "refused") throw new Refused(words.category);
     filtered(
-      await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
+      await within(signal, () => filterTranscript(words.text, policy.filters, judge, { signal })),
     );
     if (item.stopped) throw item.stopped;
     return { bytes: clean.m4a, words: words.text, times: words.times };

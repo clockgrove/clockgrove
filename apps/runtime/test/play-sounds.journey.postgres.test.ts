@@ -4,7 +4,7 @@
 // test-claim: A living play turn speaks the hum's words, cuts it at the change and mixes only local performed effects.
 
 import { expect, it } from "vitest";
-import { RADIO } from "../../media-desk/test/radio-desk.js";
+import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 

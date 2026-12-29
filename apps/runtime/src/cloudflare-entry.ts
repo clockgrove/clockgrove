@@ -234,14 +234,7 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
-import {
-  carriesAsset,
-  type MediaDeskPort,
-  OPEN_WITHIN_S,
-  PostgreSqlMediaItems,
-  PostgreSqlMediaUploads,
-} from "./media-desk.js";
-import { catchUpWithDesk, finishDue, type MediaGonePorts } from "./media-gone.js";
+import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
@@ -282,6 +275,13 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
+import {
+  carriesAsset,
+  OPEN_WITHIN_S,
+  type PlayerMediaPort,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaUploads,
+} from "./player-media.js";
 import {
   type PlayerMediaEnvironment,
   playerBucket,
@@ -627,7 +627,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
     env: RuntimeEnvironment,
   ) {
     super(state, env);
-    const settings = JSON.parse(env.WORLD_MEDIA ?? "{}");
+    const settings = JSON.parse(env.WORLD_MEDIA || "{}");
     this.handle = mediaSlot(
       { container: state.container, retain: (work) => state.waitUntil(work) },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
@@ -664,11 +664,11 @@ function playerCheckSlot(env: RuntimeEnvironment) {
   return slots && (() => durableObject(env, slots, "check"));
 }
 
-function mediaDeskPort(
+function playerMediaPort(
   env: RuntimeEnvironment,
   connection: string,
-  bringing: MediaDeskPort["bringing"],
-): MediaDeskPort | "invalid" | undefined {
+  bringing: PlayerMediaPort["bringing"],
+): PlayerMediaPort | "invalid" | undefined {
   const access = playerMediaAccess(env, runtimeConnection(env), playerCheckSlot(env));
   if (!access) return;
   return {
@@ -759,10 +759,10 @@ async function syncMediaSearch(env: RuntimeEnvironment) {
   if (ports) await mediaSearchIndex(env)?.reconcile(ports.sql);
 }
 
-/** Compares the world's kept items with the media desk's, and deletes what the desk no longer has. */
-export async function syncMediaDesk(env: RuntimeEnvironment) {
+/** Finish queued withdrawals even when uploads are disabled. */
+export async function syncWithdrawals(env: RuntimeEnvironment) {
   const ports = mediaGonePorts(env);
-  return ports && catchUpWithDesk(ports);
+  return ports && resumeWithdrawals(ports);
 }
 
 /** Deletes erased artifacts too large for a row from the bucket, then records that they are gone. */
@@ -4354,7 +4354,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           sender,
           submit,
         ),
-      mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
+      playerMedia: playerMediaPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.
         const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
@@ -5346,7 +5346,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia,
     playerMedia,
     expiredWorlds,
-    mediaDesk,
+    withdrawals,
     searchSweep,
     newsSignals,
   ] = await Promise.allSettled([
@@ -5361,7 +5361,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     sweepDeletedMedia(env),
     recoverPlayerMedia(env),
     expireKeptWorlds(env),
-    syncMediaDesk(env),
+    syncWithdrawals(env),
     syncMediaSearch(env),
     signalNews(env),
   ]);
@@ -5376,7 +5376,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
-  if (mediaDesk.status === "rejected") throw mediaDesk.reason;
+  if (withdrawals.status === "rejected") throw withdrawals.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,
@@ -5389,7 +5389,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     moderationRetention: moderationRetention.value,
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
-    mediaDesk: mediaDesk.value,
+    withdrawals: withdrawals.value,
     searchSweep: searchSweep.status,
     newsSignals: newsSignals.value,
   };

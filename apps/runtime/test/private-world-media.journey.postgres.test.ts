@@ -43,8 +43,9 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
     readings: [
       art.readings.board,
       room(false),
-      art.readings.board,
+      // The reader has qualified, so the first of this painting's two readings is the painting's.
       room(true),
+      art.readings.board,
       art.readings.board,
       room(true),
       room(false),

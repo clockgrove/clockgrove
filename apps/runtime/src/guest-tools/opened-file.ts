@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
-import { NO_FILE, readCapped } from "../media-desk.js";
+import { NO_FILE, readCapped } from "../player-media.js";
 import { type Fields, message } from "./schema.js";
 
 const NO_FILM = "A film can't come with this answer, so it comes to you in words.";

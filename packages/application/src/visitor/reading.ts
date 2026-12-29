@@ -2,7 +2,7 @@ import type { SpaceId } from "@clockgrove/contracts";
 import { isClaimTerm } from "@clockgrove/domain";
 import type { VisitorAccepted, VisitorDeclined, VisitorPayload } from "./family.js";
 
-/** A media desk item id: a lowercase UUID. */
+/** A world item id: a lowercase UUID. */
 export const MEDIA_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 /** The id the server gives words it keeps apart: 64 hex digits that say nothing of them. */

@@ -838,7 +838,7 @@ $$;
 -- the last act left them. `p_acts` holds what is each act's own; `p_writes` holds the callers, named by
 -- index, and what the batch writes together. What an act read that can change without the place is
 -- checked again here: a visitor's right to act and whom it reached, a policy proposal's evidence, a
--- brought desk item (or that an item or a Lead's perception is still not there), and the version of
+-- brought media item (or that an item or a Lead's perception is still not there), and the version of
 -- the learned cognition the batch's decisions read.
 CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
@@ -1413,23 +1413,23 @@ BEGIN
     -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
     IF v_act ? 'bringing' THEN
       PERFORM pg_advisory_xact_lock_shared(hashtextextended(
-        'media_desk_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
+        'media_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
     END IF;
     IF v_act ? 'bringing' AND NOT EXISTS (
-         SELECT 1 FROM clockgrove.media_desk_items AS desk
-          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
-            AND desk.item_id = v_act#>>'{bringing,item}' AND desk.kind = v_act#>>'{bringing,kind}'
-            AND desk.state IN ('kept', 'words') AND desk.principal_id = clockgrove.runtime_principal_id()
-            AND encode(sha256(convert_to(desk.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
+         SELECT 1 FROM clockgrove.media_items AS media
+          WHERE media.tenant_id = v_tenant AND media.world_id = v_world
+            AND media.item_id = v_act#>>'{bringing,item}' AND media.kind = v_act#>>'{bringing,kind}'
+            AND media.state IN ('kept', 'words') AND media.principal_id = clockgrove.runtime_principal_id()
+            AND encode(sha256(convert_to(media.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act->>'commandId';
     END IF;
     -- What an act named and its owner did not find is refused; one that has come since runs alone.
     IF v_act#>'{absent,item}' IS NOT NULL AND EXISTS (
-         SELECT 1 FROM clockgrove.media_desk_items AS desk
-          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
-            AND desk.item_id = v_act#>>'{absent,item}' AND desk.state IN ('kept', 'words')
-            AND desk.principal_id = clockgrove.runtime_principal_id()) THEN
+         SELECT 1 FROM clockgrove.media_items AS media
+          WHERE media.tenant_id = v_tenant AND media.world_id = v_world
+            AND media.item_id = v_act#>>'{absent,item}' AND media.state IN ('kept', 'words')
+            AND media.principal_id = clockgrove.runtime_principal_id()) THEN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act->>'commandId';
     END IF;

@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { onTestFinished } from "vitest";
-import { RADIO, tone } from "../../media-desk/test/radio-desk.js";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { watchReady } from "../../media-factory/runner.mjs";
 // @ts-expect-error -- repository-local command fixtures have no declarations.
 import { art, files, ink } from "../../media-factory/test/fixture.mjs";
+import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
 import type { LocalWorldOptions } from "../local/world.js";
 import type { Body } from "./lighthouse-world.js";
 

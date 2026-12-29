@@ -1,11 +1,11 @@
 // Paintings of what a visitor perceives, and comic strips of a return. Each starts from the drawn
 // picture of its moment, is read back by a second model and is sent only when code finds the reading
-// exactly the record; otherwise the drawn picture is sent. Every call goes through the desk's making,
+// exactly the record; otherwise the drawn picture is sent. Every call goes through the factory's making,
 // so it spends from the owner's one budget.
 
 import { AnswerHistory, describeBand, LIGHT, type PrivateGameAnswer } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
-import type { MakingJobs as Desk, PassHolder } from "../making.js";
+import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
@@ -88,7 +88,7 @@ export interface Paintings {
 }
 
 export interface PaintingsDeps {
-  readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
+  readonly factory: Pick<MakingJobs, "make" | "read" | "makers" | "countPainting">;
   readonly look: Look | undefined;
   readonly shelf: PaintingShelf;
   readonly qualification?: { model: string | undefined };
@@ -105,7 +105,7 @@ function changed(view: View, answer: PrivateGameAnswer): boolean {
 }
 
 export function createPaintings(deps: PaintingsDeps): Paintings {
-  const { desk, look, shelf } = deps;
+  const { factory, look, shelf } = deps;
   // A painting for another style is another painting: the style and every piece name the look.
   const lookDigest = digestOf(look);
   const thingIds = [...(look?.pieces.keys() ?? [])]
@@ -113,7 +113,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     .map((k) => k.slice(6));
   const check = createCheck<Form>({
     ...(deps.qualification && { qualification: deps.qualification }),
-    desk,
+    factory,
     shelf,
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
     board: async () => readRequest(await factBoard()),
@@ -153,7 +153,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     } catch {
       return drawn(view, "failed");
     }
-    const key = await paintingKey(scene, lookDigest, desk.makers()?.painter ?? "");
+    const key = await paintingKey(scene, lookDigest, factory.makers()?.painter ?? "");
     const name = sha256(
       JSON.stringify([holder.world, holder.holder, answer.gameId, answer.guestId, key]),
     );

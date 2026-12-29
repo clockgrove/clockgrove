@@ -22,7 +22,7 @@ export function gatewayJudge(
   options: {
     /**
      * The most the gateway's route for the judge's alias reserves for one call; with none the judge
-     * states no maximum, and a desk with a budget never calls it.
+     * states no maximum, and a factory with a budget never calls it.
      */
     readonly maxCostMicrousd?: number;
     /** A one-shot caller distinguishes the bill from the reservation it must keep. */
@@ -61,7 +61,7 @@ export function gatewayJudge(
         model: record.model,
         latencyMs: record.latencyMs,
         // A call the provider took but whose cost is unknown (a timeout) is charged its whole
-        // reservation by the gateway, so the desk's budget counts that too.
+        // reservation by the gateway, so the factory's budget counts that too.
         costMicrousd:
           record.costMicrousd ??
           (options.actualOnly

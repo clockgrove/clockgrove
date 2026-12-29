@@ -14,7 +14,7 @@ export default defineConfig({
     expect: { poll: { timeout: 30_000 } },
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
     environment: "node",
-    include: ["test/**/*.test.mjs"],
+    include: ["test/**/*.test.{mjs,ts}"],
     exclude: [...configDefaults.exclude, ...outsideTier(import.meta.dirname)],
   },
 });

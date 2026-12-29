@@ -334,7 +334,7 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         const bring = { key: "kept", type: "visitor.bring", input: { item: DESK_ITEM } };
         const late = run(place, bring, null, journal.forAct({ stepped: () => stepped.resolve() }));
         await Promise.race([stepped.promise, late]);
-        await place.sql(`INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,item_id,principal_id,kind,state,words)
+        await place.sql(`INSERT INTO clockgrove.media_items(tenant_id,world_id,item_id,principal_id,kind,state,words)
           VALUES ('${place.target.tenantId}','${place.target.worldId}','${DESK_ITEM}','reader','photo','words','A pier.')`);
         arrived.resolve();
         expect(code((await late).value)).toBe("policy-denied");

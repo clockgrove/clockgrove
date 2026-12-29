@@ -1,5 +1,4 @@
 export const REFUSAL_CATEGORIES = [
-  "ticket",
   "too-large",
   "unsupported-type",
   "photos-off",
@@ -24,7 +23,6 @@ export type RefusalCategory = (typeof REFUSAL_CATEGORIES)[number];
 
 /** One fixed plain sentence per category; never names the detail. */
 export const REFUSAL_REASONS: Readonly<Record<RefusalCategory, string>> = {
-  ticket: "This file came without a valid request from the world, so nothing was kept.",
   "too-large": "This file is too large to send, so nothing was kept.",
   "unsupported-type":
     "This kind of file can't be sent here. Send a photo or a voice recording instead.",
@@ -69,7 +67,6 @@ export function refusal(category: RefusalCategory, appealToken?: string): Refusa
 }
 
 export const REFUSAL_STATUS: Readonly<Record<RefusalCategory, number>> = {
-  ticket: 401,
   "too-large": 413,
   "unsupported-type": 415,
   "photos-off": 503,

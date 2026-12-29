@@ -1,4 +1,4 @@
-import { NO_FILE, NOT_OPENED } from "../../media-desk.js";
+import { NO_FILE, NOT_OPENED } from "../../player-media.js";
 import type { GuestFamily, GuestOpening } from "../family.js";
 import { withFile } from "../opened-file.js";
 

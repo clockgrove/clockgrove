@@ -88,7 +88,7 @@ import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
 import { talkTakenBack } from "./postgres-undo.js";
-import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
+import { namedMediaItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
   DECLARES_GAMES_SQL,
   DecisionRead,
@@ -932,7 +932,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   /**
    * What only this act names outside the place: the offer a Lead answers, a policy proposal's
-   * recorded evaluation, a bring's desk item. An offer or item that is not there is `absent`: the act
+   * recorded evaluation, a bring's media item. An offer or item that is not there is `absent`: the act
    * is refused for it, and its batch checks that it is still not there.
    */
   async #evidence(
@@ -942,7 +942,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   ): Promise<ActEvidence> {
     const { authorization, command } = request;
     const lead = learning?.lead;
-    const item = command.type === "visitor.bring" ? namedDeskItem(command.payload) : undefined;
+    const item = command.type === "visitor.bring" ? namedMediaItem(command.payload) : undefined;
     const proposes = command.type === "actor.policy-propose";
     if (lead === undefined && item === undefined && !proposes) return {};
     const scope = {

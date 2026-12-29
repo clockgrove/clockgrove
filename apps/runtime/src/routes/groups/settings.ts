@@ -14,7 +14,7 @@ import {
 import { ActorMuteRefusedError } from "@clockgrove/persistence";
 import { ActorMuteTargetNotFoundError, GOVERN_GRANT } from "../../cognition.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
-import { readMediaSettings } from "../../media-desk.js";
+import { readMediaSettings } from "../../player-media.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
   assertContextScope,

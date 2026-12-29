@@ -1,5 +1,5 @@
 // A made-up example set for the author's filters, and the report of what each filter missed and
-// what it refused wrongly. Each example runs through the desk's own filter step with only one filter
+// what it refused wrongly. Each example runs through the factory's own filter step with only one filter
 // on, so a refusal in that run is that filter's. Texts are short, non-graphic probes written for
 // this set; photos are made-up Rekognition moderation answers read by the real adapter's mapping.
 import { moderationFindings } from "./adapters/rekognition.js";
@@ -17,7 +17,7 @@ export interface FilterExample {
   readonly refuse: readonly FilterCategory[];
 }
 
-/** The example author's own list; the desk itself has none. */
+/** The example author's own list; the factory itself has none. */
 export const EXAMPLE_WORDS: readonly string[] = ["drat", "blast it", "flipping"];
 
 const photo = (
