@@ -387,7 +387,7 @@ it("hears the last card and the game ending only with hearing", async () => {
       ...actors.map((objectId) => ({
         ...anchor,
         objectId,
-        archetypeId: objectId + "@1",
+        archetypeId: `${objectId}@1`,
         conversationMode: "cognitive",
       })),
     ],
