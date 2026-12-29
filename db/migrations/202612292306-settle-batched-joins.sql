@@ -1,7 +1,7 @@
 DO $upgrade$
 DECLARE
   body text := pg_get_functiondef('clockgrove.commit_place_batch(jsonb,jsonb,jsonb,json,text)'::regprocedure);
-  marker text := $marker$    -- A listener of a physical act is judged for that act's own open command, as `begin_command` opens it.$marker$;
+  marker text := $marker$    -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.$marker$;
 BEGIN
   IF length(body) - length(replace(body, marker, '')) <> length(marker) THEN
     RAISE EXCEPTION 'expected one visitor check in commit_place_batch';
