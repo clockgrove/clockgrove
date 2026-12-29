@@ -43,7 +43,7 @@ it("paints only missing living scenes and repaints one by place or key", async (
           ...options.env,
           ...registry,
           PATH: postgres + ":" + process.env.PATH,
-          AI_GATEWAY_API_KEY: "offline",
+          AI_GATEWAY_API_KEY: crypto.randomUUID(),
           WORLD_MEDIA: "",
         },
       },
