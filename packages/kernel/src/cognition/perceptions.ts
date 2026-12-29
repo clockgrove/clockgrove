@@ -450,19 +450,15 @@ function liftAudience(
     return other.ok ? other.value.reasons : [];
   };
   const dark = map && visitorDark(map, spaceId, state, sensesOf(visitorsOf(state), undefined));
-  const seen = new Map<string, AudienceReason>();
+  const audience = new Map<string, AudienceReason>();
   if (!dark)
     for (const reason of by("sight"))
       if (reason.outcome === "included" && uses(reason.observerId, "sight"))
-        seen.set(reason.observerId, reason);
-  const audience = new Map(event.modality === "sight" ? seen : []);
+        audience.set(reason.observerId, reason);
   for (const reason of by("sound")) {
     const { observerId, heardIn } = reason;
     if (reason.outcome !== "included" || !uses(observerId, "hearing", heardIn)) continue;
-    const view = seen.get(observerId);
-    if (view && heardIn === undefined) {
-      audience.set(observerId, view);
-    } else if (!audience.has(observerId)) {
+    if (!audience.has(observerId)) {
       audience.set(observerId, { ...reason, heardIn: heardIn ?? spaceId, detailLevel: "reduced" });
     }
   }

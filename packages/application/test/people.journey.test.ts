@@ -841,7 +841,8 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
 });
 
 it("limits resident accounts of shared loads and silent gestures to their senses", async () => {
-  for (const mode of ["blind", "dark", "deafblind", "lit", "heard"]) {
+  for (const mode of ["blind", "dark", "deafblind", "lit", "heard", "deaf"]) {
+    const sees = mode === "lit" || mode === "deaf";
     const facts = ["beacon.keeper-kind", "beacon.pilot-kind"].map((subject) => ({
       subject,
       fact: "senses",
@@ -851,7 +852,9 @@ it("limits resident accounts of shared loads and silent gestures to their senses
           ? ["hearing"]
           : mode === "deafblind"
             ? ["touch"]
-            : ["hearing", "sight"],
+            : mode === "deaf"
+              ? ["sight"]
+              : ["hearing", "sight"],
     }));
     const world = await living(
       (policy) => {
@@ -868,13 +871,24 @@ it("limits resident accounts of shared loads and silent gestures to their senses
       },
       [...CARRIED, ...facts],
       {},
-      mode === "heard" ? { ...PERCEPTION, modality: "sound" } : PERCEPTION,
+      mode === "heard"
+        ? { ...PERCEPTION, modality: "sound" }
+        : mode === "deaf"
+          ? {
+              ...PERCEPTION,
+              modalities: {
+                "lift.raised": "sound",
+                "lift.carried": "sound",
+                "lift.set-down": "sound",
+              },
+            }
+          : PERCEPTION,
     );
     await world.join("ada");
     await world.join("bo");
     const look = await world.act("ada", "visitor.examine", { target: "here" });
     expect(look.types).toContain("visitor.examined");
-    const witnesses = mode === "lit" ? ["beacon.master"] : [];
+    const witnesses = sees ? ["beacon.master"] : [];
     expect(look.perceived).toEqual(witnesses.map((id) => [id, "visitor.examined", undefined]));
     await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "climb" } });
     const miss = await world.act("ada", "visitor.try", {
@@ -905,9 +919,13 @@ it("limits resident accounts of shared loads and silent gestures to their senses
           ? []
           : rooms.map((room) => (room === "hall" ? "beacon.master" : "beacon.pilot"));
       expect(result.perceived).toEqual(
-        expected.map((id) => [id, type, mode === "lit" ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
+        expected.map((id) => [id, type, sees ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
       );
-      if (mode !== "lit") {
+      if (sees) {
+        expect(
+          records.map(({ draft }) => decodePerceptionRecorded(draft.payload).modality),
+        ).toEqual(rooms.map(() => "sight"));
+      } else {
         expect(records).toHaveLength(expected.length);
         for (const [i, { draft }] of records.entries()) {
           const heard = decodePerceptionRecorded(draft.payload);

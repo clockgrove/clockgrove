@@ -210,13 +210,14 @@ export async function runWorldCommand(
   const perceives = behavior !== undefined || games !== undefined;
   const declared = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   // Recovery may be catching up a joint carry even when this command did not lift anything.
+  const liftMap = declared?.liftMap ?? installed;
   const liftFacts =
-    declared && installed?.carrying
+    declared && liftMap
       ? (ports.visitors?.facts ?? facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const perception =
-    declared && installed?.carrying
-      ? { ...declared, liftMap: { ...installed, ...(liftFacts && { facts: liftFacts }) } }
+    declared && liftMap
+      ? { ...declared, liftMap: { ...liftMap, ...(liftFacts && { facts: liftFacts }) } }
       : declared;
   const advances = games?.games?.some((game) =>
     game.turns?.phases.some((phase) => "advance" in phase && phase.advance),
