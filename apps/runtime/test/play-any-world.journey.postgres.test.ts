@@ -157,6 +157,19 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(piece).toEqual({ id: expect.any(String), name: "Shell", private: true });
   const put = { kind: "play-piece", pieceId: piece.id };
   expect(seen.may.act).toContainEqual(put);
+  const personId = seen.look.people[0].id;
+  const misdirected = await client.callTool({
+    name: "play_act",
+    arguments: { token: ada, action: { ...put, personId } },
+  });
+  expect(misdirected.isError).toBe(true);
+  expect(
+    await call("shared_commons", { token: ada, kind: "play", pieceId: piece.id, personId }),
+  ).toMatchObject({
+    error: true,
+    value: { status: 422, error: "invalid_tool_input", reason: "play does not take personId." },
+  });
+  expect((await play("play_look")).look.holding.pieces).toContainEqual(piece);
   const shown = await play("play_act", { action: put });
   expect(shown.outcome).toMatchObject({ status: "committed" });
   expect(shown.may.act).not.toContainEqual(put);
@@ -258,6 +271,15 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   const { entries } = await play("play_notebook", {}, ben);
   expect(entries).toContainEqual(expect.objectContaining({ kind: "told", said: "Up we go." }));
 
+  if (undo) {
+    expect(await call("shared_commons", { token: ada, kind: "undo", undoId: "old" })).toMatchObject(
+      {
+        error: true,
+        value: { status: 422, error: "invalid_tool_input", reason: "undo does not take undoId." },
+      },
+    );
+    expect((await play("play_look")).look.place.id).toBe(GALLERY);
+  }
   const undone = await play("play_undo", { key: "back" });
   if (undo) {
     expect(undone).toMatchObject({
