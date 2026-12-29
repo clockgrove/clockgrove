@@ -9,7 +9,7 @@ for (const [kind, names] of Object.entries({
     "withDisposableDatabase openDatabase startDatabase startPostgres startPostgreSQL createDatabase startDatabaseServer PostgreSqlContainer PGlite DatabaseSync",
   server:
     "listen WebSocketServer createServer createHttpServer createHttpsServer startServer startDesk createDeskServer serve Miniflare unstable_dev startWorker createTestIssuer",
-  browser: "launch launchPersistentContext launchServer connectOverCDP launchBrowser startBrowser",
+  browser: "connectOverCDP launchBrowser startBrowser",
   world:
     "localWorldBirth openLiveWorld LiveWorld PrivateGameHost living startWorkers runInWorkers runExecutable spawnExecutable startWorld launchWorld runWorld bootWorld startLocalWorld withLocalWorld localWorld createWorld withWorld createPrivateGameWorld createInMemoryWorldHost runScenario runNamedScenario runSimulation runNativeWorldOwnerJourney runNativeWorldOwnerProcess withNativeWorldOwner openPrivateGames openGameStore",
   package: "installRuntime installPackage installPackages installTarball runInstalledPackage",
@@ -71,7 +71,9 @@ function inspect(file, text, symbol) {
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const expression = node.expression;
       const name = ts.isIdentifier(expression) ? expression.text : expression.name?.text;
-      kind = starters.get(aliases.get(name) ?? name);
+      const method = aliases.get(name) ?? name;
+      // BrowserType can launch a browser, a server or a persistent context.
+      kind = /^launch(?:Server|[A-Z]\w*Context)?$/u.test(method) ? "browser" : starters.get(method);
       if (/^(?:run|exec|spawn)(?:File)?(?:Sync)?$/u.test(name)) {
         const command = node.getText(source);
         if (/\b(?:database\/verify|initdb|pg_ctl|postgres|psql)\b/u.test(command))

@@ -290,7 +290,7 @@ export async function checkTestFileLimit(root) {
     server: "http.createServer()",
     world: "startWorld()",
     database: "withDisposableDatabase(use)",
-    browser: "chromium.launch()",
+    browser: "browserType.launch()",
     package: 'execFileSync("npm", ["install", tarball])',
   })) {
     assert.deepEqual(startProblems(root, [["sample.test.ts", { tier: 0 }]], call), [
