@@ -17,6 +17,7 @@
   "sqlite.game_rows": "Each private game's world as it stands (issue 1964), bounded: one row per thing and per per-thing record of the game's world and one per held thing, so by the kernel's ceiling on things; an act replaces the rows it changed and deletes those that left the world. Cascade on deletion of sqlite.games at the next private-game access or hosted store alarm after 14 days of guest inactivity or 365 days of signed-in player inactivity.",
   "sqlite.guest_actions": "Shared-play guest action keys and their first answers (issue 1876) are deleted at the next guest-actions access after 365 days, the guest token's lifetime.",
   "sqlite.dealer": "bounded: one row per private game store, updated in place, holding where the world's dealing of holdings stands (issue 1974): a stream draw index and four state words, no piece, game or visitor. Kept for the store's life, so a retired game's hand is never dealt again.",
+  "clockgrove.player_attempt_words": "One wording per referee decision, deleted with the player receipt or decision.",
   "clockgrove.player_history": "One private summary per settled living act, deleted with its timeline by cascade.",
   "clockgrove.hint_requests": "One answer per request, removed with the timeline.",
   "clockgrove.hint_rulings": "One claim per player and distinct screen, removed with the governing town.",

@@ -11,6 +11,7 @@ import { expect, it } from "vitest";
 import { visitorFamilies } from "../../../packages/application/src/visitor/registered.js";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import type { RefereeScript } from "../local/referee-decisions.js";
+import { adminSql } from "./admin-sql.js";
 import { building, inviting, UNSAID } from "./guest-shared-words/commons.js";
 import { NOTE, SKETCH, TEAR } from "./guest-shared-words/marking.js";
 import { leave, STORE } from "./guest-shared-words/moving.js";
@@ -138,7 +139,9 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
       [command.slice(0, -":act".length)],
     );
     expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
-    expect(kept?.referee.action).toBe(apart ? undefined : words);
+    expect(kept?.referee).not.toHaveProperty("action");
+    expect(await adminSql(world.fixture!.environment,
+      `SELECT words FROM clockgrove.player_attempt_words WHERE command_id='${command.slice(0, -":act".length)}'`)).toBe(apart ? "" : words);
     if (apart) {
       expect((await world.call("play_recap", { token })).value.attempts.at(-1)).toEqual({
         words: NOTE,
