@@ -746,18 +746,20 @@ async function workshop(occupied = false) {
   };
   const initial = createWorldState({
     ...birth,
-    ...(occupied && {claims: [
-          {
-            place: "space",
-            id: "square",
-            tendedAt: birth.simulationTime,
-            tendedBy: ada.personaId,
-            act: "claim",
-            warnAt: birth.simulationTime + 4000n,
-            deadline: birth.simulationTime + 5000n,
-            standing: "clears",
-          },
-        ]}),
+    ...(occupied && {
+      claims: [
+        {
+          place: "space",
+          id: "square",
+          tendedAt: birth.simulationTime,
+          tendedBy: ada.personaId,
+          act: "claim",
+          warnAt: birth.simulationTime + 4000n,
+          deadline: birth.simulationTime + 5000n,
+          standing: "clears",
+        },
+      ],
+    }),
     entities: birth.entities.filter((entity) => occupied || entity.spaceId !== "square"),
     commons: {
       owners: [{ spaceId: "square", personaIds: [ada.personaId] }],
@@ -805,7 +807,7 @@ it("visitor names the shown room to walk and give it up", async () => {
 it("visitor names the shown room when sending a resident", async () => {
   const world = await workshop();
   expect(await world.ask(ada, { kind: "go", exit: "Copper Workshop" })).toBe("");
-  expect(world.state.promises?.at(-1)?.task).toMatchObject({ kind: "go", spaceId: "square" });
+  expect(world.thing("porter").spaceId).toBe("square");
 });
 
 it.each(["Old Lot", "Copper Workshop", "square"])(

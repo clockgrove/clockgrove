@@ -50,8 +50,11 @@ function knownProperty(act: VisitorAct, item: VisitorAct["policy"]["entities"][n
   return knownVisitorItem(act.policy, act, item);
 }
 
-function propertyItem(policy:VisitorAct["policy"],word:string) {
-  return visitorItemById(policy,word) ?? policy.entities.find(item=>visitorHandle(policy,item)===word);
+function propertyItem(policy: VisitorAct["policy"], word: string) {
+  return (
+    visitorItemById(policy, word) ??
+    policy.entities.find((item) => visitorHandle(policy, item) === word)
+  );
 }
 
 export const owningFamily: VisitorFamily<"owning"> = {
@@ -129,12 +132,8 @@ export const owningFamily: VisitorFamily<"owning"> = {
     const { action } = payload;
     const named = new Set(textsIn(payload));
     // A discovered item's public handle can differ from its stored id.
-    if (
-      isRecord(action) &&
-      action.kind === "own-allow" &&
-      typeof action.objectId === "string"
-    ) {
-      const item=propertyItem(policy,action.objectId);
+    if (isRecord(action) && action.kind === "own-allow" && typeof action.objectId === "string") {
+      const item = propertyItem(policy, action.objectId);
       if (item) named.add(item.id);
     }
     return { named };
@@ -143,13 +142,13 @@ export const owningFamily: VisitorFamily<"owning"> = {
     // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
     let objectId: string;
-    if(found.ok) objectId=found.first;
+    if (found.ok) objectId = found.first;
     else {
       // Only a known handle on the owner's own property works across rooms.
       if (owning.kind !== "own-allow") return refused(found);
-      const item=propertyItem(act.policy,owning.objectId);
-      if (!item || knownProperty(act,item)?.id !== owning.objectId) return refused(found);
-      objectId=item.id;
+      const item = propertyItem(act.policy, owning.objectId);
+      if (!item || knownProperty(act, item)?.id !== owning.objectId) return refused(found);
+      objectId = item.id;
     }
     const named = { ...owning, objectId };
     if (named.kind === "own-claim") {
