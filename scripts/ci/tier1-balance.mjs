@@ -3,7 +3,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { allTierEntries, tier1Share, tierListDirectories } from "../test-tiers.mjs";
-import { tier1Shares } from "./nightly-tier1.mjs";
+
+/** The shares as the workflow's matrix lists them. */
+const tier1Shares = JSON.parse(
+  /^ {2}tier1:\n(?: .*\n)*? +share: (\[\d.*\])$/mu.exec(
+    readFileSync(new URL("../../.github/workflows/qualification.yml", import.meta.url), "utf8"),
+  )[1],
+);
 
 const paths = process.argv.slice(2);
 assert(

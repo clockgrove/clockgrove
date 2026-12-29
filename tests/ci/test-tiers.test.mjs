@@ -302,7 +302,16 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
   expect(shares).toHaveLength(qualification.includes("  node24:") ? 26 : 5);
   expect(shares).toEqual(Array.from({ length: shares.length }, (_, i) => i + 1));
   expect(workflow).toContain("name: Run tier 1\n        timeout-minutes: 10");
-  expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
+  // The existing workflow and the separately delivered matrix expression must agree.
+  if (workflow.includes("  trace-tier1:\n")) {
+    expect(workflow).toContain("name: tier1 (${{ matrix.share }}/${{ strategy.job-total }})");
+    expect(workflow).toContain(
+      "test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}\n",
+    );
+  }
+  const expanded = workflow.replaceAll("${{ strategy.job-total }}", String(shares.length));
+  expect(expanded).toContain(`name: tier1 (\${{ matrix.share }}/${shares.length})`);
+  expect(expanded).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
   if (workflow === qualification) {
     expect(quality).toContain(
       qualification.includes("  node24:") ? "needs: [commands]" : "needs: [commands, node24]",
@@ -326,6 +335,12 @@ it("runs every tier 1 runtime file in exactly one of the scheduled shares, evenl
     conclusion: "success",
   }));
   expect(passedShares(jobs, candidate)).toBe(true);
+  const resized = [1, 2].map((index) => ({
+    name: `tier1 (${index}/2) ${candidate}`,
+    conclusion: "success",
+  }));
+  expect(passedShares(resized, candidate)).toBe(true);
+  expect(passedShares(resized.slice(0, 1), candidate)).toBe(false);
   expect(passedShares(jobs, "b".repeat(40))).toBe(false);
   expect(passedShares(jobs.slice(1), candidate)).toBe(false);
   jobs[0].conclusion = "failure";

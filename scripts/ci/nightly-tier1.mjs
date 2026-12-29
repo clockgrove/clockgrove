@@ -1,12 +1,13 @@
-// Called only by Qualification's scheduled report and the cave's trusted admission step.
+// Called only by Qualification and the cave's trusted admission step.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertCommitOnMain } from "./candidate-on-main.mjs";
-import { publicationBodies } from "./red-tier-report.mjs";
+import { ready, reconcile } from "./tier1-repair.mjs";
+import { failedTests, history, trace } from "./tier1-trace.mjs";
 import { CLOCKGROVE_REPOSITORY } from "./world-release.mjs";
 
 const gh = (args, input) => execFileSync("gh", args, { encoding: "utf8", input }).trim();
@@ -23,24 +24,23 @@ function* greenRuns(event) {
   }
 }
 
-// Admission uses the trusted main checkout, before dependencies are installed.
-const workflow = readFileSync(
-  new URL("../../.github/workflows/qualification.yml", import.meta.url),
-  "utf8",
-);
-export const tier1Shares = JSON.parse(
-  /^ {2}tier1:\n(?: .*\n)*? +share: (\[\d.*\])$/mu.exec(workflow)[1],
-);
-assert(tier1Shares.length > 0 && tier1Shares.every((share, index) => share === index + 1));
+// The matrix reports its own size, including for runs before a change in share count.
+function firstShare(jobs) {
+  return jobs
+    .map((job) => /^tier1 \(1\/([1-9]\d*)\) ([a-f0-9]{40})$/u.exec(job.name))
+    .find(Boolean);
+}
 
 export function passedShares(jobs, sha) {
-  return tier1Shares.every((index) =>
-    jobs.some(
-      (job) =>
-        job.name === `tier1 (${index}/${tier1Shares.length}) ${sha}` &&
-        job.conclusion === "success",
-    ),
-  );
+  const first = firstShare(jobs);
+  if (!first || first[2] !== sha) return false;
+  const count = Number(first[1]);
+  if (count > jobs.length) return false;
+  const passed = new Set(jobs.filter((job) => job.conclusion === "success").map((job) => job.name));
+  for (let index = 1; index <= count; index++) {
+    if (!passed.has(`tier1 (${index}/${count}) ${sha}`)) return false;
+  }
+  return true;
 }
 
 // Comparisons can include a large patch. Admission only needs the ancestry fields.
@@ -70,31 +70,38 @@ async function admit(sha) {
   );
 }
 
-function merges(sha) {
-  for (const run of greenRuns("schedule")) {
-    if (run.run_number >= Number(process.env.GITHUB_RUN_NUMBER)) continue;
-    const range = `${run.head_sha}...${sha}`;
-    const numbers = new Set();
-    for (let page = 1; ; page++) {
-      const commits = api(`compare/${range}?per_page=100&page=${page}`, ".commits | map(.sha)");
-      for (const commit of commits) {
-        const merged = api(
-          `commits/${commit}/pulls?per_page=100`,
-          'map(select(.base.ref == "main" and .merged_at) | {number, merge_commit_sha})',
-        );
-        for (const pr of merged) if (pr.merge_commit_sha === commit) numbers.add(pr.number);
-      }
-      if (commits.length < 100) break;
+// A red non-tier job does not erase a passing tier 1 baseline. For a
+// pinned dispatch the job names, not the workflow head, identify that baseline.
+function* baselines() {
+  for (let page = 1; ; page++) {
+    const runs = api(
+      `actions/workflows/qualification.yml/runs?branch=main&status=completed&per_page=100&page=${page}`,
+      ".workflow_runs | map({id,run_attempt,run_number,display_title,repository:.head_repository.full_name})",
+    );
+    for (const run of runs) {
+      if (
+        run.repository !== CLOCKGROVE_REPOSITORY ||
+        run.run_number >= Number(process.env.GITHUB_RUN_NUMBER) ||
+        !["Qualification", "Qualification (only tier1)", "Tier 1 verification"].includes(
+          run.display_title,
+        )
+      )
+        continue;
+      const jobs = api(
+        `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`,
+        ".jobs | map({name,conclusion})",
+      );
+      const sha = firstShare(jobs)?.[2];
+      if (sha && passedShares(jobs, sha)) yield sha;
     }
-    return `PRs merged since the last green night (${range}): ${[...numbers].map((n) => "#" + n).join(", ") || "none"}`;
+    if (runs.length < 100) return;
   }
-  return "No earlier successful scheduled Qualification found.";
 }
 
 function failures() {
   const directory = mkdtempSync(path.join(tmpdir(), "tier1-"));
   const { GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt } = process.env;
-  const lines = [];
+  const artifacts = [];
   try {
     gh([
       "run",
@@ -107,73 +114,131 @@ function failures() {
       "--dir",
       directory,
     ]);
+    // gh may flatten a single matching artifact.
+    if (existsSync(path.join(directory, "timings.json")))
+      return failedTests([JSON.parse(readFileSync(path.join(directory, "timings.json"), "utf8"))]);
     for (const folder of readdirSync(directory)) {
       if (!folder.startsWith(`test-timings-tier1-${id}-${attempt}-`)) continue;
       const artifact = JSON.parse(
         readFileSync(path.join(directory, folder, "timings.json"), "utf8"),
       );
-      for (const { file, result, failures } of artifact.files) {
-        if (result === "failed") {
-          for (const name of failures?.length ? failures : ["module failure"])
-            lines.push(`    ${file} — ${name.replaceAll(/\s+/gu, " ")}`);
-        }
-      }
+      artifacts.push(artifact);
     }
+    return failedTests(artifacts);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-  return lines.join("\n") || "No failed test recorded. Check the run for infrastructure errors.";
 }
 
-function report() {
-  assert.equal(process.env.GITHUB_REPOSITORY, CLOCKGROVE_REPOSITORY);
-  const sha = process.env.GITHUB_SHA;
-  const body = [
-    `Tier 1 failed on ${sha}. Repair urgently. Other merges may continue.\n${process.env.RUN_URL}`,
-  ];
-  for (const section of [failures, merges]) {
+function write(method, suffix, body) {
+  return JSON.parse(
+    gh(
+      [
+        "api",
+        "--method",
+        method,
+        `repos/${CLOCKGROVE_REPOSITORY}/${suffix}`,
+        "--input",
+        "-",
+        "--jq",
+        ".number // .id",
+      ],
+      JSON.stringify(body),
+    ),
+  );
+}
+const github = {
+  alert: () => api("issues?labels=tier1-red&state=open", "map(select(.pull_request == null))")[0],
+  read: (number) => api(`issues/${number}`),
+  *timeline(number) {
+    for (let page = 1; ; page++) {
+      const events = api(`issues/${number}/timeline?per_page=100&page=${page}`);
+      yield* events;
+      if (events.length < 100) return;
+    }
+  },
+  context(number) {
     try {
-      body.push(section(sha));
+      return github.read(number);
     } catch {
-      console.error(`Cannot collect ${section.name} for ${sha}`);
-      body.push(`${section.name} unavailable. See run log.`);
+      return undefined;
+    }
+  },
+  create(body) {
+    for (const label of body.labels.filter((name) => name.startsWith("tier1-")))
+      gh([
+        "label",
+        "create",
+        label,
+        "--repo",
+        CLOCKGROVE_REPOSITORY,
+        "--color",
+        "B60205",
+        "--force",
+      ]);
+    return write("POST", "issues", body);
+  },
+  update: (number, body) => write("PATCH", `issues/${number}`, body),
+  comment: (number, body) => write("POST", `issues/${number}/comments`, { body }),
+};
+
+function main(mode) {
+  const {
+    GITHUB_REPOSITORY,
+    GITHUB_REF,
+    GITHUB_SHA,
+    GITHUB_RUN_ATTEMPT,
+    RUN_URL,
+    TESTED_SHA = GITHUB_SHA,
+    RESULT = "failure",
+    VERIFICATION,
+  } = process.env;
+  assert.equal(GITHUB_REPOSITORY, CLOCKGROVE_REPOSITORY);
+  assert.equal(GITHUB_REF, "refs/heads/main");
+  if (mode === "pending") {
+    const alert = github.alert();
+    // A queued schedule may predate the last repair. Let the next tick take it.
+    if (ready(alert, github) && api("branches/main", "{sha:.commit.sha}").sha === GITHUB_SHA)
+      console.log(Buffer.from(alert.body).toString("base64"));
+    return;
+  }
+  if (mode === "trace") {
+    assert.match(TESTED_SHA, /^[a-f0-9]{40}$/u);
+    execFileSync("git", ["merge-base", "--is-ancestor", TESTED_SHA, GITHUB_SHA]);
+    const tests = failures();
+    if (!tests.length) return;
+    const revisions = history(TESTED_SHA, baselines());
+    delete process.env.GH_TOKEN;
+    writeFileSync("diagnosis.json", JSON.stringify(trace(tests, revisions)));
+    return;
+  }
+  assert.equal(mode, "report");
+  assert(["failure", "success"].includes(RESULT));
+  let tests = [];
+  if (RESULT === "failure") {
+    const diagnosis = path.join(process.env.RUNNER_TEMP, "tier1", "diagnosis.json");
+    try {
+      tests = existsSync(diagnosis)
+        ? JSON.parse(readFileSync(diagnosis, "utf8"))
+        : failures().map((test) => ({ ...test, detail: "Trace unavailable. See run logs." }));
+    } catch {
+      console.error("Tier 1 evidence unavailable.");
     }
   }
-  const label = "tier1-red";
-  const repo = ["--repo", CLOCKGROVE_REPOSITORY];
-  let issue = gh([
-    "issue",
-    "list",
-    ...repo,
-    "--state",
-    "open",
-    "--label",
-    label,
-    "--json",
-    "number",
-    "--jq",
-    ".[0].number // empty",
-  ]);
-  const parts = publicationBodies(body.join("\n\n"));
-  if (!issue) {
-    gh(["label", "create", label, ...repo, "--color", "B60205", "--force"]);
-    issue = gh(
-      ["api", `repos/${CLOCKGROVE_REPOSITORY}/issues`, "--input", "-", "--jq", ".number"],
-      JSON.stringify({
-        title: "Tier 1 tests failed on main",
-        type: "Bug",
-        labels: [label, "P0"],
-        body: parts.shift(),
-      }),
-    );
-  }
-  for (const part of parts) gh(["issue", "comment", issue, ...repo, "--body-file", "-"], part);
+  reconcile(
+    {
+      sha: /^[a-f0-9]{40}$/u.test(TESTED_SHA) ? TESTED_SHA : GITHUB_SHA,
+      result: RESULT,
+      url: RUN_URL,
+      attempt: GITHUB_RUN_ATTEMPT,
+      verification: Buffer.from(VERIFICATION ?? "", "base64").toString(),
+      tests,
+    },
+    github,
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "report") report();
-  else {
-    assert.equal(process.argv[2], "admit");
-    await admit(process.env.CANDIDATE);
-  }
+  if (process.argv[2] === "admit") await admit(process.env.CANDIDATE);
+  else main(process.argv[2]);
 }

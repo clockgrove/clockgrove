@@ -44,7 +44,7 @@ PRs and merge groups run affected units, edited tier 1 files by name and databas
 - `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - `pnpm check` rejects tier 0 launches. Set `test-tier: 1` and explain the startup in `test-reason`. The database attacks run nightly and on pinned qualification.
-- Red runs open P0 issues ([evidence](red-tier-evidence.md)). One open `tier1-red` tracks failures and PRs since the last green night without blocking merges.
+- Red runs open P0 issues ([evidence](red-tier-evidence.md)). Pendulum repairs one `tier1-red` alert. Qualification verifies the merge, closing on green or reopening with remaining failures.
 - Before cave deployment run `gh workflow run qualification.yml --ref main -f only=tier1 -f commit=<full-sha>`. Admission requires every passing share on that main commit.
 
 [word-budget]: # (280)

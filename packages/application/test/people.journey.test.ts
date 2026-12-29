@@ -684,6 +684,25 @@ it("lets a character lift with a visitor, lead the way and let go by its own rul
   );
 });
 
+it("teaches the player requesting a group wait before anyone grants it", async () => {
+  const world = await living(
+    knowing({ knowHow: [{ ...GLASS, workedOutBy: { kind: "act", act: "wait" } }] }),
+    CARRIED,
+  );
+  await world.join("ada");
+  await world.join("bo");
+  const request = await world.act("ada", "visitor.wait", { minutes: 1 }, playClock(world.now()));
+  expect(request).toMatchObject({
+    types: ["ClockPolicyChanged", "person.learned"],
+    learned: [GLASS.id],
+  });
+  expect(world.body("ada")?.knowHow).toHaveLength(1);
+  expect((await world.act("bo", "visitor.wait", { allowSkip: true }, request.clock)).types).toEqual(
+    ["ClockPolicyChanged"],
+  );
+  expect(world.body("bo")?.knowHow).toBeUndefined();
+});
+
 it("clears outstanding work only on warm rest in a declared room", async () => {
   const world = await living(
     knowing({ tiredness: { limit: 3, restMs: 600000, warm: ["beacon.gallery"] } }),
