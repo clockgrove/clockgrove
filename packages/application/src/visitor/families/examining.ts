@@ -6,7 +6,6 @@ import {
   type ExaminationSense,
   examineThing,
   examiningWitnesses,
-  type GameWorld,
   perceiveVisitorSpeech,
   type SpeechSource,
   validSpeechText,
@@ -16,6 +15,7 @@ import {
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
+import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, withPerceptions } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
@@ -151,7 +151,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
     const facts = installed.facts && { facts: installed.facts };
-    const evidence: NonNullable<GameWorld["evidence"]>[number][] = [];
+    const evidence: NonNullable<WorldCommandAppend["gameEvidence"]>[number][] = [];
     const looked = examineThing(
       { ...policy, ...facts },
       current,
