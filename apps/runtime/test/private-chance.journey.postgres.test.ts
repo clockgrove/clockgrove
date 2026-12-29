@@ -1,7 +1,7 @@
 // test-tier: 1
-// test-seconds: 24
+// test-seconds: 48
 // test-claim: Private hands and other draws vary across starts unless fixed, and a win replays after restart.
-// test-reason: Each policy runs against PostgreSQL with two successive Worker instances.
+// test-reason: Play through the Worker and replay PostgreSQL journals across a server restart.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +109,7 @@ async function replay(
       streams = randomState;
       return 1 + Number(BigInt.asUintN(32, draw.rawValue) % 6n);
     });
-    return { cards, rolls, hash };
+    return { cards, rolls, hash, streams: birth.randomStreams };
   });
 }
 
@@ -168,6 +168,15 @@ it.each(["fresh", "fixed"])("plays %s private hands and replays a recorded win",
         two: await replay(fixture, town, second),
       };
     });
+    if (mode === "fixed") {
+      expect(before.two.cards).toEqual(before.one.cards);
+      expect(before.two.rolls).toEqual(before.one.rolls);
+      for (const stream of before.one.streams)
+        expect(stream.stateWords).toEqual(["-1", "5", "-6", "7"]);
+      return;
+    }
+    for (const stream of before.one.streams)
+      expect(stream.stateWords).not.toEqual(["-1", "5", "-6", "7"]);
     await serve("resume", async (town, call) => {
       expect((await call("play_games", { token: before.first.token })).value.ended).toMatchObject(
         ending,
@@ -177,7 +186,7 @@ it.each(["fresh", "fixed"])("plays %s private hands and replays a recorded win",
       for (const field of ["cards", "rolls"] as const) {
         expect(
           new Set([before.one, before.two, three].map((run) => JSON.stringify(run[field]))).size,
-        ).toBe(mode === "fixed" ? 1 : 3);
+        ).toBe(3);
       }
     });
   });

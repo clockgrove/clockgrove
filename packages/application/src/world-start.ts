@@ -191,17 +191,16 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
   const policies = genesis.resources.filter(({ kind }) => kind === "policies");
   const places = placesPolicyOf(policies, decode);
-  let fixedPrivateSeed = false;
-  const decks = policies.flatMap(({ bytes, path }) => {
+  const visitors = policies.flatMap(({ bytes, path }) => {
     const policy = decode(bytes, path) as {
       type?: string;
       fixedPrivateSeed?: boolean;
       holdings?: readonly HoldingDeclaration[];
     } | null;
-    if (policy?.type !== "clockgrove.visitor-policy") return [];
-    fixedPrivateSeed ||= policy.fixedPrivateSeed === true;
-    return policy.holdings ?? [];
+    return policy?.type === "clockgrove.visitor-policy" ? [policy] : [];
   });
+  const decks = visitors.flatMap((policy) => policy.holdings ?? []);
+  const fixedPrivateSeed = visitors.some((policy) => policy.fixedPrivateSeed);
   return {
     genesis,
     ...(fixedPrivateSeed && { fixedPrivateSeed }),
