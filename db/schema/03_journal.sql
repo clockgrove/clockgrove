@@ -624,7 +624,16 @@ BEGIN
       RAISE EXCEPTION 'character dispatch scope mismatch' USING ERRCODE = '42501';
     END IF;
     IF stored_receipt.character_answer IS NULL THEN
-      RAISE EXCEPTION 'character dispatch pending' USING ERRCODE = '55P03';
+      IF v_visitor THEN
+        RAISE EXCEPTION 'character dispatch pending' USING ERRCODE = '55P03';
+      END IF;
+      -- The clock retries the same deadline ID after a lost answer. Under the receipt lock,
+      -- settle with the seats' fallbacks instead of spending another model call.
+      UPDATE clockgrove.command_receipts AS receipt
+         SET character_answer = jsonb_build_object(
+           'revision', p_request#>>'{expected,partitionRevision}', 'gameCharacters', '[]'::jsonb)
+       WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
+       RETURNING receipt.character_answer INTO STRICT stored_receipt.character_answer;
     END IF;
   END IF;
   IF stored_receipt.status = 'failed' THEN

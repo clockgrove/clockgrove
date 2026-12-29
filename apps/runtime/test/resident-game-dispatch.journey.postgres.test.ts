@@ -13,7 +13,10 @@ import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
-it("chooses once after a player's words and once after a deadline", async () => {
+it("chooses once after a player's words and once after a deadline", () => play(false));
+it("settles a deadline by fallback when the alarm loses the character answer", () => play(true));
+
+async function play(loseAnswer: boolean) {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const calls: string[] = [];
     const characterModel: NonNullable<WorldCommandPorts["characterModel"]> = (actor, command) => ({
@@ -175,7 +178,12 @@ it("chooses once after a player's words and once after a deadline", async () => 
       principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
     };
     const deadline = 5000n;
-    const expire = () =>
+    class InterruptedJournal extends PostgreSqlWorldCommandJournal {
+      override async recordRefereeAnswer(): Promise<void> {
+        throw new Error("alarm interrupted before saving answer");
+      }
+    }
+    const expire = (Journal = PostgreSqlWorldCommandJournal) =>
       withClient(fixture.environment, (client) =>
         executeGameDeadline(
           { authorization: system, target, route },
@@ -186,20 +194,31 @@ it("chooses once after a player's words and once after a deadline", async () => 
               ...target,
               spaceId: route.spaceId,
             }),
-            journal: new PostgreSqlWorldCommandJournal(client),
+            journal: new Journal(client),
             characterModel,
             wallTime: () => deadline,
           },
         ),
       );
+    if (loseAnswer)
+      await expect(expire(InterruptedJournal)).rejects.toThrow(
+        "alarm interrupted before saving answer",
+      );
     const timed = await expire();
     expect(timed.outcome).toBe("committed");
     expect((await expire()).value).toEqual(timed.value);
     expect(calls).toEqual(["beacon.master/scratch", "beacon.master/" + timed.commandId]);
+    if (loseAnswer) {
+      expect(
+        await sql(`SELECT payload#>>'{action,objectId}' FROM clockgrove.events
+          WHERE command_id='${timed.commandId}' AND event_type='visitor.mobility' AND payload#>>'{action,kind}'='pickup'`),
+      ).toBe("beacon.hammer");
+      return;
+    }
     expect(
       await sql(
         `SELECT count(*) FROM clockgrove.events WHERE command_id='${timed.commandId}' AND payload#>>'{fact,personaId}'='beacon.master' AND payload#>>'{fact,action}'='game-agree'`,
       ),
     ).toBe("1");
   });
-});
+}
