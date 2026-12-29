@@ -2,9 +2,17 @@
 // test-seconds: 13
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
-import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";
+import { advanceDueWork, decodeCanonicalNode, decodeForkRequest } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
-import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
+  PostgreSqlDueWorkReader,
+  PostgreSqlTimelineForks,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -15,7 +23,9 @@ import {
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
@@ -261,13 +271,8 @@ it.each([
 
 it("brings the free resident who trusts the caller most and keeps them until forgiveness", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { submit, sql, target, route, provisioned, visitors } = await visitorFixture(
-      fixture,
-      "sight",
-      undefined,
-      true,
-      configure("rank"),
-    );
+    const { submit, sql, target, route, provisioned, visitors, identity, authorization } =
+      await visitorFixture(fixture, "sight", undefined, true, configure("rank"));
     let revision = 0n;
     async function play(key: string, input?: string | object, type?: string) {
       const { value } = await submit(
@@ -324,6 +329,79 @@ it("brings the free resident who trusts the caller most and keeps them until for
       "visitor.ask",
     );
     expect(competing.value).toMatchObject({
+      status: "refused",
+      refusal: { code: "declined", reason: "I need to stay here and help." },
+    });
+    // A preview inherits both the arrival and the caller's evidence at the cut.
+    const preview = await withClient(fixture.environment, async (client) => {
+      const { tenantId, worldId, timelineId: parentTimelineId } = target;
+      const artifacts = new PostgreSqlArtifactStore(client);
+      const cut = BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events"));
+      for (let remaining = cut; remaining > 0n; remaining--) {
+        const pass = await recordCommittedRuleFirings(
+          client,
+          artifacts,
+          { scope: { ...target, ...route }, partitionSequence: cut },
+          { submit: () => Promise.reject(new Error("unexpected rule command")) },
+          false,
+        );
+        if (!pass.continue) break;
+      }
+      const privacyCeiling = {
+        version: 1,
+        allowedCategories: ["public_scene", "private_cognition"],
+      };
+      await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-command','runtime:world-author'],
+        privacy_ceiling='${JSON.stringify(privacyCeiling)}' WHERE principal_id='reader'`);
+      // The keeper starts in the hall, outside the reader's original partition.
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,'beacon.hall',principal_id,'hall-reader',persona_id,roles,grants,privacy_ceiling,now()
+        FROM clockgrove.world_memberships WHERE membership_id='reader-member'`);
+      const member = {
+        version: 1,
+        ...target,
+        spaceId: route.spaceId,
+        ...identity,
+        ...testPlayerCaller,
+        roles: ["member"],
+        grants: ["runtime:world-command", "runtime:world-author"],
+        privacyCeiling,
+        correlationId: "attendance",
+        requestId: "attendance",
+        codeVersion: "test",
+        protocolVersion: 1,
+      };
+      const { branchTimelineId } = await new PostgreSqlTimelineForks(client, { artifacts }).fork(
+        constructTrustedExecutionContext(member),
+        decodeForkRequest({
+          version: 1,
+          tenantId,
+          worldId,
+          parentTimelineId,
+          forkRequestId: "attendance",
+        }),
+      );
+      const timelineId = decodeOpaqueId(branchTimelineId, "TimelineId");
+      await new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).materialize(
+        constructTrustedExecutionContext({
+          ...member,
+          timelineId,
+          privacyCeiling: authorization.privacyCeiling,
+        }),
+        { tenantId, worldId, timelineId, partitionId: route.partitionId },
+      );
+      return timelineId;
+    });
+    const previewRequest = await submit(
+      "preview-leave",
+      { characterId: pilot, action: { kind: "go", exit: "north" } },
+      revision,
+      identity,
+      "visitor.ask",
+      preview,
+    );
+    expect(previewRequest.value).toMatchObject({
       status: "refused",
       refusal: { code: "declined", reason: "I need to stay here and help." },
     });

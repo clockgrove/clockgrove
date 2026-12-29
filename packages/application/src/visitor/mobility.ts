@@ -39,6 +39,7 @@ import {
   moveWithDamage,
   neededUntilNow,
   type Possession,
+  type RelationshipPolicy,
   recallWitnesses,
   replayVisitorSense,
   residentUses,
@@ -509,15 +510,21 @@ export function refusedMovement(
   return { ...refused(movement), mobility: movement.evidence };
 }
 
+export function propertyGuards(locked: VisitorAct["locked"], policy?: RelationshipPolicy) {
+  const held = locked.guardEvidence;
+  if (!held?.length && !locked.guardEvidenceFor) return undefined;
+  return (owners: readonly string[]) =>
+    guardingOwners(held ?? locked.guardEvidenceFor?.(owners), policy);
+}
+
 /** Only a present owner who knows of harm to their property can intervene. */
 export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
-  if (!act.locked.guardEvidence?.length) return;
   if (
     guardedTaking(
       act.state,
       act.policy,
       act.behavior.policy.ownership,
-      guardingOwners(act.locked.guardEvidence, act.perception?.relationships),
+      propertyGuards(act.locked, act.perception?.relationships),
       act.perception?.policy,
       act.spaceId,
       act.senses,
@@ -566,7 +573,7 @@ export function moveThing(
     action.kind === "pickup" ||
     action.kind === "removeFromContainer" ||
     (action.kind === "placeInContainer" &&
-      act.locked.guardEvidence?.length &&
+      (act.locked.guardEvidence?.length || act.locked.guardEvidenceFor) &&
       onDoer(act, held, action.containerId) &&
       !onDoer(act, held, action.objectId))
   ) {

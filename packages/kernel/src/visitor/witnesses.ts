@@ -9,10 +9,12 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  findEntity,
   type Holder,
   isAllowed,
   isCharacter,
   type OwnershipPolicy,
+  observerCandidates,
   ownerOf,
   type VisitorIdentity,
   type WorldEntity,
@@ -20,6 +22,7 @@ import {
 } from "@clockgrove/domain";
 import { thingsInside } from "../cognition/deeds.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { declaredActors } from "../perception/declarations.js";
 import {
   type DetailLevel,
   PERCEPTION_EVENT_VERSION,
@@ -50,7 +53,7 @@ export function examiningWitnesses(
     .map(({ objectId }): string => objectId)
     .sort();
   if (!perceivers) return here;
-  const declared = new Set(perceivers.actors);
+  const declared = declaredActors(perceivers);
   const seen = resolveVisitorSpeechAudience(state, spaceId, personaId, "sight", perceivers.policy);
   return here.filter((id) => declared.has(id) && seen.has(id));
 }
@@ -129,7 +132,7 @@ export function handlingAudience(
     !targetId && visitor && perception
       ? resolveVisitorSpeechAudience(state, spaceId, visitor.personaId, "sound", perception.policy)
       : undefined;
-  const declared = perception && new Set(perception.actors);
+  const declared = perception && declaredActors(perception);
   let target: Map<string, DetailLevel> | undefined;
   if (visible && perception && targetId) {
     const event = {
@@ -151,7 +154,15 @@ export function handlingAudience(
   const reduced: ObjectId[] = [];
   const seen: ObjectId[] = [],
     heard: ObjectId[] = [];
-  for (const actor of state.entities) {
+  // An installed resolver has already selected by distance. Inspect bodies only
+  // for possible observers, including a listener who could not see the speaker.
+  const candidates =
+    perception && visitor
+      ? new Set([...(eyes?.keys() ?? []), ...(ears ?? [])])
+      : observerCandidates(state.entities, { room: spaceId });
+  for (const key of candidates) {
+    const actor = findEntity(state.entities, key);
+    if (!actor) continue;
     const id = actor.objectId;
     if (
       actor.spaceId !== spaceId ||
@@ -183,7 +194,7 @@ export function guardedTaking(
   state: WorldState,
   map: CarryingMap,
   ownership: OwnershipPolicy | undefined,
-  guards: ReadonlySet<string> | undefined,
+  guardsFor: ((owners: readonly string[]) => ReadonlySet<string>) | undefined,
   perception: WorldPerceptionPolicy | undefined,
   spaceId: SpaceId,
   senses: VisitorSenses,
@@ -192,7 +203,7 @@ export function guardedTaking(
     | { visitor: VisitorIdentity; residentId?: ObjectId | undefined }
     | { residentId: ObjectId; visitor?: never },
 ) {
-  if (!guards?.size || !perception?.deeds?.encounters?.includes("guard")) return false;
+  if (!guardsFor || !perception?.deeds?.encounters?.includes("guard")) return false;
   const { visitor, residentId } = taker;
   const doers: Holder[] = [];
   if (visitor) doers.push({ kind: "persona", personaId: visitor.personaId });
@@ -210,17 +221,21 @@ export function guardedTaking(
   const inside = thingsInside(state, objectId, (container) =>
     containerOpen(map.mobility, container),
   );
-  return [objectId, ...inside].some((id) => {
+  const owners = new Set<string>();
+  for (const id of [objectId, ...inside]) {
     const found = ownerOf(state, ownership, id);
-    if (found?.owner?.kind !== "character") return false;
+    if (found?.owner?.kind !== "character") continue;
     const owner = found.owner.objectId;
-    return (
+    if (
       owner !== residentId &&
-      guards.has(owner) &&
       (seen.includes(owner) || reduced.includes(owner)) &&
       !doers.every((who) => isAllowed(found, who))
-    );
-  });
+    )
+      owners.add(owner);
+  }
+  if (!owners.size) return false;
+  const guards = guardsFor([...owners]);
+  return [...owners].some((owner) => guards.has(owner));
 }
 
 /** Active local characters, before resolving any particular sense. */
@@ -296,7 +311,7 @@ export function witnessedSpeech(
           policy.policy,
         )
       : resolveResidentSpeechAudience(state, spaceId, speakerActorId, policy.policy);
-  const declared = new Set(policy.actors);
+  const declared = declaredActors(policy);
   const deaf =
     visitor && speakerActorId
       ? new Set<string>(bodyLimits(visitor.policy, state).withoutHearing)

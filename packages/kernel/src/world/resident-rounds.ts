@@ -361,7 +361,7 @@ function attempt(
       state,
       map,
       context.input.pack.pack.policy.ownership,
-      search?.guards,
+      search?.guardsFor,
       search?.perception,
       visitor.spaceId,
       senses,

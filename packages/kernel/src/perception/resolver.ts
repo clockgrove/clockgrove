@@ -29,6 +29,7 @@ import {
 import { parseSpatialRegionAtBoundary } from "../spatial/boundary.js";
 import type { SpatialIndexFactory } from "../spatial/index-port.js";
 import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
+import { declaredActors, installedRules } from "./declarations.js";
 import { sha256Hex } from "./sha256.js";
 
 /** Bumped when a supported input's resolution or hash changes. */
@@ -326,7 +327,18 @@ function parseEvent(value: unknown): EventInput {
   };
 }
 
+const parsed = new WeakMap<object, PolicyInput>();
 function parsePolicy(value: unknown): PolicyInput {
+  if (!isRecord(value) || !installedRules.has(value)) return decodePolicy(value);
+  let policy = parsed.get(value);
+  if (!policy) {
+    policy = decodePolicy(value);
+    parsed.set(value, policy);
+  }
+  return policy;
+}
+
+function decodePolicy(value: unknown): PolicyInput {
   const version = isRecord(value) ? value.version : undefined;
   const raw = exact(
     value,
@@ -567,7 +579,7 @@ export function resourceSenses(
   position: readonly bigint[],
   declaration: NonNullable<WorldBehaviorPolicy["resourcePerception"]>,
 ): (target: WorldEntity) => boolean {
-  if (!declaration.actors.includes(actor.objectId)) return () => false;
+  if (!declaredActors(declaration).has(actor.objectId)) return () => false;
   let policy: PolicyInput;
   try {
     policy = parsePolicy(declaration.policy);
@@ -730,7 +742,13 @@ function resolve(
   const delivery = "world" in source ? source.world : undefined;
   let stateValue = "input" in source ? source.input : undefined;
   const complete = delivery ? undefined : parseState(stateValue);
-  const policy = parsePolicy(policyValue);
+  const installed = delivery && isRecord(policyValue) && installedRules.has(policyValue);
+  const rules = parsePolicy(policyValue);
+  // Visitor words and handling require presence even for event subscribers.
+  const policy =
+    installed && (event.type === "visitor.speech" || event.type === "visitor.mobility")
+      ? { ...rules, subscribers: [] }
+      : rules;
   if (delivery) stateValue = deliveryState(delivery, event, policy, options);
   const state = complete ?? parseState(stateValue, delivery && livesKept(delivery));
   if (event.sourceRevision !== state.revision)
@@ -790,13 +808,15 @@ function resolve(
   if (event.subjectId !== undefined) known(event.subjectId, "event.subjectId");
   if (!knownSpaces.has(event.spaceId) && !visitorSound && !ambient)
     stop("precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space);
-  for (const [index, observerId] of policy.subscribers.entries())
-    known(observerId, `policy.subscribers[${index}].observerId`);
-  for (const key of policy.occluded)
-    known(key.slice(0, key.indexOf("\u0000")), "policy.occlusions", true);
-  for (const key of policy.inattentive)
-    known(key.slice(0, key.indexOf("\u0000")), "policy.attention");
-  for (const id of policy.access.keys()) known(id, "policy.access", true);
+  if (!installed) {
+    for (const [index, observerId] of policy.subscribers.entries())
+      known(observerId, `policy.subscribers[${index}].observerId`);
+    for (const key of policy.occluded)
+      known(key.slice(0, key.indexOf("\u0000")), "policy.occlusions", true);
+    for (const key of policy.inattentive)
+      known(key.slice(0, key.indexOf("\u0000")), "policy.attention");
+    for (const id of policy.access.keys()) known(id, "policy.access", true);
+  }
   const regionById = new Map(state.regions.map((region) => [region.regionId, region]));
   for (const [index, regionId] of event.regionIds.entries())
     if (!regionById.has(regionId))

@@ -17,10 +17,13 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  declaredActors,
   emptyVisitorSenses,
+  handlingAudience,
   hidesVisitorItems,
   type PlaceSeeds,
   returnBody,
+  roomAcoustics,
   sensesOf,
   type VisitorSenses,
   visitorsOf,
@@ -29,7 +32,7 @@ import type { JournalExecuteRequest } from "../journal.js";
 import { decodePartitionState } from "../partition-state.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
-import { VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -93,9 +96,9 @@ export interface Visit {
 /**
  * What a visitor's act on a live world reads (#1964): the room they are in, or enter by, and the one
  * they move to; and, wherever they are, the things the act names, what its visitor and whoever it
- * gives to hold, what burns, what sounds, and whoever the world's perception policy names; for an act
+ * gives to hold, what burns, what sounds, and the references its perception rules require; for an act
  * on a plot or an offer, the goods of everyone it is between, and for words that may stop a walk what
- * the kernel reads to stop it. The kernel's place adds every actor, and
+ * the kernel reads to stop it. The kernel's place adds
  * what is inside the things the act names or those people hold. `undefined` for an act that makes or
  * removes things without naming them first, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
  */
@@ -140,7 +143,13 @@ export function visitorPlace(
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);
-  const context = { ...input, locked, perceiver, stops: reads.stops === true };
+  const addressed = (payload as VisitorPayload).actorId;
+  const stops =
+    reads.stops === true &&
+    (family.id !== "speech" ||
+      typeof addressed !== "string" ||
+      locked.live?.thing(addressed)?.movement?.status === "active");
+  const context = { ...input, locked, perceiver, stops };
   const place: VisitSeeds = {
     spaces: [...(reads.spaces ?? [])],
     things: [...(reads.things ?? [])],
@@ -162,15 +171,72 @@ export function visitorPlace(
   const { receivers: _, referenced, ...seeds } = place;
   // A drop or a load can spill hidden contents. Record discoveries for every witness.
   const action = actionOf(payload)?.kind;
+  // Explicit event subscriptions still carry a use (such as a bell) beyond
+  // the room. They do not extend the audience of words or handling.
+  if (
+    anchor &&
+    perceiver &&
+    locked.live &&
+    (family.id === "using" || family.id === "fastening" || family.id === "asking")
+  ) {
+    const declared = declaredActors(perceiver);
+    for (const room of roomAcoustics(perceiver, anchor, locked.live.head).soundNeighbors ?? [])
+      for (const id of locked.live.occupants(room)) if (declared.has(id)) referenced.add(id);
+  }
+  const subscribers = perceiver?.policy.subscribers;
+  if (family.id !== "speech" && type !== VISITOR_MOBILITY && Array.isArray(subscribers))
+    for (const subscriber of subscribers)
+      if (typeof subscriber?.observerId === "string") referenced.add(subscriber.observerId);
+  const modalities = perceiver?.policy.modalities;
+  const sound =
+    type === "visitor.say" && !seeds.timed && Array.isArray(modalities)
+      ? modalities.find((entry) => entry?.modality === "sound")?.range
+      : undefined;
+  if (sound !== undefined) {
+    for (const exchange of locked.live?.head.exchanges ?? [])
+      if (exchange.personaId === personaId) referenced.add(exchange.actorId);
+  }
   const canReveal =
     (action === "drop" || action === "placeInContainer") && hidesVisitorItems(policy);
   return {
     ...seeds,
+    ...(!seeds.timed && { localInteraction: true as const }),
+    ...(Number.isSafeInteger(sound) && sound >= 0 && { speechRange: BigInt(sound) }),
     ...(canReveal && { allVisitors: true }),
     fastenings: policy.fastenings,
     named: [...named],
     referenced: [...referenced],
   };
+}
+
+/** Evidence for a visitor interaction is private to possible witnesses. */
+export function meetingWitnesses(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  perception: WorldPerceptionPolicy,
+  installed: InstalledVisitorPolicy | undefined,
+  here: () => readonly string[],
+) {
+  const room = locked.visitorAnchor;
+  const action = actionOf(request.command.payload);
+  const pickup = action?.kind === "pickup" || action?.kind === "removeFromContainer";
+  if (!room || !installed || (!pickup && request.command.type !== "visitor.say")) return here();
+  const visitor = actingPlayer(request);
+  const map = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+  const target =
+    pickup && "objectId" in action && typeof action.objectId === "string"
+      ? action.objectId
+      : undefined;
+  const { seen, reduced, heard } = handlingAudience(
+    locked.document.state,
+    room,
+    map,
+    locked.visitorSenses ?? emptyVisitorSenses,
+    perception,
+    target,
+    visitor,
+  );
+  return pickup ? [...seen, ...reduced] : heard;
 }
 
 function actingPlayer(request: JournalExecuteRequest) {
