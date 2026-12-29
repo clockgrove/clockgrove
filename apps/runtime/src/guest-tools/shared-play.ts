@@ -1119,6 +1119,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           ...(spec.appOnly && { _meta: appOnly }),
         },
         async (args, { mcpReq }) => {
+          let directory: Fields | undefined;
           try {
             // The argument limit a signed-in visitor's command tools hold their input to.
             if (
@@ -1141,7 +1142,17 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   revision: false,
                 });
               } catch (error) {
-                if (context.shared.refusalOf(error)?.error === "player-removed") throw error;
+                if (context.shared.refusalOf(error)?.error === "player-removed") {
+                  // The directory checks current memberships independently of the revoked world.
+                  if (name === "play_worlds") {
+                    try {
+                      directory = (await invoke(context, given)).answered;
+                    } catch (listingError) {
+                      if (!(listingError instanceof SharedRefusal)) throw listingError;
+                    }
+                  }
+                  throw error;
+                }
               }
             }
             // Metadata belongs to this request, never to a keyed action or its saved answer.
@@ -1230,8 +1241,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   refusal = notice.body;
               }
             }
-            const text = JSON.stringify(refusal);
-            context.fail(text);
+            context.fail(JSON.stringify(refusal));
+            const text = JSON.stringify({ ...directory, ...refusal });
             return { content: [{ type: "text" as const, text }], isError: true };
           }
         },

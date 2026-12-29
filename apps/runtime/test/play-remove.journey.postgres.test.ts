@@ -61,8 +61,13 @@ it("removes a player through play tools and admits them again only by fresh invi
     value: { removed: true },
   });
   expect(await remove(own.token, personaId)).toMatchObject(denied);
+  const directory = await call("play_worlds", { token });
+  expect(directory.value).toMatchObject({
+    private: true,
+    worlds: [{ worldId: world.scope.worldId }],
+  });
   for (const result of [
-    await call("play_worlds", { token }),
+    directory,
     await call("play_join", { token: other.token, worldId: own.world.worldId }),
     await call("play_why", { token, damage: true, thing: "hammer" }),
     await call("play_recap", { token }),

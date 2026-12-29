@@ -5,3 +5,5 @@
 `play_worlds {token}`
 
 Private list of the joined town and private worlds with name, worldId, keeper, lastVisit and visible players and residents (null if unavailable).
+
+When the token is for a world the player was removed from, the private list of remaining memberships accompanies the `player-removed` error.
