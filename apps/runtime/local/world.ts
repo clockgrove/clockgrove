@@ -729,7 +729,6 @@ export async function runLocalWorld(
             )
           : undefined;
         const serve = async (port: number) => {
-          playerConnection = adminConnection(fixture.environment);
           if (media && options.mediaFactory) {
             const settings: WorldMedia["settings"] =
               options.mediaFactory === true ? {} : options.mediaFactory;
@@ -1039,7 +1038,10 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
-            openPlayerBucket = () => runtime.getR2Bucket("ARTIFACTS_BUCKET");
+            let bucket: (R2BucketLike & R2ObjectEraser) | undefined;
+            openPlayerBucket = async () =>
+              (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
+            playerConnection = adminConnection(fixture.environment);
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             if (options.onGuestFixture) {
               const open = (url: string) => {
