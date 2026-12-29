@@ -25,10 +25,10 @@ definePlayTool({
       if ([eventIds, day, gameId, thing, before, damage].some((v) => v !== undefined))
         throw refuse("Pass refusalId alone.");
       const { refusal } = await shared.observe(
-        GUEST_PERCEPTIONS_ROUTE,
+        "/v1/runtime/visitors/context",
         token,
         await shared.scopeOf(token),
-        { latest: 1 },
+        { revision: false },
         { refusalId },
       );
       return { refusal: refusal ?? null };

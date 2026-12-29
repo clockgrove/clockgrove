@@ -138,6 +138,7 @@ import {
   type BranchMember,
   type ClockOwnerState,
   databaseFailureClass,
+  guestScenePosition,
   type HydratedWorldOwner,
   mayRestore,
   mayUndo,
@@ -194,6 +195,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -1074,7 +1076,12 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Who the caller is there and, unless `revision` is false, the state their next act starts from. */
-  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext, revision = true) {
+  async visitorContext(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    revision = true,
+    history?: HistoryRequest,
+  ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (
@@ -1086,7 +1093,24 @@ export class PostgreSqlCommandOwner {
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const route = await this.reader.route(authorization, scope);
+    const partitionId = route.partitionId;
+    const sequence =
+      history && "save" in history && history.save.outcome.status === "refused"
+        ? ((
+            await guestScenePosition(this.client, authorization, {
+              ...scope,
+              partitionId,
+              personaId,
+              worldMembershipId,
+            })
+          ).consumed ?? 0n)
+        : 0n;
     return {
+      ...(history &&
+        (await playerHistory(this.client, authorization, scope, history, {
+          partitionId,
+          sequence,
+        }))),
       version: 1,
       ...scope,
       worldMembershipId,

@@ -996,10 +996,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     try {
       const scope = await shared.authorizedScope(token);
       const saved = await shared.observe(
-        GUEST_PERCEPTIONS_ROUTE,
+        "/v1/runtime/visitors/context",
         token,
         scope,
-        { latest: 1 },
+        { revision: false },
         { save: { id, kind, outcome: summary } },
       );
       if (saved.recorded && status === "refused") return { ...result, refusalId: id };

@@ -8,7 +8,7 @@ export type HistoryRequest =
   | { recent: number; beforeAct?: string }
   | { last: true };
 
-/** Only the in-process play adapter can attach a receipt to a perception request. */
+/** Only the in-process play adapter can attach a receipt to a runtime request. */
 export const historyRequests = new WeakMap<Request, HistoryRequest>();
 
 export async function playerHistory(

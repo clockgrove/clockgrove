@@ -1,4 +1,5 @@
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -22,6 +23,7 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
       revision: boolean | "stored",
+      history?: Parameters<PostgreSqlCommandOwner["visitorContext"]>[3],
     ): ReturnType<PostgreSqlCommandOwner["visitorContext"]>;
     visitorMap?(
       scope: RuntimeScope,
@@ -87,7 +89,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               : { scope: body, query: true };
           },
           ask: async (read, scope, context, revision) => ({
-            answer: await read(scope, context, revision),
+            answer: await read(scope, context, revision, historyRequests.get(request)),
             ok: true,
           }),
         }),
