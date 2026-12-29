@@ -3,13 +3,13 @@
 // test-claim: Looking preserves refusal causes including the loss of light, limited to witnesses.
 // test-reason: Actions, guest checkpoints and historical trials share the real world journal.
 import { expect, it } from "vitest";
-import { guestWorlds, visitor } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";
 
 it("explains a refusal after looking and after the last light goes out", async ({
   onTestFinished,
 }) => {
   const hammer = "beacon.hammer";
-  const { call } = await (await guestWorlds(onTestFinished))("remember", true, undefined, {
+  const { call, world } = await (await guestWorlds(onTestFinished))("remember", true, undefined, {
     time: "play",
     policy: ({ entities, spaces }) => ({
       livingOnly: true,
@@ -33,6 +33,12 @@ it("explains a refusal after looking and after the last light goes out", async (
   await play(actor.token, take);
   expect(await look()).toContain(who + " takes Hammer.");
   expect(await play(friend.token, take, "refused")).toContain(who + " takes Hammer.");
+  const response = await poster(world.origin)(
+    "/v1/runtime/guests/perceptions",
+    { version: 1, ...(await guestScope(world.origin, friend.token)), changedThings: [hammer] },
+    friend.token,
+  );
+  expect(await response.json()).toMatchObject({ change: who + " takes Hammer." });
   await play(actor.token, { kind: "extinguish", target: hammer });
   expect(await look()).toContain(who + " puts out Hammer. It is dark here now.");
   const go = { kind: "go", exit: "north" };

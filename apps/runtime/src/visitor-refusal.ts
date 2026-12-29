@@ -7,9 +7,9 @@ import {
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
-  guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  visitorSince,
 } from "@clockgrove/persistence";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
@@ -32,15 +32,15 @@ export function refusalHistory(
     if (!trial || !personaId || !worldMembershipId || context.callerKind !== "person") return;
     const [partitionId, through, possible] = trial;
     const authorization = worldAuthorization(context);
-    const { looked, consumed, watchedFrom } = await guestScenePosition(client, authorization, {
+    const since = await visitorSince(client, authorization, {
       ...scope,
       partitionId,
       personaId,
       worldMembershipId,
     });
-    if (looked === null && consumed === null) return;
+    if (since === undefined || since >= through) return;
     // A look advances delivery, but doesn't undo what made this act impossible.
-    const after = watchedFrom ?? 0n;
+    const after = since - 1n;
     const stored = await reader.hydrate(authorization, scope);
     if (stored.partitionId !== partitionId || through > stored.coveredHeadSequence) return;
     let last: { state: Parameters<typeof possible>[0]; allowed: boolean } | undefined;
