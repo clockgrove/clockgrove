@@ -328,6 +328,28 @@ async function town(owned = ownership) {
 }
 const persona = (one: VisitorIdentity) => ({ kind: "persona", personaId: one.personaId });
 
+it("returns a jar to its owner's household but refuses taking it back out", async () => {
+  const family = { kind: "household", householdId: "keepers" } as const;
+  const world = await town({
+    ...ownership,
+    households: [{ id: family.householdId, members: [KEEPER] }],
+    belongings: [...ownership.belongings!, { objectId: "box" as ObjectId, owner: family }],
+  });
+  const box = { containerId: "box" };
+  expect(await world.act(KEEPER, "object.allow", { actorId: KEEPER, objectId: "jar", to: persona(ada), allowed: true })).toBe("");
+  expect(await world.hand(ada, "pickup", "jar")).toBe("");
+  expect(await world.act(KEEPER, "object.allow", { actorId: KEEPER, objectId: "jar", to: persona(ada), allowed: false })).toBe("");
+  expect(await world.hand(ada, "placeInContainer", "jar", box)).toBe("");
+  expect(world.thing("jar").containment?.containerId).toBe("box");
+  expect(await world.hand(ada, "removeFromContainer", "jar", box)).toBe(
+    "not-yours: The jar belongs to Keeper, who has not said you may.",
+  );
+  expect(world.thing("jar").containment?.containerId).toBe("box");
+  expect(await world.act(ada, "containment.put", { objectId: "purse", ...box })).toBe("");
+  expect(world.thing("purse").containment?.containerId).toBe("box");
+  await world.replays();
+});
+
 it("refuses harm to another's thing, with the reason, until its owner says yes", async () => {
   const world = await town();
   const theirs = "not-yours: The jar belongs to Keeper, who has not said you may.";
