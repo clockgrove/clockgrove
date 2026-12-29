@@ -10,10 +10,14 @@ import type {
 } from "@clockgrove/contracts";
 import {
   isCharacter,
+  type OwnershipPolicy,
+  type Holder,
   type VisitorIdentity,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { ownerToDoers, thingsInside } from "../cognition/deeds.js";
+import { containerOpen } from "./possessions.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
   type DetailLevel,
@@ -170,6 +174,35 @@ export function handlingAudience(
     if (!targetId && (!ears || ears.has(id)) && residentUses(map, actor, "hearing")) heard.push(id);
   }
   return { seen: seen.sort(), heard: heard.sort(), reduced: reduced.sort() };
+}
+
+/** Only a watching owner can stop the taking, including visible contents of a load. */
+export function guardedTaking(
+  state: WorldState,
+  map: CarryingMap,
+  ownership: OwnershipPolicy | undefined,
+  guards: ReadonlySet<string> | undefined,
+  perception: WorldPerceptionPolicy | undefined,
+  spaceId: SpaceId,
+  senses: VisitorSenses,
+  objectId: string,
+  visitor?: VisitorIdentity,
+  residentId?: ObjectId,
+) {
+  if (!guards?.size || !perception?.deeds?.encounters?.includes("guard")) return false;
+  const doers: Holder[] = [];
+  if (visitor) doers.push({ kind: "persona", personaId: visitor.personaId });
+  if (residentId) doers.push({ kind: "character", objectId: residentId });
+  const doer = residentId ?? visitor!.personaId;
+  const { seen, reduced } = handlingAudience(
+    state, spaceId, map, senses, perception, objectId, residentId ? undefined : visitor, residentId,
+  );
+  const inside = thingsInside(state, objectId, container => containerOpen(map.mobility, container));
+  return [objectId,...inside].some(id => {
+    const {ownerId, allowed} = ownerToDoers(state,ownership,id,doer,doers);
+    return ownerId !== undefined && ownerId !== doer && !allowed && guards.has(ownerId) &&
+      (seen.some(actor => actor === ownerId) || reduced.some(actor => actor === ownerId));
+  });
 }
 
 /** Active local characters, before resolving any particular sense. */

@@ -287,9 +287,9 @@ export async function runWorldCommand(
   const meetingFacts = fetchHelp
     ? (facts ?? ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
     : undefined;
-  // A sealed round can settle someone else's pickup alongside the triggering act.
+  // A command can also settle a sealed choice, standing work or a resident round.
   const guards =
-    (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
+    (family?.checksGuards || sealed || installed?.workActs?.length || timedMap && placementPolicy?.residentRounds?.length) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
   const personaId = command.attribution.personaId;

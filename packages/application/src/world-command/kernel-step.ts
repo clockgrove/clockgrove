@@ -20,7 +20,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  attendingCalls,
+  attendingCalls, guardingOwners,
   type BeliefPolicy,
   canonicalDocument,
   characterRooms,
@@ -402,7 +402,8 @@ export function runKernel(
       }),
       ...orderFacts(state, locked, placementPolicy),
       ...(command.type === "shop.pay" && perception && { salePerception: perception.policy }),
-      ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
+      ...(searchMap && { search: { map: searchMap, perception: perception?.policy,
+       ...(locked.guardEvidence?.length && {guards: guardingOwners(locked.guardEvidence, perception?.relationships)}) } }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;

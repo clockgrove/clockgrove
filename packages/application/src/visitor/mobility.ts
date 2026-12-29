@@ -15,10 +15,8 @@ import {
   fitPart,
   goneTo,
   type Holder,
-  isCharacter,
   leaveTracks,
   type OwnershipPass,
-  ownerOf,
   passedAlong,
   reduceWorldEvent,
   type Track,
@@ -32,12 +30,9 @@ import {
   bodyKind,
   bodyOf,
   carriedLoad,
-  containerOpen,
-  DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
-  deedChoices,
   feltOnLift,
-  handlingAudience,
+  guardedTaking, guardingOwners,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
@@ -48,7 +43,6 @@ import {
   residentUses,
   settleSupports,
   spentDwells,
-  thingsInside,
   usesVisitorHandles,
   VISITOR_BODY_KIND,
   type VisitorMap,
@@ -516,45 +510,15 @@ export function refusedMovement(
 
 /** Only a present owner who knows of harm to their property can intervene. */
 export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
-  const deeds = act.perception?.policy.deeds;
-  const beliefs = act.locked.guardEvidence;
-  if (!deeds?.encounters?.includes("guard") || !beliefs?.length) return;
-  const inside = thingsInside(act.state, objectId, (container) =>
-    containerOpen(act.policy.mobility, container),
-  );
-  const { seen, reduced } = handlingAudience(
-    act.state,
-    act.spaceId,
-    act.policy,
-    act.senses,
-    act.perception?.policy,
-    objectId,
-    taking ? undefined : act,
-    taking,
-  );
-  for (const thingId of [objectId, ...inside]) {
-    const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
-    if (owner?.kind !== "character" || owner.objectId === taking) continue;
-    if (!seen.includes(owner.objectId) && !reduced.includes(owner.objectId)) continue;
-    const resident = findEntity(act.state.entities, owner.objectId);
-    if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
-    const choice = deedChoices({
-      holderId: owner.objectId,
-      at: Number(act.state.simulationTime),
-      deeds,
-      beliefs,
-      policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
-      relationships: [],
-      quiet: new Set(),
-      away: new Set(),
-    });
-    if (choice.guard)
-      return {
-        ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
-        visitorDenial: "policy-denied",
-      };
-  }
-  return undefined;
+  if (!act.locked.guardEvidence?.length) return;
+  if (guardedTaking(
+    act.state, act.policy, act.behavior.policy.ownership,
+    guardingOwners(act.locked.guardEvidence, act.perception?.relationships),
+    act.perception?.policy, act.spaceId, act.senses, objectId, act, taking,
+  )) return {
+    ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
+    visitorDenial: "policy-denied",
+  };
 }
 
 /** Moves one thing within the visitor's room and records it. */
