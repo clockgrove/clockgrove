@@ -1,0 +1,61 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: An ordered resident takes and drops a hammer, passing only if its named ending is unavailable.
+import { expect, it } from "vitest";
+import { living } from "./living-lighthouse.js";
+
+const objectId = "beacon.hammer";
+
+async function play(end: "strike" | "drop") {
+  const world = await living((policy) => ({
+    ...policy,
+    games: [
+      {
+        id: "table",
+        name: "Table",
+        about: "Play.",
+        players: { min: 2, max: 2 },
+        start: { on: "players" },
+        turns: {
+          acts: ["take", "drop", "strike"],
+          pieces: [objectId],
+          leaveOnExit: false,
+          characters: [{ actorId: "beacon.master", fallback: ["take", "drop"] }],
+          phases: [{ id: "turn", rule: "ordered", end: { act: end } }],
+        },
+        endings: [
+          {
+            id: "late",
+            name: "Late",
+            how: "Wait.",
+            says: "Over.",
+            when: { is: "elapsed", ms: 900000 },
+            result: "neither",
+          },
+        ],
+      },
+    ],
+  }));
+  await world.join("ada");
+  await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "table" } });
+  const turn = await world.act("ada", "visitor.commons", {
+    action: { kind: "game-pass", gameId: "game-1" },
+  });
+  const next = await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } });
+  expect(next.refusal).toBeUndefined();
+  expect(world.thing(objectId)?.heldBy).toEqual({ kind: "persona", personaId: "visitor-person-1" });
+  return turn.types.filter((type) => type === "visitor.mobility" || type === "visitor.commons");
+}
+
+it("passes after exhausting moves and lets the player take the hammer", async () => {
+  expect(await play("strike")).toEqual([
+    "visitor.commons",
+    "visitor.mobility",
+    "visitor.mobility",
+    "visitor.commons",
+  ]);
+});
+
+it("prepares a legal drop by picking up the hammer first", async () => {
+  expect(await play("drop")).toEqual(["visitor.commons", "visitor.mobility", "visitor.mobility"]);
+});
