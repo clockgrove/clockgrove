@@ -1,25 +1,20 @@
 #!/usr/bin/env node
-// tier1.yml's and runtime.yml's report jobs call this on a red run (docs/runbooks/testing.md,
+// runtime.yml's report job and Qualification call this on a red run (docs/runbooks/testing.md,
 // "Test tiers", issues 726 and 1142): it opens one P0 issue per red tier, or comments on the open one.
-// Usage: node scripts/ci/red-tier-report.mjs --tier <0|1|2>; reads GITHUB_REPOSITORY, GITHUB_SHA, RUN_URL.
+// Usage: node scripts/ci/red-tier-report.mjs --tier <0|2>; reads GITHUB_REPOSITORY, GITHUB_SHA, RUN_URL.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ARTIFACT, readEvidence, TIER0_ARTIFACT } from "./tier1-evidence.mjs";
+import { ARTIFACT, readEvidence } from "./tier1-evidence.mjs";
 
 const COMMANDS = {
   0: "every tier 0 test:runtime file, after merge",
-  1: "pnpm run test:tier1",
   2: "the nightly Qualification run",
 };
-// The workflow whose runs upload a tier's evidence artifact, `<artifact>-<run_attempt>`, or one for
-// each share, `<artifact>-<run_attempt>-<share>`.
-const EVIDENCE = {
-  0: { workflow: "runtime.yml", artifact: TIER0_ARTIFACT },
-  1: { workflow: "tier1.yml", artifact: ARTIFACT },
-};
+// The workflow whose runs upload a tier's evidence artifact, `<artifact>-<run_attempt>`.
+const EVIDENCE = { 0: { workflow: "runtime.yml", artifact: ARTIFACT } };
 
 function gh(args, input) {
   return execFileSync("gh", args, {
@@ -77,7 +72,7 @@ const firstLine = (messages) =>
 
 /** Pure report owner: inputs are runner JSON, prior results, and the two observed version sets. */
 export function formatEvidence({
-  tier = 1,
+  tier = 0,
   report,
   previous,
   versions = {},
@@ -134,7 +129,7 @@ export function formatEvidence({
   return lines.join("\n");
 }
 
-export function loadRunEvidence(repo, runId, runAttempt, { workflow, artifact } = EVIDENCE[1]) {
+export function loadRunEvidence(repo, runId, runAttempt, { workflow, artifact } = EVIDENCE[0]) {
   const temporary = mkdtempSync(path.join(tmpdir(), `${artifact}-`));
   const evidence = { unavailable: [] };
   const download = (id, attempt, name) => {
@@ -149,8 +144,6 @@ export function loadRunEvidence(repo, runId, runAttempt, { workflow, artifact } 
       repo,
       "--pattern",
       `${artifact}-${attempt}`,
-      "--pattern",
-      `${artifact}-${attempt}-*`,
       "--dir",
       directory,
     ]);
@@ -247,7 +240,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   };
   if (!Object.hasOwn(COMMANDS, tier ?? ""))
-    fail("usage: node scripts/ci/red-tier-report.mjs --tier <0|1|2>");
+    fail("usage: node scripts/ci/red-tier-report.mjs --tier <0|2>");
   const env = ["GITHUB_REPOSITORY", "GITHUB_SHA", "RUN_URL"];
   const missing = env.filter((name) => !process.env[name]);
   if (missing.length) fail(`missing environment variable(s): ${missing.join(", ")}`);
