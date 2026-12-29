@@ -18,8 +18,8 @@ rate. Only declared clothing can be worn. Giving it up removes it.
 
 Critical health leaves illness until treated. A body at zero health is still alive. Record an injury
 only under a game's harm rule and the affected player's journaled agreement. Lasting injury and death
-also require the affected player to act and agree to that consequence. A fatal act returns a warning
-without changing state. Only the matching prior warning from the locked command record can confirm it.
+require the affected player to act and agree. Fatal acts and unagreed lasting injuries warn without
+changing state. Confirming the matching locked warning agrees only for that player and step.
 Treatment clears illness and reversible injury. It supplies neither food nor water.
 
 The latest cause of each current condition and the last treatment stay on the body. History belongs

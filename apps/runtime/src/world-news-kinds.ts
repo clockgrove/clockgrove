@@ -11,6 +11,8 @@ export const NEWS_EVENT = "visitor.news";
  * path answers for its own field in `worldNewsRules`.
  */
 export interface WorldNewsRules {
+  /** A game can end here. */
+  readonly games?: boolean;
   /** Someone else may act there. */
   readonly others?: boolean;
   /** Someone who lives there may act where a player can perceive it. */
@@ -24,7 +26,7 @@ export interface WorldNewsRules {
 }
 
 interface NewsKindRule {
-  readonly where: keyof WorldNewsRules;
+  readonly where: keyof WorldNewsRules | "othersOrResidents";
   /** Time alone can bring it, so a private world wakes for it (a turn: see `roundsWait`). */
   readonly byTime?: true;
   /** How long after it happened it is still worth telling; a later signal is dropped. */
@@ -65,6 +67,29 @@ export const WORLD_NEWS_KINDS = {
     byTime: true,
     staleAfterHours: 24,
     description: "A place you claimed is about to lapse.",
+  },
+  speech: {
+    where: "othersOrResidents",
+    byTime: true,
+    staleAfterHours: 24,
+    description: "Someone spoke within your hearing.",
+  },
+  visitor: {
+    where: "others",
+    staleAfterHours: 24,
+    description: "Someone arrived or left.",
+  },
+  act: {
+    where: "othersOrResidents",
+    byTime: true,
+    staleAfterHours: 24,
+    description: "Someone acted or asked for help.",
+  },
+  outcome: {
+    where: "games",
+    byTime: true,
+    staleAfterHours: 24,
+    description: "A game you played in or witnessed ended.",
   },
 } as const satisfies Record<string, NewsKindRule>;
 export type WorldNewsKind = keyof typeof WORLD_NEWS_KINDS;
@@ -117,7 +142,10 @@ export const staleAt = (kind: WorldNewsKind, at: Date): number =>
 
 /** The kinds a world under `rules` offers. */
 export function offeredWorldNews(rules: WorldNewsRules): WorldNewsKind[] {
-  return (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).filter(
-    (kind) => rules[WORLD_NEWS_KINDS[kind].where] === true,
-  );
+  return (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).filter((kind) => {
+    const { where } = WORLD_NEWS_KINDS[kind];
+    return where === "othersOrResidents"
+      ? !!(rules.others || rules.residents)
+      : rules[where] === true;
+  });
 }
