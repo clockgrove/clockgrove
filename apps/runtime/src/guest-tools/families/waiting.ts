@@ -13,6 +13,11 @@ declare module "../family.js" {
 
 export const waitingGuestFamily: GuestFamily<"waiting"> = {
   id: "waiting",
+  commands: {
+    "visitor.wait": {
+      refreshReceipt: ({ waitingFor }) => Array.isArray(waitingFor) && waitingFor.length > 0,
+    },
+  },
   look: {
     fields: { acts: { order: 37, value: ({ acts }) => (Array.isArray(acts) ? acts : undefined) } },
   },

@@ -1,6 +1,6 @@
 // The Maker and the Mixer over Assetgrove's published library. It supplies the model routes,
 // reference labelling, the per-call spending cap, the speech, the line check, the mixing and the AI
-// marks; the desk adds up what calls spend together.
+// marks; the factory adds up what calls spend together.
 import {
   type Context,
   type Cost,
@@ -12,6 +12,7 @@ import {
   type SceneProfile,
   speakConversation,
 } from "@clockgrove/assetgrove-make";
+import type { MediaProviderRefusal } from "@clockgrove/contracts";
 import wavefile from "wavefile";
 import {
   DEFAULT_READER,
@@ -27,15 +28,21 @@ export { assetgroveMixer } from "./mixer.js";
 
 export interface AssetgroveRoute {
   readonly model: string;
-  /** The most one call may cost: the desk reserves it and the library caps the call at it. */
+  /** The most one call may cost: the factory reserves it and the library caps the call at it. */
   readonly maxCostMicrousd: number;
 }
 
+export interface GatewayBill {
+  providerRefusal?: MediaProviderRefusal;
+}
+
 export interface AssetgroveMakerConfig {
+  /** Shared only by the submissions of a single factory command. */
+  readonly bill?: GatewayBill;
   readonly painter: AssetgroveRoute;
   readonly sound: AssetgroveRoute;
   readonly reader: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
-  /** The most one spoken line may cost. Without it, and `check`, the desk speaks nothing. */
+  /** The most one spoken line may cost. Without it, and `check`, the factory speaks nothing. */
   readonly speech?: Omit<AssetgroveRoute, "model">;
   /** The most one line's check may cost. */
   readonly check?: Omit<AssetgroveRoute, "model">;
@@ -71,13 +78,64 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     model,
     maxCostUsd: maxCostMicrousd / 1e6,
   });
-  const context = (maxCostMicrousd: number, signal: AbortSignal): Context => ({
-    signal,
-    capUsd: maxCostMicrousd / 1e6,
-    now,
-    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-    ...(config.provider ? { provider: config.provider } : {}),
-  });
+  // Assetgrove allows one submission POST per operation and hides its status on failure.
+  async function submit<T extends { costUsd: Cost }>(
+    maxCostMicrousd: number,
+    signal: AbortSignal,
+    work: (context: Context) => Promise<T>,
+  ): Promise<T> {
+    let refused = false;
+    const bill = config.bill;
+    function beforeSubmission() {
+      if (bill?.providerRefusal === "key" || bill?.providerRefusal === "credit") {
+        refused = true;
+        throw new Error("Gateway unavailable for this command");
+      }
+    }
+    function observe({ status }: Response) {
+      const reason =
+        status === 402
+          ? "credit"
+          : status === 401 || status === 403
+            ? "key"
+            : status === 429
+              ? "rate"
+              : undefined;
+      if (!reason) return;
+      refused = true;
+      if (bill && (!bill.providerRefusal || bill.providerRefusal === "rate"))
+        bill.providerRefusal = reason;
+    }
+    const { provider } = config;
+    const result = await work({
+      signal,
+      capUsd: maxCostMicrousd / 1e6,
+      now,
+      ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+      ...(provider
+        ? {
+            provider: async (call, signal) => {
+              beforeSubmission();
+              try {
+                return await provider(call, signal);
+              } catch (error) {
+                if (error instanceof Response) observe(error);
+                throw error;
+              }
+            },
+          }
+        : {}),
+      async fetch(input, init) {
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method.toUpperCase() !== "POST") return fetch(input, init);
+        beforeSubmission();
+        const response = await fetch(input, init);
+        observe(response);
+        return response;
+      },
+    });
+    return refused ? { ...result, costUsd: 0 } : result;
+  }
   const speech = config.speech;
   const check = config.check;
   return {
@@ -96,9 +154,8 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
               .maxCostMicrousd,
     async make(request, { signal }) {
       const chosen = request.kind === "image" ? config.painter : config.sound;
-      const result = await make(
-        { ...request, route: route(chosen.model, chosen.maxCostMicrousd) },
-        context(chosen.maxCostMicrousd, signal),
+      const result = await submit(chosen.maxCostMicrousd, signal, (context) =>
+        make({ ...request, route: route(chosen.model, chosen.maxCostMicrousd) }, context),
       );
       // The provenance holds the prompt: it never leaves the adapter.
       if (!result.ok)
@@ -108,18 +165,20 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     },
     async read(request, { signal }) {
       const { maxCostMicrousd } = config.reader;
-      const result = await readPicture(
-        {
-          picture: request.picture,
-          painter,
-          prompt: request.prompt,
-          route: route(reader, maxCostMicrousd),
-          maxOutputTokens: request.maxOutputTokens,
-          // Reading a picture back needs little thought, and thinking is most of the wait and bill.
-          reasoning: "low",
-          decode: request.decode,
-        },
-        context(maxCostMicrousd, signal),
+      const result = await submit(maxCostMicrousd, signal, (context) =>
+        readPicture(
+          {
+            picture: request.picture,
+            painter,
+            prompt: request.prompt,
+            route: route(reader, maxCostMicrousd),
+            maxOutputTokens: request.maxOutputTokens,
+            // Reading a picture back needs little thought, and thinking is most of the wait and bill.
+            reasoning: "low",
+            decode: request.decode,
+          },
+          context,
+        ),
       );
       if (!result.ok)
         return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };
@@ -133,24 +192,45 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         voice: { id, settings: { speed: 1 } },
         auditionedLanguages: [],
       });
-      // The library takes at most 32 lines a call: a longer script is several conversations.
+      // A refused line must not erase earlier receipts. Keep the same concurrent batches,
+      // but ask the library for each line's bill separately.
       const calls: (typeof lines)[] = [];
       for (let at = 0; at < lines.length; at += LINES_PER_CALL)
         calls.push(lines.slice(at, at + LINES_PER_CALL));
-      const results = await atOnce(
+      const batches = await atOnce(
         calls,
-        (call) =>
-          speakConversation(
-            call.map(({ speaker, words, voice, delivery }) => ({
-              speaker,
-              prompt: words,
-              cast: cast(voice),
-              ...(delivery === undefined ? {} : { delivery }),
-            })),
-            context(speech.maxCostMicrousd * call.length, signal),
-          ),
-        ({ ok }) => !ok,
+        async (call) => {
+          const answers = [];
+          for (const { speaker, words, voice, delivery } of call) {
+            const result = await submit(speech.maxCostMicrousd, signal, (context) =>
+              speakConversation(
+                [
+                  {
+                    speaker,
+                    prompt: words,
+                    cast: cast(voice),
+                    ...(delivery === undefined ? {} : { delivery }),
+                  },
+                ],
+                context,
+              ),
+            );
+            answers.push(result);
+            if (!result.ok) break;
+            if (
+              result.costUsd !== "unknown" &&
+              result.costUsd > speech.maxCostMicrousd / 1e6 &&
+              answers.length < call.length
+            ) {
+              answers.push({ ok: false, error: "cap", costUsd: 0 } as const);
+              break;
+            }
+          }
+          return answers;
+        },
+        (answers) => answers.some(({ ok }) => !ok),
       );
+      const results = batches.flat();
       const costMicrousd = results
         .map(({ costUsd }) => micro(costUsd))
         .reduce((sum, cost) => (sum === "unknown" || cost === "unknown" ? "unknown" : sum + cost));
@@ -169,9 +249,8 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     },
     async checkLine(line, { signal }) {
       if (check === undefined) return { ok: false, error: "invalid", costMicrousd: 0 };
-      const result = await checkSpeech(
-        { wav: line.bytes, script: line.words },
-        context(check.maxCostMicrousd, signal),
+      const result = await submit(check.maxCostMicrousd, signal, (context) =>
+        checkSpeech({ wav: line.bytes, script: line.words }, context),
       );
       if (!result.ok)
         return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };

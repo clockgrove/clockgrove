@@ -139,7 +139,10 @@ export async function enterWorld(
                 "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
             }
           : {}),
-        ...(await join(shared, bound, allowSkip, name, context.member)),
+        ...(await join(shared, bound, allowSkip, name, context.member).catch((error: unknown) => {
+          if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
+          throw error;
+        })),
       };
     const scope = await shared.authorizedScope(bound);
     const look = await shared.lookAt(bound, scope);
@@ -157,19 +160,33 @@ defineSharedTool<Entry>({
   optional: ["token", "invitation", "worldId", "allowSkip"],
 });
 
-defineSharedTool<{ token: string; kind?: string; withdraw?: boolean }>({
+defineSharedTool<{
+  token: string;
+  kind?: string;
+  withdraw?: boolean;
+  singleUse?: boolean;
+  personId?: string;
+}>({
   name: "invite_to_world",
   description:
-    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter. Use withdraw: true to end the invitation of that kind without replacing it.",
-  properties: { token: text, kind: kind("play", "watch"), withdraw: { type: "boolean" } },
-  run: async ({ required, scopeOf }, { token, kind: as, withdraw }) =>
+    "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
+  properties: {
+    token: text,
+    kind: kind("play", "watch"),
+    withdraw: { type: "boolean" },
+    singleUse: { type: "boolean" },
+    personId: text,
+  },
+  run: async ({ required, scopeOf }, { token, kind: as, withdraw, singleUse, personId }) =>
     required("runtime", "/v1/runtime/private-worlds/invite", token, {
       version: 1,
       ...(await scopeOf(token)),
       ...(withdraw && { withdraw }),
+      ...(singleUse && { singleUse }),
+      ...(personId !== undefined && { personId }),
       ...(as !== undefined && { kind: as }),
     }),
-  optional: ["kind", "withdraw"],
+  optional: ["kind", "withdraw", "singleUse", "personId"],
 });
 
 defineSharedTool<{

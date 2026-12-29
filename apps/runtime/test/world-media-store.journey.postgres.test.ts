@@ -15,7 +15,7 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 function paint(limitMicrousd: number) {
   const factory = new URL("../../media-factory/", import.meta.url);
   const answer = JSON.parse(
-    readFileSync(new URL("../media-desk/test/fixtures/painting/answers.json", factory), "utf8"),
+    readFileSync(new URL("../media-factory/test/fixtures/painting/answers.json", factory), "utf8"),
   ).cave[0];
   const making = {
     painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80000 },

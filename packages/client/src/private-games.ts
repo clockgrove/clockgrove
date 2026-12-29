@@ -216,7 +216,7 @@ function normalizedAction(value: unknown, path: string) {
       return "objectId" in record(value, path)
         ? fields({ kind: choice(kind), objectId: string })(value, path)
         : fields({ kind: choice(kind), pieceId: text })(value, path);
-    // A photo or recording of the visitor's own that passed the media desk, by its item id.
+    // A photo or recording of the visitor's own that passed the world, by its item id.
     case "bring":
       return fields({ kind: choice(kind), item: text })(value, path);
   }
@@ -521,7 +521,7 @@ export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 const medium = choice("photograph", "recording", "film");
 /**
- * A brought photo's or recording's random id at the desk, and its words while the world keeps them;
+ * A brought photo's or recording's random id in the world, and its words while the world keeps them;
  * or the words and asset the pack's author gave their own.
  */
 const shownMedia = { mediaId: string, words: string, assetId: string };
@@ -1106,10 +1106,10 @@ function entry(value: unknown, path: string) {
     case "recalled":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string })(value, path);
     // A brought photo or recording was deleted, by whoever brought it, the world's owner or the
-    // media desk that kept its file.
+    // world that kept its file.
     case "withdrawn":
       return fields(
-        { kind: choice(kind), objectId: string, by: choice("bringer", "owner", "desk") },
+        { kind: choice(kind), objectId: string, by: choice("bringer", "owner", "world") },
         visit,
       )(value, path);
     // A visitor left, or the leading visitor `by` removed them.

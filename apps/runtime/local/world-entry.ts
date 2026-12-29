@@ -36,11 +36,12 @@ import worker, {
   ActorAgentDO as ProductionActorAgentDO,
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
+  processWorldReactionDispatches,
   type RuntimeEnvironment,
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
-  syncMediaDesk,
+  syncWithdrawals,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
@@ -210,6 +211,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 }
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly LOCAL_PLACE_RECOVERY?: string;
   readonly LOCAL_TOWN_WORLD_ID: string;
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
@@ -350,12 +352,13 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for media recovery and news. */
+  /** Nothing fires a cron here: `world.ts` runs this for crossings, media recovery and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
+      env.LOCAL_PLACE_RECOVERY && processWorldReactionDispatches(env),
       recoverPlayerMedia(env),
-      syncMediaDesk(env),
+      syncWithdrawals(env),
       signalNews(env),
     ]);
     for (const result of results) if (result.status === "rejected") throw result.reason;

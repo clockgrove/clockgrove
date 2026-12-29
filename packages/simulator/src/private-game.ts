@@ -333,7 +333,7 @@ export type PlainGameAction =
   /** Play a recording, or show a photograph, a visitor brought, for everyone here. */
   | { readonly kind: "play"; readonly objectId: ObjectId }
   /**
-   * Bring a photo or recording the media desk passed into the world, in the visitor's hands.
+   * Bring a photo or recording the world passed into the world, in the visitor's hands.
    * `media` is what the host's store says of the caller's own `item`; a player never supplies it,
    * and the journal keeps it on the act's event.
    */
@@ -415,7 +415,7 @@ export interface BroughtMediaFact {
 /** A photo, recording or film as it is shown or played: a brought one's id and never its words. */
 export interface PrivateGameMedia {
   readonly medium: "photograph" | "recording" | "film";
-  /** Brought: the media desk's random id, by which the host finds the words while they are kept. */
+  /** Brought: the world's random id, by which the host finds the words while they are kept. */
   readonly mediaId?: string;
 }
 
@@ -638,7 +638,7 @@ type CharacterFact =
       PrivateGameMedia,
       "medium" | "mediaId"
     >)
-  /** The thing, the desk's random media id, who brought it, where, and its words' fingerprint. */
+  /** The thing, the world's random media id, who brought it, where, and its words' fingerprint. */
   | {
       readonly kind: "brought";
       readonly objectId: string;
@@ -871,15 +871,15 @@ export type GameEvent =
       readonly by?: string;
     }
   /**
-   * A thing the visitor `for` brought was deleted, by them, the world's owner, or because the media
-   * desk no longer keeps its file: from here on it is in no turn of the game, and this entry is the
+   * A thing the visitor `for` brought was deleted, by them, the world's owner, or because the world
+   * no longer keeps its file: from here on it is in no turn of the game, and this entry is the
    * cause.
    */
   | {
       readonly kind: "withdrawn";
       readonly objectId: string;
       readonly mediaId: string;
-      readonly by: "bringer" | "owner" | "desk";
+      readonly by: "bringer" | "owner" | "world";
       readonly for: string;
     }
   | { readonly kind: "undo"; readonly action: number | null }
@@ -1341,10 +1341,10 @@ export interface PlayableGameSession extends PrivateGameSession {
   leave(): GameAnswer;
   /**
    * For the host only: takes the brought thing `objectId` out of every turn, once its file and
-   * words are erased, by its bringer, the world's owner or the media `desk`. It takes no turn and
+   * words are erased, by its bringer, the world's owner or the world. It takes no turn and
    * is allowed in a finished game; false when the thing was never brought here or is out already.
    */
-  withdraw?(objectId: string, by: "bringer" | "owner" | "desk"): boolean;
+  withdraw?(objectId: string, by: "bringer" | "owner" | "world"): boolean;
   /** The leading visitor removes another, as if that visitor left. */
   remove(guestId: string): GameAnswer;
   /** What the visitor perceived after their own journal position `after`. */
@@ -6418,7 +6418,7 @@ export function createPrivateGameWorld(
             return {
               ok: false,
               code: "absent",
-              reason: "You have no photo or recording that passed the desk with that id.",
+              reason: "You have no photo or recording that passed checks with that id.",
             } as const;
           if (state.entities.some((entity) => entity.objectId === objectId))
             return {
@@ -8748,7 +8748,7 @@ export function createPrivateGameWorld(
         const present = (guest: string) => members.some((member) => member.guestId === guest);
         if (by === "owner" && present(bringer))
           tell(bringer, "The world's owner deleted something you brought. It is gone.");
-        if (by === "desk" && present(bringer))
+        if (by === "world" && present(bringer))
           tell(bringer, "The file of something you brought was deleted. It is gone.");
         if (held?.kind === "persona" && held.personaId !== bringer && present(held.personaId))
           tell(held.personaId, "Something you held is gone: it was deleted.");

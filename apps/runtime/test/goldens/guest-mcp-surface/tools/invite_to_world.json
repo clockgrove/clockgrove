@@ -1,6 +1,6 @@
 {
   "name": "invite_to_world",
-  "description": "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter. Use withdraw: true to end the invitation of that kind without replacing it.",
+  "description": "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -17,6 +17,13 @@
       },
       "withdraw": {
         "type": "boolean"
+      },
+      "singleUse": {
+        "type": "boolean"
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [

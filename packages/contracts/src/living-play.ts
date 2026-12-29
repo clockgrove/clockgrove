@@ -52,7 +52,12 @@ export interface LivingInputs {
     allowSkip?: boolean;
   };
   play_worlds: { token?: string };
-  play_invite: Player & { kind?: "play" | "watch"; withdraw?: boolean };
+  play_invite: Player & {
+    kind?: "play" | "watch";
+    withdraw?: boolean;
+    singleUse?: boolean;
+    personId?: string;
+  };
   play_remove: Player & { personId: string };
   play_leave: Player & { permanent?: boolean; stepOut?: boolean; peer?: string; follow?: string };
   play_look: Player & {
@@ -212,6 +217,8 @@ const view = {
   token: maybe(string),
 };
 const joined = {
+  over: maybe(string),
+  gameOver: maybe(string),
   ...view,
   token: string,
   personaId: maybe(string),
@@ -274,8 +281,33 @@ const accepted = fields({
   retry: maybe(string),
   id: maybe(string),
 });
+const playedResult = fields({
+  happens: flag,
+  words: string,
+  score: maybe(integer),
+  ending: maybe(nullable(gameResult)),
+});
+const blockedResult = fields({ code: choice("needs-piece"), reason: string });
+function stake(value: unknown, path: string) {
+  return record(value, path).code === undefined
+    ? playedResult(value, path)
+    : blockedResult(value, path);
+}
+const preview = fields({
+  status: choice("preview"),
+  code: maybe(string),
+  reason: maybe(string),
+  stakes: fields({
+    test: string,
+    does: string,
+    warning: maybe(fields({ code: choice("confirmation-required"), reason: string })),
+    results: fields({ good: stake, fair: stake, poor: stake }),
+  }),
+});
 function outcome(value: unknown, path: string) {
-  if (record(value, path).status !== "refused") return accepted(value, path);
+  const { status } = record(value, path);
+  if (status === "preview") return preview(value, path);
+  if (status !== "refused") return accepted(value, path);
   const denial = refused(value, path);
   return { ...denial, reason: denial.reason ?? denial.code };
 }

@@ -86,7 +86,6 @@ const KEPT_WORLD_TABLES = [
   "guest_limits",
   "kept_worlds",
   "owner_events",
-  "expired_media",
   "expired_objects",
   "world_invitations",
 ];

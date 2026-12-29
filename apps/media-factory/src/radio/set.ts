@@ -1,5 +1,5 @@
 // The sounds a radio play is made of. Common ones come from a ready-made set the owner can replace;
-// a sound the set lacks is made once through the desk's making and kept in the owner's store.
+// a sound the set lacks is made once through the factory's making and kept in the owner's store.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
@@ -8,7 +8,7 @@ import wavefile from "wavefile";
 // wavefile is CommonJS: Node gives its exports as the default.
 const { WaveFile } = wavefile;
 
-import type { MakingJobs as Desk } from "../making.js";
+import type { MakingJobs } from "../making.js";
 import type { PaintingShelf } from "../ports.js";
 
 /** A sound to play: its bytes, and whether a model made it because the set lacked it. */
@@ -219,7 +219,7 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
 export function soundSource(
   set: SoundSet,
-  desk: Pick<Desk, "make">,
+  factory: Pick<MakingJobs, "make">,
   shelf: PaintingShelf,
 ): SoundSource {
   return {
@@ -231,7 +231,7 @@ export function soundSource(
       const name = sha256(JSON.stringify([key, want.kind]));
       const kept = await shelf.read(name).catch(() => undefined);
       if (kept !== undefined) return { bytes: kept.bytes, made: true };
-      const made = await desk.make({ kind: want.kind, prompt: want.prompt }, { signal });
+      const made = await factory.make({ kind: want.kind, prompt: want.prompt }, { signal });
       if (!made.ok) return made.error === "off" || made.error === "budget" ? made.error : "failed";
       // A sound made is kept even when the play it was made for isn't sent.
       await shelf.put(name, made.value).catch(() => undefined);

@@ -9,14 +9,14 @@ import {
   parentCut,
 } from "./postgres-visitors.js";
 
-/** What a visitor viewed or played: its kind and words, and the desk item or the pack's asset it is. */
+/** What a visitor viewed or played: its kind and words, and the media item or the pack's asset it is. */
 export interface OpenedMedia {
   readonly kind: "recording" | "photograph" | "film";
   /** All of its words, however long. */
   readonly words: string;
   /** The play is older than the time its file may be opened in. */
   readonly late: boolean;
-  /** The desk item, when the caller may open its file. */
+  /** The media item, when the caller may open its file. */
   readonly mediaId?: string;
   readonly assetId?: string;
 }

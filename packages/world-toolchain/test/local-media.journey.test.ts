@@ -33,7 +33,7 @@ it("draws the lighthouse in a large local style through both launchers", async (
       guestMedia: ["picture"],
     })),
   );
-  const picture = join(root, "apps/media-desk/test/fixtures/pictures/ink/picture");
+  const picture = join(root, "apps/media-factory/test/fixtures/pictures/ink/picture");
   const look = JSON.parse(await readFile(join(picture, "look.json"), "utf8"));
   const files: Record<string, string> = {};
   // Spread issue 3043's 2 MiB over the pieces, below the factory's per-piece limit.

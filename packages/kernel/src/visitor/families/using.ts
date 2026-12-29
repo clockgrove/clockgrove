@@ -70,7 +70,7 @@ export function tearThing(eventId: EventId, ...place: Parameters<typeof mediaInH
   return {
     ok: true,
     transition,
-    /** The desk item its file and words are, when a player brought it. */
+    /** The media item its file and words are, when a player brought it. */
     mediaId,
     state: replayVisitorUse(state, transition),
   } as const;

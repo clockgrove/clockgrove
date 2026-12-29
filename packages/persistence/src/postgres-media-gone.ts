@@ -31,7 +31,7 @@ export async function goneMediaDue(
   const { rows } = await withClientTransaction(client, {}, () =>
     client.query(
       `SELECT tenant_id AS "tenantId", world_id AS "worldId", item_id AS item,
-              principal_id AS sender, held FROM clockgrove.media_desk_gone_due($1,$2)`,
+              principal_id AS sender, held FROM clockgrove.media_gone_due($1,$2)`,
       [most, item ?? null],
     ),
   );

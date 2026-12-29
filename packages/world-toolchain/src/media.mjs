@@ -4,6 +4,7 @@ import { dirname, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { runCheck, runMedia } from "../../../apps/media-factory/runner.mjs";
+import { mediaProviderMessage } from "../../contracts/src/media.ts";
 import { privateGameCommand } from "../../simulator/cli/commands/winnability.ts";
 import { succeed } from "../../simulator/cli/envelope.ts";
 import { createPrivateGameWorld } from "../../simulator/src/index.ts";
@@ -186,6 +187,8 @@ export async function media(args) {
     const result = JSON.parse(output.subarray(0, end).toString());
     if (paid || check) console.log("Spent", result.spentMicrousd, "micro-USD");
     receipt = true;
+    const message = mediaProviderMessage(result.providerRefusal);
+    if (message) console.error(message);
     if (check && result.reason) return console.log(result.reason);
     if (result.error) throw new Error(result.error);
     if (check) return console.log(result.words);
