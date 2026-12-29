@@ -71,6 +71,13 @@ it("withdraws the deleted item alone, immediately or on recovery", async () => {
         ["kept:true", true],
       ]);
 
+      // Closing intake does not block owner withdrawal or its recovery.
+      expect(
+        await owner.request("/v1/runtime/media/status", { version: 1, ...owner.scope }),
+      ).toEqual({
+        status: 503,
+        body: { error: "media_uploads_off", reason: "This world does not take files." },
+      });
       const erase = (token: string) =>
         owner.request("/v1/runtime/media/owner", { version: 1, op: "erase", item: photo }, token);
       expect((await erase(randomUUID())).status).toBe(401);

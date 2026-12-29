@@ -1656,7 +1656,7 @@ export async function readScenePerceptions(
         const description = sender
           ? {
               owner: "The world's owner deleted something you brought. It is gone.",
-              desk: "The file of something you brought was deleted by the media desk. It is gone.",
+              desk: "The world's owner deleted something you brought. It is gone.",
               bringer: "You deleted something you brought. It is gone.",
               tear: "Something you brought was torn up. Its file and words are gone.",
             }[by]

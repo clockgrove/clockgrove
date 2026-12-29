@@ -28,7 +28,7 @@ const steps: readonly {
   {
     name: SEND_GAME,
     description:
-      "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the media desk refused may come with an `appealToken`.",
+      "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the world refused may come with an `appealToken`.",
     properties: GAME_FILE,
     optional: ["agree"],
     annotations: { readOnlyHint: false, destructiveHint: false },
@@ -45,7 +45,7 @@ const steps: readonly {
   {
     name: "game_media_delete",
     description:
-      "Really deletes a photo or recording the player brought into this private game (the world's owner may delete anyone's): the media desk erases the file, the game erases its words, characters forget it, and the thing leaves the game for good, undo included. Name it by `thingId`, its id in look, by `item`, the desk's item id, or by `uploadId`, for a file they sent and never heard the end of. It can't undo copies in the player's own messages or saved by them or anyone who opened it, a line a character has already said about it, or this chat until it ends.",
+      "Really deletes a photo or recording the player brought into this private game (the world's owner may delete anyone's): the game deletes the file and its words, characters forget it, and the thing leaves the game for good, undo included. Name it by `thingId`, its id in look, by `item`, the upload’s item id, or by `uploadId`, for a file they sent and never heard the end of. It can't undo copies in the player's own messages or saved by them or anyone who opened it, a line a character has already said about it, or this chat until it ends.",
     properties: { thingId: text, item: uuid, uploadId: uuid },
     optional: ["thingId", "item", "uploadId"],
     annotations: { readOnlyHint: false, destructiveHint: true },

@@ -37,13 +37,12 @@ const UPLOAD_LIFETIME_S = 600;
 // Decision: 10 MiB of AAC at 24 kbps is under an hour, and an hour of speech is under 10,000 words.
 export const MAX_WORDS = 65_536;
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
-// Decision: the desk gives one file 60 s from the world's request to its verdict; the world gives up
-// a little after.
+// Keep the established upload deadline, including time to stream the request.
 const INTAKE_TIMEOUT_MS = 75_000;
 // Decision: a check usually ends in seconds. A sender waits at most 20 s for it once their whole file
 // is with the desk, within the minute most apps wait for a tool; after that they ask again.
 const VERDICT_TIMEOUT_MS = 20_000;
-/** The most bytes the desk takes of a kind (`MAX_BYTES` in apps/media-desk/src/desk.ts). */
+/** The per-kind upload limits, before and during streaming. */
 export const MAX_SENT_BYTES = { photo: 25 * 1024 * 1024, sound: 10 * 1024 * 1024 } as const;
 export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
@@ -171,7 +170,7 @@ async function noRoom(
   const world = [scope.tenantId, scope.worldId, kind];
   const { rows } = await client.query("SELECT clockgrove.media_desk_room($1,$2,$3) AS room", world);
   const room = (rows[0] as { room: { muted: boolean; mine: number; world: number } | null }).room;
-  if (room === null) throw new Error("media desk room unavailable");
+  if (room === null) throw new Error("file capacity unavailable");
   if (room.muted) return "player_muted";
   const own =
     upload === undefined
