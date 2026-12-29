@@ -170,7 +170,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await marks(ada, sound.thing)).toEqual(["brought", "left"]);
 
     // A world of one's own has the same acts, over the same tools and HTTP.
-    const cy = await tool("start_world", { });
+    const cy = await tool("start_world", {});
     const di = await tool("enter_world", { invitation: cy.invitation });
     const mine = { ...live.scope, ...cy.world };
     const [door, reel] = [await bring(cy, "photo"), await bring(di, "sound")];
