@@ -8,7 +8,7 @@ import {
   type VisitorAction,
   visitorRequest,
 } from "../../../packages/client/src/index.js";
-import { guestScope, guestWorlds, poster, visitor } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 it("reads, works out and teaches in a private lighthouse and opens and braces its door", async ({
   onTestFinished,
@@ -46,7 +46,7 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
       ],
     }),
   });
-  const ana = (await call("play_start")).value;
+  const ana = (await call("play_start", { name: "Ana" })).value;
   const { token } = ana;
   const scope = await guestScope(world.origin, token);
   expect(scope.worldId).not.toBe(world.scope.worldId);
@@ -91,7 +91,7 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
     (await play({ kind: "teach", knowHow: lock.id, to: bo.personaId })).outcome,
   ).not.toHaveProperty("learned");
   expect((await call("play_look", { token: bo.token })).value.look.knowHow).toEqual([
-    { ...lock, source: "told", by: visitor(ana.personaId).name },
+    { ...lock, source: "told", by: "Ana" },
   ]);
   expect(await send({ kind: "move", exit: "north" })).toMatchObject({
     status: "refused",

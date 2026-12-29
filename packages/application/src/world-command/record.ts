@@ -98,11 +98,12 @@ export interface ControlRecord {
   readonly putDown?: PutDown;
   /** What came into or left someone's hands by the act, one event for each after its own. */
   readonly hands?: PutDown;
-  /** The senses the act is settled with: what its visitor finds, and who hears a change. */
+  /** After settlement only the acting visitor's own hearings may teach a lesson. */
   readonly onHearing?: (
     state: WorldState,
     heard: readonly SoundHearing[],
   ) => readonly WorldSemanticEvent[];
+  /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** What became of a piece held unseen, or what a player sealed, as a private event after all the others. */
   readonly holding?: HoldingFact | AssignedStart | SealedFact;

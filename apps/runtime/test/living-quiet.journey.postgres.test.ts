@@ -24,6 +24,12 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
   const pack = join(work, "pack");
   const thing = "cave.lantern";
   const space = "cave.hut";
+  const lesson = {
+    id: "quieting",
+    name: "Quieting",
+    source: "worked-out",
+    by: { act: "sound-stopped" },
+  };
   const when = { is: "sound-stopped", sound: "hum" };
   const source = await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
     ...policy,
@@ -90,9 +96,7 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
       });
       expect(lit.value.outcome).toMatchObject({ status: "committed" });
       expect(lit.value.outcome.learned).toEqual(["quieting"]);
-      expect(lit.value.look.knowHow).toEqual([
-        { id: "quieting", name: "Quieting", source: "worked-out", by: { act: "sound-stopped" } },
-      ]);
+      expect(lit.value.look.knowHow).toEqual([lesson]);
       const heard = (await call("play_look", { token: ada.token })).value;
       expect(heard.look.knowHow).toEqual([]);
       expect(heard.perceived).toEqual(["The hum stops."]);
@@ -101,6 +105,7 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
       return [ada.token, bo.token];
     });
     await serve("resume", async (_world, call) => {
+      expect((await call("play_look", { token: tokens[1] })).value.look.knowHow).toEqual([lesson]);
       for (const token of tokens)
         expect((await call("play_games", { token })).value.ended).toMatchObject(ended);
     });
