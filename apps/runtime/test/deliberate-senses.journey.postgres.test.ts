@@ -58,9 +58,10 @@ it.concurrent("chooses one sense in town and private play without advancing time
       return outcome.examined;
     };
     const heard = await read("here", "listen");
-    expect(heard.text).toBe("The shutters rattle. Here it is windy.");
+    expect(heard.text).toBe("The shutters rattle. Here it is windy. Rain falls here.");
     expect(heard.facts).toEqual([
       { fact: "weather", value: "windy", words: "Here it is windy.", senses: ["hearing"] },
+      { fact: "sky", value: "rain", words: "Rain falls here.", senses: ["hearing"] },
     ]);
     expect((await read("here", "touch")).text).toBe("The ground here is gravel.");
     for (const sense of ["taste", "smell"])
@@ -142,7 +143,7 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
   const read = async (sense: string) =>
     (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
   expect((await read("look")).text).toBe(
-    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There is a way north. There are marks of force on something.",
+    "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There is a way north. There is a way east. Rain falls here. There are marks of force on something.",
   );
   expect((await read("touch")).facts).toEqual([
     {
