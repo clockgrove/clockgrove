@@ -16,7 +16,7 @@ touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 
 `pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, edited or removed upgrades, transaction control, empty files and names over a day ahead.
 
-`pnpm run db:verify` (full Git history) upgrades each past `main` state directly, empty and populated. For each intermediate deploy that changes upgrade order, replay both cases from the newest eligible start per fixture. Schemas and roles must match fresh installs. Rows must agree across paths. Unchanged databases replay one. Check data preservation separately.
+`pnpm run db:verify` (full history) upgrades every past `main` state directly, empty and populated. Unchanged databases replay one. Schemas and roles must match fresh installs. Each order-changing intermediate deploy checks row agreement only for the newest eligible start per fixture file. Defaults can vary across starts. Check preservation separately.
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
