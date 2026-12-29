@@ -435,13 +435,18 @@ function liftAudience(
 ) {
   const map = policy.liftMap;
   const { spaceId } = event;
-  const uses = (id: string, sense: "sight" | "hearing") => {
+  const uses = (id: string, sense: "sight" | "hearing", room = spaceId) => {
     const body = findEntity(state.entities, id);
-    return body && (!map || residentUses(map, body, sense));
+    return body?.spaceId === room && (!map || residentUses(map, body, sense));
   };
   const by = (modality: "sight" | "sound") => {
     if (modality === event.modality) return resolved;
-    const other = resolveDelivery({ ...event, modality }, state, policy.policy);
+    const other = resolveDelivery(
+      { ...event, modality },
+      state,
+      policy.policy,
+      roomAcoustics(policy, spaceId, state),
+    );
     return other.ok ? other.value.reasons : [];
   };
   const dark = map && visitorDark(map, spaceId, state, sensesOf(visitorsOf(state), undefined));
@@ -453,9 +458,10 @@ function liftAudience(
   const audience = new Map(event.modality === "sight" ? seen : []);
   for (const reason of by("sound")) {
     const { observerId, heardIn } = reason;
-    if (reason.outcome !== "included" || !uses(observerId, "hearing")) continue;
-    if (heardIn === undefined && seen.has(observerId)) {
-      audience.set(observerId, seen.get(observerId)!);
+    if (reason.outcome !== "included" || !uses(observerId, "hearing", heardIn)) continue;
+    const view = seen.get(observerId);
+    if (view && heardIn === undefined) {
+      audience.set(observerId, view);
     } else if (!audience.has(observerId)) {
       audience.set(observerId, { ...reason, heardIn: heardIn ?? spaceId, detailLevel: "reduced" });
     }

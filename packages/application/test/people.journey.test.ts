@@ -4,7 +4,8 @@
 //   acts to a living world, give what the private game gave: two lift, carry and set down a chest as one
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
-//   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
+//   perceive a lift once, naming bearers only in sight. Silent gestures need sight too.
+//   Pack rules govern bodies while players step out.
 
 import { decodePerceptionRecorded, describePerception } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
@@ -840,13 +841,17 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
 });
 
 it("limits resident accounts of shared loads and silent gestures to their senses", async () => {
-  for (const mode of ["blind", "dark", "deafblind", "lit"]) {
+  for (const mode of ["blind", "dark", "deafblind", "lit", "heard"]) {
     const facts = ["beacon.keeper-kind", "beacon.pilot-kind"].map((subject) => ({
       subject,
       fact: "senses",
       status: "confirmed",
       value:
-        mode === "blind" ? ["hearing"] : mode === "deafblind" ? ["touch"] : ["hearing", "sight"],
+        mode === "blind" || mode === "heard"
+          ? ["hearing"]
+          : mode === "deafblind"
+            ? ["touch"]
+            : ["hearing", "sight"],
     }));
     const world = await living(
       (policy) => {
@@ -862,6 +867,8 @@ it("limits resident accounts of shared loads and silent gestures to their senses
         };
       },
       [...CARRIED, ...facts],
+      {},
+      mode === "heard" ? { ...PERCEPTION, modality: "sound" } : PERCEPTION,
     );
     await world.join("ada");
     await world.join("bo");
@@ -901,8 +908,15 @@ it("limits resident accounts of shared loads and silent gestures to their senses
         expected.map((id) => [id, type, mode === "lit" ? [PLAYERS.ada, PLAYERS.bo] : undefined]),
       );
       if (mode !== "lit") {
-        for (const { draft } of records) {
+        expect(records).toHaveLength(expected.length);
+        for (const [i, { draft }] of records.entries()) {
           const heard = decodePerceptionRecorded(draft.payload);
+          expect(heard.modality).toBe("sound");
+          expect(heard.perceived).toEqual({
+            spaceId: `beacon.${rooms[i]}`,
+            regionIds: [],
+            simulationTime: expect.any(Number),
+          });
           if (!heard.perceived || heard.detailLevel !== "reduced")
             throw new Error("expected a noise");
           expect(
@@ -914,20 +928,6 @@ it("limits resident accounts of shared loads and silent gestures to their senses
             }),
           ).toBe("You hear an indistinct noise.");
         }
-        expect(records.map(({ draft }) => draft.payload)).toEqual(
-          expected.map((_, i) =>
-            expect.objectContaining({
-              sourceEventType: type,
-              modality: "sound",
-              detailLevel: "reduced",
-              perceived: {
-                spaceId: `beacon.${rooms[i]}`,
-                regionIds: [],
-                simulationTime: expect.any(Number),
-              },
-            }),
-          ),
-        );
       }
     };
     await observe(accept, "lift.raised", ["hall"]);
