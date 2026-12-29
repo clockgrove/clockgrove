@@ -68,11 +68,12 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   });
   const { call } = routes;
   async function play(game: string, { call } = routes) {
-    const { token } = (await call("play_join")).value;
+    const { token, personaId } = (await call("play_join")).value;
     const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
     return {
       token,
+      personaId,
       async ask(level = "answer") {
         const result = await call("play_hint", { token, level });
         return result.value.hint?.text ?? result.text;
@@ -108,6 +109,56 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   const felt = await call("play_act", { token: hidden.token, action: { kind: "touch" } });
   expect(felt.value.outcome, felt.text).toMatchObject({ status: "committed" });
   expect(await hidden.ask()).toBe("Pick up Axe.");
+
+  const chest = "beacon.chest";
+  const detour = await start("detour", true, undefined, {
+    time: "play",
+    refereeScript: {
+      "Go through the “stairs” exit.": cleared,
+      "Go through the “north” exit.": cleared,
+    },
+    policy: ({ spaces, mobility }) => ({
+      games: [game("detour", atTower)],
+      carrying: true,
+      mobility: {
+        ...mobility,
+        archetypes: mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      },
+      spaces: spaces.map(({ denyEntry, ...space }) => ({
+        ...space,
+        exits:
+          space.id === "beacon.hall"
+            ? [
+                { name: "stairs", to: "beacon.tower", way: { emptyHanded: true } },
+                { name: "north", to: "beacon.gallery" },
+              ]
+            : space.id === "beacon.gallery"
+              ? [{ name: "up", to: "beacon.tower" }]
+              : [],
+      })),
+    }),
+    facts: [
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
+  });
+  const bearer = await play("detour", detour);
+  expect(await bearer.ask()).toBe("Go through the “stairs” exit.");
+  const friend = (await detour.call("play_join")).value;
+  const offer = await detour.call("play_act", {
+    token: friend.token,
+    action: { kind: "lift", objectId: chest, personId: bearer.personaId },
+  });
+  expect(offer.value.outcome, offer.text).toMatchObject({ status: "committed" });
+  const accepted = await detour.call("play_act", {
+    token: bearer.token,
+    action: { kind: "accept", help: "lift", objectId: chest, personId: friend.personaId },
+  });
+  expect(accepted.value.outcome, accepted.text).toMatchObject({ status: "committed" });
+  expect(await bearer.ask()).toBe("Go through the “north” exit.");
 
   const objects = await start("objects", true, undefined, {
     time: "play",
