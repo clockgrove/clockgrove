@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 16
-// test-claim: Thing history includes the player's handling and only the handling they saw.
+// test-claim: Private receipts explain refusals and handling history includes only what each player saw.
 // test-reason: Three living players act and ask through MCP over the same journal.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -72,7 +72,10 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
   expect((await call("play_act", failed)).value.refusalId).toBe(refusalId);
   expect((await call("play_recap", { token })).value.acts).toMatchObject([
     refusal,
-    { kind: "carry", outcome: { status: "committed" } },
+    {
+      kind: "carry",
+      outcome: { status: "committed", performed: { kind: "pickup", target: hammer } },
+    },
   ]);
   expect((await call("play_why", { token, refusalId })).value.refusal).toEqual(refusal);
   expect((await call("play_why", { token })).value.refusal).toBeUndefined();

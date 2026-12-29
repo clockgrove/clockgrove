@@ -63,6 +63,7 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect(await remove(own.token, personaId)).toMatchObject(denied);
   for (const result of [
     await call("play_worlds", { token }),
+    await call("play_join", { token: other.token, worldId: own.world.worldId }),
     await call("play_why", { token, damage: true, thing: "hammer" }),
     await call("play_recap", { token }),
     await call("play_look", { token }),

@@ -988,11 +988,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         ? sha256Hex(encoder.encode(args.retry))
         : crypto.randomUUID());
     const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
-    const { status, code, reason, placeId, endings, scoreChanges } = outcome;
+    const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;
     const summary =
       status === "refused"
         ? { status, code, reason, refusalId: id }
-        : { status, placeId, endings, scoreChanges };
+        : { status, placeId, performed, fastening, endings, scoreChanges };
     try {
       const scope = await shared.authorizedScope(token);
       const saved = await shared.observe(
@@ -1089,7 +1089,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // locally or replay a saved answer without otherwise checking it.
             if (
               typeof given.token === "string" &&
-              !(name === "play_join" && given.invitation !== undefined)
+              !((name === "play_join" || name === "enter_world") && given.invitation !== undefined)
             ) {
               try {
                 const scope = await context.shared.authorizedScope(given.token);
@@ -1165,7 +1165,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             let refusal = error.body;
             if (
               typeof token === "string" &&
-              name === "play_join" &&
+              (name === "play_join" || name === "enter_world") &&
               refusal.error !== "player-removed"
             ) {
               try {

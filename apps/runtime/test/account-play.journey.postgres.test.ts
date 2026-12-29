@@ -146,6 +146,7 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
     await account("play_why", { ...target, refusalId: failed.refusalId }),
     await account("play_worlds", target),
     await account("play_join", target),
+    await account("play_join", { worldId: privateGame.world.worldId }),
     await account("play_look", target),
   ])
     expect(reply).toMatchObject({
