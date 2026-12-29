@@ -156,6 +156,11 @@ export async function readGuestPerceptions(
   query?: GuestPerceptionQuery,
   history?: HistoryRequest,
   worldMedia?: string,
+  subscription?: {
+    stored: HydratedWorldOwner;
+    outcomes: boolean;
+    received(item: Perception & { eventIds: string[] }, position: number, outcome?: string): void;
+  },
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -164,7 +169,7 @@ export async function readGuestPerceptions(
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
     throw new AuthorizationRefusedError("only a visitor reads their perceptions here");
   const authorization = worldAuthorization(context);
-  const stored = await reader.hydrate(authorization, scope);
+  const stored = subscription?.stored ?? (await reader.hydrate(authorization, scope));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
   const acrossPlaces = !again && stored.document.state.place && !isWorldWatcher(context);
@@ -297,6 +302,7 @@ export async function readGuestPerceptions(
             if (changedThings) return;
             if (!admitted || (again && !follow && sequence > through)) return;
             // Count only what this player perceived. Activity elsewhere cannot move their cursor.
+            if (subscription?.outcomes && !source.outcome) return;
             if (follow && ++count <= follow.after) return;
             if (complete()) return;
             const seat = category === "game" && frame.reasonCode === "direct-target";
@@ -350,6 +356,10 @@ export async function readGuestPerceptions(
               return;
             }
             const citation = guestCitation(eventId);
+            if (subscription) {
+              subscription.received({ ...item, eventIds: [citation] }, count, source.outcome);
+              return;
+            }
             if (eventIds) {
               // A public description of the same event must not displace a personal injury.
               if (!evidence.get(citation)?.injury)
@@ -515,13 +525,21 @@ export async function readVisitorPage(
   context: TrustedExecutionContext,
   { name, cursor, maxEvents }: VisitorEventQuery,
   secret: string | undefined,
+  worldMedia?: string,
 ) {
   const { personaId, worldMembershipId, principalId } = context;
   if (
     !secret ||
     !personaId ||
     !worldMembershipId ||
-    !["visitor.speech", "visitor.arrived", "visitor.left", "visitor.place"].includes(name) ||
+    ![
+      "visitor.perception",
+      "visitor.outcome",
+      "visitor.speech",
+      "visitor.arrived",
+      "visitor.left",
+      "visitor.place",
+    ].includes(name) ||
     !Number.isSafeInteger(maxEvents) ||
     maxEvents < 1 ||
     maxEvents > 1000
@@ -549,6 +567,47 @@ export async function readVisitorPage(
     reader,
   ).lookWithState(scope, context);
   if (!look.ok) throw new AuthorizationRefusedError("visitor unavailable");
+  if (name === "visitor.perception" || name === "visitor.outcome") {
+    // The SDK attaches the new cursor only to the last occurrence of a batch.
+    // Give each item its own checkpoint, including siblings of one journal event.
+    const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
+    const after = Number(previous?.scene ?? 0);
+    const changes = new Map(
+      look.soundChanges?.map(({ eventId, kind, sound, exit, distanceM }) => [
+        eventId,
+        { kind, sound, exit, distanceM },
+      ]),
+    );
+    const read = await readGuestPerceptions(
+      client,
+      reader,
+      artifacts,
+      scope,
+      context,
+      { after },
+      undefined,
+      worldMedia,
+      {
+        stored,
+        outcomes: name === "visitor.outcome",
+        received(item, position, outcome) {
+          if (!previous || events.length) return;
+          const change = changes.get(item.eventIds[0]!);
+          events.push({
+            eventId: digest([subject, position, item.eventIds]),
+            timestamp: nowDate().toISOString(),
+            data: name === "visitor.outcome" ? { outcome } : { ...item, ...(change && { change }) },
+          });
+        },
+      },
+    );
+    const scene = previous ? after + events.length : read.next!;
+    const next = await new SignJWT({ scene: String(scene) })
+      .setSubject(subject)
+      .setProtectedHeader({ alg: "HS256", typ: cursorType })
+      .sign(key);
+    return { events, cursor: next, truncated: false, hasMore: scene < read.next! };
+  }
   const authorization = worldAuthorization(context);
   const attachment = {
     principalId,

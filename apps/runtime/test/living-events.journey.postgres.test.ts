@@ -1,0 +1,125 @@
+// test-tier: 1
+// test-seconds: 20
+// test-claim: Living MCP events replay a player's look and seat notices, and stop with access.
+// test-reason: Poll, push, waiting and reconnection share a real town and a private world.
+import { expect, it } from "vitest";
+import { adminSql } from "./admin-sql.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+
+it("follows only the player's items and endings across disconnects", { timeout: 60_000 }, async ({
+  onTestFinished,
+}) => {
+  const town = await (await guestWorlds(onTestFinished))("events", true, undefined, {
+    time: "either",
+    policy: {
+      games: [
+        {
+          id: "climb",
+          name: "Climb",
+          about: "Climb to the gallery.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "up",
+              name: "Up",
+              how: "Go north.",
+              says: "At the top.",
+              when: { is: "player-in", space: "beacon.gallery" },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const { feed, world, call } = town;
+  const ask = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await call(name, args);
+    expect(result.error, name).toBe(false);
+    return result.value;
+  };
+  const act = async (token: string, action: object) => {
+    const { outcome } = await ask("play_act", { token, action });
+    expect(outcome.status, JSON.stringify(action)).toBe("committed");
+  };
+  const query = (token: string, name = "visitor.perception") => ({
+    name,
+    arguments: { token },
+    delivery: "poll" as const,
+  });
+  const page = async (token: string, name: string, cursor: string | null) => {
+    const scope = await guestScope(world.origin, token);
+    const response = await poster(world.origin)(
+      "/v1/runtime/visitors/events",
+      { scope: { version: 1, ...scope }, name, cursor, maxEvents: 1 },
+      token,
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as { cursor: string; events: { data: unknown }[] };
+  };
+  const { token } = await ask("play_join");
+  const stream = await feed.subscribe({ ...query(token), delivery: "push" });
+  const cursor = stream.cursor;
+  expect(cursor).not.toBeNull();
+  const other = await ask("play_join");
+  const first = (await stream[Symbol.asyncIterator]().next()).value.data;
+  await stream.cancel();
+  expect(first).toMatchObject({ personId: other.personaId });
+  const forbidden = { kind: "forbidden" };
+  await expect(feed.subscribe({ ...query(other.token), cursor })).rejects.toMatchObject(forbidden);
+  await expect(feed.subscribe(query(token + "x"))).rejects.toMatchObject(forbidden);
+  const follow = async (after: number, waitMs = 0) =>
+    ask("play_view_perceptions", { token, after, waitMs });
+  const start = await follow(0);
+  const waiting = follow(start.next, 10000);
+  const text = "Listen for the bell.";
+  await act(other.token, { kind: "say", text });
+  const heard = await waiting;
+  expect(heard.speech).toMatchObject([{ text }]);
+  const began = Date.now();
+  expect(await follow(heard.next, 300)).toMatchObject({ items: [], next: heard.next });
+  // Allow one local HTTP round trip outside the server wait.
+  expect(Date.now() - began).toBeLessThan(500);
+  await act(other.token, { kind: "carry", act: "pickup", thingId: "beacon.hammer" });
+  await act(other.token, { kind: "go", exit: "north" });
+  const look = await ask("play_look", { token });
+  expect(look.items[0]).toEqual(first);
+  expect(look.items.length).toBeGreaterThanOrEqual(4);
+  let after = cursor;
+  for (const item of look.items) {
+    const next = await page(token, "visitor.perception", after);
+    expect(next.events.map((e) => e.data)).toEqual([item]);
+    after = next.cursor;
+  }
+  expect((await page(token, "visitor.perception", after)).events).toEqual([]);
+  const privatePlayer = await ask("play_start", { entry: "one", time: "play" });
+  const outsider = await page(other.token, "visitor.outcome", null);
+  for (const player of [token, privatePlayer.token]) {
+    const options = query(player, "visitor.outcome");
+    const paused = await feed.subscribe(options);
+    const before = paused.cursor;
+    await paused.cancel();
+    const live = await town.listen(options.name, options.arguments, "push");
+    await act(player, { kind: "game-start", game: "climb" });
+    await act(player, { kind: "go", exit: "north" });
+    await live({ outcome: "won" });
+    const resumed = await feed.subscribe({ ...options, cursor: before });
+    expect((await resumed[Symbol.asyncIterator]().next()).value.data).toEqual({ outcome: "won" });
+    const end = resumed.cursor;
+    await resumed.cancel();
+    expect((await page(player, options.name, end)).events).toEqual([]);
+  }
+  expect((await page(other.token, "visitor.outcome", outsider.cursor)).events).toEqual([]);
+  const leaving = await feed.subscribe(query(other.token));
+  await ask("play_leave", { token: other.token });
+  await expect(leaving[Symbol.asyncIterator]().next()).rejects.toMatchObject(forbidden);
+  await leaving.cancel();
+  const revoked = await feed.subscribe(query(token));
+  await adminSql(
+    town.fixture!.environment,
+    "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE principal_id LIKE 'guest:%'",
+  );
+  await expect(revoked[Symbol.asyncIterator]().next()).rejects.toMatchObject(forbidden);
+  await revoked.cancel();
+});

@@ -19,17 +19,27 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
   async run(shared, { token, after, waitMs = 0 }) {
     const deadline = nowDate().getTime() + waitMs;
     const scope = await shared.scopeOf(token);
+    const empty = { version: 1, items: [], speech: [], perceived: [], next: after };
     for (;;) {
       // A catch-up retry in observe could outlast the caller's deadline.
-      const read = await shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
+      const pending = shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
         version: 1,
         ...scope,
         after,
       });
+      if (!waitMs) return pending;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const read = await Promise.race([
+        pending,
+        new Promise<typeof empty>((resolve) => {
+          timer = setTimeout(() => resolve(empty), Math.max(0, deadline - nowDate().getTime()));
+        }),
+      ]).finally(() => clearTimeout(timer));
       const remaining = deadline - nowDate().getTime();
-      if (list(read.items).length || remaining <= 0) return read;
+      if (read === empty || list(read.items).length || remaining <= 0) return read;
       // Match shared observation's one-second cadence to bound work on quiet worlds.
       await new Promise((resolve) => setTimeout(resolve, Math.min(1000, remaining)));
+      if (remaining <= 1000 || nowDate().getTime() >= deadline) return read;
     }
   },
 });

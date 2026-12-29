@@ -690,6 +690,7 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = {
+  readonly outcome?: "won" | "ended";
   readonly eventId: string;
   readonly wait?: string;
   readonly residentSpeaker?: ReturnType<typeof residentPlayer>;
@@ -1629,18 +1630,23 @@ export async function readScenePerceptions(
     const ending = event.type === VISITOR_COMMONS ? gameEndingOf(event.payload) : undefined;
     const ownEnding = !watching && ending && gameEndingFor(ending, identity);
     if (ownEnding) {
-      await emit(event.partitionSequence, event, "game", {
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
-        reasonCode: "direct-target",
-        modality: "social",
-        simulationTime: event.simulationTime,
-        spaceId,
-        detailLevel: "full",
-        description: gameNotice(ownEnding),
-      });
+      await emit(
+        event.partitionSequence,
+        { ...event, outcome: ownEnding.result === "win" ? "won" : "ended" },
+        "game",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-game@1",
+          reasonCode: "direct-target",
+          modality: "social",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: gameNotice(ownEnding),
+        },
+      );
       continue;
     }
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
