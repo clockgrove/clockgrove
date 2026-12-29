@@ -1051,6 +1051,21 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   expect(fed.of("dog")?.needs?.hunger).toBe(2000);
   expect(fed.of("ham")?.resource).toEqual({ kind: "ham", quantity: 2, ...settings });
   expect(fed.of("ham")?.useCondition).toBeUndefined();
+  const refilled = await act(
+    "visitor.commons",
+    {
+      action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" },
+    },
+    fed.state,
+  );
+  expect(refilled.refusal).toBeUndefined();
+  expect(refilled.of("ham")?.resource).toEqual({
+    kind: "ham",
+    quantity: 3,
+    capacity: 3,
+    lightNotices: settings.lightNotices,
+  });
+  expect(refilled.of("glass")?.resource?.quantity).toBe(3);
 
   // A part has no facts of its own, and is the food its kind is.
   const divide = { action: { kind: "amount-divide", objectId: "ham", quantity: 1 } };

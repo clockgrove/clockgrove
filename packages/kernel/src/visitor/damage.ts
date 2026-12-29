@@ -333,8 +333,11 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     return oneOf(policy, group, id);
   };
   // Replay has no pack facts with which to distinguish a purse from a pile of coins.
-  const holderDamage = (thing: WorldEntity) =>
-    canBeAmount(thing) && !isAmount(policy, thing) ? { holder: true as const } : {};
+  const damageFrom = (thing: WorldEntity) => ({
+    ...thing.damage,
+    ...(canBeAmount(thing) && !isAmount(policy, thing) && { holder: true as const }),
+    cause,
+  });
 
   function strain(
     thing: WorldEntity,
@@ -380,7 +383,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     }
     if (to !== "broken") {
       changes.push(change);
-      replace({ ...thing, damage: { ...damage, ...holderDamage(thing), cause, step: to } });
+      replace({ ...thing, damage: { ...damageFrom(thing), step: to } });
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
@@ -649,9 +652,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           ...(useCondition?.opened && { useCondition: { opened: true } }),
           ...(rest.physics && { physics: { ...rest.physics, mass } }),
           damage: {
-            ...rest.damage,
-            ...holderDamage(rest),
-            cause,
+            ...damageFrom(rest),
             step: "whole",
             mended: true,
             mass,
@@ -667,7 +668,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
     affected.add(tool.objectId);
-    const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
+    const worn = { ...tool, damage: { ...damageFrom(tool), uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
   }
@@ -795,7 +796,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       ...(on && { on }),
     });
     replace(
-      { ...falling, ...position, damage: { ...falling.damage, cause, fallen: cause } },
+      { ...falling, ...position, damage: { ...damageFrom(falling), fallen: cause } },
       ...contents.map((t) => ({ ...t, ...position })),
     );
     if (place.spaceId !== falling.spaceId) {
