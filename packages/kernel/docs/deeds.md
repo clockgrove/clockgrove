@@ -180,9 +180,10 @@ Choices use simulation time.
 
 ## Guarded pickups
 
-A guard can stop visitors and residents acting for them from taking the guard’s
-belongings only when the guard sees the act. Reduced sight suffices. Owners can
-handle their own belongings. Refusals reveal no belief or source.
+A guard can stop visitors and residents taking the guard’s belongings only
+when the guard sees the act. Reduced sight suffices. This includes using up
+amounts, standing work and taking or swapping on a round. Owners and those
+they have allowed can handle their belongings. Refusals reveal no belief or source.
 
 The command reads evidence under the partition lock, independently of scheduled
 decisions. Guarding begins after the owner remembers a wrong against their
@@ -215,7 +216,8 @@ in a world with tell or warn enabled.
 The decision uses the most recent deeds attributed to that persona, up to the
 ordinary learned decision limit per resident. The resident agrees on a welcome and declines otherwise. The answer reveals no
 evidence. A `visitor.quiet` fact records agreement for the attributed persona
-on the resident. An agreement stands even if regard later changes.
+on the resident. An agreement stands even if regard later changes. Player conversations
+withhold deeds attributed to that persona and their handling episodes.
 
 [word-budget]: # (108)
 
@@ -244,6 +246,7 @@ Neither clue identifies a person.
 
 ## Forced doors
 
-Breaking an exit fastening whose declared space is a resident's `manner.home`
-counts as forcing their door, from either side. Witnesses perceive the act
+Breaking an exit fastening counts against the claimant of its declared space,
+from either side. Co-owners can open their own door. Where there is no claim,
+the resident whose `manner.home` names the space counts as owner. Witnesses perceive the act
 where the breaker stood. No object ownership or remote notice follows from home.

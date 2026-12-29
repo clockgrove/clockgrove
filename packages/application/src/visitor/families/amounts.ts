@@ -20,7 +20,13 @@ import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { applyGift, offerGift, propose } from "../gifts.js";
 import { keptDenial } from "../holding-for.js";
-import { handsMap, movePossessions, moveThing, refusedMovement } from "../mobility.js";
+import {
+  guardedPickup,
+  handsMap,
+  movePossessions,
+  moveThing,
+  refusedMovement,
+} from "../mobility.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -62,6 +68,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
   perceived: true,
+  checksGuards: true,
   decode({ payload }) {
     const { confirmCommandId: _, ...rest } = payload;
     if (!holdsOnly(rest, "action")) return undefined;
@@ -248,6 +255,11 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),
       }),
     };
+    for (const deed of record.acts?.deeds ?? []) {
+      if (deed.kind !== "took" || deed.allowed || !deed.thingId) continue;
+      const denial = guardedPickup(act, deed.thingId);
+      if (denial) return denial;
+    }
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
     if (heldForSomeone(act.state, given.objectId)) return recordAmounts(act, keptDenial);

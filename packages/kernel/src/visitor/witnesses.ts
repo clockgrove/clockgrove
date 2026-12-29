@@ -10,12 +10,17 @@ import type {
 } from "@clockgrove/contracts";
 import {
   findEntity,
+  type Holder,
+  isAllowed,
   isCharacter,
+  type OwnershipPolicy,
   observerCandidates,
+  ownerOf,
   type VisitorIdentity,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { thingsInside } from "../cognition/deeds.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { declaredActors } from "../perception/declarations.js";
 import {
@@ -31,6 +36,7 @@ import { sensesOf, visitorsOf } from "./bodies.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
+import { containerOpen } from "./possessions.js";
 
 /** The living characters who see a visitor look closely at something or make a failed attempt. */
 export function examiningWitnesses(
@@ -187,6 +193,55 @@ export function handlingAudience(
     if (!targetId && (!ears || ears.has(id)) && residentUses(map, actor, "hearing")) heard.push(id);
   }
   return { seen: seen.sort(), heard: heard.sort(), reduced: reduced.sort() };
+}
+
+/** Only a watching owner can stop the taking, including visible contents of a load. */
+export function guardedTaking(
+  state: WorldState,
+  map: CarryingMap,
+  ownership: OwnershipPolicy | undefined,
+  guardsFor: ((owners: readonly string[]) => ReadonlySet<string>) | undefined,
+  perception: WorldPerceptionPolicy | undefined,
+  spaceId: SpaceId,
+  senses: VisitorSenses,
+  objectId: string,
+  taker:
+    | { visitor: VisitorIdentity; residentId?: ObjectId | undefined }
+    | { residentId: ObjectId; visitor?: never },
+) {
+  if (!guardsFor || !perception?.deeds?.encounters?.includes("guard")) return false;
+  const { visitor, residentId } = taker;
+  const doers: Holder[] = [];
+  if (visitor) doers.push({ kind: "persona", personaId: visitor.personaId });
+  if (residentId) doers.push({ kind: "character", objectId: residentId });
+  const { seen, reduced } = handlingAudience(
+    state,
+    spaceId,
+    map,
+    senses,
+    perception,
+    objectId,
+    residentId ? undefined : visitor,
+    residentId,
+  );
+  const inside = thingsInside(state, objectId, (container) =>
+    containerOpen(map.mobility, container),
+  );
+  const owners = new Set<string>();
+  for (const id of [objectId, ...inside]) {
+    const found = ownerOf(state, ownership, id);
+    if (found?.owner?.kind !== "character") continue;
+    const owner = found.owner.objectId;
+    if (
+      owner !== residentId &&
+      (seen.includes(owner) || reduced.includes(owner)) &&
+      !doers.every((who) => isAllowed(found, who))
+    )
+      owners.add(owner);
+  }
+  if (!owners.size) return false;
+  const guards = guardsFor([...owners]);
+  return [...owners].some((owner) => guards.has(owner));
 }
 
 /** Active local characters, before resolving any particular sense. */

@@ -62,6 +62,7 @@ import {
 } from "../partition-state.js";
 import { encodeUtilityDecisions, replayUtilityCommand } from "../replay.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { propertyGuards } from "../visitor/mobility.js";
 
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
@@ -270,22 +271,39 @@ export function runKernel(
       },
     };
   }
+  // The kernel turns handler exceptions into refusals. Preserve the journal's
+  // request for missing evidence so it can retry the step under the same lock.
+  const guards = searchMap && propertyGuards(locked, perception?.relationships);
+  let pendingRead: { error: unknown } | undefined;
+  const guardsFor =
+    guards &&
+    ((owners: readonly string[]) => {
+      try {
+        return guards(owners);
+      } catch (error) {
+        pendingRead = { error };
+        throw error;
+      }
+    });
   /** `trial`: only asks a live world, writing nothing to it. */
-  const run: (...args: [...Parameters<WorldKernel>, trial?: true]) => ReturnType<WorldKernel> =
-    world === undefined
-      ? (input) => kernel(input)
-      : (input, trial) => {
-          const outcome = executeWorldKernel(input, {
+  const run: (...args: [...Parameters<WorldKernel>, trial?: true]) => ReturnType<WorldKernel> = (
+    input,
+    trial,
+  ) => {
+    const outcome =
+      world === undefined
+        ? kernel(input)
+        : executeWorldKernel(input, {
             mode: "production",
             live: world,
             ...(trial ? { trial } : {}),
           });
-          // Only a live world that does not hold its own state is refused there: a defect of the
-          // owner's memory, never the command's answer.
-          if (!outcome.ok && outcome.error.path.startsWith("options.live"))
-            throw new TypeError("the live world refused its own state");
-          return outcome;
-        };
+    if (pendingRead) throw pendingRead.error;
+    // A live world refusing its own state is a defect of the owner's memory.
+    if (world && !outcome.ok && outcome.error.path.startsWith("options.live"))
+      throw new TypeError("the live world refused its own state");
+    return outcome;
+  };
   const isRuleCommand = firing !== undefined && command.commandId === ruleCommandId(firing.id);
   const bindLockedRevision =
     isRuleCommand || message !== undefined || locked.branchAuthoringAuthorized === true;
@@ -403,7 +421,13 @@ export function runKernel(
       }),
       ...orderFacts(state, locked, placementPolicy),
       ...(command.type === "shop.pay" && perception && { salePerception: perception.policy }),
-      ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
+      ...(searchMap && {
+        search: {
+          map: searchMap,
+          perception: perception?.policy,
+          guardsFor,
+        },
+      }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;
