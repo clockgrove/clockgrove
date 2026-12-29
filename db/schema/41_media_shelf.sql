@@ -212,7 +212,6 @@ BEGIN
   -- Private games sweep their own media in SQLite. The insert trigger removes
   -- existing paintings and the marker bars a look read before withdrawal.
   PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  IF NOT EXISTS (SELECT FROM clockgrove.worlds WHERE tenant_id=t AND world_id=w) THEN RETURN; END IF;
   INSERT INTO clockgrove.media_shelf_withdrawals(tenant_id,world_id,object_id)
     VALUES(t,w,id) ON CONFLICT DO NOTHING;
 END $$;

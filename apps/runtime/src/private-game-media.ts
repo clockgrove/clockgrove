@@ -358,13 +358,11 @@ export type GameCleanup = Pick<PlayerMediaAccess["intake"], "connect" | "bucket"
 export async function sweepGameMedia(store: GameStore, intake: GameCleanup) {
   for (const job of store.media.due(20)) {
     try {
-      await worldMediaStore(intake.connect, job.world, 0).eraseThing(broughtObjectId(job.item));
       await playerMediaStore(intake.connect, job.world, 0).drop(job.item, job.sender);
       await intake.bucket.delete("player-media/" + job.item);
       store.media.done(job);
     } catch {
       store.media.retry(job);
-      console.error(JSON.stringify({ event: "player-media-removal-pending", job: job.item }));
     }
   }
 }

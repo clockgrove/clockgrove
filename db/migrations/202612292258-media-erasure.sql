@@ -219,20 +219,6 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) TO clockgrove_runtime;
 
-CREATE OR REPLACE FUNCTION clockgrove.delete_media_shelf_thing(t text,w text,id text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-BEGIN
-  IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
-     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
-    RAISE EXCEPTION 'media shelf refused' USING ERRCODE='42501';
-  END IF;
-  -- Private games sweep their own media in SQLite. The insert trigger removes
-  -- existing paintings and the marker bars a look read before withdrawal.
-  PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  IF NOT EXISTS (SELECT FROM clockgrove.worlds WHERE tenant_id=t AND world_id=w) THEN RETURN; END IF;
-  INSERT INTO clockgrove.media_shelf_withdrawals(tenant_id,world_id,object_id)
-    VALUES(t,w,id) ON CONFLICT DO NOTHING;
-END $$;
 CREATE OR REPLACE FUNCTION clockgrove.forget_shelf_thing() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE gone text;
