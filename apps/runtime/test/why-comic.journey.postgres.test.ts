@@ -1,0 +1,90 @@
+// test-tier: 1
+// test-seconds: 40
+// test-claim: A living visitor gets firsthand causes before a checked, reusable comic with private gaps and budget fallback.
+// test-reason: Two players, journal replay and metered factory commands share a PostgreSQL world.
+import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { guestScope, guestWorlds, pair } from "./guest-shared-world.js";
+import { recordedFactory } from "./recorded-factory.js";
+
+it("paints only the visitor's witnessed causes and reuses the paid strip", async ({onTestFinished})=>{
+  const chair="beacon.chair", desk=pair.targetId, chest="beacon.chest", axe="beacon.axe-01", hammer=pair.toolId;
+  const gap="Something happened that you didn't see.";
+  const crack="beacon.chair was whole. It was hit with beacon.hammer. beacon.chair became cracked.";
+  const broken="beacon.chair was cracked. It was hit with beacon.hammer. beacon.chair became broken.";
+  const fall="beacon.desk was standing. It fell after beacon.chair gave way. beacon.desk became fallen.";
+  const dropped="beacon.chest was standing. It fell after beacon.desk gave way. beacon.chest became fallen.";
+  const smashed="beacon.chest was whole. It was hit with beacon.hammer. beacon.chest became broken.";
+  const thing=(words:string)=>({kind:"thing",words});
+  const panel=(caption:string,...pieces:object[])=>({caption,mystery:false,pieces});
+  const mystery={caption:gap,mystery:true,pieces:"nothing"};
+  const board=JSON.stringify({panels:[
+    panel("Ann hit the Jar with the Spoon.",{kind:"person",words:"Ann"},thing("Jar"),thing("Spoon")),mystery,
+    panel("The Lid is here. It is marked.",thing("Lid")),
+  ]});
+  const first=[panel(crack,thing(chair)),mystery,panel(crack,thing(chair))];
+  const {factory,inputs,results}=recordedFactory({allowance:188000,readings:[
+    board, JSON.stringify({panels:first}),
+    board, JSON.stringify({panels:[...first.slice(1),panel(broken,thing(chair)),panel(fall,thing(desk)),panel(dropped,thing(chest)),panel(smashed,thing(chest))]}),
+  ]});
+  const release=Promise.withResolvers<void>();
+  const command=factory.mediaCommand;
+  factory.mediaCommand=async(...args)=>{await release.promise;return command(...args)};
+  const {world,call}=await (await guestWorlds(onTestFinished))("why",true,undefined,{
+    ...factory,time:"play",steadyWeather:true,
+    facts:[
+      ...[[axe,1500,"wood"],[chair,6000,"oak"],[chest,2000,"glass"],[desk,5000,"wood"],[hammer,3000,"iron"]].flatMap(([subject,mass,material])=>[
+        {subject,fact:"mass",value:mass},{subject,fact:"material",value:material},
+      ]),
+      {subject:"visitor",fact:"mends",value:["wood"]},
+    ].sort((a,b)=>String(a.subject).localeCompare(String(b.subject))),
+    policy:{livingOnly:true,allowedMedia:["picture","comic_strip"],guestMedia:["picture","comic_strip"],game:{visitors:{maximum:4},structure:[
+      {id:chair,part:"post",bears:30000},{id:desk,part:"panel",restsOn:[chair],bears:20000},{id:chest,part:"panel",restsOn:[desk],bears:0}
+    ]}},
+  });
+  const join=async(name:string)=>(await call("play_join",{name})).value.token;
+  const actor=await join("Ada"), friend=await join("Bo");
+  const play=async(token:string,action:object)=>{
+    const act=async(action:object)=>(await call("play_act",{token,action})).value.outcome;
+    let outcome=await act(action);
+    if(outcome?.confirm) outcome=await act({...action,confirm:outcome.confirm});
+    expect(outcome).toMatchObject({status:"committed"});
+  };
+  const client=new WorldClient(world.origin);
+  const scope=decodeBrowserScope(await guestScope(world.origin,friend));
+  const why=(id:string,token=friend)=>client.readWhy({scope,credential:async()=>token},id,{draw:true});
+  const hit={kind:"hit",targetId:chair,toolId:hammer};
+  await play(actor,{kind:"carry",act:"pickup",thingId:hammer});
+  await play(actor,hit);
+  const short=await why(chair);
+  expect(short.captions).toEqual([crack]);
+  expect(await short.strip).toEqual({reason:"A strip needs at least three steps."});
+  await play(friend,{kind:"go",exit:"north"});
+  await play(actor,{...hit,kind:"mend",materialId:axe});
+  await play(friend,{kind:"go",exit:"south"});
+  await play(actor,{kind:"say",text:"I mended the chair using beacon.axe-01."});
+  await play(actor,hit);
+  const answer=await why(chair);
+  release.resolve();
+  expect(answer.steps).toEqual([expect.objectContaining({from:"whole",how:"blow",to:"cracked"}),{kind:"missed"},expect.objectContaining({from:"whole",how:"blow",to:"cracked"})]);
+  expect(answer.captions).toEqual([crack,gap,crack]);
+  const strip=await answer.strip;
+  expect(strip,JSON.stringify(results)).toMatchObject({madeBy:"ai",alt:`Made by AI. A comic strip of 3 panels. 1. ${crack} 2. ${gap} 3. ${crack}`,image:{type:"image",data:expect.any(String)}});
+  expect(inputs[0]?.chain.moments).toEqual([{caption:crack,thing:chair},{missed:true},{caption:crack,thing:chair}]);
+  expect(JSON.stringify(inputs[0])).not.toContain(axe);
+  expect(await (await why(chair)).strip).toEqual(strip);
+  expect(inputs).toHaveLength(1);
+  await play(actor,hit);
+  await play(actor,{...hit,targetId:chest});
+  const long=await why(chest);
+  expect(long.captions).toEqual([crack,gap,crack,broken,fall,dropped,smashed]);
+  const six=await long.strip;
+  expect(six,JSON.stringify(results)).toMatchObject({madeBy:"ai",alt:`Made by AI. A comic strip of 6 panels. 1. ${gap} 2. ${crack} 3. ${broken} 4. ${fall} 5. ${dropped} 6. ${smashed}`});
+  const failed=await why(desk);
+  expect(failed.captions).toEqual([crack,gap,crack,broken,fall]);
+  expect(await failed.strip).toEqual({reason:expect.stringContaining("unavailable")});
+  const spent=await why(chair,actor);
+  expect(spent.captions).toHaveLength(4);
+  expect(await spent.strip).toEqual({reason:expect.stringContaining("used up its media budget")});
+  expect(inputs).toHaveLength(3);
+});

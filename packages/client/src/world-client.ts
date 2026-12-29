@@ -83,6 +83,7 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
+import { decodeWhyCaptions, decodeWhyStrip } from "./why-chain.js";
 import { turnDecoder, turnRequest, type VisitorMediaRequest } from "./turn-media.js";
 import {
   decodeVisitorCommandResult,
@@ -674,6 +675,25 @@ export class WorldClient {
         trace,
       ),
     );
+  }
+
+  /** Firsthand causes in words. Only draw: true starts a paid strip, returned separately. */
+  readWhy(
+    {credential,scope}: WorldAccess,
+    thing: string,
+    {draw = false, signal = new AbortController().signal}: { draw?: boolean; signal?: AbortSignal } = {},
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, async trace => {
+      const ask = <T>(why: true | string, decode: (value:unknown)=>T) => this.read(
+        "/v1/runtime/visitors/notebook", credential,
+        {scope:{version:1,...scope},thing,why},signal,decode,trace);
+      const {steps,captions,key,reason} = await ask(true,decodeWhyCaptions);
+      if(!draw) return {steps,captions,reason};
+      const strip = key ? ask(key,decodeWhyStrip).catch(() => ({reason:"The strip could not be fetched."}))
+        : Promise.resolve({reason:reason ?? "The strip is unavailable."});
+      return {steps,captions,reason,strip};
+    });
   }
 
   /**

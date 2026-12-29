@@ -81,6 +81,7 @@ export interface NotebookQuery {
   readonly about?: string;
   readonly thing?: string;
   readonly damage?: true;
+  readonly firsthand?: true;
   /** Only entries before this place: a page's `earlier`. */
   readonly before?: NotebookPlace;
 }
@@ -348,7 +349,7 @@ export async function readNotebook(
   artifacts: ArtifactStore | undefined,
   original: RuntimeScope,
   requester: TrustedExecutionContext,
-  { about, before, thing, damage }: NotebookQuery,
+  { about, before, thing, damage, firsthand }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
   const { principalId } = requester;
   if (!requester.personaId || !requester.worldMembershipId)
@@ -398,7 +399,7 @@ export async function readNotebook(
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
-    const starter = await withClientTransaction(client, { authorization }, () =>
+    const starter = !firsthand && await withClientTransaction(client, { authorization }, () =>
       mayRestore(client, scope, []),
     );
     const facts = await reader.installedFacts(authorization, scope, installed);
@@ -409,6 +410,7 @@ export async function readNotebook(
       state,
       visitorBodySenses({ facts }).includes("sight"),
       installedPerceptionPolicy(installed),
+      firsthand,
     );
     for await (const step of sceneHistory(
       client,
@@ -423,7 +425,7 @@ export async function readNotebook(
       history.visit(step, thing);
     }
     account = history.answer(thing);
-    if (damage) return { version: 1, entries: [], ...account };
+    if (damage || firsthand) return { version: 1, entries: [], ...account };
   }
   const known = new Known(withAmounts(map, behavior?.amounts, state), stored, {
     principalId,

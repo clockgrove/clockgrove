@@ -2,6 +2,7 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { type NotebookQuery, notebookPlace, type readNotebook } from "../../notebook.js";
 import type { RuntimeScope } from "../../types.js";
+import { whyComic } from "../../why-comic.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
 
@@ -36,13 +37,17 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
           {
             readonly about?: unknown;
             readonly thing?: unknown;
+            readonly why?: unknown;
             readonly damage?: unknown;
             readonly before?: unknown;
           }
         >(server, request, note, right, {
           name: "notebook",
           scopeApart: true,
-          ask: async (read, scope, context, { about, before, thing, damage }) => {
+          ask: async (read, scope, context, { about, before, thing, damage, why }) => {
+            if (why !== undefined && (thing === undefined || before !== undefined ||
+              (why !== true && (typeof why !== "string" || !/^[0-9a-f]{64}$/u.test(why)))))
+              throw new ContractDecodeError("why", "expected a thing and true or its strip key");
             if (
               damage !== undefined &&
               (damage !== true ||
@@ -70,9 +75,15 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
             const answer = await read(scope, context, {
               ...(about !== undefined && { about: about.trim() }),
               ...(thing !== undefined && { thing: thing.trim() }),
+              ...(why !== undefined && { firsthand: true as const }),
               ...(damage && { damage: true as const }),
               ...(place && { before: place }),
             });
+            if (why !== undefined && !("ok" in answer))
+              return { ok:true, answer: await whyComic(answer,why,server.bindings.worldMedia,{
+                scope, holder: JSON.stringify([context.principalId, context.personaId]),
+                grant: () => server.mediaGrant(scope,context),
+              }) };
             return { answer, ok: !("ok" in answer) };
           },
         }),

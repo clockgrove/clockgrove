@@ -226,7 +226,10 @@ export class DamageHistory {
     head: WorldState,
     private readonly sight: boolean,
     private readonly perception: WorldPerceptionPolicy | undefined,
+    firsthand = false,
   ) {
+    // Title grants access to records, never the right to paint an unwitnessed act.
+    if (firsthand) return;
     for (const entity of head.entities) {
       const owner = entity.ownership?.owner;
       if (owner?.kind === "persona" && owner.personaId === reader.personaId)
