@@ -57,6 +57,8 @@ export interface GuestCommand {
   readonly unlisted?: string;
   /** Whether what the committed command said can be erased later, so that its bytes are never kept. */
   readonly erasable?: (outcome: Fields) => boolean;
+  /** Whether a keyed repeat should read the same command's receipt again for later results. */
+  readonly refreshReceipt?: (outcome: Fields) => boolean;
   /** The committed outcome's `text`, told even when the look after it fails. */
   readonly told?: (sent: SentCommand) => string;
   /** The ordinary command chosen by a wrapped act, when it happened. */

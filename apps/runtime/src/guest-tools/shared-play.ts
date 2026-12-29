@@ -15,7 +15,7 @@ import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
-import type { GuestLook } from "./family.js";
+import type { GuestCommand, GuestLook } from "./family.js";
 import {
   guestCommands,
   guestFamilies,
@@ -183,7 +183,11 @@ export interface Claim {
   keep(
     bytes: string,
     listener?: string,
-    as?: { readonly cleared?: boolean; readonly replaces?: string | undefined },
+    as?: {
+      readonly type?: string;
+      readonly cleared?: boolean;
+      readonly replaces?: string | undefined;
+    },
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -534,7 +538,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    const claimed = (await claim?.keep(bytes, listener, outran)) ?? { bytes, listener };
+    const claimed = (await claim?.keep(bytes, listener, { ...outran, type })) ?? {
+      bytes,
+      listener,
+    };
     const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
     if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
       return command(token, scope, kind, payload, listener, ticket, claim, {
@@ -551,7 +558,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
     )
-      await claim.keep(bytes, listener, { cleared: true });
+      await claim.keep(bytes, listener, { cleared: true, type });
     return outcome;
   }
 
@@ -712,12 +719,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const {
       result: original = {},
       refusal,
-      wait,
-    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; wait?: string };
+      refresh,
+    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; refresh?: string };
     let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
-    if (wait) {
-      const outcome = await submit(token, wait);
+    if (refresh) {
+      const outcome = await submit(token, refresh);
       if (outcome.status === "committed")
         result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
     }
@@ -774,9 +781,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             scope,
           })
         : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
-    // A held wait is committed, but its points are known only after the last agreement.
-    // Re-read its exact command without consuming another look or any new messages.
-    let waitBytes: string | undefined;
+    // Refresh only the original receipt without consuming another look or any new messages.
+    let refresh: { bytes: string; needed: NonNullable<GuestCommand["refreshReceipt"]> } | undefined;
+    const remember = (type: unknown, bytes: string) => {
+      const needed = guestCommands.get(String(type))?.refreshReceipt;
+      refresh = needed && bytes ? { bytes, needed } : undefined;
+    };
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
@@ -793,10 +803,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           ? { refusal }
           : {
               result: broughtWords(result, (item) => String(withheldWords(item))),
-              ...(waitBytes &&
-                Array.isArray(message(result.outcome)?.waitingFor) &&
-                message(decodeCanonicalNode(message(JSON.parse(waitBytes))?.command))?.type ===
-                  "visitor.wait" && { wait: waitBytes }),
+              ...(refresh &&
+                refresh.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
             },
       );
       const state = await step({ step: "answer", answer: kept });
@@ -821,7 +829,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (typeof claimed.bytes === "string") {
         const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
-        waitBytes = claimed.bytes;
+        remember(sent?.type, claimed.bytes);
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
         result = await observed(
@@ -837,7 +845,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       } else
         result = await run({
           operation: String(claimed.operation),
-          async keep(bytes, listener, { cleared = false, replaces } = {}) {
+          async keep(bytes, listener, { type, cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
             const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
@@ -849,7 +857,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
-            waitBytes = withheld ? undefined : bytes;
+            remember(type, withheld ? "" : typeof row.bytes === "string" ? row.bytes : bytes);
             return {
               bytes: typeof row.bytes === "string" && row.bytes !== "" ? row.bytes : bytes,
               listener: typeof row.listener === "string" ? row.listener : undefined,
