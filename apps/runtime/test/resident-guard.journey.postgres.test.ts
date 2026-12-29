@@ -90,6 +90,7 @@ function configure(
       await replace(path, {
         ...visitors,
         livingOnly: true,
+        mobility: {...visitors.mobility!, archetypes:[...visitors.mobility!.archetypes,{id:"beacon.keeper-kind",mobility:"world"},{id:"beacon.pilot-kind",mobility:"world"}]},
         carrying: true,
         ...(mode === "work"
           ? { workActs: ["pickup"], actLengths: { pickup: 2000 } }
