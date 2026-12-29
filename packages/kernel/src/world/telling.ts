@@ -9,6 +9,7 @@ import {
 import {
   distanceFloor,
   entityIsActive,
+  isCharacter,
   positionAt,
   type WorldEntity,
   type WorldState,
@@ -109,12 +110,13 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
   const speaker = state.entities.find(
     (entity) => entity.objectId === input.attribution.effectiveActorId,
   );
-  if (speaker?.needs === undefined || !entityIsActive(speaker)) return "input.attribution";
-  const { recipientId } = command.payload as TellPayload;
+  const { recipientId, deed } = command.payload as TellPayload;
+  const participant = (entity: WorldEntity | undefined): entity is WorldEntity =>
+    isCharacter(entity) && (deed !== undefined || entity.needs !== undefined);
+  if (!participant(speaker)) return "input.attribution";
   const recipient = state.entities.find((entity) => entity.objectId === recipientId);
   if (
-    recipient?.needs === undefined ||
-    !entityIsActive(recipient) ||
+    !participant(recipient) ||
     recipient === speaker ||
     recipient.spaceId !== speaker.spaceId ||
     recipient.pose.frameId !== speaker.pose.frameId ||
