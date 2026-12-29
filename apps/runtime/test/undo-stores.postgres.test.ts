@@ -340,7 +340,7 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await waiting("since", "principal-a2");
     await sql(`INSERT INTO clockgrove.media_shelf
       (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,personas,things,place,light,scene)
-      VALUES (${A},'painting','before-undo',gen_random_uuid(),'world-a','world-a','kept',10,8,'picture','{}','{}','door','daylight','{}')`);
+      VALUES ('tenant-a','world-a','painting','before-undo',gen_random_uuid(),'world-a','world-a','kept',10,8,'picture','{}','{}','door','daylight','{}')`);
     const opened = {
       ...{ tenantId: "tenant-a", timelineId: "timeline-a", commandId: "undo" },
       route: { partitionId: "partition-a" },
