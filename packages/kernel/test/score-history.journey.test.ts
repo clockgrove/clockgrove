@@ -79,15 +79,15 @@ function series() {
 it("reconciles a long game after discarding old awards", () => {
   const { score } = series()(200);
   expect(score).toMatchObject({ yours: 400, truncated: true });
-  expect(score!.changes.length).toBeLessThan(200);
+  expect(score!.changes).toHaveLength(129);
   expect(score!.changes.at(-1)).toMatchObject({ at: "200", worth: 2 });
-  expect(score!.unseenWorth).toBe(400 - 2 * score!.changes.length);
+  expect(score!.unseenWorth).toBe(142);
 });
 it("names all three games in a carried score", () => {
   const play = series();
   play(1);
   play(3);
-  expect(play(2).table).toMatchObject({
+  expect(play(2).score?.table).toMatchObject({
     complete: true,
     scores: [
       {

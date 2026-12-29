@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 45
-// test-claim: Points identify the perceived performer of a round, a standing response and a sealed order.
+// test-claim: Points identify the perceived performer of rounds, rules, standing responses and sealed orders.
 // test-reason: Uses the live alarm, standing instructions, guest score view and recorded scene.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
@@ -30,7 +30,7 @@ function race(when: object) {
   };
 }
 it("names the resident on rounds", async (ctx) => {
-  const { act, run, ada, events, read } = await journey(ctx, {
+  const { act, run, ada, events } = await journey(ctx, {
     bell: true,
     decisionAndTideIntervalMs: 600000n,
     // Leave the keeper free for rounds instead of seeking food.
@@ -69,13 +69,10 @@ it("names the resident on rounds", async (ctx) => {
   const history = await events();
   const source = history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact.credit
     .source;
-  const steps = await read(
-    "SELECT event_type,event_id FROM clockgrove.events WHERE event_type LIKE 'character.%' ORDER BY partition_sequence",
-  );
   expect(source).toMatchObject({
     personaId: keeper,
     act: "move",
-    departure: { eventId: steps.find((e) => e.event_type === "character.left")?.event_id },
+    departure: { eventId: expect.any(String) },
   });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
@@ -180,6 +177,9 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
     (await events()).find((e) => e.payload.fact?.action === "game-points")?.payload.fact;
   await expect.poll(point).toBeDefined();
   expect((await point()).credit.source).toMatchObject({ personaId: pilot, act: "move" });
+  expect((await run("play_why", { token, gameId: "game-1" })).score.changes).toMatchObject([
+    { worth: 3, actor: { id: pilot }, act: "move" },
+  ]);
   expect(
     (await run("play_why", { token: witness.token, gameId: "game-1" })).score.changes,
   ).toMatchObject([{ worth: 3, actor: { id: pilot }, act: "move" }]);

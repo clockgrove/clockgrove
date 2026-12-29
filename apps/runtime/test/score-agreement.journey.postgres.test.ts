@@ -59,7 +59,9 @@ it("returns the waiting player's points after a friend agrees", async ({ onTestF
   expect((await why(friend.token)).changes).toMatchObject([
     { act: "wait", actor: { id: friend.personaId }, worth: 4 },
   ]);
-  expect((await why(token)).changes[0]).not.toHaveProperty("commandId");
+  expect((await why(token)).changes).toEqual([
+    { worth: 4, act: "world", at: expect.any(String), says: "watch" },
+  ]);
   await call("shared_sleep", { token, minutes: 2, key: "second" });
   expect((await wait()).scoreChanges).toEqual(answer.scoreChanges);
 });

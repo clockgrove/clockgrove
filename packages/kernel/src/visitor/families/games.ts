@@ -215,7 +215,7 @@ function matchingActs(
         samePerson(player, fact) &&
         fact.act === condition.act &&
         (condition.thing === undefined || condition.thing === fact.thing),
-    ).length ?? 0
+    ) ?? []
   );
 }
 
@@ -278,7 +278,7 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
     case "acted":
-      return matchingActs(condition, world, player) > 0;
+      return matchingActs(condition, world, player).length > 0;
     case "earned":
       return player.awarded.includes(condition.point);
     case "sensed":
@@ -555,7 +555,13 @@ function contributionSource(
     ending.who === "all",
     named.map((player) => contribution(ending.when, { game, player, pieces })),
   );
-  const fact = evidence[index];
+  return actSource(world, evidence[index]);
+}
+
+function actSource(
+  world: GameWorld,
+  fact: NonNullable<GameWorld["evidence"]>[number] | undefined,
+): EndedGame["source"] {
   if (fact?.is !== "acted" || !fact.eventId) return undefined;
   const sequence = world.eventSequence?.(fact.eventId);
   const left = fact.departureId && world.eventSequence?.(fact.departureId);
@@ -893,22 +899,21 @@ export function settleGames(
       }
       for (const player of eligible) {
         if (group && (!earner || !samePerson(player, earner))) continue;
-        if (repeat || !player.awarded.includes(id))
+        if (!repeat && player.awarded.includes(id)) continue;
+        // Two orders may be seen by different people, even for the same point.
+        const sources =
+          repeat && when.is === "acted"
+            ? matchingActs(when, world, player).map((fact) => actSource(world, fact))
+            : [contributionSource(world, { when, who: "any" }, [player], current(), pieces)];
+        for (const by of sources)
           record({
             ...(group && { group }),
             action: "game-points",
             ...personOf(player),
             gameId,
             points: id,
-            worth:
-              repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
-            credit: credit(
-              gameId,
-              player,
-              says ?? id,
-              game.score?.shared,
-              contributionSource(world, { when, who: "any" }, [player], current(), pieces),
-            ),
+            worth,
+            credit: credit(gameId, player, says ?? id, game.score?.shared, by),
           });
       }
     }
@@ -925,7 +930,15 @@ export function settleGames(
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
         ending.points,
-        contributionSource(world, ending, named, current(), pieces),
+        ending.when.is === "score" || ending.when.is === "earned"
+          ? facts.findLast(
+              (fact): fact is Extract<GameFact, { action: "game-points" }> =>
+                fact.action === "game-points" &&
+                fact.gameId === gameId &&
+                named.some((player) => samePerson(fact, player)) &&
+                (ending.when.is !== "earned" || fact.points === ending.when.point),
+            )?.credit?.source
+          : contributionSource(world, ending, named, current(), pieces),
       );
       break;
     }
@@ -1318,7 +1331,10 @@ export function gamesView(
           named(player),
         ),
         ...(known(game)?.score && {
-          score: progress(known(game)!.endings, known(game)!.score!, players),
+          score: {
+            ...progress(known(game)!.endings, known(game)!.score!, players),
+            ...(table && { table: tabled(table) }),
+          },
         }),
         ...rounds(kept),
         ...(table && { table: tabled(table) }),
