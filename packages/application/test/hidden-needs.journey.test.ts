@@ -289,9 +289,6 @@ it("checks referee effects against named found actions before discoverBy", async
     ],
   });
   const named = ["smell", "listen", "referee"];
-  await expect(living((policy) => setup(policy, named, "touch"))).rejects.toThrow(
-    "needs[0].when.sense",
-  );
   for (const [actions, sense] of [
     [named, "listen"],
     [["referee"], "touch"],
@@ -309,6 +306,9 @@ it("checks referee effects against named found actions before discoverBy", async
       (request) => request.offers?.find((offer) => offer.kind === "found"),
     );
   }
+  await expect(living((policy) => setup(policy, named, "touch"))).rejects.toThrow(
+    "needs[0].when.sense",
+  );
 });
 
 it("checks additional uses on a physical-only strike target", async () => {

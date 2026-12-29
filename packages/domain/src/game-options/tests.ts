@@ -15,6 +15,21 @@ export const TRY_RESULTS = ["good", "fair", "poor"] as const;
 // package-export
 export type TryResult = (typeof TRY_RESULTS)[number];
 
+/** The senses whose requirements cover a find. A referee-only find has no named alternative. */
+// package-export
+export function discoveryNeedSenses(
+  discoverBy: string | undefined,
+  actions?: readonly string[],
+): readonly string[] {
+  if (!discoverBy) return [];
+  if (!actions) return [discoverBy];
+  const named = actions.filter(
+    (action) =>
+      action === "listen" || action === "touch" || action === "smell" || action === "taste",
+  );
+  return named.length || !actions.includes("referee") ? named : [discoverBy];
+}
+
 /** A visitor's own act a test of skill can cover, and one they did, in the same words. */
 // package-export
 export type TestedAct =

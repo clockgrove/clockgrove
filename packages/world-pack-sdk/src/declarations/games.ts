@@ -1,3 +1,4 @@
+import { discoveryNeedSenses } from "@clockgrove/domain";
 import type { VisitorDeclaration } from "../declaration.js";
 import { forEachEntry } from "../errors.js";
 import { uses } from "../game/acts.js";
@@ -51,17 +52,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
                     const actions = policy.stateConditions?.find(
                       (rule) => rule.entityId === item.id && rule.state === "found",
                     )?.actions;
-                    if (!actions) return item.discoverBy === sense;
-                    const senses = actions.filter(
-                      (action) =>
-                        action === "listen" ||
-                        action === "touch" ||
-                        action === "smell" ||
-                        action === "taste",
-                    );
-                    return senses.length
-                      ? senses.some((action) => action === sense)
-                      : actions.includes("referee") && item.discoverBy === sense;
+                    return discoveryNeedSenses(item.discoverBy, actions).includes(sense);
                   });
             if (!available)
               report(

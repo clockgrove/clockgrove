@@ -19,12 +19,13 @@ export function checkGameNeeds(
   const fact = (id: string, name: PlainFactRecord["fact"]) => values.get(`${id}\n${name}`)?.value;
   const material = (id: string) => {
     const actor = actors.get(id);
-    const value = fact(id, "material") ?? actor?.material;
+    const value = fact(id, "material");
     // Only absent rows can be proposed. Sealed and unanswered rows stay unavailable.
     const pending = (name: string) => awaitingProposals && !values.has(`${id}\n${name}`);
     if (!actor?.material && !fact(id, "mass") && !pending("mass")) return;
     if (typeof value === "string") return materialKind(value);
-    return pending("material") ? "pending" : undefined;
+    if (pending("material")) return "pending";
+    return actor?.material ? materialKind(actor.material) : undefined;
   };
   const tools = policy.entities.filter(({ id }) => {
     const actor = actors.get(id);

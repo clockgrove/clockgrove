@@ -8,6 +8,7 @@ import {
 import {
   type AmountLoss,
   createWorldState,
+  discoveryNeedSenses,
   type LifecyclePolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -843,13 +844,7 @@ function discoverySenses(policy: VisitorMap, objectId: string) {
   const actions = visitorConditionsOf(policy, objectId).find(
     (rule) => rule.state === "found",
   )?.actions;
-  const senses = actions?.filter(
-    (action) =>
-      action === "listen" || action === "touch" || action === "smell" || action === "taste",
-  );
-  if (senses?.length) return senses;
-  const fallback = visitorItemById(policy, objectId)?.discoverBy;
-  return fallback ? [fallback] : [];
+  return discoveryNeedSenses(visitorItemById(policy, objectId)?.discoverBy, actions);
 }
 
 export const attemptingFamily: VisitorFamily<"attempting"> = {
