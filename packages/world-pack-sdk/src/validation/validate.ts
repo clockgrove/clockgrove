@@ -2153,7 +2153,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         visitorPolicyLoc,
         conflicts.report,
         roleActors,
-        behaviorPolicy?.processes,
+        behaviorPolicy ?? undefined,
       ),
     );
 
