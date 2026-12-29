@@ -141,14 +141,16 @@ export const careLookFamily: LookFamily<"care"> = {
         for (const act of harmActs(policy)) care.push({ act, says: HARM_SAYS[act.choice] });
         if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });
         if (
-          condition.fatal &&
           "game" in policy &&
           policy.game &&
           typeof policy.game === "object" &&
           "harm" in policy.game &&
           policy.game.harm === true
-        )
-          care.push({ act: { kind: "fatal" }, says: "take the fatal step" });
+        ) {
+          if (condition.fatal) care.push({ act: { kind: "fatal" }, says: "take the fatal step" });
+          else if (!body?.needs?.injury?.lasting)
+            care.push({ act: { kind: "lasting" }, says: "accept a lasting injury" });
+        }
         return { ...personal, care };
       },
     },

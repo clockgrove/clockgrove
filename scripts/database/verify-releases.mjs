@@ -79,7 +79,7 @@ function fromMain(find) {
 }
 
 /** The newest commit of `main` at numbered release `version`, before any named upgrade. */
-function releaseCommit(version) {
+export function releaseCommit(version) {
   return fromMain((commits) =>
     commits.find((commit) => {
       if (!git("ls-tree", commit, "--", registry).length) return false;

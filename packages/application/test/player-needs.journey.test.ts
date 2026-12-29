@@ -658,7 +658,12 @@ it("requires lasting consent and a fresh personal fatal warning", async () => {
   const { run, advance, body } = session();
   const lasting = { kind: "lasting", agree: ["harm", "lasting"] };
   expect((await session(false).run("pat", lasting)).refusal?.code).toBe("no-harm");
-  expect((await run("pat", { kind: "lasting", agree: ["harm"] })).refusal?.code).toBe("no-consent");
+  const partial = { kind: "lasting", agree: ["harm"] };
+  const warning = await run("pat", partial);
+  expect(warning.refusal?.code).toBe("confirmation-required");
+  expect(body().needs?.injury).toBeUndefined();
+  expect((await run("sam", partial, warning.id)).refusal?.code).toBe("invalid-input");
+  expect((await run("pat", lasting, warning.id)).refusal?.code).toBe("invalid-input");
   await run("pat", lasting);
   expect(body().needs?.injury?.lasting).toBe(true);
   await advance(8000n);

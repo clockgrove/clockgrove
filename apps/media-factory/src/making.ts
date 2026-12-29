@@ -17,6 +17,7 @@ export interface PassHolder {
   readonly holder: string;
 }
 export interface MakingJobs {
+  readonly maxSpeechBytes?: Maker["maxSpeechBytes"];
   make(request: MakeRequest, options: { readonly signal: AbortSignal }): Promise<Making<MadeMedia>>;
   /** Has the maker's reader read a picture, as `make` reserves; a failed reading is read once more. */
   read<T>(
@@ -102,6 +103,7 @@ export function makingJobs(
     }
   }
   return {
+    maxSpeechBytes: maker?.maxSpeechBytes?.bind(maker),
     make(request, { signal }) {
       return making(
         request.kind,
