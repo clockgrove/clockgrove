@@ -947,7 +947,11 @@ export function openPrivateGames(options: {
    * A shared game replayed turn by turn, as `replayPrefix` does for one visitor: `viewer`'s own
    * session and the answer to each of their actions, by its position in their own history.
    */
-  function sharedReplay(journal: readonly GameEvent[], viewer: string, opening?: (answer: GameAnswer) => void) {
+  function sharedReplay(
+    journal: readonly GameEvent[],
+    viewer: string,
+    opening?: (answer: GameAnswer) => void,
+  ) {
     let guestId = viewer;
     const replayer = { issue: () => ({ gameId: crypto.randomUUID(), guestId }) };
     const world = createPrivateGameWorld(options.definition, replayer);
@@ -1011,7 +1015,8 @@ export function openPrivateGames(options: {
     const history = new AnswerHistory();
     let before: ReturnType<typeof decodeAnswer> | undefined;
     function remember(prior: GameAnswer) {
-      if (prior.turn >= current.turn || prior.guestId !== viewer || prior.gameId !== current.gameId) return;
+      if (prior.turn >= current.turn || prior.guestId !== viewer || prior.gameId !== current.gameId)
+        return;
       before = decodeAnswer(JSON.parse(JSON.stringify(playerAnswer(prior, narrator))));
       history.add(before);
     }
@@ -1669,7 +1674,10 @@ export function openPrivateGames(options: {
             available: availableMedia(factory, await grant()),
             content: [],
           });
-        const saved = !internal || asked === "strip" || asked === "painting" ? store.observe(id, viewer, null) : undefined;
+        const saved =
+          !internal || asked === "strip" || asked === "painting"
+            ? store.observe(id, viewer, null)
+            : undefined;
         function current() {
           if (!saved) return;
           const game = lookedAt(id, saved.journal);
@@ -1689,7 +1697,9 @@ export function openPrivateGames(options: {
                 ...(clip && { clip }),
                 automatic: asked === "radio",
                 privateGame: true,
-                ...(asked === "painting" && saved && paintingHistory(saved.journal, viewer, answer)),
+                ...(asked === "painting" &&
+                  saved &&
+                  paintingHistory(saved.journal, viewer, answer)),
                 story: async () => saved && privatePanels(saved.journal, viewer, answer),
               },
               asked,

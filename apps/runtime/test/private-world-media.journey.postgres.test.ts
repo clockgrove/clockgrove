@@ -151,7 +151,11 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       for (const mcp of [false, true]) {
         const again = await collect("painting", mcp);
         expect(again.content[2].text).toContain("Since your last look: you put down Hammer");
-        expect(inputs.at(-1)).toMatchObject({ layout: "band", before: { turn: 3 }, seen: expect.arrayContaining(["beacon.hammer"]) });
+        expect(inputs.at(-1)).toMatchObject({
+          layout: "band",
+          before: { turn: 3 },
+          seen: expect.arrayContaining(["beacon.hammer"]),
+        });
       }
     },
     Date.now,
