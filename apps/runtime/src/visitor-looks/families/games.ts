@@ -252,16 +252,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const player = { ...visitor, principalId: authorization.principalId };
       const sight = { ...read.sight, current: { state, possessions: read.sight.possessions } };
       // Select the same first eligible game without running a walkthrough or screen twice.
-      const select = (level: GameHintLevel, progress?: HintProgress) =>
-        gameHint(
-          installed.policy.games,
-          state.games,
-          player,
-          level,
-          gameId,
-          progress && ((game, open) => walkthroughHint(read, game, open, level, progress)),
-          sight,
-        );
+      const select = (level: GameHintLevel, text?: string) =>
+        gameHint(installed.policy.games, state.games, player, level, gameId, () => text, sight);
       const first = select(requested ?? "nudge");
       if (!first.ok) return recordedHint(read, first, requested ?? "nudge", gameId, model);
       const id = first.hint.gameId;
@@ -286,9 +278,14 @@ export const gamesLookFamily: LookFamily<"games"> = {
       };
       const next = await nextHintLevel(read, id, progress, state.simulationTime);
       const level = requested ?? next;
+      const declaration = installed.policy.games?.find((g) => g.id === open?.game);
+      const text =
+        open && declaration?.walkthroughHints
+          ? await walkthroughHint(read, declaration, open, level, progress)
+          : undefined;
       return recordedHint(
         read,
-        select(level, progress),
+        select(level, text),
         level,
         id,
         model,

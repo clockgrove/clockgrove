@@ -418,9 +418,10 @@ export function actionScope(
         game.tests?.some(({ act }) => act.kind === "sensed" && act.sense === kind)
       );
     if (type === "visitor.sense") return light || tested("sensed");
+    if (kind === "give" || kind === "accept-gift") return true;
     if (type === "visitor.mobility") return kind !== "put" || contents || policy.carrying;
     if (type === "visitor.use" || type === "visitor.tear") return use;
-    if (["fasten", "unfasten", "force", "brace"].includes(kind))
+    if (["fasten", "unfasten", "force", "bar", "brace"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;
