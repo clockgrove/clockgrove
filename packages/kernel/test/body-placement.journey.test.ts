@@ -56,7 +56,7 @@ async function hiddenWith(other: VisitorIdentity) {
       next,
       who,
       { kind: "joined", spaceId: hall },
-      who.principalId as string as EventId,
+      `join-${who.principalId}` as EventId,
       map,
     );
     next = recordCover(next, who, screen);
@@ -65,16 +65,25 @@ async function hiddenWith(other: VisitorIdentity) {
   return next;
 }
 
+async function dressedWith(other: VisitorIdentity, wearer = player) {
+  const dressed = dressPlayer(await hiddenWith(other), map, wearer, coat, true);
+  if (!dressed.ok) throw new Error(dressed.code);
+  expect(body(dressed.state, wearer).needs?.worn).toEqual([coat]);
+  return dressed.state;
+}
+
 it("brings both bearers back into view after a shared carry", async () => {
-  const state = await hiddenWith(friend);
+  const state = await dressedWith(friend);
   const bearers = [by, personaHolder(friend.personaId)];
   const lifted = createWorldState({
     ...state,
     lifts: [{ objectId: chest, people: 2, bearers, asked: [], up: true }],
   });
-  const load = { by, bearers, objectId: chest, pose: state.entities[0]!.pose };
+  const load = { by, bearers, objectId: chest, along: [coat], pose: state.entities[0]!.pose };
   const away = afterSharedCarry(lifted, { ...load, fromSpaceId: hall, spaceId: yard, exit: "out" });
   const back = afterSharedCarry(away, { ...load, fromSpaceId: yard, spaceId: hall, exit: "in" });
+  expect(body(away).needs?.worn).toEqual([coat]);
+  expect(body(back).needs?.worn).toEqual([coat]);
   for (const who of [player, friend]) {
     expect(body(away, who).spaceId).toBe(yard);
     expect(body(back, who).spaceId).toBe(hall);
@@ -92,19 +101,17 @@ function start(state: WorldState, spaceId: SpaceId) {
 }
 
 it("ends cover only for the body moved by a game start", async () => {
-  const here = start(await hiddenWith(twin), hall);
+  const here = start(await dressedWith(twin), hall);
   expect(body(here).coverId).toBe(screen);
   const away = start(here, yard);
   expect(body(away).spaceId).toBe(yard);
+  expect(body(away).needs?.worn).toEqual([coat]);
   expect(body(away, twin).coverId).toBe(screen);
   expect(body(away).coverId).toBeUndefined();
 });
 
-it("lets the arriving body wear the coat left on its twin before the game start", async () => {
-  const dressed = dressPlayer(await hiddenWith(twin), map, twin, coat, true);
-  if (!dressed.ok) throw new Error(dressed.code);
-  expect(body(dressed.state, twin).needs?.worn).toEqual([coat]);
-  const away = start(dressed.state, yard);
+it("lets the arriving body wear the coat its twin wore before the game start", async () => {
+  const away = start(await dressedWith(twin, twin), yard);
   expect(body(away, twin).needs?.worn).toEqual([]);
   expect(dressPlayer(away, map, twin, coat, true).ok).toBe(false);
   const worn = dressPlayer(away, map, player, coat, true);
