@@ -15,7 +15,6 @@ import {
   type SkillValidationContext,
   type TurnFiber,
   tokensOfBytes,
-  witnessedDeedBeliefs,
 } from "@clockgrove/application";
 import {
   type ActorDisclosure,
@@ -1376,7 +1375,7 @@ export class PostgreSqlActorDocuments {
   }
 
   private async silentMemories(
-    { scope: { tenantId, worldId }, sessionId, actorId }: TurnFiber,
+    { scope: { tenantId }, sessionId }: TurnFiber,
     entries: readonly MemoryCandidate[],
     quiet: ReadonlySet<string>,
   ) {
@@ -1386,13 +1385,11 @@ export class PostgreSqlActorDocuments {
     const episodes = entries.filter((item) => item.kind === "episode");
     if (episodes.length) {
       const { rows } = await this.client.query(
-        `SELECT perception->>'sourceEventId' AS event
-           FROM clockgrove.actor_memory_recall($1,$2,$3::text[])
-          WHERE perception->'perceived' ? 'handling'`,
+        `SELECT belief_id AS "beliefId", revision
+           FROM clockgrove.actor_handling_beliefs($1,$2,$3::text[])`,
         [tenantId, sessionId, episodes.map((item) => item.sourceId)],
       );
-      for (const { event } of rows as { event: string }[])
-        wanted.push(...witnessedDeedBeliefs(worldId, actorId, event));
+      wanted.push(...(rows as typeof wanted));
     }
     const silent = new Set<string>();
     if (!wanted.length) return silent;

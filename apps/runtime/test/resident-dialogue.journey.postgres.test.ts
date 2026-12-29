@@ -202,7 +202,11 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(seen).toContain("ask Keeper to keep quiet");
       expect(seen).toContain("whisper to Keeper and caught no words");
       expect(seen).not.toContain("saffron");
-      expect(await sql(`SELECT actor_id FROM clockgrove.cognitive_events WHERE command_id='chest' AND event_type='BeliefRevised' AND payload#>>'{deed,doer,personId}'='persona-runtime' AND payload#>>'{proposition,relation}'='took' ORDER BY actor_id`)).toBe("beacon.master\nbeacon.pilot");
+      expect(
+        await sql(
+          `SELECT actor_id FROM clockgrove.cognitive_events WHERE command_id='chest' AND event_type='BeliefRevised' AND payload#>>'{deed,doer,personId}'='persona-runtime' AND payload#>>'{proposition,relation}'='took' ORDER BY actor_id`,
+        ),
+      ).toBe("beacon.master\nbeacon.pilot");
       // Search for the handling alone. The deed names only the axe inside.
       expect(await recall(pilot, "Who picked up Chest?")).toContain("picked up something");
       expect(await recall(keeper, "Who picked up Chest?")).not.toContain("picked up something");
