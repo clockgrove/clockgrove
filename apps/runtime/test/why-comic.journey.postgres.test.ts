@@ -17,15 +17,15 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
     hammer = pair.toolId;
   const gap = "Something happened that you didn't see.";
   const crack =
-    "beacon.chair was whole. It was hit with beacon.hammer. beacon.chair became cracked.";
+    "beacon.chair was whole. It was hit. beacon.chair became cracked.";
   const broken =
-    "beacon.chair was cracked. It was hit with beacon.hammer. beacon.chair became broken.";
+    "beacon.chair was cracked. It was hit. beacon.chair became broken.";
   const fall =
     "beacon.desk was standing. It fell after beacon.chair gave way. beacon.desk became fallen.";
   const dropped =
     "beacon.chest was standing. It fell after beacon.desk gave way. beacon.chest became fallen.";
   const smashed =
-    "beacon.chest was whole. It was hit with beacon.hammer. beacon.chest became broken.";
+    "beacon.chest was whole. It was hit. beacon.chest became broken.";
   const thing = (words: string) => ({ kind: "thing", words });
   const panel = (caption: string, ...pieces: object[]) => ({ caption, mystery: false, pieces });
   const mystery = { caption: gap, mystery: true, pieces: "nothing" };
