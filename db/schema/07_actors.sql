@@ -239,9 +239,12 @@ CREATE FUNCTION clockgrove.due_world_reaction_principals(p_tenant text, p_limit 
   WITH due AS (
     SELECT dispatch.tenant_id, dispatch.world_id
       FROM clockgrove.event_dispatches AS dispatch
-     WHERE (p_tenant IS NULL OR dispatch.tenant_id = p_tenant)
+     JOIN clockgrove.timelines tl USING (tenant_id, world_id, timeline_id)
+     WHERE tl.retired_at IS NULL AND (p_tenant IS NULL OR dispatch.tenant_id = p_tenant)
        AND dispatch.channel = 'world-reactions' AND dispatch.privacy_class = 'public_scene'
-       AND dispatch.status IN ('pending', 'leased')
+       AND (dispatch.status IN ('pending', 'leased') OR
+            (dispatch.status = 'delivered' AND dispatch.consumed_at IS NULL AND dispatch.dead_lettered_at IS NULL
+             AND clockgrove.is_crossing_batch(dispatch.tenant_id, dispatch.event_id)))
        AND dispatch.next_attempt_at <= statement_timestamp()
      ORDER BY dispatch.next_attempt_at, dispatch.tenant_id, dispatch.dispatch_id
      LIMIT greatest(p_limit, 0)
