@@ -306,7 +306,9 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
 function askedOf({ request: { action, menu } }: Prepared, reply: Reply): RefereeEvidence {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
-  const apart = picked && takesApart(picked);
+  const apart = picked
+    ? takesApart(picked)
+    : reply.status === "failed" && menu?.acts.some(takesApart);
   return {
     ...(!apart && { action }),
     modelStatus:
@@ -867,14 +869,27 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const { spaceId, commandId } = act;
     const action = named.action ?? act.referee?.words?.held;
     if (action === undefined) return refused(act.referee?.words ? unavailable : off);
-    const undecided: RefereeEvidence = {
-      modelStatus: "not-asked",
-      action,
-      interpreted: { kind: "undecided" },
-      ...(act.request.route && { partitionId: act.request.route.partitionId }),
+    const decision = act.locked.refereeDecision;
+    // A refusal before the first choice cannot rule out writing. Prefer the original
+    // offers, even if the thing has since left the player's hands.
+    const undecided = (): RefereeEvidence => {
+      const words = act.referee?.words;
+      const scene =
+        !decision &&
+        !named.toolId &&
+        !named.targetId &&
+        words &&
+        visitorScene(act, action, words.around);
+      const menu = decision ? decision.prepared.request.menu : scene ? wordsMenu(scene) : undefined;
+      return {
+        modelStatus: "not-asked",
+        ...(!menu?.acts.some(takesApart) && { action }),
+        interpreted: { kind: "undecided" },
+        ...(act.request.route && { partitionId: act.request.route.partitionId }),
+      };
     };
     const held = heldBy(act);
-    if (!held.ok) return { ...held.refusal, referee: undecided };
+    if (!held.ok) return { ...held.refusal, referee: undecided() };
     const context: Context = {
       policy: act.policy,
       current: act.current,
@@ -884,14 +899,13 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);
-    const decision = act.locked.refereeDecision;
     if (!confirm.matches() || (confirmed && !decision))
-      return { ...confirm.mismatch(), referee: undecided };
+      return { ...confirm.mismatch(), referee: undecided() };
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
         (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
-      return { ...(tired || prepare(act, context, referee)), referee: undecided };
+      return { ...(tired || prepare(act, context, referee)), referee: undecided() };
     }
     const { answer } = decision;
     if (!answer.ok) {
@@ -907,7 +921,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
               chosen: picked.act,
               ...(!takesApart(picked) && { action }),
             }
-          : undecided,
+          : undecided(),
         visitorDenial: answer.code ?? "unavailable",
       };
     }

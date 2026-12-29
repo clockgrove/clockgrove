@@ -78,11 +78,15 @@ const lighthouseFor = {
   }),
 };
 
+const BUDGET = "I scribble Marigold on my snap.";
+const FAILED = "I scribble Hyacinth on my snap.";
 const UNSIGNED = "I scribble Daffodil on my snap.";
 const NONE = "I turn the lighthouse into a swan.";
 const refereeScript: RefereeScript = Object.assign(
   {
     [NONE]: { kind: "none" },
+    [BUDGET]: { refused: "referee-budget" },
+    [FAILED]: { refused: "referee-unavailable", afterDispatch: true },
     [UNSIGNED]: act("write", { target: "*" }, { first: "none", a0_last: "none" }),
   },
   ...said.map(({ says, script }) => ({ [says.words]: says.picks, ...script })),
@@ -218,6 +222,18 @@ it("turns a guest's own words into one act of every family, or none", {
   expect((await call("shared_play", print)).value.media.words).toBe(
     `Written on it: “${NOTE}”\nA pier in the rain.`,
   );
+  // Before a choice, neither a dispatch refusal nor a failed call rules out writing.
+  for (const [text, code] of [
+    [BUDGET, "referee-budget"],
+    [FAILED, "unavailable"],
+  ] as const) {
+    const attempt = await call("shared_attempt", { token, text });
+    expect(attempt.value.outcome).toMatchObject({ status: "refused", code });
+    expect((await call("play_recap", { token })).value.attempts.at(-1)).toEqual({
+      words: null,
+      interpretation: { kind: "undecided" },
+    });
+  }
   // The first writing may have left the latest page by now.
   const againWritten = await call("shared_attempt", {
     token,
@@ -235,7 +251,7 @@ it("turns a guest's own words into one act of every family, or none", {
     WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,e::text,d::text) LIKE $1`;
   // The words they said aloud are found where a writing's are not.
   expect(await read(recorded, ["%kettle%"], guest!.principal_id)).not.toEqual([{ holding: 0 }]);
-  for (const part of [NOTE, "Rosebud", "Daffodil"])
+  for (const part of [NOTE, "Rosebud", "Daffodil", "Marigold", "Hyacinth"])
     expect(await read(recorded, [`%${part}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
   const witness = (await call("shared_join")).value.token;
   expect((await call("play_recap", { token: witness })).value).not.toHaveProperty("attempts");

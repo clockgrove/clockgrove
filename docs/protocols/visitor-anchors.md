@@ -533,6 +533,8 @@ The first page of `play_recap` includes recent `attempts` with the player's own 
 have no scene event. Include earlier places the author can still observe. A failed
 call or invalid proposal is `undecided`, a ruling of no effect is `none`, and a refused
 discovery names no hidden thing. Taken-back acts and decisions are omitted before paging.
+If no act was selected because the call failed or was refused and writing was on
+the menu, the sentence is withheld and `undecided` has null words.
 For a writing, `words` quotes only the screened writing on the thing (`writing: "written"`).
 After erasure it is null with `writing: "gone"`. A refused writing has null words,
 `writing: "refused"` and a reason. Only the author gets these attempts.
