@@ -250,7 +250,10 @@ function worldTurn(
     performed: turn.performed,
     fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
-    door: (witnessedDoor && !turn.withoutHearing) || door(turn.performed),
+    // Listener captions already supply the authored effect, including deliberate silence.
+    door:
+      door(turn.performed) ||
+      (witnessedDoor && !turn.withoutHearing && !turn.lines.some((line) => line.doorSound)),
     dropped:
       turn.performed?.kind === "drop"
         ? impact(turn.performed.target)
