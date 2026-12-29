@@ -35,6 +35,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { sha256Hex } from "../perception/sha256.js";
+import { goesBack } from "../returns.js";
 import type { TellPayload } from "../world/input.js";
 import {
   type BeliefHistoryRevision,
@@ -317,20 +318,24 @@ function deedOfEvent(
   if (taker !== undefined && taker !== doerId) {
     const keeper = keeperOf(before, thingId);
     if (taker === keeper) return undefined;
+    const returned =
+      ownerId !== undefined &&
+      ownerId !== doerId &&
+      goesBack(
+        before,
+        policy,
+        ownerOf(before, policy, thingId)?.owner,
+        ownerOf(before, policy, into!)?.owner,
+      );
     // To put a neighbour's two heaps together where they lie gives nothing back.
-    if (event.type === "amount.joined" && ownerId === taker && keeper !== doerId) return undefined;
+    if (event.type === "amount.joined" && returned && keeper !== doerId) return undefined;
     // One who hands on a third's thing still took it, and that is the graver deed, unless they had it
     // already by that third's yes.
-    if (
-      ownerId === undefined ||
-      ownerId === doerId ||
-      ownerId === taker ||
-      (allowed && keeper === doerId)
-    )
+    if (ownerId === undefined || ownerId === doerId || returned || (allowed && keeper === doerId))
       return {
-        kind: ownerId === taker ? "returned" : "gave",
+        kind: returned ? "returned" : "gave",
         doerId,
-        ownerId: taker,
+        ownerId: returned ? ownerId : taker,
         thingId,
         intoId: into!,
         ...share,

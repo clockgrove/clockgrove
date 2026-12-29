@@ -617,16 +617,24 @@ function jarAndBag(rules = {}) {
   const { mobility, entities } = visitors(false);
   const allowed = { ...mobility.bindings[0]!.rules, placeInContainer: allow };
   const believed = (steps: readonly Act[], from = start, open = true) =>
-    acts(false, steps, from, {
-      carrying: true,
-      entities: [...entities, named("bag")],
-      mobility: {
-        ...mobility,
-        archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
-        bindings: [{ ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } }],
-        lids: [{ objectId: "bag", open }],
+    acts(
+      false,
+      steps,
+      from,
+      {
+        carrying: true,
+        entities: [...entities, named("bag")],
+        mobility: {
+          ...mobility,
+          archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+          bindings: [
+            { ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } },
+          ],
+          lids: [{ objectId: "bag", open }],
+        },
       },
-    }, rules);
+      rules,
+    );
   return { start, inBag, believed };
 }
 

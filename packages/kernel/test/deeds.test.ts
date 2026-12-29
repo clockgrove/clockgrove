@@ -280,17 +280,18 @@ describe("perceiving", () => {
   });
 
   it("recognizes a resident returning a jar to the keeper's household", async () => {
-    const { believed } = await watching([
-      ["containment.put", { objectId: "jar", containerId: "shelf" }],
-    ], {
-      property: {
-        households: [{ id: "keepers", members: ["keeper"] }],
-        belongings: [
-          { objectId: "jar", owner: { kind: "character", objectId: "keeper" } },
-          { objectId: "shelf", owner: { kind: "household", householdId: "keepers" } },
-        ],
+    const { believed } = await watching(
+      [["containment.put", { objectId: "jar", containerId: "shelf" }]],
+      {
+        property: {
+          households: [{ id: "keepers", members: ["keeper"] }],
+          belongings: [
+            { objectId: "jar", owner: { kind: "character", objectId: "keeper" } },
+            { objectId: "shelf", owner: { kind: "household", householdId: "keepers" } },
+          ],
+        },
       },
-    });
+    );
     expect(believed).toEqual(["returned jar"]);
   });
 
