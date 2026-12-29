@@ -4,7 +4,7 @@ import type { ThingLookup } from "../live-world/world-rows.js";
 import { lidStates } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
 import type { VisitorMap, VisitorSpace } from "./map.js";
-import { indexedSpaces } from "./rooms.js";
+import { indexedSpaces, visitorSpace } from "./rooms.js";
 import { openings } from "./spans.js";
 import { op, visit } from "./steps.js";
 
@@ -149,7 +149,7 @@ export function litFrom(
   state?: Pick<WorldState, "fastenings">,
 ): readonly string[] | undefined {
   policy = openings(policy, state);
-  if (!indexedSpaces(policy).get(spaceId)?.dark) return undefined;
+  if (!visitorSpace(policy, spaceId)?.dark) return undefined;
   return policy.spaces.flatMap((room) => (lightTargets(room).includes(spaceId) ? [room.id] : []));
 }
 
