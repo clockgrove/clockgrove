@@ -62,6 +62,10 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
     )
     .toEqual(["place.departed", "place.arrived"]);
   const destination = (await call("shared_look", { token: again.token })).value;
+  expect((await call("play_recap", { token: again.token })).value.attempts).toEqual([
+    { words: enter, interpretation: { kind: "move", exit: "east" } },
+    { words: climb, interpretation: { kind: "move", exit: "up" } },
+  ]);
   expect(destination.people).toContainEqual(expect.objectContaining({ id: friend.personaId }));
   expect(destination.place).toMatchObject({
     id: "beacon.tower",

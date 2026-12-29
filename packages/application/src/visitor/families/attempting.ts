@@ -29,6 +29,7 @@ import {
   validSpeechText,
   visitorBodySenses,
   visitorDark,
+  visitorHandle,
   visitorInventory,
   visitorItem,
   visitorItemById,
@@ -406,6 +407,45 @@ function fitsNone({ acts }: VisitorWordsMenu) {
   });
 }
 
+/** Record only a listed choice or a validated strike, even if the scene has since changed. */
+function interpretation(
+  policy: VisitorMap,
+  { request, pair }: Prepared,
+  reply: Reply,
+): VisitorOffer["act"] {
+  const undecided = { kind: "undecided" };
+  if (reply.status !== "completed") return undecided;
+  const { proposal } = reply.value;
+  if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undecided;
+  if (proposal.kind === "none") return { kind: "none" };
+  if (proposal.kind === "act") return pickedOf(request.menu, reply)?.act ?? undecided;
+  const offered = request.offers?.find(
+    (offer: Offer) =>
+      Object.keys(offer).length === Object.keys(proposal).length &&
+      Object.entries(offer).every(
+        ([key, value]) => Object.hasOwn(proposal, key) && Reflect.get(proposal, key) === value,
+      ),
+  );
+  // Discovery offers name hidden things by list position. Only success reveals a handle.
+  if (offered?.kind === "found") return { kind: "found" };
+  if (!pair) return offered ? { ...offered } : undecided;
+  if (request.offers && !offered) return undecided;
+  const { kind } = proposal;
+  const grade = "grade" in proposal && proposal.grade;
+  if (
+    kind !== "kill" &&
+    kind !== "destroy" &&
+    !(kind === "mark" && (grade === 1 || grade === 2 || grade === 3))
+  )
+    return undecided;
+  return {
+    kind,
+    ...(kind === "mark" && typeof grade === "number" && { grade }),
+    toolId: visitorHandle(policy, visitorItemById(policy, pair.toolId)!),
+    targetId: visitorHandle(policy, visitorItemById(policy, pair.targetId)!),
+  };
+}
+
 export function settleVisitorReferee(
   context: Context,
   prepared: Prepared,
@@ -420,6 +460,7 @@ export function settleVisitorReferee(
   let operands: VisitorRefereePair | undefined;
   let evidence: RefereeEvidence = {
     ...askedOf(prepared, reply),
+    interpreted: interpretation(policy, prepared, reply),
     ...(pair && { pair }),
   };
   const interpretedAs = (interpreted: VisitorOffer["act"]): RefereeEvidence => ({

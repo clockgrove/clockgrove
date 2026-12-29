@@ -243,6 +243,7 @@ it("settles marks and finds after another visitor acts and names what prevents t
   if (!plain.ok) throw new Error(plain.reason);
   expect(settleVisitorReferee({ ...taken, policy }, plain, mark, eventId)).toMatchObject({
     state: later,
+    evidence: { interpreted: mark.value.proposal },
     takesNoTime: true,
     outcome: {
       changed: false,
@@ -367,7 +368,12 @@ it("separates a local AI decision from its private receipt and replays only the 
     target: "Desk: Oak",
   });
   const decision = settleVisitorReferee(context, prepared, reply, eventId);
-  expect(decision.evidence).toEqual({ action: call.action, pair, receipt: record });
+  expect(decision.evidence).toEqual({
+    action: call.action,
+    pair,
+    receipt: record,
+    interpreted: { kind: "mark", grade: 1, toolId: "hammer", targetId: "desk" },
+  });
   expect(decision.outcome).toEqual({
     changed: true,
     reason: "The tool left a mark on the target.",

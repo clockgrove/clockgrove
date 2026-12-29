@@ -399,7 +399,7 @@ export async function readGuestPerceptions(
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
   const attempts =
     page?.attempts && !isWorldWatcher(context)
-      ? await visitorAttempts(client, authorization, place, page.latest)
+      ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
       : [];
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;

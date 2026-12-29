@@ -13,9 +13,13 @@ it("recaps the player's own words and interpretations alone", async ({ onTestFin
   });
   const { token } = (await call("shared_join")).value;
   const other = (await call("shared_join")).value.token;
+  await call("play_act", { token, words: gold, toolId: "beacon.hammer" });
+  await call("shared_attempt", { token, text: "Mark the moon." });
   for (const text of [gold, scratch, go]) await call("shared_attempt", { token, text });
   const recap = (await call("play_recap", { token })).value;
   expect(recap.attempts).toEqual([
+    { words: gold, interpretation: { kind: "none" } },
+    { words: "Mark the moon.", interpretation: { kind: "undecided" } },
     { words: gold, interpretation: { kind: "none" } },
     {
       words: scratch,

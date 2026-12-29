@@ -530,7 +530,9 @@ as null. Show the interpreted AI disclosure, explanation and any new mark grade.
 The mark answer and perceived damage history identify the target and tool by public handle.
 The first page of `play_recap` includes recent `attempts` with the player's own recorded
 `words` and `interpretation`, oldest first, up to the scene page size. A choice can
-have no scene event. Words kept apart for writing stay out of this list.
+have no scene event. Include earlier places the author can still observe. A failed
+call or invalid proposal is `undecided`, a ruling of no effect is `none`, and a refused
+discovery names no hidden thing. Words withheld for writing are `null` beside the choice.
 
 A player's own words reach any act through `visitor.referee` over the authenticated
 world command route. Include `expected.partitionRevision` and a payload such as

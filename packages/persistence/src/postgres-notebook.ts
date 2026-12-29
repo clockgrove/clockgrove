@@ -17,19 +17,27 @@ export function visitorAttempts(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   latest: number,
+  acrossPlaces: boolean,
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    await authorizeReader(client, authorization, scope);
+    const { cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT evidence->>'action' AS words, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation
        FROM clockgrove.authority_decisions d
        JOIN clockgrove.command_receipts r USING (tenant_id, command_id, authority_decision_id)
        CROSS JOIN LATERAL (SELECT d.inputs->'referee' AS evidence) decision
        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
-         AND r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
+         AND evidence IS NOT NULL
          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
-         AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7
-         AND evidence ? 'action' AND evidence ?| ARRAY['chosen','interpreted']
+         AND ((r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
+               AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7)
+           OR ($9 AND EXISTS (
+             SELECT 1 FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id()) m
+              WHERE r.attribution->>'worldMembershipId'=m.membership_id
+                AND r.attribution->>'personaId'=m.persona_id
+                AND clockgrove.visitor_authorized($1,$2,$3,r.referee_dispatch#>>'{route,partitionId}',
+                  r.routed_space_id,m.membership_id,m.persona_id,NULL,NULL,'runtime:world-observe')
+           )))
        ORDER BY r.committed_at DESC, r.command_id DESC LIMIT $8`,
       [
         scope.tenantId,
@@ -40,10 +48,11 @@ export function visitorAttempts(
         scope.worldMembershipId,
         scope.personaId,
         latest,
+        acrossPlaces && !cut,
       ],
     );
     return rows.toReversed() as {
-      words: string;
+      words: string | null;
       interpretation: Readonly<Record<string, string | number>>;
     }[];
   });

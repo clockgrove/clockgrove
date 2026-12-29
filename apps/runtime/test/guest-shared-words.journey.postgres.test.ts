@@ -131,6 +131,11 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     );
     expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
     expect(kept?.referee.action).toBe(apart ? undefined : words);
+    if (apart)
+      expect((await world.call("play_recap", { token })).value.attempts.at(-1)).toEqual({
+        words: null,
+        interpretation: became ?? picks.act,
+      });
   }
 }
 
