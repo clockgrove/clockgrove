@@ -1,0 +1,87 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: A watching owner stops a recipe and a loose stack joining a held one, but allows division.
+
+import { previewSeedProjection } from "@clockgrove/simulator";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import {
+  type FixtureSource,
+  sha256Hex,
+} from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { comeInAmounts, putResource, visitorFixture } from "./visitor-fixture.js";
+import type { DatabaseFixture } from "./world-fixture.js";
+
+const objectId = "beacon.axe-01";
+
+async function configure(source: FixtureSource) {
+  await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["board", 12] }, [
+    {
+      id: "saw",
+      name: "Saw boards",
+      uses: [{ kind: "log", quantity: 1 }],
+      makes: { kind: "board", quantity: 2 },
+    },
+  ]);
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(source.resources[path]!, path) as {
+    policy: { ownership: object };
+  };
+  behavior.policy.ownership = {
+    schemaVersion: 1,
+    open: ["beacon.hall"],
+    belongings: [{ objectId, owner: { kind: "character", objectId: "beacon.master" } }],
+  };
+  await putResource(source, "policies", path, behavior);
+  const deeds = "policies/deeds.json";
+  source.manifest.policies.push({ id: "beacon.deeds", path: deeds, version: 1 });
+  await putResource(source, "policies", deeds, {
+    type: "clockgrove.deed-policy",
+    schemaVersion: 1,
+    encounters: ["guard"],
+  });
+  const seed = await previewSeedProjection(source, { sha256: sha256Hex });
+  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+  source.manifest.expectedSeedProjectionHash = seed.value.actual;
+}
+
+it("guards amounts used up or taken into the visitor's hands", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, identity, sql } = await visitorFixture(
+      fixture,
+      "sight",
+      undefined,
+      true,
+      configure,
+    );
+    const change = (key: string, action: object) =>
+      submit(key, { action }, null, identity, "visitor.commons");
+    const guarded = async (key: string, action: object) => {
+      const result = await change(key, action);
+      expect(result.value).toEqual({
+        status: "refused",
+        refusal: {
+          code: "guarded",
+          reason: "The owner is here and guarding their belongings.",
+          path: "payload",
+        },
+      });
+      expect(result.events).toEqual([]);
+    };
+    await submit("join");
+    expect((await submit("first", { kind: "pickup", objectId }, 0n)).value).toMatchObject({
+      status: "committed",
+    });
+    await guarded("make", { kind: "amount-make", recipeId: "saw", times: 1 });
+    const part = await change("divide", { kind: "amount-divide", objectId, quantity: 4 });
+    expect(part.value).toMatchObject({ status: "committed", made: expect.any(String) });
+    const withObjectId = (part.value as unknown as { made: string }).made;
+    const revision = BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
+    expect((await submit("drop", { kind: "drop", objectId }, revision)).value).toMatchObject({
+      status: "committed",
+    });
+    await guarded("combine", { kind: "amount-join", objectId, withObjectId });
+  });
+});
