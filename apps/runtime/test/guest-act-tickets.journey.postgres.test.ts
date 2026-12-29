@@ -26,6 +26,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       await act("visitor.join", { name: "Ada" }, PERSON);
       await act("visitor.join", { name: "Bo" });
       const submitted: number[] = [];
+      let commandBytes = "";
       const shared = sharedPlay(
         {
           retrySecret: crypto.randomUUID(),
@@ -35,6 +36,8 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
             destination: async () => ({ ...scope }),
           },
           runtime: async (request) => {
+            if (new URL(request.url).pathname === "/v1/runtime/commands")
+              commandBytes = await request.clone().text();
             const response = await town.fetch(request);
             if (new URL(request.url).pathname === "/v1/runtime/commands")
               submitted.push(response.status);
@@ -46,9 +49,21 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       );
       // A new act with its own field name and no knowledge of personal details.
       definePlayedAct("announce", {
-        properties: { notice: text },
-        optional: [],
-        run: (play, { token, notice }) => play.act(String(token), "say", { text: notice }),
+        properties: { notice: text, via: text },
+        optional: ["via"],
+        async run(play, { token, notice, via }) {
+          const sender = String(token);
+          if (via === "command")
+            return { outcome: await play.command(sender, { ...scope }, "say", { text: notice }) };
+          // Replay the exact bytes the runtime held on the first attempt.
+          if (via === "submit") return { outcome: await play.submit(sender, commandBytes) };
+          if (via === "required") {
+            const receipt = await play.required("runtime", "/v1/runtime/commands", sender, commandBytes);
+            const { value } = decodeCanonicalNode(receipt) as { value: unknown };
+            return { outcome: value };
+          }
+          return play.act(sender, "say", { text: notice });
+        },
       });
       onTestFinished(() => {
         if (playedActs instanceof Map) playedActs.delete("announce");
@@ -120,6 +135,15 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         await clear("shared_" + kind, { text: phone }, "correction");
       }
       await clear("play_act", { action: { kind: "announce", notice: phone } }, "correction");
+      for (const via of ["required", "command", "submit"]) {
+        submitted.length = 0;
+        const action = { kind: "announce", notice: phone };
+        const held = await play("play_act", { action });
+        expect(held).toMatchObject({ code: "personal-details", confirmation: expect.any(String) });
+        expect(await play("play_act", { action: { ...action, via } }, held.confirmation), via)
+          .toMatchObject({ status: "committed" });
+        expect(submitted, via).toEqual([422, 200]);
+      }
       for (const [kind, act] of playedActs)
         expect(act.properties, kind).not.toHaveProperty("ticket");
       const say = (text: string) => play("play_act", { action: { kind: "say", text } });
@@ -129,7 +153,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         await town.sql(
           `SELECT payload->>'kind', count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'text'='${phone}' GROUP BY 1 ORDER BY 1`,
         ),
-      ).toBe("emote|2\nsay|4\nwhisper|1");
+      ).toBe("emote|2\nsay|7\nwhisper|1");
     },
     {
       referenceModel: true,
