@@ -148,14 +148,12 @@ BEGIN
      WHERE i.tenant_id = t AND i.world_id = kept.world_id AND i.digest = words
   ) THEN RETURN; END IF;
   IF invited.kind = 'play' THEN
-    -- Leaving for good affects only that player. Others can still use the outstanding invitation.
-    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
-      AND m.principal_id = person AND 'player-left' = ANY (m.roles) AND m.banned_at IS NULL
-      AND m.revoked_at < invited.issued_at;
-    -- Only a fresh invitation to play lifts a removal. Other bans remain in force.
+    -- Removal clears invitations. Someone who left for good needs a later invitation,
+    -- even though others may still use the outstanding one. Other bans stay in force.
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
-      AND m.banned_at IS NOT NULL AND 'player-removed' = ANY (m.roles);
+      AND m.banned_at IS NOT NULL AND ('player-removed' = ANY (m.roles)
+        OR ('player-left' = ANY (m.roles) AND m.revoked_at < invited.issued_at));
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
       AND clockgrove.membership_in_force(m);
@@ -418,7 +416,7 @@ BEGIN
     FOR UPDATE OF m;
   IF NOT FOUND THEN RETURN false; END IF;
   IF departing THEN
-    UPDATE clockgrove.world_memberships m SET revoked_at=clock_timestamp(),
+    UPDATE clockgrove.world_memberships m SET revoked_at=clock_timestamp(), banned_at=statement_timestamp(),
            roles=array_append(m.roles,'player-left')
       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id)=(t,w,tl,person)
         AND clockgrove.membership_in_force(m);
