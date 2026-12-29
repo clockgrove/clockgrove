@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 27
+// test-seconds: 36
 // test-claim: Only the town owner follows durable private starts, endings and idle periods, and each new start exports one town count.
 // test-reason: Exercises MCP push and poll across real play, undo and more private births than an inspection page.
 import { decodeBrowserScope, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -125,8 +125,12 @@ it("follows private play once across undo, resumed delivery and a full town", as
   await starts.cancel();
   const push = await subscribe("won", won, "push");
   const winId = await read(push, scope, new Date(whenWon).toISOString());
+  // Advancing the iterator acknowledges the event and releases its SDK checkpoint.
+  const pending = push[Symbol.asyncIterator]().next();
+  expect(push.cursor).not.toBe(won);
   const resume = push.cursor;
   await push.cancel();
+  expect((await pending).done).toBe(true);
   const losses = await subscribe("ended", ended);
   await read(losses, other, new Date(whenEnded).toISOString());
   await losses.cancel();

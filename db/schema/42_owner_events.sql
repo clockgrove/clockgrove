@@ -49,7 +49,8 @@ BEGIN
     ) THEN 'won' ELSE 'ended' END;
   ELSIF TG_TABLE_NAME='authority_decisions' THEN
     observed := NEW.decided_at;
-  ELSIF TG_TABLE_NAME='world_memberships' THEN
+  ELSIF event_kind='join' THEN
+    event_kind := 'idle';
     observed := NEW.committed_at;
   ELSIF TG_TABLE_NAME='member_feed_cursors' THEN
     IF NOT EXISTS (SELECT FROM clockgrove.world_memberships m
@@ -87,8 +88,9 @@ CREATE TRIGGER owner_ending AFTER INSERT ON clockgrove.journal_events
   FOR EACH ROW WHEN (NEW.event_type='visitor.commons' AND NEW.payload#>>'{fact,action}'='game-ended')
   EXECUTE FUNCTION clockgrove.record_owner_event('ending');
 CREATE TRIGGER owner_join AFTER INSERT OR UPDATE OF committed_at ON clockgrove.world_memberships
-  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles)))
-  EXECUTE FUNCTION clockgrove.record_owner_event('idle');
+  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
+    AND NEW.revoked_at IS NULL AND NEW.banned_at IS NULL AND NEW.committed_at<=statement_timestamp())
+  EXECUTE FUNCTION clockgrove.record_owner_event('join');
 CREATE TRIGGER owner_visit AFTER INSERT OR UPDATE OF guest_seen_at ON clockgrove.member_feed_cursors
   FOR EACH ROW WHEN (NEW.guest_seen_at IS NOT NULL)
   EXECUTE FUNCTION clockgrove.record_owner_event('idle');

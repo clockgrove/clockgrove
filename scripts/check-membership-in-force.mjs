@@ -122,6 +122,14 @@ export const BANS = new Map([
 // function's body cannot change without this list changing, under review. A failure prints the
 // statement's digest.
 export const PINNED = new Map([
+  [
+    "8a4315c74b314901bf556611a1a99600",
+    "owner_join observes only current non-actor command memberships on entry.",
+  ],
+  [
+    "84f1ddc79a99232d97c1e40177182805",
+    "record_owner_event takes the joining child scope and commit time. Its guest visit read checks membership_in_force.",
+  ],
   ["47540bb7823334a68d0a8371fcbbbd9e", "CREATE TABLE: its columns and the ban-revokes CHECK"],
   ["b40ea0051dd5ad2f5b9fb70075b22b6c", "ALTER TABLE … FORCE ROW LEVEL SECURITY"],
   ["d6e52d9b6e756405a6c6d8486b0fff08", "ALTER TABLE … ENABLE ROW LEVEL SECURITY"],

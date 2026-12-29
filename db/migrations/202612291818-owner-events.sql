@@ -49,7 +49,8 @@ BEGIN
     ) THEN 'won' ELSE 'ended' END;
   ELSIF TG_TABLE_NAME='authority_decisions' THEN
     observed := NEW.decided_at;
-  ELSIF TG_TABLE_NAME='world_memberships' THEN
+  ELSIF event_kind='join' THEN
+    event_kind := 'idle';
     observed := NEW.committed_at;
   ELSIF TG_TABLE_NAME='member_feed_cursors' THEN
     IF NOT EXISTS (SELECT FROM clockgrove.world_memberships m
@@ -87,8 +88,9 @@ CREATE TRIGGER owner_ending AFTER INSERT ON clockgrove.journal_events
   FOR EACH ROW WHEN (NEW.event_type='visitor.commons' AND NEW.payload#>>'{fact,action}'='game-ended')
   EXECUTE FUNCTION clockgrove.record_owner_event('ending');
 CREATE TRIGGER owner_join AFTER INSERT OR UPDATE OF committed_at ON clockgrove.world_memberships
-  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles)))
-  EXECUTE FUNCTION clockgrove.record_owner_event('idle');
+  FOR EACH ROW WHEN ('runtime:world-command'=ANY(NEW.grants) AND NOT ('actor'=ANY(NEW.roles))
+    AND NEW.revoked_at IS NULL AND NEW.banned_at IS NULL AND NEW.committed_at<=statement_timestamp())
+  EXECUTE FUNCTION clockgrove.record_owner_event('join');
 CREATE TRIGGER owner_visit AFTER INSERT OR UPDATE OF guest_seen_at ON clockgrove.member_feed_cursors
   FOR EACH ROW WHEN (NEW.guest_seen_at IS NOT NULL)
   EXECUTE FUNCTION clockgrove.record_owner_event('idle');
@@ -134,3 +136,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.owner_event_page(text,text,text,text,text,bigint,bigint,bigint,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.owner_event_page(text,text,text,text,text,bigint,bigint,bigint,integer) TO clockgrove_runtime;
+
+-- Subscriptions start live, including idle deadlines still ahead for existing worlds.
+INSERT INTO clockgrove_birth.owner_events(tenant_id,town,world_id,timeline_id,kind,at_ms)
+  SELECT k.tenant_id,k.town_world_id,k.world_id,l.timeline_id,'idle',
+      floor(extract(epoch FROM greatest(w.created_at, (
+        SELECT max(greatest(m.committed_at,c.guest_seen_at))
+          FROM clockgrove.world_memberships m
+          LEFT JOIN clockgrove.member_feed_cursors c USING (tenant_id,world_id,timeline_id,principal_id)
+         WHERE m.tenant_id=k.tenant_id AND m.world_id=k.world_id AND m.timeline_id=l.timeline_id
+           AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+      ), (
+        SELECT max(d.decided_at) FROM clockgrove.authority_decisions d
+         WHERE d.tenant_id=k.tenant_id AND d.world_id=k.world_id AND d.timeline_id=l.timeline_id
+           AND d.outcome='allow' AND d.inputs->>'principalId' NOT LIKE 'system:%'
+           AND NOT (d.inputs->'roles' ? 'actor')
+      )))*1000)::bigint
+    FROM clockgrove_birth.kept_worlds k
+    JOIN clockgrove.worlds w USING (tenant_id,world_id)
+    JOIN clockgrove.timelines l USING (tenant_id,world_id)
+    WHERE k.town_world_id IS NOT NULL AND NOT k.surrendered AND w.lifecycle_status='ready'
+      AND l.kind='live' AND l.state='active';
