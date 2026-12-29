@@ -109,7 +109,7 @@ BEGIN
           personas=ARRAY(SELECT DISTINCT id FROM unnest(prior.personas || visitors) id ORDER BY id)
       WHERE tenant_id=t AND dispatch=prior.dispatch;
   END IF;
-  RETURN NEXT;
+  RETURN QUERY SELECT status, result, failure_reason;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,bigint,bigint,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,bigint,bigint,jsonb) TO clockgrove_runtime;
