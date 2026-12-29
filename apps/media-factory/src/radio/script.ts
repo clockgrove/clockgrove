@@ -2,11 +2,12 @@
 // says these lines and nothing else, so it says nothing the words don't.
 import type { LookRadio, LookVoice } from "../picture/look.js";
 import type { Maker, MixPart, SpeechLine } from "../ports.js";
-import type { HeardTurn } from "./turn.js";
+import type { HeardTurn, TurnLine } from "./turn.js";
 
 export const NARRATOR = "Narrator";
 
 export interface ScriptLine extends SpeechLine {
+  readonly doorSound?: TurnLine["doorSound"];
   /** A standing sound this line tells stopping or starting, as `heard` names and places it. */
   readonly change?: {
     readonly sound: string;
@@ -88,7 +89,7 @@ export function scriptOf(
   maxSpeechBytes: Maker["maxSpeechBytes"],
 ): ScriptLine[] | "budget" {
   const script: ScriptLine[] = [];
-  for (const { text, speaker, change } of turn.lines) {
+  for (const { text, speaker, change, doorSound } of turn.lines) {
     const voice =
       speaker === undefined
         ? radio.narrator
@@ -106,6 +107,7 @@ export function scriptOf(
         voice: { model: voice.model, id: voice.id },
         ...(delivery === undefined ? {} : { delivery }),
         words,
+        ...(piece === 0 && doorSound && { doorSound }),
         ...(change?.sound === undefined || piece > 0
           ? {}
           : { change: { ...change, sound: change.sound } }),
