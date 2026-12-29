@@ -42,7 +42,7 @@ export function visitorAttempts(
         latest,
       ],
     );
-    return rows.reverse() as {
+    return rows.toReversed() as {
       words: string;
       interpretation: Readonly<Record<string, string | number>>;
     }[];

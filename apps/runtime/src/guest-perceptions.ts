@@ -104,7 +104,12 @@ export type GuestPerceptionQuery =
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number; readonly before?: number; readonly at?: string };
+  | {
+      readonly latest: number;
+      readonly attempts?: true;
+      readonly before?: number;
+      readonly at?: string;
+    };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -393,7 +398,7 @@ export async function readGuestPerceptions(
   }
   if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
   const attempts =
-    page && !page.at && page.before === undefined && !isWorldWatcher(context)
+    page?.attempts && !isWorldWatcher(context)
       ? await visitorAttempts(client, authorization, place, page.latest)
       : [];
   let opening =

@@ -417,7 +417,7 @@ export function settleVisitorReferee(
   const { request } = prepared;
   const { state } = current;
   let { pair } = prepared;
-  let operands: VisitorRefereePair | undefined;
+  let operands: (Offer & VisitorRefereePair) | undefined;
   const evidence: RefereeEvidence = {
     ...askedOf(prepared, reply),
     ...(pair && { pair }),
@@ -543,7 +543,7 @@ export function settleVisitorReferee(
       return notOffered();
     }
     pair = { toolId: tool.objectId, targetId: target.objectId };
-    operands = { toolId: tool.id, targetId: target.id };
+    operands = { ...selected, toolId: tool.id, targetId: target.id };
     evidence.pair = pair;
     proposal = effect;
   }
@@ -571,17 +571,8 @@ export function settleVisitorReferee(
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
-    evidence: operands
-      ? {
-          ...evidence,
-          interpreted: {
-            kind: lost ? "strike" : "mark",
-            ...operands,
-            ...(!lost && { grade: condition!.mark! }),
-          },
-        }
-      : evidence,
-    ...(operands && { operands }),
+    evidence: operands ? { ...evidence, interpreted: operands } : evidence,
+    ...(operands && { publicTargetId: operands.targetId, publicToolId: operands.toolId }),
     outcome: {
       changed: true,
       reason: transition.killed
@@ -950,8 +941,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           receipt: {
             ...("operands" in settled &&
               settled.operands && {
-                refereeTargetId: settled.operands.targetId,
-                refereeToolId: settled.operands.toolId,
+                refereeTargetId: settled.publicTargetId,
+                refereeToolId: settled.publicToolId,
               }),
             ...(transition?.lost && { lost: transition.lost }),
           },

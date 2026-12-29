@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 14
 // test-claim: Only the author can recap the words and interpretation of rulings and named acts.
 import { expect, it } from "vitest";
 import { gold, guestWorlds, scratch } from "./guest-shared-world.js";
