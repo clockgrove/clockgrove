@@ -367,19 +367,23 @@ it("fills a cracked purse like a whole one without fire or water", async () => {
     made("coins", "coin", 2),
   ]);
   expect(world.state().elements).toBeUndefined();
-  expect(world.join("coins", "purse").ok).toBe(true);
+  const fill = () => {
+    const joined = world.join("coins", "purse");
+    if (!joined.ok) throw new Error(joined.reason);
+    expect(findEntity(joined.state.entities, "coins")?.resource?.quantity).toBe(1);
+    const purse = findEntity(joined.state.entities, "purse");
+    expect(purse?.resource).toEqual({ kind: "coin", quantity: 3, capacity: 3 });
+    return purse;
+  };
+  expect(fill()?.damage).toBeUndefined();
   world.act({ kind: "pickup", objectId: id("purse") });
   expect(world.act({ kind: "drop", objectId: id("purse") })).toMatchObject([{ to: "cracked" }]);
-  const joined = world.join("coins", "purse");
-  if (!joined.ok) throw new Error(joined.reason);
-  expect(findEntity(joined.state.entities, "purse")).toMatchObject({
-    damage: { step: "cracked" },
-    resource: { kind: "coin", quantity: 3, capacity: 3 },
-  });
-  expect(findEntity(joined.state.entities, "coins")?.resource?.quantity).toBe(1);
+  expect(fill()?.damage?.step).toBe("cracked");
   const split = world.divide("purse");
   if (!split.ok) throw new Error(split.reason);
-  expect(split.state.entities.find((t) => t.partOf === "purse")?.damage).toBeUndefined();
+  const coin = split.state.entities.find((t) => t.partOf === "purse");
+  expect(coin?.resource).toEqual({ kind: "coin", quantity: 1 });
+  expect(coin?.damage).toBeUndefined();
 });
 
 it("weighs a hundred stones the same in a group as apart", async () => {
