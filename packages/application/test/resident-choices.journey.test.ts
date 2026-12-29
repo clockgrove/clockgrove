@@ -4,6 +4,8 @@
 import { expect, it } from "vitest";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { living } from "./living-lighthouse.js";
 
 const actorId = "beacon.master";
@@ -18,8 +20,16 @@ async function table(
   privateWorld = false,
 ) {
   const menus: string[][] = [];
+  const room = await chairSource({ visitors: { maximum: 2 } });
+  if(acts.includes("say")){
+    const path="actors/pilot.json";
+    const pilot=decodeResource(room.resources[path]!,path) as Json;
+    pilot.placement.space.id="beacon.hall";
+    room.resources[path]=encodeResource(pilot);
+    room.manifest.actors.find((a:Json)=>a.path===path).sha256=await sha256Hex(room.resources[path]);
+  }
   const source = await editVisitorPolicy(
-    await chairSource({ visitors: { maximum: 2 } }),
+    room,
     (policy) => ({
       ...policy,
       games: [
