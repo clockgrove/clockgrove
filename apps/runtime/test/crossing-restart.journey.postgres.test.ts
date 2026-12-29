@@ -98,13 +98,13 @@ for (const hosted of [false, true])
         }
       };
       await resume(async () => {
-        await expect.poll(() => sql(arrivals), { timeout: 10_000 }).toBe("1/1");
+        await expect.poll(() => sql(arrivals)).toBe("1/1");
         await expect.poll(status).toBe("delivered/false");
       });
       await sql(`DROP TRIGGER hold_ack ON clockgrove.event_dispatches;
       UPDATE clockgrove.event_dispatches SET next_attempt_at=now() WHERE ${departure}`);
       await resume(async () => {
-        await expect.poll(status, { timeout: 10_000 }).toBe("delivered/true");
+        await expect.poll(status).toBe("delivered/true");
       });
       expect(await sql(arrivals)).toBe("1/1");
     });
