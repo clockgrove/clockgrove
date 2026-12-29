@@ -2225,6 +2225,10 @@ export async function readScenePerceptions(
         before.visitors?.some((v) => v.personaId === actingPersona && v.spaceId === spaceId) &&
         (await bodySensesOf()).includes("hearing") &&
         (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
+      const anonymousLatch = () => {
+        const target = visitors && unseenDoorTarget(event, visitors, spaceId);
+        return anonymousDoorResolver(door && target && doorSoundKey(door, target));
+      };
       const projectHandling = async () => {
         const actor = actingPersona;
         if (!visitors || !actor || !(await sees())) return;
@@ -2299,7 +2303,12 @@ export async function readScenePerceptions(
             protocolVersion: 1,
             type: "perception",
             cursor: position(event.partitionSequence),
-            resolverVersion: audible && act && door ? doorResolvers[door] : "visitor-handling@1",
+            resolverVersion:
+              audible && act && door
+                ? act.targetId || act.exit
+                  ? doorResolvers[door]
+                  : anonymousLatch()
+                : "visitor-handling@1",
             reasonCode: "space-contents",
             modality: "sight",
             simulationTime: event.simulationTime,
@@ -2315,13 +2324,12 @@ export async function readScenePerceptions(
       };
       // Thing history already recorded the break. Still project its physical notices below.
       const described = !change && (await projectHandling());
-      if (audible && !described && !change && door && door !== "force") {
-        const target = visitors && unseenDoorTarget(event, visitors, spaceId);
+      if (audible && !described && !change && door !== "force") {
         await emit(event.partitionSequence, event, "sound", {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
-          resolverVersion: anonymousDoorResolver(target && doorSoundKey(door, target)),
+          resolverVersion: anonymousLatch(),
           reasonCode: "space-contents",
           modality: "sound",
           simulationTime: event.simulationTime,
