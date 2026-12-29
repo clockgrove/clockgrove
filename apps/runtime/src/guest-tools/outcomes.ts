@@ -20,7 +20,11 @@ export function performedOf(command: GuestCommand | undefined, sent: SentCommand
   return performedFromReceipt(command, sent, receipts.get(outcome) ?? {});
 }
 
-export function performedFromReceipt(command: GuestCommand | undefined, sent: SentCommand, receipt: Fields) {
+export function performedFromReceipt(
+  command: GuestCommand | undefined,
+  sent: SentCommand,
+  receipt: Fields,
+) {
   if (!command) return;
   const underlying = command.underlying?.(sent, receipt);
   if (underlying)

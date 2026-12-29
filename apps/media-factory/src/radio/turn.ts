@@ -212,17 +212,24 @@ function worldTurn(
   if (place.name.trim() === "") return "nothing";
   const dark = darkPlace(place);
   function impact(id: string) {
-    return dark ? [{id, name: "Something"}] : loose.filter(thing => thing.id === id);
+    return dark ? [{ id, name: "Something" }] : loose.filter((thing) => thing.id === id);
   }
   const door = (act: WorldTurnRecord["performed"]) =>
-    act?.kind === "fasten" || act?.kind === "unfasten" || act?.kind === "force" || act?.kind === "bar";
-  const completed = (turn.completed ?? []).map(performed => ({
-    performed, moved: performed.kind === "move", door: door(performed),
+    act?.kind === "fasten" ||
+    act?.kind === "unfasten" ||
+    act?.kind === "force" ||
+    act?.kind === "bar";
+  const completed = (turn.completed ?? []).map((performed) => ({
+    performed,
+    moved: performed.kind === "move",
+    door: door(performed),
     dropped: performed.kind === "drop" ? impact(performed.target) : [],
   }));
-  const walked = completed.some(act => act.moved);
-  const moved = walked ||
-    turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
+  const walked = completed.some((act) => act.moved);
+  const moved =
+    walked ||
+    turn.performed?.kind === "move" ||
+    (before !== undefined && before.place.id !== place.id);
   return {
     moment: ["world", turn, before],
     place: place.name,

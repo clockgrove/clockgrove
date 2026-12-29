@@ -206,7 +206,8 @@ export async function readWaitedActs(
       act: text(row, "act"),
       takes: BigInt(text(row, "takes")),
       ...(settled && { settled }),
-      ...(row.status === "committed" && row.command_bytes instanceof Uint8Array && { commandBytes: row.command_bytes }),
+      ...(row.status === "committed" &&
+        row.command_bytes instanceof Uint8Array && { commandBytes: row.command_bytes }),
     };
   });
 }

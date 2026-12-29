@@ -24,20 +24,20 @@ import {
 
 const fields = fieldsAt("worldTurn");
 const decodePerformed = fields({
-      kind: choice(
-        "move",
-        "pickup",
-        "put",
-        "light",
-        "extinguish",
-        "drop",
-        "fasten",
-        "unfasten",
-        "force",
-        "bar",
-      ),
-      target: string,
-    });
+  kind: choice(
+    "move",
+    "pickup",
+    "put",
+    "light",
+    "extinguish",
+    "drop",
+    "fasten",
+    "unfasten",
+    "force",
+    "bar",
+  ),
+  target: string,
+});
 const soundChange = choice("sound-stopped", "sound-returned");
 
 /** Decodes the named fields and leaves out any other: a look carries more than a client needs. */
@@ -395,11 +395,19 @@ export function worldTurnRecord(
   if (before !== undefined)
     for (const [eventId, line] of changes)
       if (!earlier.has(eventId) && !cited.has(eventId)) lines.push(line);
-  const previous = new Set(before?.look.acts?.filter(act => act.status === "committed").map(act => act.commandId));
-  const completed = look.withoutHearing ? [] : (look.acts ?? []).flatMap(act =>
-    act.status === "committed" && act.performed && !previous.has(act.commandId) &&
-    !(command?.result.status === "committed" && command.result.commandId === act.commandId)
-      ? [act.performed] : []);
+  const previous = new Set(
+    before?.look.acts?.filter((act) => act.status === "committed").map((act) => act.commandId),
+  );
+  const completed = look.withoutHearing
+    ? []
+    : (look.acts ?? []).flatMap((act) =>
+        act.status === "committed" &&
+        act.performed &&
+        !previous.has(act.commandId) &&
+        !(command?.result.status === "committed" && command.result.commandId === act.commandId)
+          ? [act.performed]
+          : [],
+      );
   const performed = look.withoutHearing ? undefined : performedAct(command, look.spaceId);
   return {
     ...(performed && { performed }),

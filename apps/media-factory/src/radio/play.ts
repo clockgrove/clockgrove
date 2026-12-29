@@ -220,61 +220,61 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
     });
   const floor = turn.dark && turn.placeId ? radio.places.get(turn.placeId)?.floor : place?.floor;
   for (const action of [...(turn.completed ?? []), turn]) {
-  const act = action.performed;
-  const effect =
-    act?.kind === "move"
-      ? radio.ways.get(act.target)
-      : act && radio.acts.get(act.kind)?.get(act.target);
-  if (effect !== undefined && effect !== null) {
-    wants.push({
-      key: effect,
-      kind: "sound-effect",
-      prompt: keyWords(effect),
-      name: act?.kind === "move" ? "Movement." : `${keyWords(effect)}.`,
-      role: "effect",
-      from: 0,
-    });
-  } else if (action.moved && effect === undefined) {
-    const surface = turn.fromDark ? undefined : floor;
-    const key =
-      turn.dark || turn.fromDark
-        ? "footsteps.dark"
-        : surface === undefined
-          ? "footsteps"
-          : `footsteps.${surface}`;
-    wants.push({
-      key,
-      kind: "sound-effect",
-      prompt: `footsteps${surface === undefined ? "" : ` on ${surface}`}`,
-      name: "Footsteps.",
-      role: "effect",
-      from: 0,
-    });
-  }
-  if (action.door && effect === undefined)
-    wants.push({
-      key: "door",
-      kind: "sound-effect",
-      prompt: "a door",
-      name: "A door.",
-      role: "effect",
-      from: 0,
-    });
-  if (floor !== undefined) {
-    for (const thing of action.dropped) {
-      if (act?.kind === "drop" && act.target === thing.id && effect !== undefined) continue;
-      const material = radio.things.get(thing.id);
-      if (material === undefined) continue;
+    const act = action.performed;
+    const effect =
+      act?.kind === "move"
+        ? radio.ways.get(act.target)
+        : act && radio.acts.get(act.kind)?.get(act.target);
+    if (effect !== undefined && effect !== null) {
       wants.push({
-        key: `drop.${material}.${floor}`,
+        key: effect,
         kind: "sound-effect",
-        prompt: `something made of ${keyWords(material)} dropped on a ${keyWords(floor)} floor`,
-        name: `${thing.name} falls on the ${keyWords(floor)} floor.`,
+        prompt: keyWords(effect),
+        name: act?.kind === "move" ? "Movement." : `${keyWords(effect)}.`,
+        role: "effect",
+        from: 0,
+      });
+    } else if (action.moved && effect === undefined) {
+      const surface = turn.fromDark ? undefined : floor;
+      const key =
+        turn.dark || turn.fromDark
+          ? "footsteps.dark"
+          : surface === undefined
+            ? "footsteps"
+            : `footsteps.${surface}`;
+      wants.push({
+        key,
+        kind: "sound-effect",
+        prompt: `footsteps${surface === undefined ? "" : ` on ${surface}`}`,
+        name: "Footsteps.",
         role: "effect",
         from: 0,
       });
     }
-  }
+    if (action.door && effect === undefined)
+      wants.push({
+        key: "door",
+        kind: "sound-effect",
+        prompt: "a door",
+        name: "A door.",
+        role: "effect",
+        from: 0,
+      });
+    if (floor !== undefined) {
+      for (const thing of action.dropped) {
+        if (act?.kind === "drop" && act.target === thing.id && effect !== undefined) continue;
+        const material = radio.things.get(thing.id);
+        if (material === undefined) continue;
+        wants.push({
+          key: `drop.${material}.${floor}`,
+          kind: "sound-effect",
+          prompt: `something made of ${keyWords(material)} dropped on a ${keyWords(floor)} floor`,
+          name: `${thing.name} falls on the ${keyWords(floor)} floor.`,
+          role: "effect",
+          from: 0,
+        });
+      }
+    }
   }
   return wants;
 }

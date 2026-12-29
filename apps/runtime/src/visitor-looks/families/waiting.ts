@@ -77,12 +77,22 @@ function newlyPerformed(one: WaitedAct, partitionId: string, after: bigint, head
   if (!one.commandBytes || !one.settled || !("outcome" in one.settled)) return;
   const { events, value } = one.settled.outcome.result;
   const event = events[0];
-  if (!event || event.partitionId !== partitionId || event.partitionSequence <= after || event.partitionSequence > head) return;
+  if (
+    !event ||
+    event.partitionId !== partitionId ||
+    event.partitionSequence <= after ||
+    event.partitionSequence > head
+  )
+    return;
   const decoded = decodeCanonicalBytes(one.commandBytes);
   if (!decoded.ok) return;
   const command = message(message(decoded.value)?.command);
   if (typeof command?.type !== "string") return;
-  return performedFromReceipt(guestCommands.get(command.type), {payload: message(command.payload), listener: undefined}, value);
+  return performedFromReceipt(
+    guestCommands.get(command.type),
+    { payload: message(command.payload), listener: undefined },
+    value,
+  );
 }
 
 export const waitingLookFamily: LookFamily<"waiting"> = {
@@ -97,10 +107,13 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
         // Where time moves with play nobody is ever still busy.
         if (clockPolicy?.time === "play") return {};
         const waited = await readWaitedActs(client, authorization, visitor);
-        const position = waited.some(one => one.commandBytes)
+        const position = waited.some((one) => one.commandBytes)
           ? await guestScenePosition(client, authorization, visitor)
           : undefined;
-        const after = [position?.looked, position?.consumed].reduce<bigint>((latest, at) => at && at > latest ? at : latest, 0n);
+        const after = [position?.looked, position?.consumed].reduce<bigint>(
+          (latest, at) => (at && at > latest ? at : latest),
+          0n,
+        );
         const busy = clockPolicy?.shared?.busy.find(
           ({ personaId }) => personaId === visitor.personaId,
         );
@@ -109,9 +122,11 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
           const { commandId, act, takes } = one;
           const settled = cameOf(one);
           if (settled) {
-            const performed = settled.status === "committed" && settled.value.visitorSpaceId === view.spaceId
-              ? newlyPerformed(one, visitor.partitionId, after, head) : undefined;
-            return { commandId, act, ...settled, ...(performed && {performed}) };
+            const performed =
+              settled.status === "committed" && settled.value.visitorSpaceId === view.spaceId
+                ? newlyPerformed(one, visitor.partitionId, after, head)
+                : undefined;
+            return { commandId, act, ...settled, ...(performed && { performed }) };
           }
           const startsAt = free.toString();
           free = (free + takes) as typeof free;
