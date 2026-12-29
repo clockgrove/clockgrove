@@ -8,6 +8,7 @@ import { type AccountEvidence, type VisitorBody, visitorKey } from "@clockgrove/
 import { isPlaced, sensesOf, visitorActLength, visitorsOf } from "@clockgrove/kernel";
 import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { admitVisitorAct } from "../visitor-command.js";
+import { admittedOrder } from "./acting.js";
 import { withGames } from "./games.js";
 import { VisitorBusyError, visitorActKind } from "./play-time.js";
 import { withRounds } from "./rounds.js";
@@ -46,18 +47,17 @@ export function previewGame(
     visitorListeners: bodies,
     holdings: {
       presentPersonas: nearby.map((v) => v.personaId),
-      possessions: state.entities.flatMap(({ objectId, heldBy }) =>
-        heldBy ? [{ objectId, holder: heldBy }] : [],
-      ),
+      possessions: visitors.held(),
     },
   };
   const { inputs } = request.authorityDecision;
-  const roles =
-    inputs.personaId === personaId
-      ? inputs.roles
-      : (locked.visitorRoles?.[visitorKey(body)] ?? []).map((role) =>
-          decodeOpaqueId(role, "RoleId"),
-        );
+  // Helpers act as themselves, with only their own roles. The caller's authority stays intact.
+  const standing =
+    inputs.personaId === personaId &&
+    inputs.worldMembershipId === worldMembershipId &&
+    inputs.principalId === principalId
+      ? undefined
+      : { visitor: identity, offset: 0, roles: locked.visitorRoles?.[visitorKey(body)] ?? [] };
   const commandId = decodeOpaqueId("hint-" + state.revision, "CommandId");
   const attribution = {
     ...request.command.attribution,
@@ -67,17 +67,12 @@ export function previewGame(
   };
   const judge = (
     type: string,
-    payload: object,
+    payload: VisitorOffer["payload"],
     inspect?: Visit["inspect"],
     warningActHash?: string,
   ) => {
     const asked = {
       ...request,
-      authorization: { ...request.authorization, principalId },
-      authorityDecision: {
-        ...request.authorityDecision,
-        inputs: { ...inputs, ...identity, roles },
-      },
       command: {
         ...request.command,
         commandId,
@@ -88,7 +83,10 @@ export function previewGame(
       },
     };
     try {
-      const admitted = admitVisitorAct(asked, installed);
+      const admitted = standing
+        ? admittedOrder({ type, payload }, installed, personaId)
+        : admitVisitorAct(asked, installed);
+      if (!admitted) return;
       const result = runVisit(
         {
           admitted,
@@ -107,7 +105,8 @@ export function previewGame(
         state,
         senses,
         undefined,
-        visitors.shared(),
+        visitors.shared() || locked.sharedWorld === true,
+        standing,
       );
       return { asked, result };
     } catch (error) {

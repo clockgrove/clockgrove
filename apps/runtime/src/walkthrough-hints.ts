@@ -89,6 +89,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
       return item ? visitorHandle(policy, item) : id;
     }),
   );
+  if (acts.has("wait")) thresholds.add(60000);
   const discover =
     conditions.has("sensed") ||
     policy.entities.some((item) => things.has(item.id) && item.discoverBy);
@@ -106,6 +107,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     conditions.has("sound-returned");
   function relevant({ act, type, payload }: VisitorOffer) {
     const { kind, objectId } = act;
+    if (kind === "wait") return false;
     if (acts.has(visitorActKind(type, payload)) || acts.has(kind)) return true;
     switch (kind) {
       case "move":
@@ -192,6 +194,9 @@ function* candidates(
       says: `wait ${minutes} minute${minutes === 1 ? "" : "s"}`,
     };
   }
+  const phase = read.sight.policy.games
+    ?.find((g) => g.id === open.game)
+    ?.turns?.phases.find((p) => p.id === open.turn?.phase);
   const hand = holdingView(read.sight.policy.holdings, state.privateHoldings, actor, []);
   const commons = (action: object, kind: string, says: string) => ({
     act: { kind },
@@ -199,6 +204,14 @@ function* candidates(
     type: "visitor.commons",
     payload: { schemaVersion: 1, action },
   });
+  if (phase?.rule === "sealed" && phase.choose?.by === "bid" && open.turn?.round) {
+    for (let bid = 0; bid <= phase.choose.most; bid++)
+      yield commons(
+        { kind: "game-choose", gameId: open.gameId, round: open.turn.round, option: String(bid) },
+        "game-choose",
+        "bid " + bid + " in secret",
+      );
+  }
   for (const piece of hand?.pieces ?? [])
     yield commons({ kind: "play", pieceId: piece.id }, "play", `play ${piece.name}`);
   for (const table of hand?.tables ?? []) {
@@ -336,11 +349,16 @@ export async function walkthroughHint(
   const actor = { ...visitor, principalId: read.authorization.principalId };
   const scope = scopeOf(game, read);
   const start = open.from ?? open.since;
+  // A hint must not be an oracle for what another seat submitted in secret.
+  if (open.sealed?.some((order) => !samePerson(order, actor))) return;
   // Even opening every door and accepting every offer cannot create a missing path.
   if (
     !config.route &&
     !open.sides &&
+    !state.place &&
+    !state.commons?.rooms?.length &&
     !game.turns &&
+    game.endings.length > 0 &&
     game.endings.every((e) => e.others !== "win" && e.when.is === "player-in")
   ) {
     const reachable = new Set<string>([sight.anchor]);
@@ -376,7 +394,7 @@ export async function walkthroughHint(
     { ...read, view, watching: false, clockPolicy: undefined },
     read,
   );
-  const nearby = new Set(await peopleHere(look));
+  const nearby = new Set<string>(await peopleHere(look));
   return withVisitorSnapshot(
     read,
     "here",
@@ -385,7 +403,10 @@ export async function walkthroughHint(
       const visited = new Set<string>();
       let remaining = config.maxAttempts;
       let uncertain =
-        (!!game.question && !open.accountHeld && !answer) || scope.conditions.has("amount");
+        (!!game.question && !open.accountHeld && !answer) ||
+        scope.conditions.has("amount") ||
+        !!game.turns?.characters?.length ||
+        !!sight.policy.fastenings?.some((f) => f.word);
       for (const at of queue) {
         const current = at.document.state;
         const playing = current.games?.open.find((g) => g.gameId === open.gameId);
