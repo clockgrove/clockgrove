@@ -48,8 +48,6 @@ const alone = [
   "test/cave-private-game.journey.postgres.test.ts",
   // Concurrent Worker startups competed with the sound command’s two-second turn deadline (#2718).
   "test/play-turn-media.journey.postgres.test.ts",
-  // Keep the paid painting turn clear of concurrent Worker startups too (#3170).
-  "test/private-world-media.journey.postgres.test.ts",
   "test/private-game-referee.journey.postgres.test.ts",
   "test/visitor-journal.journey.postgres.test.ts",
   // Competing Worker builds pushed the guest journeys' sequential visitor events past 30 s (#1766).

@@ -39,19 +39,9 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
           .map((words) => ({ kind: "thing", words })),
       ],
     });
-  const { factory, inputs, results } = recordedFactory({
-    clips: true,
-    readings: [
-      art.readings.board,
-      room(false),
-      art.readings.board,
-      room(true),
-      art.readings.board,
-      room(true),
-      room(false),
-      room(true),
-    ],
-  });
+  // The second painting reuses the reader that passed the board on the first.
+  const readings = [art.readings.board, room(false), room(true)];
+  const { factory, inputs, results } = recordedFactory({ clips: true, readings });
   // Reserve room for three paintings in a single strip.
   factory.mediaFactory.paid.limitMicrousd *= 3;
   await serve(
@@ -137,6 +127,8 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(inputs.at(-1)?.before.turn).toBe(0);
       for (const kind of ["drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
+      // The strip starts its own board check outside the scene shelf.
+      readings.push(art.readings.board, room(true), room(false), room(true));
       const panels = await collect("strip");
       expect(panels.content[1]?.type, JSON.stringify(results.at(-1))).toBe("image");
       const strip = await collect("strip", true);
