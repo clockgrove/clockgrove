@@ -27,7 +27,7 @@ import {
   type RuntimeEnvironment,
 } from "../src/cloudflare-entry.js";
 import { poster } from "./guest-shared-world.js";
-import { growersModel, serving } from "./wickerfold-world.js";
+import { growerContext, growersModel, serving } from "./wickerfold-world.js";
 import { connectionString } from "./world-fixture.js";
 
 it("keeps the opening behind the witness and the owner's inspectors", async ({
@@ -71,8 +71,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
   expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
   let memories: string[] = [];
   const model = await growersModel((_asked, prompt) => {
-    const [, { content }] = JSON.parse(prompt);
-    const { untrusted } = JSON.parse(content[0].text.split("\n", 1)[0]);
+    const { untrusted } = growerContext(prompt);
     memories = untrusted
       .filter((r: { key?: string }) => r.key)
       .map((r: { text: string }) => r.text);

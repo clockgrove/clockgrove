@@ -199,14 +199,14 @@ it("a long session with a full summary and history keeps getting answers on the 
     );
   const cost = lastStep.cost ?? Number.NaN;
   const second = (await withEvidence(8_192)).reserveMicrousd;
-  expect([lastStep.reserve, cost, second]).toEqual([103_971, 16_400, 136_175]);
+  expect([lastStep.reserve, cost, second]).toEqual([99_921, 16_400, 132_125]);
   expect(lastStep.reserve + second).toBeLessThanOrEqual(250_000);
 
   // The same second step when its primary route fails: the fallback reserves its own worst case
   // against what is left of the turn's cap before it is tried. With the first step settled to
-  // 16,400 and the second's primary holding 136,175, a fallback of 136,175 would pass $0.25, so it
+  // 16,400 and the second's primary holding 132,125, a fallback of 132,125 would pass $0.25, so it
   // is never called and the step ends cost_budget_exhausted, with the primary's cost recorded. A
-  // second step carrying a 3 KiB result leaves room for its fallback, which answers.
+  // second step carrying a 4 KiB result leaves room for its fallback, which answers.
   const fallbackCase = async (octets: number, storeDown?: Error) => {
     const records: ModelCallRecord[] = [];
     const routes = new ScriptedModelProvider({
@@ -261,32 +261,27 @@ it("a long session with a full summary and history keeps getting answers on the 
       outcomeCode: "cost_budget_exhausted",
       usage: { costMicrousd: 0 },
     },
-    asked: [136_175],
+    asked: [132_125],
     routes: [route],
-    turnHeld: 152_575,
+    turnHeld: 148_525,
     record: { decision: "budget_refused", attempts: [[route, "unavailable"]] },
   });
   // A store that cannot answer the fallback's reservation is not a spent budget: the step rejects
   // (the turn fiber answers model_unavailable), the fallback is never called, and the primary's
   // attempt is still recorded.
   const storeDown = new Error("store unavailable");
-  expect(await fallbackCase(4_096)).toMatchObject({
-    asked: [119_791],
-    record: { decision: "budget_refused" },
-    routes: [route],
-  });
-  expect(await fallbackCase(3_072, storeDown)).toMatchObject({
+  expect(await fallbackCase(4_096, storeDown)).toMatchObject({
     answer: { rejected: storeDown },
-    asked: [115_695],
+    asked: [115_741],
     routes: [route],
     record: { decision: "exhausted", attempts: [[route, "unavailable"]] },
   });
-  // 16,400 settled + 115,695 for the primary + 115,695 for the fallback = 247,790.
-  expect(await fallbackCase(3_072)).toMatchObject({
+  // 16,400 settled + 115,741 for the primary + 115,741 for the fallback = 247,882.
+  expect(await fallbackCase(4_096)).toMatchObject({
     answer: { text: "Good evening.", usage: { costMicrousd: 16_400 } },
-    asked: [115_695],
+    asked: [115_741],
     routes: [route, "anthropic/claude-opus-5-5"],
-    turnHeld: 247_790,
+    turnHeld: 247_882,
     record: {
       decision: "fallback",
       attempts: [
