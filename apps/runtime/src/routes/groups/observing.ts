@@ -162,6 +162,7 @@ async function observeScene(
                   ? await reader.dayFeed?.(scope, day, context).then(encodeWorldDayFeed)
                   : await reader.observe(scope, context);
     if (scene === undefined) return refusal(note, "inspector_unavailable", 503);
+    await server.bindings.privateWorlds?.read?.(context);
     note.outcome = "read";
     return jsonResponse(scene);
   } catch (error) {

@@ -84,8 +84,9 @@ it.for(["with hearing", "without hearing"])(title, async (senses, { onTestFinish
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
-    const win = { result: "win", score: 1 };
-    const ended = [{ ending: "quiet", players: [win, win] }];
+    // Both win, but the point is Bo's, who stopped the sound. Ada only heard it stop.
+    const players = [0, 1].map((score) => ({ result: "win", score }));
+    const ended = [{ ending: "quiet", players }];
     const tokens = await serve("provision", async (_world, call) => {
       const ada = (await call("play_start")).value;
       const bo = (await call("play_join", { invitation: ada.invitation })).value;

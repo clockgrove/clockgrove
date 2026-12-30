@@ -12,6 +12,9 @@ export type HistoryRequest =
 
 /** Only the in-process play adapter can attach a receipt to a runtime request. */
 export const historyRequests = new WeakMap<Request, HistoryRequest>();
+export const deletionReads = new WeakSet<Request>();
+// A place can redirect the read to the home partition, copying its context along the way.
+export const deletionReceipt = Symbol("deletion receipt");
 
 export async function playerHistory(
   client: PostgreSqlClient,

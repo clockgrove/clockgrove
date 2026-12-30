@@ -686,6 +686,19 @@ export function openGameStore(db: GameSql, now: () => number) {
         JSON.stringify(position),
       );
     },
+    /** Living keys start with their world digest. A living pass already names its destination. */
+    retireWorlds(digests: string[], belongs: (subject: string) => boolean) {
+      passAccess(() => {
+        for (const digest of digests) {
+          db.query("DELETE FROM guest_actions WHERE owner GLOB ?", digest + ":*");
+        }
+        // The only candidates are unused living passes from the last ten minutes.
+        for (const row of db.query(
+          "SELECT subject, digest FROM guest_passes WHERE game_id IS NULL",
+        ))
+          if (belongs(String(row.subject))) forgetPass(String(row.digest));
+      });
+    },
     plays: (viewer: string) => access(() => !!plays(viewer)),
     /**
      * Retires expired games, their calls and call audits with them, and answers when the next
@@ -796,6 +809,8 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (row && String(row.request) !== request) return { state: "reused" };
         if (row && row.answer !== null) return { state: "answer", answer: String(row.answer) };
         if ("answer" in step) {
+          // Expiry can remove a claim while its caller is away.
+          if (!row) return { state: "free" };
           answerGuestAction(owner, key, request, step.answer, time);
           return { state: "answer", answer: step.answer };
         }
