@@ -4,7 +4,7 @@ import {
   type PackMedia,
   type WorldPackIssue,
 } from "@clockgrove/world-pack-sdk";
-import { runScenario } from "../src/index.js";
+import { runScenario } from "../src/scenario/index.js";
 import { packPorts, ports } from "./ports.js";
 
 /**

@@ -12,6 +12,8 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
+import type { Decode } from "./decode.js";
+import { livingCode } from "./living-refusals.js";
 
 /** The call surface of a connected MCP Client. Its owner also closes the connection. */
 export interface LivingConnection {
@@ -25,7 +27,13 @@ export interface LivingConnection {
 /** Domain refusals are data. Transport failures and malformed answers reject the call. */
 export type LivingResult<T> =
   | { ok: true; value: T }
-  | { ok: false; code: string; reason: string; refusal: ReturnType<typeof livingRefusal> };
+  | {
+      ok: false;
+      code: string;
+      unknownCode?: true;
+      reason: string;
+      refusal: ReturnType<typeof livingRefusal>;
+    };
 
 type Reporting = { report?: LivingReport };
 type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token"> & Reporting;
@@ -45,7 +53,46 @@ function refusal(content: unknown): LivingResult<never> {
     text.startsWith("{") ? JSON.parse(text) : { error: "invalid_tool_input", reason: text },
     "refusal",
   );
-  return { ok: false, code: detail.error, reason: detail.reason, refusal: detail };
+  return livingCode({
+    ok: false as const,
+    code: detail.error,
+    reason: detail.reason,
+    refusal: detail,
+  });
+}
+
+type Outcome = ReturnType<typeof livingAnswers.play_act>["outcome"];
+
+function markOutcome(outcome: Outcome) {
+  if (outcome.status === "refused") return livingCode(outcome);
+  return outcome.status === "preview" && outcome.code !== undefined
+    ? livingCode({ ...outcome, code: outcome.code })
+    : outcome;
+}
+
+function turn(value: unknown, path: string) {
+  const answer = livingAnswers.play_act(value, path);
+  return { ...answer, outcome: markOutcome(answer.outcome) };
+}
+
+function hint(value: unknown, path: string) {
+  const answer = livingAnswers.play_hint(value, path);
+  return { ...answer, outcome: answer.outcome && markOutcome(answer.outcome) };
+}
+
+function why(value: unknown, path: string) {
+  const answer = livingAnswers.play_why(value, path);
+  const past = answer.refusal;
+  return { ...answer, refusal: past && { ...past, outcome: livingCode(past.outcome) } };
+}
+
+function history<T extends { acts: ReturnType<typeof livingAnswers.play_recap>["acts"] }>(
+  decode: Decode<T>,
+) {
+  return (value: unknown, path: string) => {
+    const { acts, ...answer } = decode(value, path);
+    return { ...answer, acts: acts?.map((act) => ({ ...act, outcome: markOutcome(act.outcome) })) };
+  };
 }
 
 function receipt(value: unknown, path: string) {
@@ -89,7 +136,23 @@ export class LivingWorldClient {
       name,
     );
     if (reply.isError === true) return refusal(reply.content);
-    return { ok: true, value: decode(reply.structuredContent, name) };
+    const value = decode(reply.structuredContent, name);
+    // A look can carry the results of queued acts, even on a successful turn.
+    const look = (value as { look?: ReturnType<typeof livingAnswers.play_look>["look"] }).look;
+    if (look?.acts)
+      return {
+        ok: true,
+        value: {
+          ...value,
+          look: {
+            ...look,
+            acts: look.acts.map((act) =>
+              act.code === undefined ? act : livingCode({ ...act, code: act.code }),
+            ),
+          },
+        },
+      };
+    return { ok: true, value };
   }
 
   /** Start from the pack. A repeatable start uses the same guest token and key. */
@@ -126,7 +189,7 @@ export class LivingWorldClient {
   }
 
   leave(token: string, options: Options<"play_leave"> = {}) {
-    return this.call("play_leave", { ...options, token }, livingAnswers.play_leave);
+    return this.call("play_leave", { ...options, token }, turn);
   }
 
   remove(token: string, personId: string, options: Reporting = {}) {
@@ -169,7 +232,7 @@ export class LivingWorldClient {
 
   /** Inspect outcome.status even on success. A refused act carries its own code and reason. */
   act(token: string, options: ActOptions & Reporting) {
-    return this.call("play_act", { ...options, token }, livingAnswers.play_act);
+    return this.call("play_act", { ...options, token }, turn);
   }
 
   /** Record a failed interpretation without acting or advancing the perception cursor. */
@@ -178,11 +241,11 @@ export class LivingWorldClient {
   }
 
   why(token: string, options: Options<"play_why"> = {}) {
-    return this.call("play_why", { ...options, token }, livingAnswers.play_why);
+    return this.call("play_why", { ...options, token }, why);
   }
 
   hint(token: string, options: Options<"play_hint"> = {}) {
-    return this.call("play_hint", { ...options, token }, livingAnswers.play_hint);
+    return this.call("play_hint", { ...options, token }, hint);
   }
 
   /** Scores for current and finished games, as seen by this player. */
@@ -191,15 +254,15 @@ export class LivingWorldClient {
   }
 
   undo(token: string, options: Options<"play_undo"> = {}) {
-    return this.call("play_undo", { ...options, token }, livingAnswers.play_undo);
+    return this.call("play_undo", { ...options, token }, turn);
   }
 
   recap(token: string, options: Options<"play_recap"> = {}) {
-    return this.call("play_recap", { ...options, token }, livingAnswers.play_recap);
+    return this.call("play_recap", { ...options, token }, history(livingAnswers.play_recap));
   }
 
   notebook(token: string, options: Options<"play_notebook"> = {}) {
-    return this.call("play_notebook", { ...options, token }, livingAnswers.play_notebook);
+    return this.call("play_notebook", { ...options, token }, history(livingAnswers.play_notebook));
   }
 
   /** Keep the single-use pass private to its player. */

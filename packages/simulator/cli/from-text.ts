@@ -9,7 +9,8 @@ import {
   parseVisitorPolicy,
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection, runScenario } from "../src/index.js";
+import { previewSeedProjection } from "../src/genesis.js";
+import { runScenario } from "../src/scenario/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
 import { BRIEF_DECISION_INTERVAL_MS } from "./brief-pack.js";
 import { failed, usage } from "./envelope.js";

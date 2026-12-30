@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import "./feature-lists.mjs";
 import { compilerSurvey } from "./check-reads.mjs";
 import { contents, prove } from "./rule-proofs.mjs";
 
@@ -93,15 +94,17 @@ const remembered = (find) => {
     return known.get(each);
   };
 };
-const matches = (file, patterns) => {
-  file = undot(file);
+const matcher = (patterns) => {
   const globs = patterns.map(undot);
   const included = globs.filter((glob) => !glob.startsWith("!"));
   const excluded = globs.filter((glob) => glob.startsWith("!")).map((glob) => glob.slice(1));
-  return (
-    included.some((glob) => posix.matchesGlob(file, glob)) &&
-    !excluded.some((glob) => posix.matchesGlob(file, glob))
-  );
+  return (candidate) => {
+    const file = undot(candidate);
+    return (
+      included.some((glob) => posix.matchesGlob(file, glob)) &&
+      !excluded.some((glob) => posix.matchesGlob(file, glob))
+    );
+  };
 };
 
 /** Every string literal of a code file: its values, and the tokens of a JSON `scripts` command. */
@@ -240,7 +243,7 @@ async function survey(root) {
   for (const file of all.filter(scanned)) {
     let text;
     try {
-      text = await readFile(path.join(root, file), "utf8");
+      text = readFileSync(path.join(root, file), "utf8");
     } catch {
       continue; // deleted in the working tree
     }
@@ -313,18 +316,16 @@ async function survey(root) {
     ]),
   );
 
-  const compile = compilerSurvey(root, readsOf);
-  const checks = new Map();
-  for (const [directory, pkg] of packages) checks.set(directory, compile(directory, pkg.check));
   // This workspace also lives under a shared root used by other packages.
   const template = "templates/game-target";
   const manifest = JSON.parse(await readFile(path.join(root, template, "package.json"), "utf8"));
   packages.set(template, {
     name: manifest.name,
+    check: manifest.scripts.check,
     depends: Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }),
   });
   byName.set(manifest.name, template);
-  checks.set(template, compile(template, manifest.scripts.check));
+  const checks = compilerSurvey(root, readsOf, packages);
   return { packages, byName, closure, owners, readsOf, loaded, checks };
 }
 
@@ -367,12 +368,13 @@ export async function taskInputProblems(root, given, surveyed) {
       return negated ? `!${resolved}` : resolved;
     });
 
+  const globalInput = remembered(matcher(globals));
   for (const [directory, reads] of checks) {
     const id = packages.get(directory).name + "#check";
     const covered = reached(directory, "check");
     const expected = new Set();
     for (const file of reads) {
-      if (file.startsWith(directory + "/") || matches(file, globals)) continue;
+      if (file.startsWith(directory + "/") || globalInput(file)) continue;
       const pkg = file.match(PACKAGE_TREE)?.[0];
       if (pkg) {
         if (!covered.has(pkg)) problems.push(`${id} reads ${file}: add ${pkg} transit`);
@@ -402,12 +404,10 @@ export async function taskInputProblems(root, given, surveyed) {
     const covered = reached(directory, task);
     const globs = inputs(directory, task);
     const hashed = [...globals, ...globs];
-    const isInput = remembered(
-      (candidate) => matches(candidate, globs) || matches(`${candidate}/x`, globs),
-    );
-    const isHashed = remembered(
-      (candidate) => matches(candidate, hashed) || matches(`${candidate}/x`, hashed),
-    );
+    const input = matcher(globs);
+    const hash = matcher(hashed);
+    const isInput = remembered((candidate) => input(candidate) || input(`${candidate}/x`));
+    const isHashed = remembered((candidate) => hash(candidate) || hash(`${candidate}/x`));
     const { name } = packages.get(directory);
     const readers = [
       ...own.map((file) => ({ file, through: "" })),
@@ -448,7 +448,14 @@ function taskHashes(root) {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1", DO_NOT_TRACK: "1" },
+      // These serial dry runs spend more CPU scheduling large thread pools than hashing.
+      env: {
+        ...process.env,
+        RAYON_NUM_THREADS: "2",
+        TOKIO_WORKER_THREADS: "2",
+        TURBO_TELEMETRY_DISABLED: "1",
+        DO_NOT_TRACK: "1",
+      },
     },
   );
   assert.equal(result.status, 0, result.stderr);
@@ -484,10 +491,17 @@ export async function assertTaskHashesFollowInputs(root, unread = []) {
   try {
     execFileSync("git", ["clone", "--quiet", "--shared", "--no-checkout", root, copy]);
     execFileSync("git", ["read-tree", "HEAD"], { cwd: copy });
+    const directories = new Set();
     for (const file of files(root)) {
       const source = path.join(root, file);
-      if (statSync(source, { throwIfNoEntry: false })?.isFile())
-        cpSync(source, path.join(copy, file), { dereference: true });
+      if (!statSync(source, { throwIfNoEntry: false })?.isFile()) continue;
+      const target = path.join(copy, file);
+      const parent = path.dirname(target);
+      if (!directories.has(parent)) {
+        mkdirSync(parent, { recursive: true });
+        directories.add(parent);
+      }
+      copyFileSync(source, target);
     }
     await probeHashes(copy, unread);
   } finally {
@@ -531,7 +545,8 @@ function unhashed(root, config) {
         globs.push(
           name.startsWith("//#") ? glob : glob.replace(/^\$TURBO_ROOT\$\/|^\.\.\/\.\.\//u, ""),
         );
-  return files(root).filter((file) => !PACKAGE_TREE.test(file) && !matches(file, globs));
+  const matches = matcher(globs);
+  return files(root).filter((file) => !PACKAGE_TREE.test(file) && !matches(file));
 }
 
 /**

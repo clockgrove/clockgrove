@@ -1884,7 +1884,7 @@ const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
             AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
      )`;
 
-/** Current deeds and outgoing ties, scoped to the asker for a discretion request. */
+/** Current deeds, plan reports and outgoing ties, scoped to the asker for a discretion request. */
 async function readDeedEvidence(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
@@ -1912,7 +1912,7 @@ async function readDeedEvidence(
     `${branch ? `${inheritedBeliefs},` : "WITH"} recent AS (
      SELECT held.payload FROM unnest($7::text[]) AS actor(actor_id)
      CROSS JOIN LATERAL (
-       SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
+       (SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
         WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
           belief.actor_id=actor.actor_id AND belief.status IN ('active','weakened','consolidated')
           AND belief.confidence > 0 AND coalesce(belief.payload->>'evidenceStatus','') <> 'contradicted'
@@ -1920,7 +1920,15 @@ async function readDeedEvidence(
           ${stillRemembered("belief.revision_event_id")}
         ORDER BY (belief.payload->'deed'->>'at')::bigint DESC,
                  (belief.payload->'deed'->>'atRevision')::numeric DESC NULLS LAST, belief.belief_id
-        LIMIT $6
+        LIMIT $6)
+       UNION ALL
+       (SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
+        WHERE $5::text IS NULL AND ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
+          belief.actor_id=actor.actor_id AND belief.status IN ('active','weakened','consolidated')
+          AND belief.confidence > 0 AND coalesce(belief.payload->>'evidenceStatus','') <> 'contradicted'
+          AND belief.payload ? 'plan' ${stillRemembered("belief.revision_event_id")}
+        ORDER BY (belief.payload->'plan'->>'at')::bigint DESC, belief.belief_id
+        LIMIT $6)
      ) AS held)
      SELECT 'belief' AS kind, payload FROM recent
      UNION ALL

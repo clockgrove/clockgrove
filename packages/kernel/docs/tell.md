@@ -132,3 +132,24 @@ decimal string converted to bigint by the actor command builder. Raw runtime env
 commands so callers cannot impersonate an actor. Runtime outcomes cite the creation journal event.
 The existing partition deadline projection includes pending promises, so durable due-work wakes at the
 deadline without requiring an actor decision or a new queue. Delivery policy is unchanged.
+
+## News of plans
+
+A visitor can say or whisper `Plan: Ada | light the beacon | beacon.gallery | 60000`.
+Use a person's name, an activity, the destination space ID and an absolute simulation
+time in safe integer milliseconds, separated by bars. The whole line follows ordinary
+speech limits. Only full hearing gives evidence. Use the same four fields with
+`Cancelled:`, or with `Happened:` or `Missed:` once the time arrives. These are
+reports, never commands to the named person or proof of an act.
+
+A `plan` testimony belief holds those fields, status and the immediate teller.
+`planIdOf` identifies the four fields across tellings. A resident's `social.tell`
+needs that subject ID and its matching current claim in `plan`, without teller ID.
+It cannot introduce a report. The deed policy's `tell` choice shares a useful
+report at a meeting from the beliefs held before the command. As with other
+testimony the listener's trust scales confidence at each hop. A terminal report
+closes the plan even if an older invitation is repeated.
+
+[Resident rounds](../../world-pack-sdk/docs/resident-rounds.md) can act on this news.
+[Guest talk](../../../docs/protocols/guest-talk.md) answers questions from the
+speaker's admitted beliefs. Elapsed time never establishes success or failure.

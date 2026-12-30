@@ -20,9 +20,11 @@ import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { followersOf } from "../visitor/party.js";
 import { isRecord } from "../visitor/reading.js";
+import { refusalRecord } from "../visitor/refusal-record.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { actFor, attributedTo, withActs } from "./acting.js";
+import { visitorActKind } from "./play-time.js";
 import { appendControl } from "./record.js";
 import { jobOf, nextJob, pressing, spentSupply } from "./standing-work.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -104,6 +106,7 @@ export function withStanding(
   const { rousing } = installed.policy;
   const firstMark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
   const crossings = crossingsOf(step.events, locked.document.state.visitors ?? []);
+  const refusals: object[] = [];
   const responses: WorldCommandAppend[] = [];
   const previous = locked.continuation?.record.standing;
   const from = previous?.from ?? began;
@@ -265,6 +268,16 @@ export function withStanding(
         cause,
       });
       if (result.outcome === "rejected") {
+        const refusal = refusalRecord(result, visitorActKind(response.type, response.payload));
+        if (refusal)
+          refusals.push({
+            principalId,
+            worldMembershipId,
+            personaId,
+            cause,
+            ...refusal,
+            ...(result.projectionDelta as object),
+          });
         const answer = result.stableResult;
         if (
           job &&
@@ -335,5 +348,12 @@ export function withStanding(
       }),
     };
   if (events.length === step.events.length) return step;
-  return withActs(acting, step, responses, { after, state, events, privateResponses });
+  const settled = withActs(acting, step, responses, { after, state, events, privateResponses });
+  if (!refusals.length) return settled;
+  const delta = settled.projectionDelta;
+  const prior = isRecord(delta) && Array.isArray(delta.refusals) ? delta.refusals : [];
+  return {
+    ...settled,
+    projectionDelta: { ...(delta as object), refusals: [...prior, ...refusals] },
+  };
 }

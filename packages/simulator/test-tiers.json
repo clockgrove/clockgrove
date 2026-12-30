@@ -2,7 +2,7 @@
   "test/bellwater.journey.test.ts": {
     "tier": 1,
     "seconds": 2,
-    "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation",
+    "claim": "Bellwater plays and replays without models",
     "limit": 30,
     "reason": "Starts a world"
   },
@@ -59,41 +59,6 @@
     "tier": 1,
     "seconds": 1,
     "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cli/humming-cave.journey.test.ts": {
-    "tier": 1,
-    "seconds": 6,
-    "claim": "Pack winnability proves a humming cave winnable for two visitors, whoever leaves with the lantern or the stone",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cli/shared-winnability.journey.test.ts": {
-    "tier": 1,
-    "seconds": 11,
-    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cli/winnability-scale.journey.test.ts": {
-    "tier": 1,
-    "seconds": 4,
-    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater played together included, past its position limit",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cli/winnability-routes.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cli/winnability.journey.test.ts": {
-    "tier": 1,
-    "seconds": 5.2,
-    "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap",
     "limit": 30,
     "reason": "Starts a world"
   },
@@ -201,6 +166,41 @@
     "claim": "Seed, command and advance run a world from an artifact or directory and refuse bad projections and commands",
     "limit": 30,
     "reason": "Starts a world"
+  },
+  "test/cli/humming-cave.journey.test.ts": {
+    "tier": 1,
+    "seconds": 8.3,
+    "claim": "The living humming cave has the same ten-act shortest win with or without a declared material",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/shared-winnability.journey.test.ts": {
+    "tier": 1,
+    "seconds": 9.1,
+    "claim": "The default living checker replays a two-player expedition win and detects a missing final act",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability-routes.journey.test.ts": {
+    "tier": 1,
+    "seconds": 12,
+    "claim": "The simulator launcher emits one winnability envelope, no stderr and the matching success, failed proof or usage exit code",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability-scale.journey.test.ts": {
+    "tier": 1,
+    "seconds": 7.9,
+    "claim": "Living expedition search respects a position cutoff before its shortest winning route",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability.journey.test.ts": {
+    "tier": 1,
+    "seconds": 6.9,
+    "claim": "The living expedition has the same thirteen-act shortest win with or without a declared material",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
   },
   "test/cli/usage.test.ts": {
     "tier": 1,
@@ -511,7 +511,7 @@
   "test/skill-test.journey.test.ts": {
     "tier": 1,
     "seconds": 3,
-    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win",
+    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor",
     "limit": 30,
     "reason": "Starts a world"
   }

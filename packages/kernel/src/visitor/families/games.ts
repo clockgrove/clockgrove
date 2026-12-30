@@ -204,7 +204,11 @@ export function gameActRefusal(
   for (const rule of declaration.actRules ?? []) {
     if (rule.act !== act || (rule.pile !== undefined && rule.pile !== pile)) continue;
     if (!holdsFor(rule.when, world, { player, game, pieces, ...(move && { move }) }))
-      return { code: "game-rule", reason: `Move refused by rule ${rule.id}.` };
+      return {
+        code: "game-rule",
+        reason: "That move does not meet the conditions of this game.",
+        ruleId: rule.id,
+      };
   }
   return undefined;
 }
@@ -666,13 +670,14 @@ export function settleGames(
       others,
       world: goesOn,
       carryover,
-    }: GameOutcome & Pick<GameEnding, "carryover">,
+      points,
+      when,
+    }: GameOutcome & Partial<Pick<GameEnding, "carryover" | "points" | "when">>,
     named: (player: GamePlayer) => boolean,
-    points = 0,
     endingSource = source,
   ) => {
     // Undo reads game-points facts. A final bonus is separate from a once-only point even if their ids coincide.
-    if (points)
+    if (points && when)
       for (const player of open.players)
         if (named(player))
           record({
@@ -680,6 +685,7 @@ export function settleGames(
             ...personOf(player),
             gameId: open.gameId,
             points: ending,
+            when,
             ending: true,
             worth: points,
             credit: credit(open.gameId, player, says, game.score?.shared, endingSource),
@@ -923,8 +929,9 @@ export function settleGames(
             ...personOf(player),
             gameId,
             points: id,
+            when,
             worth,
-            credit: credit(gameId, player, says ?? id, game.score?.shared, by, when),
+            credit: credit(gameId, player, says ?? game.score!.name, game.score?.shared, by, when),
           });
       }
     }
@@ -940,7 +947,6 @@ export function settleGames(
           named.some((one) =>
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
-        ending.points,
         ending.when.is === "score" || ending.when.is === "earned"
           ? facts.findLast(
               (fact): fact is Extract<GameFact, { action: "game-points" }> =>
@@ -1063,18 +1069,28 @@ export function gameHint(
   return reason ? { ...no("no-hint", reason), fallback } : no("no-hint", fallback);
 }
 
-/** A game's condition as its players read it: that a piece decides it, never which one. */
+/** Players see that a piece or an earned point decides the ending, never its internal id. */
 type PublicCondition =
   | Exclude<
       GameCondition,
-      { readonly is: "player-holds-piece" | "player-laid" | "move-is" | "all" | "any" | "not" }
+      {
+        readonly is:
+          | "earned"
+          | "player-holds-piece"
+          | "player-laid"
+          | "move-is"
+          | "all"
+          | "any"
+          | "not";
+      }
     >
-  | { readonly is: "player-holds-piece" | "player-laid" | "move-is" }
+  | { readonly is: "earned" | "player-holds-piece" | "player-laid" | "move-is" }
   | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
   | { readonly is: "not"; readonly of: PublicCondition };
 
 function publicCondition(condition: GameCondition): PublicCondition {
   switch (condition.is) {
+    case "earned":
     case "move-is":
     case "player-laid":
     case "player-holds-piece":

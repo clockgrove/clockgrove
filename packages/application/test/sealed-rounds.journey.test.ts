@@ -733,7 +733,7 @@ it("keeps a settled order to its own game's named rules, and agreeing to stop as
   await world.alarm(clock, NOW);
   expect(holder(HAMMER)).toBeUndefined();
   expect(view("ada").lastRound!.outcomes).toMatchObject([
-    { result: "refused", why: "Move refused by rule axe-take." },
+    { result: "refused", why: "That move does not meet the conditions of this game." },
     { result: "done" },
   ]);
 });
@@ -749,7 +749,11 @@ it("names an order as its phase does, whatever else the game's acts could call i
   await world.alarm(clock, NOW);
   expect(holder(HAMMER)).toBeUndefined();
   expect(view("ada").lastRound!.outcomes).toMatchObject([
-    { kind: "take", result: "refused", why: "Move refused by rule axe-first." },
+    {
+      kind: "take",
+      result: "refused",
+      why: "That move does not meet the conditions of this game.",
+    },
   ]);
 });
 
@@ -1079,6 +1083,12 @@ it("reports participation to players who pass, miss the deadline or have no seat
 });
 
 it("checks living requirements for each sealed order, follower and standing task", async () => {
+  const deniedMove = {
+    personaId: PLAYERS.bo,
+    act: "move",
+    code: "needs-piece",
+    rule: "Required game pieces",
+  };
   const climb = { kind: "moved", spaceId: "beacon.gallery" };
   const ear = { kind: "sensed", sense: "listen" };
   for (const sealed of [true, false]) {
@@ -1112,7 +1122,10 @@ it("checks living requirements for each sealed order, follower and standing task
         ["cal", []],
       ] as const)
         expect((await give(who, [...orders])).refusal).toBeUndefined();
-      await world.alarm(clock, NOW);
+      const settled = await world.alarm(clock, NOW);
+      expect(settled.append.projectionDelta).toMatchObject({
+        refusals: [{ ...deniedMove, gameId: "game-1" }],
+      });
       expect(view("bo").lastRound?.outcomes).toMatchObject([{ result: "refused" }]);
     } else {
       expect(
@@ -1129,11 +1142,20 @@ it("checks living requirements for each sealed order, follower and standing task
         (await world.act("cal", "visitor.stand", { instruction: { kind: "task", task: "listen" } }))
           .refusal,
       ).toBeUndefined();
-      expect((await world.act("ada", north.type, north.payload)).refusal).toBeUndefined();
+      const followed = await world.act("ada", north.type, north.payload);
+      expect(followed.refusal).toBeUndefined();
+      expect(followed.append.projectionDelta).toMatchObject({
+        refusals: [{ ...deniedMove, cause: expect.any(String) }],
+      });
       const later = await world.act("ada", "world.advance", {
         targetTime: world.now() + 1n,
         maxInputs: 64,
         maxEvents: 1024,
+      });
+      expect(later.append.projectionDelta).toMatchObject({
+        refusals: [
+          { ...deniedMove, personaId: PLAYERS.cal, act: "listen", cause: expect.any(String) },
+        ],
       });
       expect(
         later.events.filter((e) => e.attribution.personaId === PLAYERS.cal).map((e) => e.type),

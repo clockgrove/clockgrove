@@ -15,7 +15,6 @@ import {
   type GameAction,
   seedGenesis,
 } from "../src/index.js";
-import { invoke } from "./cli/helpers.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 
@@ -158,52 +157,6 @@ it("brings both Bellwater treasures home without models and replays the journey"
   const unstyled = silent.resume(game, journal);
   expect(unstyled.journal()).toEqual(journal);
   expect(unstyled.view()).toEqual(game.view());
-});
-
-it("finds a win from every reachable Bellwater position including tinker turns", async () => {
-  const { run, envelope } = await invoke(["pack", "winnability", "--pack", pack]);
-  expect(run.exitCode).toBe(0);
-  expect(envelope.result).toMatchObject({
-    positions: 46667,
-    shared: { boards: 178726, simultaneous: 156262, simultaneousExchanges: 27048 },
-  });
-  // One route home, through all three guards, each the way the pack wrote it.
-  const ways = [
-    {
-      past: "bellwater.gallery/span",
-      by: "load",
-      written: true,
-      words: "The way span from Casting gallery lets you past carrying no more than 2.",
-    },
-    {
-      past: "bellwater.mouth/stairs",
-      by: "key",
-      with: "bellwater.key",
-      written: true,
-      words: "The way stairs from Copper mouth lets you past with its key, the key.",
-    },
-    {
-      past: "bellwater.well/vault",
-      by: "tool",
-      with: "bellwater.lantern",
-      written: true,
-      words: "The way vault from Well of seals opens with the lantern.",
-    },
-  ];
-  expect((envelope.result as { routes: unknown }).routes).toEqual({
-    goals: [
-      {
-        goal: "win",
-        kind: "win",
-        routes: [
-          { written: true, ways, turns: 28, words: ways.map(({ words }) => words).join(" ") },
-        ],
-      },
-    ],
-    complete: true,
-    checked: 46667,
-    words: "These are all the routes to each goal.",
-  });
 });
 
 it("carries a pack's declared name readings, and only those, in the answer's JSON", async () => {
@@ -362,12 +315,4 @@ it("plays Bellwater's structured session with guidance, guarded uses, points and
     "bellwater.tinker (Model choice): Leave everything in place.",
   );
   expect(resumed.snapshot()).toEqual(live.snapshot());
-});
-
-it("guarantees both treasures against the worst legal Bellwater decisions", async () => {
-  const { run, envelope } = await invoke(["pack", "winnability-worst-case", "--pack", pack]);
-  expect(run.exitCode).toBe(0);
-  // Sixteen moves to the vault and back, four more for the choir detour,
-  // four pickups, two deposits, lighting the lantern and opening the latch.
-  expect(envelope.result).toMatchObject({ turns: 28 });
 });

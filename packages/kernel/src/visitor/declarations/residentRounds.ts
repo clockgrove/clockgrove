@@ -4,6 +4,7 @@ export interface ResidentRound {
   readonly intervalMs: number;
   readonly repeat?: boolean;
   readonly learnFromDrops?: boolean;
+  readonly attendAtConfidence?: number;
   readonly steps: readonly (
     | { readonly kind: "inspect" }
     | { readonly kind: "go"; readonly exit: string }

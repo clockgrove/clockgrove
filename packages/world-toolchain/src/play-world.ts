@@ -42,8 +42,12 @@ import {
   type SdkSource,
 } from "../../simulator/cli/pack-source.js";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
-import { seededPack } from "../../simulator/src/genesis.js";
-import { behaviorPackOf, type SeedGenesisValue, seedGenesis } from "../../simulator/src/index.js";
+import {
+  behaviorPackOf,
+  type SeedGenesisValue,
+  seededPack,
+  seedGenesis,
+} from "../../simulator/src/genesis.js";
 import {
   buildWorldPack,
   decodeResource,
@@ -81,7 +85,7 @@ export function person(player: number, position: Position) {
   };
 }
 
-export async function playWorld(directory: string, script = false) {
+export async function seedPack(directory: string) {
   const source = readableSdkSource(await readPackDirectory(directory));
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) return built;
@@ -90,11 +94,18 @@ export async function playWorld(directory: string, script = false) {
     ports,
   );
   if (!seed.ok) return seed;
+  return { ok: true, source, seed: seed.value } as const;
+}
+
+export async function playWorld(directory: string, script = false) {
+  const result = await seedPack(directory);
+  if (!result.ok) return result;
+  const { source, seed } = result;
   return seededPlayWorld(
     source,
-    seed.value,
+    seed,
     false,
-    script ? { arrival: await arrival(source, seed.value) } : undefined,
+    script ? { arrival: await arrival(source, seed) } : undefined,
   );
 }
 

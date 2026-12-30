@@ -36,10 +36,6 @@ genesis scenario that checks the opening clock and saves it with its matching go
 reference for `pack check`. The command runs the check on the staged files, returns
 its result and saves the directory only on success. Supply a fresh output path for each edit.
 
-For a pack with a visitor policy declaring a win, expedition or cave game, `clockgrove pack winnability --pack <directory>`
-[checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
-entry, including whether a win remains possible after detours.
-
 `clockgrove pack check --pack <directory>` runs the simulator's
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
 Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.171.0`
@@ -48,9 +44,58 @@ for Miniflare and real workerd. The CLI returns `result.reports` on success or t
 need Wrangler. Pass an absolute path or one relative to the current directory.
 The conformance journey compares Node and workerd reports and verifies rejection of a changed golden.
 
+## Play the living examples
+
+From the repository root, choose a row. Open `manifest.json` and
+`resources/policies/visitors.json` in its folder to see the map, objects and winning conditions.
+
+| Game | Folder | Game ID | Check options | How to win |
+| --- | --- | --- | --- | --- |
+| Lighthouse gallery | `examples/world-packs/lighthouse-gallery` | `climb` | `--search win` | Go north to the charts. |
+| Lighthouse tower | `examples/world-packs/lighthouse-tower` | `climb` | `--search win` | Go north and then up. |
+| Lighthouse hammer | `examples/world-packs/lighthouse-hammer` | `climb` | `--search win` | Take the hammer before going north and up. |
+| Orchard | `packages/simulator/test/fixtures/orchard` | `orchard` | `--search win` | Visit the hives, press and pond, then finish in the cellar. |
+| Humming cave | `examples/world-packs/humming-cave` | `humming` | `--max-positions 32` | Light the passage, extinguish the lamp in the seep, touch in the dark and shelve the stone at home. |
+| Expedition | `packages/simulator/test/fixtures/expedition` | `retrieval` | `--max-positions 32` | Carry the lantern to the ledge, light it and bring the gallery stone back to the hut. |
+| Bellwater | `examples/world-packs/bellwater` | `bellwater` | `--max-positions 32` | Take the key and lantern, open the latch and hang the bell and pearl stone on the hut hooks. |
+
+For example, with the installed CLI, set the folder and game ID
+and use the check options from the same row.
+
+```sh
+pack=examples/world-packs/lighthouse-hammer
+game=climb
+clockgrove pack winnability --pack "$pack" --game "$game" --search win
+clockgrove pack walkthrough --pack "$pack" --game "$game" --steps "$(cat "$pack/walkthrough.json")"
+```
+
+`--search win` stops at the first winning path. It proves possibility, even if other choices
+can leave a player stuck. Omit it for the full search, which can exhaust its position budget
+on loops. For the last three rows, try a small frontier of 32 positions to see the coverage
+report quickly. Raise the bound for a wider search. A complete search lists losing edges
+in `result.traps` and explains them in `deadEnds`. At the bound, expect a nonzero exit,
+`INCOMPLETE` and `stopped: "max-positions"`. The remaining positions could still offer a rescue.
+
+These three games also have a two-player walk. For example, run each command separately.
+
+```sh
+pack=examples/world-packs/humming-cave
+game=humming
+clockgrove pack winnability --pack "$pack" --game "$game" --max-positions 32
+clockgrove pack walkthrough --pack "$pack" --game "$game" --steps "$(cat "$pack/walkthrough-two.json")"
+```
+
+To play by hand, run `pnpm dev:world --pack "$pack"`. Call
+[`play_start`](../../../docs/protocols/mcp/guest-play.md) on the world's `/mcp`.
+For two players, pass the invitation to your partner for `play_join`. Each player uses
+their own token for `play_look`, chooses from their own `may.act` with `play_act` and checks
+`play_games` for the ending. Use the handle returned by touch for the cave stone.
+The other player can carry the light without learning that handle.
+
 ## Checking a living game
 
-Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
+Both winnability commands select the only declared game when you omit `--game`.
+For example, run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
 with behavior and a play or either clock, without an opening run. The check seats the required
 players as guests with both `world-member` and `world-guest` and explores optional arrivals,
 invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)

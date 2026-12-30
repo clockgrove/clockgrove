@@ -31,8 +31,9 @@ and choose fresh output paths to build your own world.
 
 - Validate a brief, generate editable source in `pack/` and compile it into a single artifact.
 - Build a browser game with `clockgrove-web`. Add `--test` for the quest and feedback harness.
-- Find the shortest winning route for a private [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) with `npx clockgrove pack winnability --pack pack`.
-  This needs a visitor policy with a `game.win` condition. Read `result.walkthrough` or `refusal.code`.
+- Find a winning route for a living [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) with `npx clockgrove pack winnability --pack pack`.
+  Declare a living game with a winning ending in the visitor policy. If it declares several games, select one with `--game <id>`. Read `result.walkthrough` or `refusal.code`.
+  Run `npx clockgrove pack winnability-worst-case --pack pack` to require a forced win.
 - Compare scenarios across Node and workerd against committed goldens with `npx clockgrove pack check --pack pack`.
 
 ### Run a local world
@@ -53,6 +54,18 @@ The `clockgrove.world.ready` JSON line contains the origin, scope and player cre
 for your client. Keep it private. Press Ctrl-C to stop. Run the same command again
 to resume from `saveDirectory`. Keep that folder private. To try pack changes without
 touching the save, add `--ephemeral`. That session disappears when you stop.
+
+To test a reminder, use the ready line as `ready` and jump the whole local runtime
+ahead by 15 minutes. This runs due alarms and checks for away news. The offset
+lasts until shutdown. Resume a paused game before testing its running deadlines.
+
+```js
+const response = await fetch(new URL("/v1/runtime/clock/advance-wall", ready.origin), {
+  method: "POST", headers: { authorization: `Bearer ${ready.owner.credential}`, "content-type": "application/json" },
+  body: JSON.stringify({ ...ready.scope, spanMs: 15 * 60_000 }),
+});
+if (!response.ok) throw new Error(await response.text());
+```
 
 To test object settlement, start the world as its owner with
 `npx clockgrove world dev --pack pack --port 0 --grant-player-move-object`.
@@ -79,7 +92,7 @@ npx clockgrove media scenes --limit-microusd 360000
 npx clockgrove media line "Welcome home." --limit-microusd 35000
 ```
 
-![Chart gallery in ink, between the hall and lantern room](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
+![A newcomer in Chart gallery, drawn in ink](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
 
 The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
 

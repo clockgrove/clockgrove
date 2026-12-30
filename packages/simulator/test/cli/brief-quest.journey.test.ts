@@ -8,8 +8,8 @@ import { briefScenario } from "../../cli/brief-scenario.js";
 import type { NamedBrief } from "../../cli/commands/brief.js";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
-import { runScenario } from "../../src/index.js";
 import { decodeScenario } from "../../src/scenario/document.js";
+import { runScenario } from "../../src/scenario/index.js";
 import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;

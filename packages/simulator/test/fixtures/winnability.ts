@@ -2,7 +2,7 @@ import { engineMap } from "./engine-map.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection } from "../../src/index.js";
+import { previewSeedProjection } from "../../src/genesis.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { buildVisitorWorldSource } from "./visitor-world.js";
 

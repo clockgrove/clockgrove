@@ -68,6 +68,7 @@ export function livingTurnAnswer(
 export function* newcomerTurns(
   state: WorldState,
   policy: VisitorMap,
+  place?: string,
 ): Generator<{ spaceId: SpaceId } & (VisitorRefusal | { ok: true; answer: TurnAnswer })> {
   const bodies = visitorsOf(state);
   const observer = {
@@ -76,6 +77,7 @@ export function* newcomerTurns(
   };
   const possessions = bodies.held();
   for (const { id } of policy.spaces) {
+    if (place !== undefined && id !== place) continue;
     const anchor = decodeOpaqueId(id, "SpaceId");
     const view = lookAsVisitor(policy, anchor, state, possessions, observer);
     if (!view.ok) {

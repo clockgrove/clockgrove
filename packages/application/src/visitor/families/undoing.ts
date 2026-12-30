@@ -99,9 +99,9 @@ const earnedBy = ({ principalId }: VisitorAct, one: Pick<GamePerson, "principalI
 const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
   ...kept
     .filter((one) => earnedBy(act, one))
-    .map(({ game, points, worth, credit }) => {
+    .map(({ game, worth, credit }) => {
       const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
-      return `${credit?.says ?? points}: ${worth} on ${name}`;
+      return `${credit?.says ?? name}: ${worth} on ${name}`;
     }),
   ...(closures ?? []).map(
     ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,
@@ -171,7 +171,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
             commandId: act.commandId,
             at: state.simulationTime.toString(),
             worth: -point.worth,
-            says: point.credit?.says ?? point.points,
+            says: point.credit?.says ?? "Score",
           },
         ];
       });

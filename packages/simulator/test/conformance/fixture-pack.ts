@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { referenceBytes, scenarioReference } from "../../cli/reference.js";
-import { runScenario } from "../../src/index.js";
+import { runScenario } from "../../src/scenario/index.js";
 import type { Json } from "../fixtures/lamp-hall.js";
 import { advance, hall, ports, SECTION_EPOCH, scenario } from "../scenario/harness.js";
 

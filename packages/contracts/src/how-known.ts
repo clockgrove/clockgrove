@@ -103,11 +103,12 @@ export function guessGround(
  * came from (`guessGround`).
  */
 export function beliefHow(
-  belief: Pick<BeliefRevisedPayload, "deed" | "guess" | "provenance">,
+  belief: Pick<BeliefRevisedPayload, "deed" | "plan" | "guess" | "provenance">,
   cause: BeliefGround | undefined,
   from: readonly GuessGround[] = [],
 ): KnownFrom | undefined {
   const { deed, guess, provenance } = belief;
+  if (belief.plan) return { how: { way: "told", tellerId: belief.plan.tellerId } };
   if (guess !== undefined) return from.length === 0 ? undefined : { how: { way: "guessed", from } };
   if (deed !== undefined) {
     const known = ({ source, tellerId }: Pick<BelievedPart, "source" | "tellerId">): HowKnown =>

@@ -20,7 +20,7 @@ import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
-const DEFAULT_POSITIONS = 1000;
+export const WINNABILITY_POSITION_LIMIT = 1000;
 
 type PlaySteps = (
   pack: string,
@@ -46,13 +46,18 @@ async function check(
   worstCase = false,
   comparison?: (routes: ReturnType<ReturnType<typeof playReport>["finish"]>["routes"]) => void,
 ): Promise<Outcome> {
-  const shortest = options["--search"] !== undefined;
+  const shortest = options["--search"] === "shortest";
+  const witness = options["--search"] === "win";
   if (
-    shortest &&
-    (options["--search"] !== "shortest" || !options["--game"] || options["--steps"] !== undefined)
+    options["--search"] !== undefined &&
+    ((!shortest && !witness) || !options["--game"] || options["--steps"] !== undefined)
   )
-    return usage("MALFORMED_VALUE", "--search", "use shortest with --game and without --steps");
-  const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
+    return usage(
+      "MALFORMED_VALUE",
+      "--search",
+      "use win or shortest with --game and without --steps",
+    );
+  const limit = Number(options["--max-positions"] ?? WINNABILITY_POSITION_LIMIT);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
   let replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
@@ -71,7 +76,7 @@ async function check(
   if (!world.ok) return failed(world.error);
   const { policy, hasWords, menu } = world;
   const game =
-    replay && !options["--game"] && policy.games?.length === 1
+    options["--game"] === undefined && policy.games?.length === 1
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
@@ -323,6 +328,7 @@ async function check(
   const { visits } = report;
   const pending = new Map<number, Position>();
   let started = false;
+  let foundWin = false;
   async function admit(position: Position) {
     if (hasWords && !ending(position)) await observeWords(position);
     const index = visits.length;
@@ -340,6 +346,7 @@ async function check(
       ...(end && { ending: end.ending }),
       incoming: [],
     });
+    foundWin ||= visits[index]!.won;
     report.observe(index, position);
     if (!end) pending.set(index, position);
     return index;
@@ -389,7 +396,7 @@ async function check(
   let attempts = 0;
   // Map iteration picks up newly admitted worlds in breadth-first order.
   search: for (const [from, position] of pending) {
-    if (stopped) break;
+    if (stopped || (witness && foundWin)) break;
     pending.delete(from);
     if (plan && visits.length >= limit) {
       stopped = "max-positions";
@@ -532,6 +539,7 @@ async function check(
             position,
             next,
           );
+          if (witness && foundWin) break search;
           successors.push(to);
           advanced = true;
         }
@@ -551,6 +559,21 @@ async function check(
       break;
     }
     if (!advanced) visits[from]!.deadEnd = true;
+  }
+  if (witness && foundWin) {
+    // A single favourable branch establishes possibility only.
+    const { walkthrough, reached, elapsedMs } = report.finish(
+      false,
+      outcomes.forced(visits, false),
+    );
+    return succeed({
+      search: "win",
+      walkthrough,
+      reached,
+      elapsedMs,
+      positions: visits.length,
+      routes: { complete: false },
+    });
   }
   if (!stopped && game.start.on === "event" && !started)
     stopped = `event not observed: ${game.start.type}`;
@@ -655,26 +678,18 @@ async function check(
 
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack make", makeCommand);
-  const legacy = commands.get("pack winnability")!;
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));
   commands.set("pack from-text", fromText(run));
   commands.set("pack winnability", {
-    ...legacy,
-    optional: [...(legacy.optional ?? []), "--game", "--steps", "--search"],
-    run: (options) =>
-      options["--game"] || options["--steps"] !== undefined || options["--search"] !== undefined
-        ? run(options)
-        : legacy.run(options),
+    options: ["--pack"],
+    optional: ["--max-positions", "--game", "--steps", "--search"],
+    run,
   });
-  const worst = commands.get("pack winnability-worst-case")!;
   commands.set("pack winnability-worst-case", {
-    ...worst,
-    optional: [...(worst.optional ?? []), "--game"],
-    run: (options) =>
-      options["--game"]
-        ? readingOption("--pack", () => check(options, undefined, playSteps, true))
-        : worst.run(options),
+    options: ["--pack"],
+    optional: ["--max-positions", "--game"],
+    run: (options) => readingOption("--pack", () => check(options, undefined, playSteps, true)),
   });
   commands.set("pack walkthrough", {
     options: ["--pack", "--game", "--steps"],

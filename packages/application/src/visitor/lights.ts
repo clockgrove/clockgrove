@@ -10,21 +10,49 @@ import {
   actingHolder,
   burningSpaces,
   handlingAudience,
+  identifiableItem,
   knownVisitorItem,
+  type MobilityState,
   perceiveVisitorSpeech,
   type ThingLookup,
+  usableProperty,
+  type VisitorMap,
+  type VisitorObserver,
   type VisitorSenses,
+  visitorInventory,
   visitorItemById,
   visitorsOf,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { WorldCommandAppend } from "../world-command/types.js";
 import { VISITOR_SENSE } from "./events.js";
 import type { RecordedVisitorEvent, VisitorFactEvent } from "./family.js";
 import { isRecord } from "./reading.js";
 import { atRecordedTime } from "./recorded.js";
 import type { settlePhysicalSounds, settleVisitorSenses } from "./senses.js";
+
+export function suggestLight(
+  answer: WorldCommandAppend,
+  policy: VisitorMap,
+  { state, possessions }: MobilityState,
+  visitor: VisitorObserver,
+): WorldCommandAppend {
+  if (answer.outcome !== "rejected") return answer;
+  const result = answer.stableResult;
+  if (!isRecord(result) || !isRecord(result.refusal)) return answer;
+  const { refusal } = result;
+  if (refusal.code !== "too-dark" || typeof refusal.reason !== "string") return answer;
+  for (const id of visitorInventory(possessions, visitor.personaId)) {
+    if (visitor.senses.burning.includes(id)) continue;
+    const light = identifiableItem(policy, visitor, id, false, true);
+    if (!light || !usableProperty(state, light.item, "light")) continue;
+    const reason = `${refusal.reason} Light ${light.name}.`;
+    return { ...answer, stableResult: { ...result, refusal: { ...refusal, reason } } };
+  }
+  return answer;
+}
 
 export interface LightSeen {
   readonly kind: "light-seen";

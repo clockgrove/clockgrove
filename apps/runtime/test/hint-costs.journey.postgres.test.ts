@@ -65,13 +65,13 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   await call("play_hint", { token, assists: true });
   expect(await act(quote.action)).toMatchObject({
     status: "committed",
-    scoreChanges: [{ gameId: id, act: "game-hint", worth: -1, says: "hint 1 pointer" }],
+    scoreChanges: [{ gameId: id, act: "game-hint", worth: -1, says: "Hint (pointer)" }],
   });
   expect((await playing())[0].players[0].score).toBe(1);
   const back = (await call("play_undo", { token, key: "back" })).value.outcome;
   expect(back).toMatchObject({
     status: "committed",
-    undone: { kept: expect.arrayContaining(["hint 1 pointer: -1 on Sights"]) },
+    undone: { kept: expect.arrayContaining(["Hint (pointer): -1 on Sights"]) },
   });
   expect((await playing())[0].players[0].score).toBe(1);
   expect((await ask("pointer", id)).text).toBe(pointer);

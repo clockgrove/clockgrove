@@ -134,7 +134,7 @@ function begin(
   /** Everything in `ids` moving at once, against the bindings and ceilings on each of it. */
   function examine(ids: ReadonlySet<ObjectId>) {
     const objects = state.entities.filter((entity) => ids.has(entity.objectId));
-    const { versions, denial } = resolve(
+    const { versions, denial, binding, playerReason } = resolve(
       policy,
       visitor,
       action,
@@ -145,7 +145,11 @@ function begin(
       ({ ok: false, code, reason, ...evidence }) as const;
     const examined = { objects, evidence, refuse } as const;
     const refusal = unmovable(ids, objects);
-    if (denial) return { ...examined, refusal: refuse("policy-denied", denial) };
+    if (denial)
+      return {
+        ...examined,
+        refusal: { ...refuse("policy-denied", denial), ...(binding && { binding, playerReason }) },
+      };
     return { ...examined, refusal: refusal && refuse(refusal[0], refusal[1]) };
   }
   function unmovable(

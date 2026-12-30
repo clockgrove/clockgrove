@@ -276,6 +276,10 @@ Built-in test issuer bearer tokens last `--hours`: owner/player cover every spac
 
 **Stopping.** Ctrl-C, SIGTERM or SIGHUP stops the server. Restart with the same options to continue from the ready line’s `saveDirectory`. See [local saves](../../packages/world-toolchain/docs/distribution.md#local-play).
 
+**Testing wall time.** To cross an away threshold or a running game's deadline, use the
+[owner wall-clock call](../../packages/world-toolchain/README.md#run-a-local-world).
+It moves all spaces in the session and leaves paused simulation time paused.
+
 **Client tests.** Run `node <checkout>/scripts/dev-world.mjs --ephemeral --port 0` directly. `pnpm` adds a stdout header and may swallow SIGTERM. Set `--seed` for repeatability. Parse stdout’s first line with `JSON.parse`, connect with `@clockgrove/client`, then send SIGTERM and await exit 0. See `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`).
 
 ## World evidence for debuggers and agents
