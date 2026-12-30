@@ -73,7 +73,7 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-[Private calls](private-games/model-requests.md) use `runId` and `private_game_call` activation.
+Private calls use `runId` and `private_game_call` activation.
 
 POST v1 with tenant, world, timeline, space and a bearer header. Requires `runtime:world-inspect` and
 `operator_evidence` (`403 authorization_refused`). All reads share the inspector limit
@@ -261,7 +261,7 @@ with the exact prompt. Use `conversation` or, for private actor material,
 Add `clientReports: {}` to model call search with optional time bounds and limit.
 Alongside engine calls, `clientReports.reports` lists the space's reports newest first,
 with operation, persona and recording time. App reports say `reportedBy: "client"`.
-Successful [pass transfers](private-games/carry-on.md) say `reportedBy: "runtime"` and
+Successful pass transfers say `reportedBy: "runtime"` and
 `operation: "carried-on"`. For older reports
 pass non-null `nextBefore` as `clientReports.before`. Only an owner with conversation access can read words and inputs.
 Private cognition also requires that category. Withheld text reads `redacted`

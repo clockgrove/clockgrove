@@ -1,7 +1,7 @@
 # Visitor Events
 
 `2026-07-28` exposes `io.modelcontextprotocol/events` (SEP-3415 schemas via `events/list`).
-Supply `play_join`’s `{token}`, an [older game's](older-tools.md) `{token,gameId}` or bearer plus
+Supply `play_join`’s `{token}` or bearer plus
 `{tenantId,worldId,timelineId,spaceId}`. Ids are look’s.
 
 - `visitor.perception` — each living `play_look` item, citations and privacy mark included.

@@ -4,11 +4,20 @@
 
 `play_look {clip?, placeId?, roster?, plot?, turnMedia?, presents?}`
 
-The place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../../packages/kernel/docs/commons.md#visitor-plots).
+The place, its exits, things and people, what the player carries, and optionally a [plot](#plot).
 
 A player’s `look.you` gives their id, name and kind. `people` lists others they recognise. `residents` lists by name whoever lives there and is in sight, each `kind: "inhabitant"`, with `proper` or `article` as the author reads the name. One marked `silent` can't be talked to. A watcher has no `you`.
 
 With `roster: true`, current players privately receive `roster` in join order, including players who stepped out. Each entry gives the world persona `id`, public `name` and whether they are the private world's `leader`. The leader also gets each watcher, with `watching: true`. This tells you nothing about their whereabouts. Leaving ends a stay. Returning starts a new one.
+
+## Plot
+
+Send `plot: {}` for the land the player holds. Without a holding, the answer lists open plots,
+known growers and the player's offers. Send `plot: {plotId}` for a particular holding the
+player may inspect. The [plot read](../../../../packages/kernel/docs/commons.md#visitor-plots)
+gives the crop, can, basket, store, wells and offers. Add `since` inside `plot` as a decimal
+string in simulation milliseconds for `report.lines` since then. A refused plot read leaves
+unread perceptions for the next look.
 
 ## Shared things
 

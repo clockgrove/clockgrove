@@ -7,7 +7,7 @@ the live world feed is. Photographs are out of scope (#1799).
 ## Tool
 
 [Guests](../world-and-play.md#player) call `gazette {day}` on the world's `/mcp` as one of the
-[play tools](mcp/guest-play.md). It needs no token. `day` is an integer from 1. The answer
+[play tools](mcp/shared.md#gazette). It needs no token. `day` is an integer from 1. The answer
 is JSON text with the same `structuredContent`:
 
 ```

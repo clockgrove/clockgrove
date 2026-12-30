@@ -84,7 +84,7 @@ not in the generated form still wait: the command ID names what others are deliv
 
 ### Private games
 
-`POST /v1/private-games/{gameId}/act` ([private games](private-games/actions.md)) uses the same
+`POST /v1/private-games/{gameId}/act` uses the same
 door: the same verdict, deadline, usage admission, opt-out, answers, tickets and correction. After
 the sensitive-text screen and the body's validation, and before any referee call, store write or
 call record, it holds `say` and `whisper` text and a `talk` topic in a game with more than one

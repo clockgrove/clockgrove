@@ -10,7 +10,7 @@ World results contain `total`, `byActor` and `byFeature`. The two arrays contain
 totals with an added `actorId` (null for unattributed calls) or `feature`.
 Daily results contain `days`, one such breakdown per populated UTC date in
 ascending order with `day` as YYYY-MM-DD. The source time is the call's recording
-time or the [private client call](private-games/client-calls.md) completion time.
+time or the private client call completion time.
 
 When the window contains [living app receipts](runs.md#living-client-reports),
 `clientReports` contains the app subset of the totals with the same grouping. Each reported

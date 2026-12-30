@@ -94,7 +94,7 @@ clockgrove pack walkthrough --pack "$pack" --game "$game" --steps "$(cat "$pack/
 ```
 
 To play by hand, run `pnpm dev:world --pack "$pack"`. Call
-[`play_start`](../../../docs/protocols/mcp/guest-play.md) on the world's `/mcp`.
+[`play_start`](../../../docs/protocols/mcp/play/play_start.md) on the world's `/mcp`.
 For two players, pass the invitation to your partner for `play_join`. Each player uses
 their own token for `play_look`, chooses from their own `may.act` with `play_act` and checks
 `play_games` for the ending. Use the handle returned by touch for the cave stone.
@@ -443,7 +443,7 @@ a priced ceiling and take their unavailable paths in keyed local runs.
 ## Private worlds
 
 Run `clockgrove world dev --pack <directory>` with a visitor policy whose `games` define the endings and
-points. At the ready line's `mcpUrl`, [`play_start`](../../../docs/protocols/mcp/guest-play.md) opens a world of the
+points. At the ready line's `mcpUrl`, [`play_start`](../../../docs/protocols/mcp/play/play_start.md) opens a world of the
 player's own and returns their token. Pass it to `play_look` for what they perceive and may do, and to `play_act` with an act such as
 `{"action":{"kind":"go","exit":"north"}}` or the player's own `words`. Friends enter with `play_join` and the
 invitation. The world survives shutdown. Reuse the same pack path, contents and seed to resume.
@@ -451,7 +451,7 @@ invitation. The world survives shutdown. Reuse the same pack path, contents and 
 A storyteller, the AI between a player and a world, plays over the local world's
 [guest tools](../../../docs/protocols/mcp/guest-play.md) at `/mcp`. A program that plays for guests,
 such as a storyteller reached by text message, can
-[resume a guest's game after a restart](../../../docs/protocols/mcp/guest-play.md).
+[resume a guest's game after a restart](../../../docs/protocols/mcp/guest-play.md#programs).
 The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
 header: `play_start` and `play_join` then take `guest`, its own name for the player, and after a restart
 the same name is the same guest, with a fresh token to use in memory. No guest token is stored.

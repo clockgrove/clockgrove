@@ -101,7 +101,6 @@ doesn't link here.
 - [docs/protocols/mcp.md](protocols/mcp.md): an endpoint that lets guests in without credentials
 - [docs/protocols/mcp/effect-ledger.md](protocols/mcp/effect-ledger.md): a Talk turn's share of remote calls
 - [docs/protocols/mcp/guest-play.md](protocols/mcp/guest-play.md): the one set of tools guests play any world with
-- [docs/protocols/mcp/older-tools.md](protocols/mcp/older-tools.md): the tools before them, and what does their work now
 - [docs/protocols/mcp/owner-events.md](protocols/mcp/owner-events.md): world journal entries, runtime interventions, model failures and spending
 - [docs/protocols/mcp/research.md](protocols/mcp/research.md): a Talk turn that waits for a remote call
 - [docs/protocols/mcp/token-authentication.md](protocols/mcp/token-authentication.md): who must show a token, and the exception for guests
@@ -130,6 +129,7 @@ doesn't link here.
 - [docs/protocols/private-games/model-requests.md](protocols/private-games/model-requests.md): reading what a private game asked a model
 - [docs/protocols/private-games/narrator.md](protocols/private-games/narrator.md): the voice a private game is told in
 - [docs/protocols/private-games/news.md](protocols/private-games/news.md): news while a player is away
+- [docs/protocols/private-games/older-tools.md](protocols/private-games/older-tools.md): the tools before them, and what does their work now
 - [docs/protocols/private-games/perceptions.md](protocols/private-games/perceptions.md): following what a player notices
 - [docs/protocols/private-games/play-together.md](protocols/private-games/play-together.md): inviting, joining and leaving
 - [docs/protocols/private-games/programs.md](protocols/private-games/programs.md): programs that play for guests

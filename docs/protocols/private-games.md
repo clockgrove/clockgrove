@@ -30,6 +30,7 @@ Packs without a visitor policy serve only the existing shared routes.
 - [Opening a model request](private-games/model-requests.md)
 - [Narrator](private-games/narrator.md)
 - [News while away](private-games/news.md)
+- [Older guest tools](private-games/older-tools.md)
 - [Perceptions](private-games/perceptions.md)
 - [Play together](private-games/play-together.md)
 - [Programs that play for guests](private-games/programs.md)
