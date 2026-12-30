@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1
 // test-seconds: 4
 // test-claim: The lead holder supplies the key, and independent walkers still answer for their cargo.
+// test-reason: Starts a world.
 import { expect, it } from "vitest";
 import { living, PLAYERS } from "./living-lighthouse.js";
 

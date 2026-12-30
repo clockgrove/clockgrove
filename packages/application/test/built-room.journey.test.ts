@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1
 // test-seconds: 1
 // test-claim: A living act requires projected rooms, sees what was built and can send a resident by its known name.
+// test-reason: Starts a world.
 import type { VisitorMap } from "@clockgrove/kernel";
 import { expect, expectTypeOf, it } from "vitest";
 import type { VisitorAct } from "../src/visitor/act.js";
