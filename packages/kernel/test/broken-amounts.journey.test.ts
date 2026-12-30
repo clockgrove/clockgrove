@@ -22,7 +22,7 @@ import {
 import { expect, it } from "vitest";
 import { withAmounts } from "../src/visitor/amounts.js";
 import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damage.js";
-import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
+import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { thingMass } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
@@ -77,13 +77,19 @@ const map: InstalledMap = {
   entrySpaceId: "zone",
   spaces: [{ id: "zone", name: "zone", description: "zone", exits: [] }],
   spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
-  entities: ["hammer", "chest", "jar", "post", "den", "bin", "chair", "cups", "purse"].map(
-    (each) => ({
+  entities: [
+    ...["hammer", "chest", "jar", "post", "den", "bin", "chair", "cups", "purse"].map((each) => ({
       id: each,
       name: each,
       description: each,
-    }),
-  ),
+    })),
+    ...["kept-1", "kept-2"].map((each) => ({
+      id: each,
+      name: each,
+      description: each,
+      protected: true,
+    })),
+  ],
   carrying: true,
   mobility: {
     bindings: [
@@ -156,11 +162,16 @@ function playing(start: MobilityState) {
     hold(...keys: string[]) {
       live = { ...live, possessions: [hammer, ...keys].map((k) => ({ objectId: id(k), holder })) };
     },
-    make: () =>
+    make: (times = 1) =>
       decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
         kind: "amount-make",
         recipeId: "tray",
-        times: 1,
+        times,
+      }),
+    most: () =>
+      mostVisitorAmount({ amounts } as never, seen(), live, visitor, {
+        kind: "amount-make",
+        recipeId: "tray",
       }),
     divide: (key: string) =>
       decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
@@ -209,6 +220,32 @@ it("leaves no cup where a made cup broke", async () => {
   expect(choices.get("cup")).toMatchObject({ id: "cup", name: "cup" });
   for (const key of sherds) expect(choices.get(key)).toBe(choices.get("cup"));
   expect(make()).toMatchObject({ ok: false, reason: "A tray takes 1 more cups." });
+});
+
+it("makes a thing of protected piles only while one of each stays", async () => {
+  const pile = (key: string, quantity: number) =>
+    thing(key, 500, "clay", { resource: { kind: "cup", quantity } });
+  const { find, hold, make, most } = await yard([
+    pile("kept-1", 2),
+    pile("kept-2", 2),
+    made("others", "cup", 1),
+  ]);
+  hold("kept-1", "kept-2");
+  const two = make(2);
+  if (!two.ok) throw new Error(two.reason);
+  const left = ["kept-1", "kept-2"].map((key) => findEntity(two.state.entities, key)?.resource);
+  expect(left).toEqual([
+    { kind: "cup", quantity: 1 },
+    { kind: "cup", quantity: 1 },
+  ]);
+  expect(most()).toBe(2);
+  expect(make(3)).toMatchObject({ ok: false, code: "sealed" });
+  expect(make(5)).toMatchObject({ ok: false, code: "not-possible" });
+  // What is not protected goes whole.
+  hold("kept-1", "kept-2", "others");
+  expect(most()).toBe(3);
+  expect(make(3)).toMatchObject({ ok: true });
+  expect(find("others")?.resource).toEqual({ kind: "cup", quantity: 1 });
 });
 
 it("mends the pieces of a cup into one cup of its weight", async () => {

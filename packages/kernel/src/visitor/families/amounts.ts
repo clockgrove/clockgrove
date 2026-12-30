@@ -23,7 +23,6 @@ import {
   loosens,
   mostApart,
   partFor,
-  usesUp,
   type VisitorAmountDecision,
 } from "../amounts.js";
 import { usableResource } from "../ash.js";
@@ -74,8 +73,9 @@ const ruled = ({ reason }: AmountRefusal) => refuse("not-possible", reason);
 const leads = (entity: WorldEntity) =>
   entity.needs !== undefined || entity.conversationMode !== undefined;
 
-/** What a visitor makes a recipe from, and what they hold that takes what is made. */
+/** What a visitor makes a recipe from, what of it must not be used up, and what takes what is made. */
 function makings(
+  policy: InstalledMap,
   current: MobilityState,
   { personaId, spaceId }: Asker,
   recipe: AmountRecipe | undefined,
@@ -87,7 +87,13 @@ function makings(
   const into = isBuiltInKind(recipe?.makes.kind ?? "")
     ? held.find((thing) => usableResource(current.state, thing)?.kind === recipe?.makes.kind)
     : undefined;
-  return { sources: held.filter((entity) => entity !== into), into };
+  const sources = held.filter((entity) => entity !== into);
+  const kept = new Set<string>(
+    sources.flatMap(({ objectId }) =>
+      visitorItemById(policy, objectId)?.protected ? objectId : [],
+    ),
+  );
+  return { sources, into, kept };
 }
 
 /** Decides one act of a visitor on amounts. It reads no clock and no random stream. */
@@ -194,32 +200,31 @@ export function decideVisitorAmount(
     }
     case "amount-make": {
       const recipe = world.amounts.recipes?.find(({ id }) => id === action.recipeId);
-      const { sources, into } = makings(current, visitor, recipe);
+      const { sources, into, kept } = makings(policy, current, visitor, recipe);
       const theirs = ({ objectId }: WorldEntity) =>
         consentDenial(policy, state, visitor, [objectId]);
-      const kept = ({ objectId }: { readonly objectId: ObjectId }) =>
-        visitorItemById(policy, objectId)?.protected === true;
-      const making = (from: readonly WorldEntity[]) =>
+      const isKept = ({ objectId }: WorldEntity) => kept.has(objectId);
+      const making = (from: readonly WorldEntity[], spared = kept) =>
         makeAmount(world, state, {
           actorId: personaId,
           recipeId: action.recipeId,
           times: action.times,
           // What is protected goes last, and never wholly.
-          sources: [...from.filter((source) => !kept(source)), ...from.filter(kept)],
+          sources: [...from.filter((source) => !isKept(source)), ...from.filter(isKept)],
           into,
+          kept: spared,
         });
       const made = making(sources.filter((source) => !theirs(source)));
       if (!made.ok) {
         // It could be made with what is another's: say so, rather than that there is too little.
         const owned = sources.find(theirs);
-        return owned && making(sources).ok ? theirs(owned)! : ruled(made);
+        if (owned && making(sources).ok) return theirs(owned)!;
+        // Or that only what must be kept is left to make it with.
+        return making(sources, new Set()).ok
+          ? refuse("sealed", "That condition is final.")
+          : ruled(made);
       }
       const { change } = made;
-      if (
-        change.type === "amount.made" &&
-        change.payload.used.some((part) => kept(part) && usesUp(state, part))
-      )
-        return refuse("sealed", "That condition is final.");
       const decision = amountDecision(current, { personaId, changes: [change] });
       const id = change.type === "amount.made" ? change.payload.made.objectId : undefined;
       if (id === undefined || state.entities.some(({ objectId }) => objectId === id))
@@ -253,8 +258,8 @@ export function mostVisitorAmount(
   if (!decideVisitorAmount(world, policy, current, visitor, one).ok) return 0;
   if (ask.kind === "amount-make") {
     const recipe = world.amounts!.recipes!.find(({ id }) => id === ask.recipeId)!;
-    const { sources, into } = makings(current, visitor, recipe);
-    return mostTimes(recipe, sources, into);
+    const { sources, into, kept } = makings(policy, current, visitor, recipe);
+    return mostTimes(recipe, sources, into, kept);
   }
   const entity = current.state.entities.find(({ objectId }) => objectId === ask.objectId)!;
   if (ask.kind === "amount-give") return divisibleAmount(entity)!.quantity;
