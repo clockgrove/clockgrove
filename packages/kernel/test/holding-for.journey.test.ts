@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.5
 // test-claim: A temporary handoff respects a resident's answer, ties, shared loads, hands and strength, and returns at current weight.
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { characterHolder } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -10,6 +11,7 @@ import {
   endHoldFor,
   type MobilityState,
 } from "../src/index.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const ada = { kind: "persona", personaId: "ada" as WorldPersonaId } as const;
@@ -20,7 +22,13 @@ const beam = "beam" as ObjectId;
 const jug = "jug" as ObjectId;
 const stone = "stone" as ObjectId;
 const spaceId = "zone" as SpaceId;
-const visitor = { personaId: ada.personaId, spaceId, roles: [], presentPersonas: [bo.personaId] };
+const visitor = {
+  personaId: ada.personaId,
+  spaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [bo.personaId],
+};
 const named = (id: string) => ({ id, name: id, description: id });
 const policy = {
   entrySpaceId: spaceId,

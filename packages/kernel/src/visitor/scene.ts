@@ -91,7 +91,7 @@ export function observedMove(
   after: WorldState,
   from: SpaceId | null,
   to: SpaceId | null,
-  senses?: VisitorObserver["senses"],
+  senses: VisitorObserver["senses"] | "from-body",
 ) {
   function observe(world: WorldState, id: SpaceId | null) {
     if (!id) return [];
@@ -99,7 +99,7 @@ export function observedMove(
     const local = commonsVisitorMap(policy, world.commons, personaId, world.simulationTime, id);
     const place = observedPlace(local, id, world, {
       personaId,
-      senses: senses ?? sensesOf(visitorsOf(world), visitor),
+      senses: senses === "from-body" ? sensesOf(visitorsOf(world), visitor) : senses,
     });
     return place ? [place] : [];
   }
@@ -114,11 +114,17 @@ export function observedPlace(
 ): VisitedPlace | undefined {
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
-  const { visible, unseenName } = visitorRoomSight(policy, spaceId, state, visitor.senses);
+  const { visible, sightless, unseenName } = visitorRoomSight(
+    policy,
+    spaceId,
+    state,
+    visitor.senses,
+  );
   const dark = !visible;
-  const prior = dark
-    ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
-    : undefined;
+  const prior =
+    dark && !sightless
+      ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
+      : undefined;
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
   for (const { name, to } of knownWays(policy, room, visitor, visible))
     exits.set(name, { name, to });
@@ -139,9 +145,9 @@ export function lookAsVisitor(
   anchor: SpaceId | null,
   state: WorldState,
   possessions: readonly Possession[] = [],
-  visitor?: VisitorObserver,
+  observer: VisitorObserver | "public",
 ): Look {
-  return look(policy, anchor, state, possessions, undefined, visitor);
+  return look(policy, anchor, state, possessions, undefined, observer);
 }
 
 function look(
@@ -150,10 +156,11 @@ function look(
   state: WorldState,
   possessions: readonly Possession[],
   holders: HolderLookup | undefined,
-  visitor: VisitorObserver | undefined,
+  observer: VisitorObserver | "public",
   prepared?: ReturnType<typeof indexedItems>,
 ): Look {
   if (anchor === null) return notJoined;
+  const visitor = observer === "public" ? undefined : observer;
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
@@ -161,7 +168,12 @@ function look(
     sightless,
     visible: sees,
     unseenName,
-  } = visitorRoomSight(policy, anchor, state, visitor?.senses);
+  } = visitorRoomSight(
+    policy,
+    anchor,
+    state,
+    visitor?.senses ?? sensesOf(visitorsOf(state), undefined),
+  );
   const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && !sees)
     return {
@@ -207,7 +219,7 @@ function look(
   const visible = visitorInView(
     policy,
     { state, possessions },
-    visitor,
+    observer,
     anchor,
     holders,
     !sightless && items.hides,
@@ -337,7 +349,7 @@ export function lookAsVisitorOnLiveWorld(
   anchor: SpaceId | null,
   live: LiveWorld,
   holders: HolderLookup = new Map(),
-  visitor?: VisitorObserver,
+  observer: VisitorObserver | "public",
 ): Look {
   if (anchor === null) return notJoined;
   const items = indexedItems(policy);
@@ -348,9 +360,9 @@ export function lookAsVisitorOnLiveWorld(
       personas: live.visitors.standing(anchor).map((body) => body.personaId),
     }),
   });
-  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor, items);
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, observer, items);
   try {
-    return look(policy, anchor, place.state, [], holders, visitor, items);
+    return look(policy, anchor, place.state, [], holders, observer, items);
   } finally {
     place.release();
   }

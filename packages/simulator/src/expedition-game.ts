@@ -47,7 +47,7 @@ export function expeditionSessions(definition: PrivateGameDefinition, home: Spac
   const bound = bindExpedition(definition, home);
   const hazard = decodeOpaqueId(rules.hazard, "SpaceId");
   const room = (space: SpaceId, world = state) => {
-    const look = lookAsVisitor(policy, space, world);
+    const look = lookAsVisitor(policy, space, world, [], "public");
     if (!look.ok) throw new Error(`Missing expedition space ${space}`);
     return look;
   };
