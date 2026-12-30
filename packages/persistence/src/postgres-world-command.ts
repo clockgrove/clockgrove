@@ -39,6 +39,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  fatalScene,
   type GameTable,
   GameTableForgottenError,
   isClockCommand,
@@ -76,6 +77,7 @@ import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  decodeOpaqueId,
   decodePerceptionRecorded,
   decodeRelationshipRevised,
   isAuthoringCommandType,
@@ -758,9 +760,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         // An undo goes on from the world as it was, which every read below then finds in place.
-        const undo = physicalBranch
-          ? undefined
-          : undoActionOf(request.command.type, request.command.payload);
+        const undo = undoActionOf(request.command.type, request.command.payload);
         const left = undo && {
           revision: BigInt(text(record(opened.aggregate, "partition state"), "revision")),
           clock: await readTimelineClockPolicy(this.client, key),
@@ -1148,6 +1148,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
+          let inheritedFatalScene: string | undefined;
           if (
             (request.command.type === "visitor.commons" ||
               request.command.type === "visitor.mobility" ||
@@ -1176,6 +1177,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               const row = record(warning.rows[0], "visitor warning");
               if (typeof row.hash === "string") warningActHash = row.hash;
               if (row.prepared && row.answer) saved = row;
+            }
+            if (
+              physicalBranch &&
+              caller &&
+              request.command.type === "visitor.care" &&
+              fields.confirmCommandId.startsWith("fork-fatal:")
+            ) {
+              const question = await inheritedFatalQuestion(
+                this.client,
+                locked.document.state,
+                caller,
+                locked.coveredHeadSequence,
+              );
+              if (question?.command_id === fields.confirmCommandId)
+                inheritedFatalScene = question.scene;
             }
           }
           // A preview still needs the caller's evidence at the cut to keep an
@@ -1219,6 +1235,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               step({
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
                 ...(warningActHash ? { warningActHash } : {}),
+                ...(inheritedFatalScene && { inheritedFatalScene }),
                 ...(opened.characterAnswer != null && {
                   characterAnswers: opened.characterAnswer as NonNullable<
                     LockedPartitionState["characterAnswers"]
@@ -2276,11 +2293,46 @@ export async function mayRestore(
 ) {
   const result = await client.query(
     `SELECT CASE WHEN EXISTS (
-    SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2)
+    SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch)
     THEN $2=ANY(clockgrove.my_kept_worlds($1)) ELSE $3::boolean END AS allowed`,
     [scope.tenantId, scope.worldId, roles.includes("owner")],
   );
   return record(result.rows[0], "restore right").allowed === true;
+}
+
+// Only the affected member's question, as of the cut. Give it a branch-local
+// answer token so neither a parent receipt nor another copy can answer it.
+async function inheritedFatalQuestion(
+  client: PostgreSqlClient,
+  ...at: Parameters<typeof fatalScene>
+) {
+  const [state, player, head] = at;
+  const { tenantId, worldId, timelineId } = state;
+  const { rows } = await client.query(
+    `SELECT parent_timeline_id, barrier_snapshot::text AS seen FROM clockgrove.fork_manifests
+     WHERE tenant_id=$1 AND world_id=$2 AND branch_timeline_id=$3`,
+    [tenantId, worldId, timelineId],
+  );
+  if (!rows.length) return;
+  const cut = record(rows[0], "fatal question cut");
+  const parent = decodeOpaqueId(cut.parent_timeline_id, "TimelineId");
+  const source = fatalScene({ ...state, timelineId: parent }, player, head);
+  const scene = fatalScene(...at);
+  const question = await client.query(
+    `SELECT 'fork-fatal:' || encode(sha256(convert_to($4 || command_id,'UTF8')),'hex') AS command_id,
+            result #>> '{value,refusal,reason}' AS question
+       FROM clockgrove.command_receipts
+      WHERE tenant_id=$1 AND target_address->>'timelineId'=$2
+        AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+        AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
+        AND result #>> '{value,refusal,fatalScene}'=$3
+        AND pg_visible_in_snapshot(xmin::text::xid8,$5::pg_snapshot)
+      ORDER BY committed_at DESC, command_id LIMIT 1`,
+    [tenantId, parent, source, scene, cut.seen],
+  );
+  if (!question.rows.length) return;
+  const row = record(question.rows[0], "inherited question");
+  return { scene, command_id: text(row, "command_id"), question: text(row, "question") };
 }
 
 /** A repeat look can answer the same question without issuing another act. */
@@ -2288,9 +2340,10 @@ export async function readFatalQuestion(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scene: string,
+  at?: Parameters<typeof fatalScene>,
 ) {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(
+  const row = await withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
       `SELECT command_id, result #>> '{value,refusal,reason}' AS question
  FROM clockgrove.command_receipts
  WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
@@ -2298,10 +2351,15 @@ export async function readFatalQuestion(
  AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
  ORDER BY committed_at DESC, command_id LIMIT 1`,
       [authorization.tenantId, scene],
-    ),
-  );
-  if (!rows.length) return;
-  const row = record(rows[0], "fatal question");
+    );
+    if (rows.length) return record(rows[0], "fatal question");
+    if (at && at[0].timelineId.startsWith("branch:"))
+      return asWorldOwner(client, authorization, at[0], () =>
+        inheritedFatalQuestion(client, ...at),
+      );
+    return undefined;
+  });
+  if (!row) return;
   return {
     question: text(row, "question"),
     yes: { kind: "fatal" as const, confirm: text(row, "command_id") },

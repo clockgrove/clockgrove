@@ -1617,7 +1617,7 @@ export class PostgreSqlBranchTimelines {
   }: Pick<WorldPartitionScope, "tenantId" | "worldId">): BranchReplayPorts {
     return {
       ...this.replayPorts,
-      snapshots: new PostgreSqlSnapshotStore(this.client),
+      snapshots: new PostgreSqlSnapshotStore(this.client, "fork-base"),
       birth: new PostgreSqlWorldProvisioningStore(this.client),
       events: new PostgreSqlRuleReplayReader(
         this.client,

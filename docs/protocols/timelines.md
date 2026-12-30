@@ -41,6 +41,9 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
   3. One transaction commits the authority decision, branch `timelines` row, `fork_manifests` row and receipt.
 
   Failure leaves no active branch. Retries reuse committed live base snapshots.
+  A kept world refuses a copy if another player joined (`fork_player_joined`) or
+  it holds a player’s brought object (`fork_player_brought`). A missing or altered
+  journal entry gives `fork_point_unavailable`.
 
 [word-budget]: # (138)
 
