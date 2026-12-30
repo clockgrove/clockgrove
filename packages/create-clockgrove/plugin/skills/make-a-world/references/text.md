@@ -381,7 +381,7 @@ both possession and a burning lamp at the destination.
         "id": "play.lamp",
         "name": "Lantern",
         "description": "A wick waits for a spark.",
-        "light": true
+        "light": { "flame": true, "heat": true }
       }
     ],
     "mobility": {

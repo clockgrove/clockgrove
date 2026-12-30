@@ -15,7 +15,7 @@ it("follows only the player's items and endings across disconnects", { timeout: 
       fire: true,
       actLengths: { pickup: 0, light: 0, move: 0 },
       entities: entities.map((item) =>
-        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+        item.id === "beacon.hammer" ? { ...item, light: { flame: true, heat: true } } : item,
       ),
       standingSounds: [
         {

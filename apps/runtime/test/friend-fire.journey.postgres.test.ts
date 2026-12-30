@@ -15,7 +15,7 @@ it("Names the visitor or keeper who lights or puts out a flame", { timeout: 6000
       actLengths: { pickup: 0, hold: 0, pour: 0, light: 0, extinguish: 0 },
       entities: entities.map((item) =>
         item.id === "beacon.hammer"
-          ? { ...item, discoverBy: "touch", light: true }
+          ? { ...item, discoverBy: "touch", light: { flame: true, heat: true } }
           : item.id === "beacon.master"
             ? { ...item, manner: { heeds: ["light", "extinguish"] } }
             : item,

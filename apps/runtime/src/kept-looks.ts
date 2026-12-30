@@ -82,6 +82,9 @@ export class KeptLooks implements GlancedPlace {
     const installed = installedVisitors(resources, facts);
 
     const named = [
+      ...installed.policy.spaces.flatMap(
+        (room) => room.darkWhen?.flatMap((when) => ("thing" in when ? [when.thing] : [])) ?? [],
+      ),
       ...(installed.policy.standingSounds ?? []).flatMap(({ entityId }) => entityId ?? []),
     ];
     this.#pack = { resources, installed, named };

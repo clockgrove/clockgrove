@@ -18,7 +18,7 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
           : s,
       ),
       entities: entities.map((t) =>
-        t.id === axe ? { ...t, discoverBy: "touch", light: true } : t,
+        t.id === axe ? { ...t, discoverBy: "touch", light: { flame: true, heat: true } } : t,
       ),
     }),
   });

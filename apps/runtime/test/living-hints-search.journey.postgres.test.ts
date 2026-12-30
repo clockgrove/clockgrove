@@ -48,7 +48,7 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
         e.id === "beacon.axe-01"
           ? { ...e, discoverBy: "touch" }
           : e.id === hammer
-            ? { ...e, light: true }
+            ? { ...e, light: { flame: true, heat: true } }
             : e,
       ),
       games: [

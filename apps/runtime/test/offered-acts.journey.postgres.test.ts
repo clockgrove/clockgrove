@@ -19,7 +19,7 @@ it("offers complete current actions in a town and a private world", async ({ onT
         item.id === characterId
           ? { ...item, manner: { heeds: ["go"] } }
           : item.id === hammer
-            ? { ...item, light: true, toolUses: ["open"] }
+            ? { ...item, light: { flame: true, heat: true }, toolUses: ["open"] }
             : item.id === glass
               ? { ...item, visitorUses: ["open"], targetUses: ["open"] }
               : item,

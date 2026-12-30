@@ -431,6 +431,7 @@ export function runKernel(
       ),
       ...(placementPolicy &&
         (placementPolicy.fastenings ||
+          placementPolicy.spaces.some((room) => room.darkWhen) ||
           state.fastenings?.braces.length ||
           state.elements?.waters ||
           state.orders?.length ||

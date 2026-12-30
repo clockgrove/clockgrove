@@ -165,7 +165,10 @@ it("consumes a listener-only hearing even when no public event follows it", asyn
       identity,
       "visitor.sense",
     );
-    expect((await read()).perceived).toEqual(["The hum stops. Why? light (ignite)."]);
+    expect((await read()).perceived).toEqual([
+      "Light reaches you now.",
+      "The hum stops. Why? light (ignite).",
+    ]);
     expect((await read()).perceived).toEqual([]);
   });
 });

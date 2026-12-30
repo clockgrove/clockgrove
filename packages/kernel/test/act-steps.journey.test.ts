@@ -382,7 +382,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       materialized: 0,
       noted: 0,
       sorted: 3,
-      listing: { visited: 6, lookups: 24 },
+      listing: { visited: 6, lookups: 26 },
     },
   };
   for (const steps of counted) expect(steps).toEqual(expected);

@@ -23,7 +23,7 @@ function burns(state: WorldState | ThingLookup, entity: WorldEntity, lit: boolea
   return !material?.ash && (lit || material?.heat === "burning");
 }
 
-/** A pursuer needs the particular flame, even in daylight. */
+/** A pursuer needs the particular light, even in daylight. */
 export function heldLightReaches(
   policy: VisitorMap,
   state: WorldState,
@@ -42,7 +42,7 @@ export function lightTargets(room: VisitorSpace | undefined): readonly string[] 
   return room ? [room.id, ...(room.lights ?? [])] : [];
 }
 
-/** The spaces lit by what burns. A lookup reads just the flames and their enclosing boxes. */
+/** The spaces lit by active lights or fires. A lookup reads just the sources and their enclosing boxes. */
 // package-export
 export function burningSpaces(
   state: WorldState | ThingLookup,
@@ -50,7 +50,7 @@ export function burningSpaces(
   policy?: VisitorMap,
   sourceId?: string,
 ) {
-  return flameRooms(state, senses.burning, policy, sourceId);
+  return sourceRooms(state, senses.burning, policy, sourceId);
 }
 
 export type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
@@ -74,7 +74,7 @@ export function enclosures(state: WorldState | ThingLookup, policy: Lids | undef
   };
 }
 
-function flameRooms(
+function sourceRooms(
   state: WorldState | ThingLookup,
   ids: readonly string[],
   policy?: Lids,
@@ -119,11 +119,32 @@ export function darkFrom(
   sources: readonly string[] | undefined,
 ) {
   return (
-    sources !== undefined && !flameRooms(state, ids, policy).some((room) => sources.includes(room))
+    sources !== undefined && !sourceRooms(state, ids, policy).some((room) => sources.includes(room))
   );
 }
 
-/** Rooms whose darkness each call judges against the flames burning at that moment. */
+/** Ambient darkness before exposed lights reach the room. Without a snapshot,
+ * include every potential source when planning a partial read. */
+export function ambientDark(room: VisitorSpace | undefined, state?: WorldState | ThingLookup) {
+  if (!room?.darkWhen) return !!room?.dark;
+  if (!state) return true;
+  return room.darkWhen.some((when) => {
+    if ("phase" in when) return state.environment?.phase === when.phase;
+    const thing =
+      typeof state === "function" ? state(when.thing) : findEntity(state.entities, when.thing);
+    const present = thing && entityIsActive(thing) && !readingOf(state, when.thing)?.ash;
+    const matches =
+      when.state === "gone"
+        ? !present
+        : !!present &&
+          (when.state === "burning"
+            ? thing.burning === true
+            : thing.useCondition?.[when.state] === true);
+    return matches === (when.value ?? true);
+  });
+}
+
+/** Rooms whose darkness each call judges against current sources. */
 export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorSenses) {
   policy = openings(policy, state);
   let flames: Set<string> | undefined;
@@ -140,7 +161,7 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
   return {
     burning,
     dark(spaceId: string) {
-      if (!op(indexedSpaces(policy).get(spaceId))?.dark) return false;
+      if (!ambientDark(op(indexedSpaces(policy).get(spaceId)), state)) return false;
       if (!lit) {
         const flaming = burning();
         lit = new Set();
@@ -158,7 +179,7 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
   };
 }
 
-/** The rooms where a flame lights `spaceId`, its own among them; undefined where it is never dark. */
+/** The rooms where a source lights `spaceId`, its own among them; undefined where it is never dark. */
 // package-export
 export function litFrom(
   policy: VisitorMap,
@@ -166,7 +187,7 @@ export function litFrom(
   state?: Pick<WorldState, "fastenings">,
 ): readonly string[] | undefined {
   policy = openings(policy, state);
-  if (!visitorSpace(policy, spaceId)?.dark) return undefined;
+  if (!ambientDark(visitorSpace(policy, spaceId))) return undefined;
   return policy.spaces.flatMap((room) => (lightTargets(room).includes(spaceId) ? [room.id] : []));
 }
 
@@ -177,7 +198,7 @@ export function visitorDark(
   state: WorldState | undefined,
   senses: VisitorSenses,
 ) {
-  if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;
+  if (!state) return ambientDark(op(indexedSpaces(policy).get(spaceId)));
   return lighting(policy, state, senses).dark(spaceId);
 }
 

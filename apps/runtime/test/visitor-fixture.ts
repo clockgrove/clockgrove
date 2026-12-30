@@ -10,7 +10,7 @@ import {
   PostgreSqlDispatchStore,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
-import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
 import {
   decodeResource,
   encodeResource,
@@ -315,9 +315,6 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       });
     }
   } else if (variant === "two-players" || variant === "falling-light") {
-    if (variant === "falling-light")
-      source.manifest.expectedSeedProjectionHash =
-        "a622080c956082dcde631284aeea0ade3dae7887b17437618647e7986150723c";
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     await putResource(source, "policies", path, {
@@ -326,7 +323,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       ...(variant === "falling-light" && {
         spaces: visitors.spaces.map((s) => (s.id === "beacon.gallery" ? { ...s, dark: true } : s)),
         entities: visitors.entities.map((e) =>
-          e.id === "beacon.hammer" ? { ...e, light: true } : e,
+          e.id === "beacon.hammer" ? { ...e, light: { flame: true, heat: true } } : e,
         ),
         structure: [
           { id: "beacon.chair", part: "post", bears: 30000 },
@@ -345,7 +342,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           room.id === "beacon.tower" ? { ...room, dark: true } : room,
         ),
         entities: visitors.entities.map((item) =>
-          item.id === "beacon.hammer" ? { ...item, light: true } : item,
+          item.id === "beacon.hammer" ? { ...item, light: { flame: true, heat: true } } : item,
         ),
       }),
       bringing: {
@@ -469,8 +466,11 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
             : item;
         }
         if (variant === "carried-hum")
-          return item.id === "beacon.hammer" ? { ...item, light: true } : item;
-        if (dark && item.id === "beacon.hammer") return { ...item, light: true };
+          return item.id === "beacon.hammer"
+            ? { ...item, light: { flame: true, heat: true } }
+            : item;
+        if (dark && item.id === "beacon.hammer")
+          return { ...item, light: { flame: true, heat: true } };
         // The asset is deliberately absent from the manifest: the engine never reads the file.
         if (variant === "media" && item.id === "beacon.chest") {
           return {
@@ -519,6 +519,12 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       (m) => m.modality === variant,
     );
     await putResource(source, "policies", path, perception);
+  }
+  // A light that water can put out starts among the world's materials.
+  if (dark || ["carried-hum", "falling-light", "dark-bearing"].includes(variant ?? "")) {
+    const seed = await previewSeedProjection(source, { sha256: sha256Hex });
+    if (!seed.ok) throw new Error(seed.error.message);
+    source.manifest.expectedSeedProjectionHash = seed.value.actual;
   }
   return source;
 }

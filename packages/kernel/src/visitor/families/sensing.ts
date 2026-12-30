@@ -80,11 +80,18 @@ export function decideVisitorSense(
       return unknown;
     if (isAsh(current.state, objectId))
       return { ok: false, code: "not-light", reason: burnedReason } as const;
-    if (!usableProperty(current.state, visitorItemById(policy, objectId), "light"))
+    const light = usableProperty(current.state, visitorItemById(policy, objectId), "light");
+    if (!light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
     if (senses.burning.includes(objectId) !== burning)
-      facts.push({ kind: "light-changed", personaId, objectId, burning });
+      facts.push({
+        kind: "light-changed",
+        personaId,
+        objectId,
+        burning,
+        ...(burning && { light }),
+      });
   } else {
     const light = lighting(policy, current.state, senses);
     // Remembering a thing removes it from the discovery list. It can still be sensed here.

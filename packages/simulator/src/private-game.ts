@@ -5569,7 +5569,9 @@ export function createPrivateGameWorld(
         const burns = (id: string) => before.elements?.things[id]?.heat === "burning";
         if (input.kind === "hold") {
           const targetId = second!.objectId;
-          const lit = senses.burning.includes(objectId);
+          const lit =
+            (visitorItemById(policy, objectId)?.light?.flame ?? true) &&
+            senses.burning.includes(objectId);
           const refusal = lit || burns(objectId) ? guarded(book, targetId) : undefined;
           if (refusal) return refusal;
           return {

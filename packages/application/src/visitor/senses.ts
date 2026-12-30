@@ -10,6 +10,7 @@ import {
 import {
   entityIsActive,
   findEntity,
+  lightProperties,
   observerCandidates,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -261,7 +262,11 @@ function settle(input: Settlement | PhysicalSettlement) {
         current.state.entities.find((thing) => thing.objectId === fact.objectId)?.resource
           ?.quantity === 0
       )
-        return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
+        return {
+          ok: false,
+          code: "state-condition",
+          reason: fact.light?.flame ? "There is no fuel left." : "Its supply is empty.",
+        } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
       append(
@@ -535,14 +540,16 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense | Departure {
   if ((kind === "discovered" || kind === "hid") && count === 3)
     return { kind, personaId, objectId };
   if (kind === "light-changed" && typeof burning === "boolean") {
-    if (count === 4) return { kind, personaId, objectId, burning };
-    if (count === 5 && payload.asked !== undefined)
+    const light = burning ? lightProperties.safeParse(payload.light).data : undefined;
+    const asked = payload.asked !== undefined;
+    if (burning === !!light && count === 4 + Number(asked) + Number(burning))
       return {
         kind,
         personaId,
         objectId,
         burning,
-        asked: decodeOpaqueId(payload.asked, "ObjectId"),
+        ...(light && { light }),
+        ...(asked && { asked: decodeOpaqueId(payload.asked, "ObjectId") }),
       };
   }
   return malformed();

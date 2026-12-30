@@ -311,7 +311,7 @@
           "id": "firn.lamp",
           "name": "Survey lamp",
           "description": "Lift the wind guard to light the wick.",
-          "light": true
+          "light": { "flame": true, "heat": true }
         }
       ],
       "mobility": {

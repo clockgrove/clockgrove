@@ -23,7 +23,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
       actLengths: { pickup: 0, light: 0, hold: 0, pour: 60_000, move: 0 },
       entities: entities.map((item) =>
         item.id === hammer
-          ? { ...item, light: true }
+          ? { ...item, light: { flame: true, heat: true } }
           : item.id === jug
             ? { ...item, name: "Jug" }
             : item,

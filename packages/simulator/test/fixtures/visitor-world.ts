@@ -282,7 +282,7 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   const visitors = read("policies/visitors.json");
   visitors.entities.push({ id: "beacon.bell", name: "Bell", description: "A bronze bell on an iron bracket.", targetUses: ["strike"], visitorUses: ["strike"] });
   visitors.mobility.archetypes.push({ id: "beacon.bell-kind", mobility: "anchored" });
-  visitors.entities.find((item: Json) => item.id === "beacon.hammer").light = true;
+  visitors.entities.find((item: Json) => item.id === "beacon.hammer").light = { flame: true, heat: true };
   visitors.entities.find((item: Json) => item.id === "beacon.chair").discoverBy = "touch";
   // As long as a phrase may be, so the words called must take their room from it.
   visitors.eventPhrasing = [...(visitors.eventPhrasing ?? []), { type: "character.called", text: "Someone calls. ".repeat(300).slice(0, 4096).trim() }];
@@ -330,7 +330,7 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     },
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
-  manifest.expectedSeedProjectionHash = "bc7d798fcac4bb8aab6471afe6351fca9c914c5543102ce77d7a2795d26ec755";
+  manifest.expectedSeedProjectionHash = "63095826b925515dd6a1933ea398e8ccbbe6f400ea1402ea7521c6d5669e38fa";
   return source;
 }
 

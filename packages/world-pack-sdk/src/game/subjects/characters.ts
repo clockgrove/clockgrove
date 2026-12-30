@@ -1,5 +1,6 @@
 import { fail } from "../../errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
+import type { VisitorEntity } from "../../visitor-policy.js";
 import { bounded, code, LINE_LIMIT, list, positive, reference } from "../parsing.js";
 import type { GameReading, GameSubject, PrivateGameRules } from "../subject.js";
 import { type KnowHowCause, knowHowCauses } from "./know-how.js";
@@ -46,7 +47,7 @@ const ROUNDS_LIMIT = 256;
 interface MovableEntity {
   readonly id: string;
   readonly name: string;
-  readonly light?: boolean;
+  readonly light?: VisitorEntity["light"];
   readonly toolUses?: readonly string[];
   readonly visitorUses?: readonly string[];
   readonly media?: unknown;

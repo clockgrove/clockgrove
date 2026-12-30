@@ -53,7 +53,10 @@ it("pages back through the hall, upper room and hall after undo and changing app
         const hall = policy.spaces.find(({ id }: { id: string }) => id === "beacon.hall");
         hall.dark = true;
         hall.exits.find(({ name }: { name: string }) => name === "north").lit = true;
-        policy.entities.find(({ id }: { id: string }) => id === "beacon.lamp").light = true;
+        policy.entities.find(({ id }: { id: string }) => id === "beacon.lamp").light = {
+          flame: true,
+          heat: true,
+        };
       },
       behavior: ({ policy }) => {
         policy.places = [
@@ -62,6 +65,7 @@ it("pages back through the hall, upper room and hall after undo and changing app
         ];
       },
     },
+    { facts: [{ subject: "beacon.hall", fact: "sky", value: "covered", status: "confirmed" }] },
   );
   await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));

@@ -32,7 +32,9 @@ it("shows who shuts the lid or covers a lit opening", { timeout: 60000 }, async 
             ? { ...room, lights: [hall] }
             : room,
       ),
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
     }),
   });
   const a = (await call("shared_join")).value,

@@ -288,7 +288,7 @@ The visitor entry is home.
   unique `id`, each with a positive integer `weight` and optional `sound`
   of `hum` or `ring`. Total weight must be a safe integer. Use the entity's
   `group` for a shared noun such as stone.
-- `lightId` names an item with `light: true`. `treasures` lists one or more
+- `lightId` names an item with a [light declaration](darkness.md). `treasures` lists one or more
   distinct item IDs to return home. The light, fork and exchange trinkets
   are separate from the treasures and from each other.
 - Each record in `guards` names a space `from`, an outgoing `exit` by name

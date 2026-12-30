@@ -11,7 +11,7 @@ import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
 import { knownTo } from "./know-how.js";
 import { discovered, type VisitorObserver } from "./knowledge.js";
-import { litFrom, visitorRoomSight } from "./light.js";
+import { ambientDark, litFrom, visitorRoomSight } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 import { type HolderLookup, visitorInView } from "./reach.js";
@@ -133,7 +133,7 @@ export function observedPlace(
     name: title?.name ?? unseenName,
     ...(title?.proper && { proper: title.proper }),
     ...(title?.article !== undefined && { article: title.article }),
-    light: dark ? "dark" : room.dark ? "illuminated" : "ambient",
+    light: dark ? "dark" : ambientDark(room, state) ? "illuminated" : "ambient",
     exits: [...exits.values()],
   };
 }
@@ -330,7 +330,7 @@ function look(
 
 /**
  * The spaces a look from `anchor` reads: the anchor and, when the pack makes it dark, every space
- * whose flames light it. Things anywhere else cannot change what the look sees.
+ * whose sources light it. Remote controls are read separately by id.
  */
 export function lookSpaces(policy: VisitorMap, anchor: SpaceId): readonly string[] {
   const sources = litFrom(policy, anchor);
@@ -354,6 +354,10 @@ export function lookAsVisitorOnLiveWorld(
   const items = indexedItems(policy);
   const place = live.place({
     spaces: lookSpaces(policy, anchor),
+    referenced:
+      visitorSpace(policy, anchor)?.darkWhen?.flatMap((when) =>
+        "thing" in when ? [when.thing] : [],
+      ) ?? [],
     fastenings: policy.fastenings,
     ...(items.hides && {
       personas: live.visitors.standing(anchor).map((body) => body.personaId),

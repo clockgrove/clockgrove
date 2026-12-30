@@ -61,7 +61,7 @@ async function lighthouse(
   };
   const media: Record<string, object> = {
     "beacon.lamp": {
-      ...(effects && { light: true }),
+      ...(effects && { light: { flame: true, heat: true } }),
       media: { kind: "photograph", description: PAINTED, assetId: "beacon.two-moons" },
     },
     "beacon.larder": {
