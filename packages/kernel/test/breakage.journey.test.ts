@@ -3,6 +3,7 @@
 // test-claim: A visitor breaks and mends live things, including a made one, and cannot
 //   collapse another's structure without consent. Witnesses see or hear what falls.
 
+import {emptyVisitorSenses} from "../src/visitor/knowledge.js";
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,
@@ -35,7 +36,7 @@ import {
 
 const id = (s: string) => s as ObjectId;
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], senses:emptyVisitorSenses, presentPersonas: [personaId] };
 const holder = { kind: "persona", personaId } as const;
 const owner = { kind: "persona", personaId: "bo" as WorldPersonaId } as const;
 const post = id("post");

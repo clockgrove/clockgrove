@@ -220,7 +220,7 @@ function surroundings(
   );
   if (!available.includes("sight"))
     return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
-  const heldHere = visitorInView(policy, current, body, spaceId);
+  const heldHere = visitorInView(policy, current, {personaId:body.personaId, senses:visitor.senses}, spaceId);
   const seen = new Set<string>();
   for (const id of visitorInventory(current.possessions, body.personaId)) {
     if (!heldHere?.get(id)?.held) continue;

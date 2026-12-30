@@ -151,7 +151,7 @@ function withheld(
 ) {
   const personaId =
     person.kind === "persona" ? person.personaId : (person.objectId as string as WorldPersonaId);
-  const taker = { personaId, spaceId, together, ...(senses && { senses }) };
+  const taker = { personaId, spaceId, together, senses };
   return consentDenial(policy, state, taker, withInside(state, objectId));
 }
 
@@ -166,7 +166,7 @@ function judge(
 ) {
   const visitor = {
     ...{ spaceId, roles, presentPersonas: [], shared: [objectId], alongside },
-    ...(senses && { senses }),
+    senses,
   };
   const map = unowned(policy);
   if (person.kind === "persona")
@@ -211,7 +211,7 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
   return tiredDenial(policy, state, lifter.person);
 }
 
-const lifterOf = (person: Holder, spaceId: SpaceId): Lifter => ({ person, spaceId, roles: [] });
+const lifterOf = (person: Holder, spaceId: SpaceId, senses: Lifter["senses"]): Lifter => ({ person, spaceId, roles: [], senses });
 
 /** Recheck a shown load along the same path without recording discoveries for the helper. */
 function knowing(
@@ -228,9 +228,9 @@ function knowing(
   const personaId =
     person.kind === "persona" ? person.personaId : (person.objectId as string as WorldPersonaId);
   return {
-    ...lifterOf(person, spaceId),
+    ...lifterOf(person, spaceId,senses),
     senses: {
-      burning: senses?.burning ?? [],
+      burning: senses.burning,
       crossings: [],
       discoveries: Array.from(shown, (objectId) => ({
         kind: "discovered" as const,
@@ -466,7 +466,7 @@ function aloneLifts(
       presentPersonas: [],
       personaId: self,
       ...(character && { asked: { by: self, body: bodyKind(character) } }),
-      ...(senses && { senses }),
+      senses,
     },
     taking(current.state, objectId),
   ).ok;
@@ -646,7 +646,7 @@ export function decideLiftCarried(
     const judged = judge(
       map,
       { state, possessions: holding },
-      { ...(own ? lifter : lifterOf(person, from)), roles },
+      { ...(own ? lifter : lifterOf(person, from, {burning:lifter.senses.burning,discoveries:[],crossings:[]})), roles },
       objectId,
       { kind: "crossSpace", ...crossing },
       others,

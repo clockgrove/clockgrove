@@ -123,7 +123,7 @@ export function elementImpressions(
   const senses = policy && currentSenses(policy, state);
   const lit =
     !listener && senses?.darkRooms && (elements.water.length || elements.waters?.length)
-      ? new Set(burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap))
+      ? new Set<string>(burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap))
       : undefined;
   function sense(
     spaceId: string,

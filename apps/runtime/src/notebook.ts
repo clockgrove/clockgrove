@@ -24,6 +24,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type Holder, isCharacter } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
+  isSightless,
   sensesOf,
   usesVisitorSenses,
   type VisitorMap,
@@ -136,7 +137,7 @@ interface Shown {
   readonly gap: boolean;
 }
 
-/** What a place is called to a player who can't see it. */
+/** What a place is called to a player in the dark. */
 const DARK = "Darkness";
 
 const NO_NOTEBOOK = {
@@ -190,10 +191,12 @@ class Known {
       );
       return spaces.find((one) => one.id === id);
     };
+    const sightless = isSightless(policy);
     this.place = (id) => {
       const space = this.#nameOf(id);
-      const name = this.#seen.get(id) ?? (space?.dark ? DARK : space?.name);
-      return name === undefined ? undefined : { kind: "place", id, name };
+      if (!space) return undefined;
+      const name = sightless ? "Somewhere" : (this.#seen.get(id) ?? (space.dark ? DARK : space.name));
+      return { kind: "place", id, name };
     };
   }
 
@@ -267,8 +270,9 @@ class Known {
     const name = known?.name ?? asked;
     const same = (one: NotebookSubject) =>
       one.id === asked || (!known && one.name.toLowerCase() === asked.toLowerCase());
-    // Every place is called this in the dark, so it names none of them.
-    const named = known && name === DARK ? () => false : (text: string) => names(text, name);
+    // A generic name shared by every unseen place identifies none of them.
+    const unnamed = known?.kind === "place" && (isSightless(this.policy) || name === DARK);
+    const named = unnamed ? () => false : (text: string) => names(text, name);
     return (entry) => entry.about.some(same) || named(entry.text);
   }
 }
@@ -398,15 +402,15 @@ export async function readNotebook(
   const since = stay?.from ?? (await visitorSince(client, caller, place));
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
-  const map = withBrought(policy, await visitorBrought(client, caller, place, head));
+  const facts = await reader.installedFacts(authorization, scope, installed);
+  const map = withBrought({ ...policy, facts }, await visitorBrought(client, caller, place, head));
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter =
       !firsthand &&
       (await withClientTransaction(client, { authorization }, () => mayRestore(client, scope, [])));
-    const facts = await reader.installedFacts(authorization, scope, installed);
     const history = new DamageHistory(
-      { ...map, facts, ...(behavior?.amounts && { amounts: behavior.amounts }) },
+      { ...map, ...(behavior?.amounts && { amounts: behavior.amounts }) },
       { principalId, worldMembershipId, personaId },
       starter,
       state,
@@ -461,6 +465,7 @@ export async function readNotebook(
         ...(artifacts && { artifacts }),
         notebook: {
           through,
+          facts,
           replay,
           ...(thing !== undefined && {
             handled(
@@ -487,9 +492,9 @@ export async function readNotebook(
             if (name !== undefined) rooms.set(id, name);
           },
           arrived(event: StoredEvent, room, sees) {
-            known.cameInto(room);
+            if (sees) known.cameInto(room);
             const { name, description, entities, spaceId } = room;
-            if (name !== DARK) rooms.set(spaceId, name);
+            if (sees && name !== DARK) rooms.set(spaceId, name);
             const here = entities.map((one) => one.name).join(", ");
             written.push({
               sequence: event.partitionSequence,

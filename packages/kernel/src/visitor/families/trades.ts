@@ -1,3 +1,4 @@
+import { sensesOf, visitorsOf } from "../bodies.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
@@ -643,7 +644,7 @@ function offerFromHands(
   if (map && !poured && tiedToAnother(map, state, objectId))
     return refuse("policy-denied", "That is fastened to something else.");
   const denied =
-    map && !poured && givingDenial(map, state, { ...visitor, presentPersonas: [] }, objectId, to);
+    map && !poured && givingDenial(map, state, { ...visitor, senses:sensesOf(visitorsOf(state),undefined),presentPersonas: [] }, objectId, to);
   if (denied) return refuse("policy-denied", denied);
   const theirs = goods(to, want, wants, wantQuantity);
   if (theirs === undefined || theirs.thing.spaceId !== spaceId) return unknown;

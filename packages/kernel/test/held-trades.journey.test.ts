@@ -4,6 +4,7 @@
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
 //   which the residents it was between are told of. Trade and division count committed hands as pickup does.
 
+import {emptyVisitorSenses} from "../src/visitor/knowledge.js";
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,
@@ -422,7 +423,7 @@ it.each([
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
-      presentPersonas: ["ben" as WorldPersonaId],
+      senses:emptyVisitorSenses, presentPersonas: ["ben" as WorldPersonaId],
       policy: map,
     };
     const gift = decideVisitorMobility(
@@ -744,7 +745,7 @@ it.each(["steady", "steady without carrying", "lift", "free"])(
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
-      presentPersonas: [],
+      senses:emptyVisitorSenses, presentPersonas: [],
     };
     const loose = (objectId: string) => ({
       ...near,

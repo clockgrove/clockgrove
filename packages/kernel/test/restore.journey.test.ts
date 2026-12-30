@@ -2,6 +2,7 @@
 // test-seconds: 2
 // test-claim: A restore reverses just one loss, respects later mends, placement and bearing loads, and replays without the pack.
 
+import {emptyVisitorSenses} from "../src/visitor/knowledge.js";
 import {
   decodeCanonicalNode,
   type EventId,
@@ -32,7 +33,7 @@ const hammer = id("hammer"),
   floor = id("floor"),
   box = id("box");
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], senses:emptyVisitorSenses, presentPersonas: [personaId] };
 const description = (id: string) => ({ id, name: id, description: id });
 const policy: InstalledMap = {
   entrySpaceId: "zone",

@@ -1,3 +1,4 @@
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   type AmountChange,
@@ -187,6 +188,7 @@ function handingDenial(
       personaId: from.personaId,
       spaceId: spaceId as SpaceId,
       roles: sameHolder(from, tradeParties(open).to) ? roles : [],
+      senses: sensesOf(visitorsOf(state),undefined),
       presentPersonas: [],
     };
     return givingDenial(map, state, giver, id, to);

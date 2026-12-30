@@ -410,7 +410,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       undefined,
       thing.spaceId,
     )?.has(id);
-    const senses = sensesOf(visitorsOf(state), undefined);
+    const visitors = visitorsOf(state);
+    const senses = sensesOf(visitors, undefined);
     const seenBy = visitorRoomSight(policy, thing.spaceId, state, senses).visible
       ? state.visitors
           ?.filter(
@@ -418,7 +419,12 @@ function settleDamage<P extends WorldPersonaId | undefined>(
               body.spaceId === thing.spaceId &&
               !body.steppedOut &&
               (visibleToRoom ||
-                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
+                visitorInView(
+                  policy,
+                  { state, possessions },
+                  { personaId: body.personaId, senses: sensesOf(visitors, body) },
+                  thing.spaceId,
+                )?.has(id)),
           )
           .map(visitorKey)
       : undefined;
@@ -558,7 +564,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         state,
         spaceId,
         id,
-        visitor.senses && { personaId: visitor.personaId, senses: visitor.senses },
+        { personaId: visitor.personaId, senses: visitor.senses },
       );
       if (denial) return denial;
       if (protectedBody(get(id)!) && !(resident && id === action.targetId)) return body();
@@ -581,7 +587,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
             ? !residentUses(policy, get(actor.objectId)!, "sight")
             : !visitorBodySenses(policy).includes("sight")) ||
           screenedByCover(state, spaceId, targets[0]!.coverId) ||
-          visitorDark(policy, spaceId, state, visitor.senses ?? sensesOf(visitorsOf(state), undefined))
+          visitorDark(policy, spaceId, state, visitor.senses)
         )
           return refuse("target-unreachable", "That player is out of reach.");
         contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });

@@ -2,7 +2,7 @@
 // test-seconds: 8
 // test-claim: A player's notebook has what their own acts told them in and out of the dark: what they heard
 //  by listening, found by touch and brought about, and a sound that stopped; it calls a dark place only
-//  Darkness and has nothing said in a room they had left; a body that only hears is not told what a place looks like.
+//  Darkness and has nothing said in a room they had left; a body that only hears is not told its place’s name or appearance.
 // test-reason: What an act told its player is in its receipt and in private evidence, which only a served
 //  world on its own database writes and lets the player's own reads reach.
 import { expect, it } from "vitest";
@@ -70,6 +70,11 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
   // The arrival alone identifies neither a room nor its silent inhabitants.
   const hears = await unsighted;
   const { token: listener } = (await hears.call("shared_join")).value;
-  const [came] = (await hears.call("shared_notebook", { token: listener })).value.entries;
+  const { token: speaker } = (await hears.call("shared_join")).value;
+  await hears.call("shared_say", { token: speaker, text: "Still here." });
+  const [came, told] = (await hears.call("shared_notebook", { token: listener })).value.entries;
   expect(came.text).toBe("You come into Somewhere. You cannot see.");
+  const place = { kind: "place", id: "beacon.hall", name: "Somewhere" };
+  expect(came.about).toEqual([place]);
+  expect(told).toMatchObject({ said: "Still here.", about: [{ kind: "person" }, place] });
 });

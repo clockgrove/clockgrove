@@ -5,7 +5,7 @@ import {
   type WorldState,
   withResourceQuantity,
 } from "@clockgrove/domain";
-import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
+import { heldAtBody, sensesOf, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
@@ -87,7 +87,7 @@ export function decideBodyAction(
         return denied;
       // Replay has only the recorded serving and body rules. Live maps carry consent.
       if ("consent" in policy) {
-        const denied = consentDenial(policy, state, { ...actor, spaceId: body.spaceId }, [
+        const denied = consentDenial(policy, state, { ...actor, spaceId: body.spaceId, senses: sensesOf(visitorsOf(state),actor) }, [
           action.objectId,
         ]);
         if (denied) return denied;
