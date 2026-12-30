@@ -513,15 +513,21 @@ export function createRadio(deps: RadioDeps): Radio {
       if (!script.length && turn.heard.length && !had.some(({ want }) => want.standing))
         return failed("failed");
       const speech = script.map(({ shown: _, ...line }) => line);
-      const spoken =
-        script.length === 0
-          ? { ok: true as const, value: [] }
-          : await factory.speak(speech, { signal: deadline });
-      if (!spoken.ok) return failed(spoken.error);
-      if (spoken.value.length !== script.length) return failed("output");
+      // Release each line's unused reservation before starting another in the same slot.
+      const readings = await atOnce(
+        speech,
+        (line) => factory.speak([line], { signal: deadline }),
+        (reading) => !reading.ok || reading.value.length !== 1,
+      );
+      const spoken: SpokenLine[] = [];
+      for (const reading of readings) {
+        if (!reading.ok) return failed(reading.error);
+        if (reading.value.length !== 1 || !reading.value[0]) return failed("output");
+        spoken.push(reading.value[0]);
+      }
       // A line heard back as other words, or not clearly, is never sent.
       const checks = await atOnce(
-        spoken.value,
+        spoken,
         (line) => factory.checkLine(line, { signal: deadline }),
         (check) => !check.ok,
       );
@@ -533,7 +539,7 @@ export function createRadio(deps: RadioDeps): Radio {
       // order so a replacement moves later speech, sound changes and the end of the bed.
       const accepted: SpokenLine[] = [];
       let offset = 0;
-      for (const [index, original] of spoken.value.entries()) {
+      for (const [index, original] of spoken.entries()) {
         const check = checks[index];
         const line = speech[index];
         if (!line || !check?.ok) return failed("output");

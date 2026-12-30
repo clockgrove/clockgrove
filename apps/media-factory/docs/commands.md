@@ -38,7 +38,7 @@ The optional `providerRefusal` header field records a Vercel AI Gateway submissi
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":1950000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":300000},"reader":{"maxMicrousd":30000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":120000},"check":{"maxMicrousd":20000}}}'
+routes='{"limitMicrousd":600000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":300000},"reader":{"maxMicrousd":30000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":15000},"check":{"maxMicrousd":20000}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play

@@ -21,7 +21,7 @@ const pass = { heard: "The wall is field stone.", right: true, why: "" };
 const mismatch = { heard: "The wall is limestone.", right: false, why: "limestone for fieldstone" };
 const unclear = { heard: "[unclear]", right: null, why: "" };
 
-async function heard(comparisons, durations, options = {}) {
+async function heard(comparisons, durations, options = {}, description = wall) {
   const task = promisify(execFile)(command, ["sound"], {
     encoding: "buffer",
     env: {
@@ -38,7 +38,7 @@ async function heard(comparisons, durations, options = {}) {
       ...routes,
       ...options,
       kind: "play",
-      answer: { ...answer, look: { ...answer.look, description: wall }, observation: next },
+      answer: { ...answer, look: { ...answer.look, description }, observation: next },
     }) + "\n",
   );
   const { stdout, stderr } = await task;
@@ -86,12 +86,18 @@ test("shipped routes send the audio check and cover January 2027 speech and rese
     // #3228 prices per second and per input token, allowing one token per UTF-8 byte.
     const line = (30 * 4500) / 10 + 300 * 3;
     const speech = making.speech.maxMicrousd;
-    assert.ok(speech >= 8 * line);
-    assert.ok(limitMicrousd >= 16 * speech);
-    assert.ok(limitMicrousd >= 16 * (line + making.check.maxMicrousd) + speech + check);
+    assert.ok(speech >= line);
+    // A lost bill and a painting must still leave room to reserve another job.
+    assert.ok(2 * limitMicrousd + making.painter.maxMicrousd <= settings.allowanceMicrousd);
+    assert.ok(limitMicrousd >= 16 * (speech + check) + speech + making.check.maxMicrousd);
   } finally {
     clock.mockRestore();
   }
+  // The former 360,000 job at 5,000 per line could start a 72-line play.
+  const long = await heard([], Array(72).fill(0.25), {}, "a".repeat(71 * 300));
+  assert.equal(long.meta.sent, true);
+  assert.equal(long.voices.length, 72);
+  assert.equal(long.checks.length, 72);
   const accepted = await heard([pass], []);
   assert.equal(accepted.meta.sent, true);
   assert.deepEqual(accepted.meta.words, [wall, next]);

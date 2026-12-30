@@ -76,7 +76,7 @@ npx clockgrove media check gallery.png
 npx clockgrove media check voice-memo.m4a
 npx clockgrove media paint "Chart gallery" --limit-microusd 360000
 npx clockgrove media scenes --limit-microusd 360000
-npx clockgrove media line "Welcome home." --limit-microusd 140000
+npx clockgrove media line "Welcome home." --limit-microusd 35000
 ```
 
 ![Chart gallery in ink, between the hall and lantern room](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
