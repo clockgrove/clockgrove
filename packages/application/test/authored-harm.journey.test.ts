@@ -48,8 +48,10 @@ it("leaves the same glass and loose contents after an authored break or a blow",
 it("shows the worse injury and mends from it even after an earlier repair", async () => {
   const targetId = "beacon.chair";
   const world = await living(
-    await chairSource({}, [], (item) =>
-      item.id === targetId ? { ...item, visitorUses: ["strike"] } : item,
+    await chairSource(
+      {},
+      [{ subject: toolId, fact: "material", status: "confirmed", value: "steel" }],
+      (item) => (item.id === targetId ? { ...item, visitorUses: ["strike"] } : item),
     ),
   );
   await world.join("ada");
