@@ -24,6 +24,7 @@ it("rejects host JavaScript, an invalid engine call and an implicit any in the i
     for (const file of [
       "tsconfig.base.json",
       "package.json",
+      "scripts/check-package.mjs",
       "scripts/feature-lists.mjs",
       ...[
         "package.json",

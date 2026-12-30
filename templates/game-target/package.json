@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "check": "tsc --noEmit --project tsconfig.json",
+    "check": "node ../../scripts/check-package.mjs",
     "test": "vitest run --config vitest.config.ts",
     "replay:quest": "node scripts/replay-quest.mjs",
     "replay:side-on": "node scripts/replay-side-on.mjs"
