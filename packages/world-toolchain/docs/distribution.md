@@ -25,7 +25,11 @@ to generate editable source and `pack build --pack <directory> --out <artifact>`
 [visitor policy](../../world-pack-sdk/docs/visitors.md) in `policy`, `placements` mapping each
 entity ID to its starting space ID and `presentation` with a nonempty narrator `voice` and
 allowed `media` (an array containing `text` and optionally `image` or `audio`). Each entity
-has its own archetype named `<entity-id>-kind`. The draft's top-level `presentation` sets the
+has its own archetype named `<entity-id>-kind`. An entity with a `manner` becomes an interpreted character.
+Movable objects get containment. Tools and targets get a nonbreaking 500 g wooden body
+for use, with mobility governed by their archetype and bindings.
+Declaring `playerNeeds` includes the generated world's mild environment and wellbeing rules.
+The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
 authors. Supply a single solo game in `policy.games` starting on `world` with winning
 `endings` and `score.points`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`,
@@ -112,6 +116,12 @@ character perceptions. The check starts with pack defaults, tries the visitor me
 rule histories distinct, so loops may exhaust the position limit. A pending command,
 unfinished transition or more than 4096 rule commands per act (one kernel firing page)
 leaves the check incomplete.
+
+To find one winning play, add `--search win` to either `pack from-text` or
+`pack winnability --pack . --game race`. This stops on the first win and returns
+`ending`, `walkthrough` and `elapsedMs`. It makes no claim about alternate branches,
+traps, other goals or forced wins. It can help when a ticking clock would prevent
+exhaustive search. Without a win the usual search limits and refusals apply.
 
 For a shortest win alone, add `--search shortest`, for example
 `clockgrove pack winnability --pack examples/world-packs/bellwater --game bellwater --search shortest`.

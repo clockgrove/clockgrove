@@ -57,7 +57,7 @@ it("checks and wins every game in the living examples guide", async ({ onTestFin
     } else {
       expect(check, name).toMatchObject({
         status: "ok",
-        result: { search: "win", reached: [ending], routes: { complete: false } },
+        result: { search: "win", ending, reached: [ending], routes: { complete: false } },
       });
     }
     for (const size of party ? [count, party] : [count]) {

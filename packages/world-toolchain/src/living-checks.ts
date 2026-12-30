@@ -568,6 +568,7 @@ async function check(
     );
     return succeed({
       search: "win",
+      ending: reached[0],
       walkthrough,
       reached,
       elapsedMs,

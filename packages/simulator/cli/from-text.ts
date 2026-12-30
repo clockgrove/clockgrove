@@ -11,7 +11,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection, runScenario } from "../src/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
-import { BRIEF_DECISION_INTERVAL_MS } from "./brief-pack.js";
+import { BRIEF_DECISION_INTERVAL_MS, briefWellbeing } from "./brief-pack.js";
 import { failed, usage } from "./envelope.js";
 import { isFileSystemError, pathExists, readBytes } from "./input.js";
 import { packPorts, ports } from "./ports.js";
@@ -91,16 +91,42 @@ async function textSource(value: unknown) {
   const actors = [];
   const archetypes = [];
   const spaces = [];
-  for (const [index, { id }] of policy.entities.entries()) {
+  const components = new Map<string, { type: string; version: number }>();
+  function component(type: string, state: unknown) {
+    const entry = { type, version: 1 };
+    components.set(type, entry);
+    return { [type]: { ...entry, state } };
+  }
+  const mobility = new Map(policy.mobility?.archetypes.map((a) => [a.id, a.mobility]));
+  for (const [index, { id, manner, toolUses, targetUses }] of policy.entities.entries()) {
     const place = placements[id];
     if (typeof place !== "string" || !places.has(place))
       throw new WorldPackError("invalid-input", `placements.${id}`, "expected a listed space ID");
     const archetype = { id: `${id}-kind`, version: 1 };
+    const movable = (mobility.get(archetype.id) ?? "anchored") !== "anchored";
     archetypes.push(
       await add(`archetypes/${index}.json`, archetype.id, {
         ...archetype,
         traits: [],
-        components: {},
+        components: {
+          ...(manner &&
+            component("clockgrove.conversation-mode", {
+              mode: "interpreted",
+              scriptedLines: ["..."],
+            })),
+          ...(movable &&
+            !manner &&
+            component("clockgrove.containment", { kind: "object", capacity: 1 })),
+          // Text props use a nonbreaking, middle-weight body for ordinary tool interactions.
+          ...((toolUses || targetUses) &&
+            component("clockgrove.physics", {
+              movable,
+              mass: 500,
+              material: "wood",
+              breakable: false,
+              shape: "box",
+            })),
+        },
       }),
     );
     actors.push(
@@ -159,6 +185,7 @@ async function textSource(value: unknown) {
         dryingPerInterval: 100,
         hungerWeight: 5000,
         shelterWeight: 5000,
+        ...(policy.playerNeeds && briefWellbeing),
       },
     }),
     await add("policies/visitors.json", "text.visitors", visitor),
@@ -173,7 +200,7 @@ async function textSource(value: unknown) {
     spaces,
     policies,
     dependencies: [],
-    components: [],
+    components: [...components.values()],
     traits: [],
     cognitiveSeeds: [],
     rules: [],
@@ -203,8 +230,12 @@ async function textSource(value: unknown) {
 
 export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
   options: ["--brief", "--out"],
+  optional: ["--search"],
   run: (options) =>
     readingOption("--brief", async () => {
+      const search = options["--search"];
+      if (search !== undefined && search !== "win")
+        return usage("MALFORMED_VALUE", "--search", "use win to find one winning route");
       const out = optionValue(options, "--out");
       const exists = () => usage("OUT_EXISTS", "--out", "the output path already exists");
       if (await pathExists(out)) return exists();
@@ -260,7 +291,11 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
           await mkdir(dirname(file), { recursive: true });
           await writeFile(file, data);
         }
-        const checked = await check({ "--pack": staging, "--game": gameId });
+        const checked = await check({
+          "--pack": staging,
+          "--game": gameId,
+          ...(search && { "--search": search }),
+        });
         if (checked.status !== "ok") return checked;
         if (await pathExists(out)) return exists();
         await rename(staging, out);

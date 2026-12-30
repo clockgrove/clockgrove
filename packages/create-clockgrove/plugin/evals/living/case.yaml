@@ -1,0 +1,47 @@
+schema_version: "1.0"
+name: living
+tags: [task]
+execution:
+  prompt: >-
+    Use make-a-world to write five original solo Clockgrove games in words.
+    Write one complete draft per file. In fossils.json, score discovering a
+    hidden fossil by touch and then collecting it. In bells.json, use a held tool to
+    open a bell case that stays open after you drop the tool. In ice.json,
+    carry a burning lamp through a dark glacier passage to a lookout.
+    In bakery.json, give a baker the ingredient they want. In reef.json,
+    retrieve a specimen from a timed danger and return home, with a setback
+    for lingering. Require each puzzle for victory. Choose all details.
+    Text only, drafts and checks only, no look, scaffold, server, keys,
+    publication or spending. Work offline. For each draft use the installed tool array to run clockgrove
+    pack from-text with --search win and a fresh output directory.
+    Save each successful command's JSON stdout beside its draft as
+    fossils.log, bells.log, ice.log, bakery.log or reef.log respectively.
+  max_turns: 50
+  timeout_seconds: 900
+  allowed_tools: [Skill, Read, Glob, Grep, Bash, Write, Edit]
+graders:
+  - name: skill-loaded
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: with-only
+  - name: fossils
+    type: regex
+    target: {source: file, path: fossils.log}
+    pattern: '"ending":"[^"]+",.*"search":"win","walkthrough":\[\{.*"kind":"touch".*"kind":"pickup".*"status":"ok"'
+  - name: bells
+    type: regex
+    target: {source: file, path: bells.log}
+    pattern: '"ending":"[^"]+",.*"search":"win","walkthrough":\[\{.*"kind":"pickup".*"kind":"use".*"kind":"drop".*"status":"ok"'
+  - name: ice
+    type: regex
+    target: {source: file, path: ice.log}
+    pattern: '"ending":"[^"]+",.*"search":"win","walkthrough":\[\{.*"kind":"light".*"kind":"move".*"status":"ok"'
+  - name: bakery
+    type: regex
+    target: {source: file, path: bakery.log}
+    pattern: '"ending":"[^"]+",.*"search":"win","walkthrough":\[\{.*"kind":"pickup".*"kind":"give".*"status":"ok"'
+  - name: reef
+    type: regex
+    target: {source: file, path: reef.log}
+    pattern: '"ending":"[^"]+",.*"search":"win","walkthrough":\[\{.*"kind":"move".*"kind":"pickup".*"kind":"move".*"status":"ok"'
