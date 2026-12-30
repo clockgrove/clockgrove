@@ -3,6 +3,7 @@
 // the world and what the player may do there. The older tools go with the old private-game engine.
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
+import type { deletionReceipt } from "../player-history.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { offeredWords, withoutSentenceMark } from "./offered-words.js";
@@ -27,6 +28,7 @@ async function openActs(
   scope: Fields,
   { acts, steppedOut }: Fields,
   look?: Fields,
+  receipt?: typeof deletionReceipt,
 ) {
   // Looking around is a tool of its own, and waiting needs no place named.
   const open = (actions: unknown) => [
@@ -34,7 +36,8 @@ async function openActs(
     ...list(acts),
   ];
   try {
-    const { actions, over } = look ?? (await shared.lookAt(token, scope));
+    const { actions, over } =
+      look ?? (await shared.lookAt(token, scope, undefined, undefined, receipt));
     return over === undefined
       ? open(actions)
       : list(actions).filter((act) => act.kind === "game-writing");
@@ -85,19 +88,20 @@ export async function tell(
   token: string,
   result: Fields,
   fresh: boolean,
+  receipt?: typeof deletionReceipt,
 ): Promise<Fields> {
   if (result.historical === true) return result;
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
-    const world = await shared.observe(WORLD_ROUTE, token, scope);
+    const world = await shared.observe(WORLD_ROUTE, token, scope, {}, receipt);
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
     const offered =
       catchingUp || world.assists === false
         ? []
-        : await openActs(shared, token, scope, world, fresh ? seen : undefined);
+        : await openActs(shared, token, scope, world, fresh ? seen : undefined, receipt);
     const act = offered.filter(({ kind }) => kind === "wait");
     // A stepped-out visitor sees no targets. A one-minute wait is the shortest
     // timed command and also works in worlds that declare no rousing events.
@@ -168,7 +172,7 @@ type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
   : Record<string, string>;
 export const definePlayTool = <Name extends string>(
   spec: Spec<ArgumentsOf<Name>> & { name: Name },
-) => defineSharedTool<ArgumentsOf<Name>>({ ...spec, tell });
+) => defineSharedTool<ArgumentsOf<Name>>({ tell, ...spec });
 
 /** The tool that now does what an older one an act's description names did, unless it is an act. */
 const NOW: Readonly<Record<string, string>> = {

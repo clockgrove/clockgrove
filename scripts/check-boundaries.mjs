@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readdir, readFile, realpath } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { createRequire, findPackageJSON } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -503,9 +503,21 @@ async function assertInPageDependencies() {
       `${source} -> ${target} must be rejected by ${name}`,
     );
   }
-  // These packages are installed transitively by pnpm, rather than direct workspace dependencies.
+  // Resolve through the consumers' own installations. pnpm's hoisted links can
+  // still point to a previous checkout after a worktree moves.
+  const wrangler = import.meta.resolve("wrangler");
+  const runtime = createRequire(new URL("../apps/runtime/package.json", import.meta.url));
+  const pgTypes = createRequire(runtime.resolve("pg")).resolve("pg-types");
+  const unenv = createRequire(wrangler).resolve("unenv");
   const installedPackages = {
-    modules: ["node_modules", path.join(repositoryRoot, "node_modules/.pnpm/node_modules")],
+    modules: [
+      "node_modules",
+      ...[
+        findPackageJSON("cloudflare", wrangler),
+        findPackageJSON("postgres-array", pgTypes),
+        findPackageJSON("pathe", unenv),
+      ].map((manifest) => path.dirname(path.dirname(manifest))),
+    ],
   };
   for (const resolution of [options, declarationOptions]) {
     const external = await cruise(
