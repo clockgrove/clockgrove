@@ -198,7 +198,8 @@ function contacted(
   const next = { ...state, elements: { ...state.elements!, ...step.elements } };
   const out = step.changes.find((change) => change.kind === "put-out");
   const lamp = out && findEntity(state.entities, out.objectId);
-  return lamp && waterSensitiveLight(lamp) ? recordFlame(next, lamp.objectId, false) : next;
+  if (!lamp || !waterSensitiveLight(lamp)) return next;
+  return { ...recordFlame(next, lamp.objectId, false), elements: next.elements };
 }
 
 declare module "../map.js" {
