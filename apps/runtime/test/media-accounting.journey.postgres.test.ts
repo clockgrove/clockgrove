@@ -44,27 +44,29 @@ it("prices each reuse and lists only shared scenes for the town owner", async ()
       const reused = async () => {
         throw new Error("unexpected make");
       };
-      for (const request of [ask("a", hall), ask("b")]) {
+      for (const request of [ask("a", hall), ask("b"), ask("f", changed)]) {
+        const fails = request.moment === "f";
         const start = Promise.withResolvers<void>();
         const finish = Promise.withResolvers<void>();
         const first = away(request, async () => {
           start.resolve();
           await finish.promise;
-          return made(request.shelf ? 11 : 13)();
+          return fails ? { spentMicrousd: 29 } : made(request.shelf ? 11 : 13)();
         });
         try {
           expect(await Promise.race([start.promise, first])).toBeUndefined();
           expect(await away(request, reused)).toEqual({ status: "pending" });
+          if (!fails) expect(await away(request, reused)).toEqual({ status: "pending" });
         } finally {
           finish.resolve();
         }
-        expect((await first).status).toBe("made");
+        expect((await first).status).toBe(fails ? "failed" : "made");
+        if (fails) continue;
         expect((await (request.shelf ? town : away)(request, reused)).status).toBe("kept");
       }
       await town(ask("c", changed), made(17));
       await town(ask("d", hall), made(19));
       await away(ask("e", { ...hall, place: "Private" }, true), made(23));
-      await away(ask("f", changed), async () => ({ spentMicrousd: 29 }));
       await town(ask("g"), async () => ({ spentMicrousd: 31 }));
       await town.shipped("painting", 37);
       await away.shipped("sound", 0);
@@ -80,27 +82,27 @@ it("prices each reuse and lists only shared scenes for the town owner", async ()
       expect(paintings).toEqual({
         shipped: 1,
         shelf: 1,
-        joined: 1,
+        joined: 3,
         made: 4,
         failed: 1,
         madeMicrousd: 70,
         failedMicrousd: 29,
-        savedMicrousd: 59,
+        savedMicrousd: 70,
         missing: 0,
         reasons: { first: 1, differs: 1, "look-changed": 1, private: 1 },
       });
       expect(sounds).toEqual({
         shipped: 1,
         shelf: 1,
-        joined: 1,
+        joined: 2,
         made: 1,
         failed: 1,
         madeMicrousd: 13,
         failedMicrousd: 31,
-        savedMicrousd: 26,
+        savedMicrousd: 39,
       });
       expect(scenes).toEqual([
-        { place: "Hall", light: "daylight", scene: hall, asks: 4 },
+        { place: "Hall", light: "daylight", scene: hall, asks: 5 },
         { place: "Hall", light: "daylight", scene: changed, asks: 1 },
       ]);
     },
