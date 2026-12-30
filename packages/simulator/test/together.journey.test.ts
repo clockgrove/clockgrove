@@ -174,7 +174,7 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(ada.act(LIFT_PLAYTEST.alone[1]).refusal).toEqual({
     code: "too-much",
     reason:
-      "The chest is too much for you to carry: it needs more hands than you have. You could ask Bo to help lift it.",
+      "Chest is too much for you to carry: it needs more hands than you have. You could ask Bo to help lift it.",
   });
   // The offer changes nothing until Bo answers: the chest still lies in the hall.
   const offered = ada.act(LIFT_PLAYTEST.ask[1]);
@@ -1111,7 +1111,7 @@ it("a yes refused after another's change names nothing the one refused never fou
   expect(await offerAndLoad(false)).toEqual({
     code: "too-much",
     reason:
-      "Since you last looked, Ada moved the Chest. You cannot take it from Ada now. They cannot carry the chest as well. You could keep it instead.",
+      "Since you last looked, Ada moved the Chest. You cannot take it from Ada now. They cannot carry Chest as well. You could keep it instead.",
   });
 });
 

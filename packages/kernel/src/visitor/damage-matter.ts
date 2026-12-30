@@ -18,7 +18,7 @@ import {
   visitorFact,
   visitorFactRecord,
 } from "./loads.js";
-import { visitorItemById } from "./things.js";
+import { nameReading, visitorItemById } from "./things.js";
 
 /** A thing's own mass without what it holds; of an amount, the mass of one unit. */
 function massOf(policy: CarryingMap, thing: WorldEntity) {
@@ -129,14 +129,13 @@ export function substance(policy: CarryingMap, thing: WorldEntity, all = false) 
   if (!mass || typeof material !== "string") return;
   const group = isGroup(policy, thing);
   const kind = (group || (amount && made)) && amountKind(policy, resource!.kind);
-  const name =
-    damage?.piece?.name ??
-    individual?.name ??
-    ((kind && (all && group ? kind.many : kind.one)) || visitorItemById(policy, id)?.name) ??
-    "thing";
+  const unit =
+    damage?.piece?.name ?? individual?.name ?? (kind && (all && group ? kind.many : kind.one));
+  const item = unit ? undefined : visitorItemById(policy, id);
+  const name = unit || item?.name || "thing";
   const size = damage?.piece?.size ?? FACT_SIZES.find((s) => s === visitorFact(policy, id, "size"));
   const step = injuryStep(thing, visitorFact(policy, id, "condition"));
-  return { id, name, mass, material, step, ...(size && { size }) };
+  return { id, name, ...(item && nameReading(item)), mass, material, step, ...(size && { size }) };
 }
 
 /** A visible crack supersedes the mark without hiding other changes such as opening. */

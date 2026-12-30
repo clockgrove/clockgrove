@@ -13,6 +13,7 @@ const sidecar = z.strictObject({
     .strictObject({
       place: name,
       placePiece: name.optional(),
+      lightWords: name.optional(),
       light: z.enum(["daylight", "lantern"]),
       ways: z.array(name),
       things: z.array(

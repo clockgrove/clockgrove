@@ -1,3 +1,5 @@
+import { type LightSource, pictureLighting } from "./media.js";
+
 /**
  * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
  * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
@@ -5,13 +7,15 @@
 export const DEFAULT_READER = "google/gemini-3-flash";
 
 // Bump whenever the painting request or its acceptance rules change.
-export const PAINTING_RECIPE = 2;
+export const PAINTING_RECIPE = 3;
 
 interface Named {
   readonly id: string;
   readonly name: string;
 }
 interface PaintingAnswer {
+  readonly living?: true;
+  readonly inventory: readonly LightSource[];
   readonly guestId: string;
   readonly light: "daylight" | "lantern" | "dark";
   readonly look:
@@ -22,7 +26,7 @@ interface PaintingAnswer {
         readonly spaceId?: string;
         readonly selfId?: string;
         readonly exits: readonly { name: string; destination?: string }[];
-        readonly entities: readonly (Named & { lit?: boolean; container?: Named })[];
+        readonly entities: readonly (Named & LightSource & { container?: Named })[];
       };
   readonly people: readonly (Named & { kind: "visitor" | "inhabitant" })[];
 }
@@ -36,6 +40,7 @@ interface SceneThing {
 }
 
 export interface PaintingScene {
+  readonly lightWords?: string;
   readonly place: string;
   readonly placePiece?: string;
   readonly light: "daylight" | "lantern";
@@ -90,10 +95,11 @@ export function fitCaption(text: string, whole: Iterable<string> = []): string {
 
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
 export function paintingScene(
-  { look, light, guestId, people }: PaintingAnswer,
+  answer: PaintingAnswer,
   art: readonly string[] | { thingIds?: readonly string[]; namedPieces?: readonly string[] } = [],
   edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
+  const { look, light, guestId, people } = answer;
   if (!look.ok || light === "dark") return;
   const { thingIds, namedPieces } =
     "length" in art ? { thingIds: art, namedPieces: undefined } : art;
@@ -141,6 +147,7 @@ export function paintingScene(
     place,
     ...(tile && named.has(tile) && { placePiece: tile }),
     light,
+    ...pictureLighting(answer),
     ways,
     things,
     people: [

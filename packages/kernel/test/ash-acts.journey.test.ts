@@ -17,7 +17,7 @@ import { decideDamage } from "../src/visitor/damage.js";
 import { visitorUseLimit } from "../src/visitor/effects.js";
 import { decideVisitorPlot, plotsFamily } from "../src/visitor/families/plots.js";
 import { decideRecall } from "../src/visitor/families/recalling.js";
-import { thingMass } from "../src/visitor/loads.js";
+import { thingMass, thingName } from "../src/visitor/loads.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -190,7 +190,28 @@ it("refuses watering with the plot's burned can for both holder and helper", asy
   const state = burned(full, "can");
   expect(
     decideVisitorPlot(world, state, visitor, { kind: "plot-water", plotId, quantity: 1 }),
-  ).toEqual({ ok: false, code: "short", reason: "The watering can at Bed holds less than that." });
+  ).toEqual({ ok: false, code: "short", reason: "The vessel at Bed holds less than that." });
+  const named = {
+    ...visitor,
+    equipment: (id: string) =>
+      id === "can"
+        ? { name: "Rain Jug", article: "a" }
+        : { name: "Biscuit", proper: true as const },
+  };
+  expect(
+    decideVisitorPlot(world, full, named, { kind: "plot-water", plotId, quantity: 3 }),
+  ).toEqual({
+    ok: false,
+    code: "short",
+    reason: "A Rain Jug at Bed holds less than that.",
+  });
+  expect(
+    decideVisitorPlot(world, full, named, { kind: "plot-harvest", plotId, quantity: 1 }),
+  ).toEqual({
+    ok: false,
+    code: "misplaced",
+    reason: "Biscuit of Bed is not where it grows.",
+  });
   expect(helper(state)).toBe("payload.quantity");
 });
 
@@ -288,4 +309,10 @@ it("recalls a coin beside its burned box for pickup", async () => {
       objectId: id("coin"),
     }),
   ).toMatchObject({ ok: true, possessions: held("coin") });
+});
+
+it("keeps the written name in a load sentence when the author declares no article", () => {
+  const map = { ...policy, entities: [{ id: "box", name: "iBox Blue", description: "A box." }] };
+  expect(thingName(map, "box")).toBe("iBox Blue");
+  expect(thingName(map, "box", true)).toBe("iBox Blue");
 });

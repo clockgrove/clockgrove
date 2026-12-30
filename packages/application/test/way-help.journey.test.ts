@@ -149,7 +149,7 @@ it("resident answers use the author's line for every declared refusal including 
   const ordinary = await yard();
   expect((await ordinary.ask("leg-up", "wall", keeper)).refusal).toMatchObject({
     code: "declined",
-    reason: "The keeper will not do that when asked.",
+    reason: "Keeper will not do that when asked.",
   });
 });
 it("letting go ends the named support and leaving cannot revive it", async () => {

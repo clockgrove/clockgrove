@@ -126,6 +126,40 @@ const senses = perceptionPolicyOf([
   },
 ])!;
 
+it("keeps written names in a refused mend and in the pieces left by a blow", async () => {
+  const { partition } = await spatialFixture([
+    mover(hammer, [0n, 0n], loose),
+    mover(chair, [0n, 0n], { ...loose, damage: { cause: "first" as EventId, step: "cracked" } }),
+    mover(post, [0n, 0n], loose),
+  ]);
+  const map = {
+    ...policy,
+    entities: [
+      description(hammer),
+      { ...description(chair), name: "Oak Seat", article: "yon" },
+      { ...description(post), name: "RedIron", proper: true as const },
+    ],
+    facts: policy.facts!.map((fact) =>
+      fact.subject === post && fact.fact === "material" ? { ...fact, value: "iron" } : fact,
+    ),
+  };
+  const live = { state: partition.state, possessions: [{ objectId: hammer, holder }] };
+  const attempt = (act: DamageAct) => decideDamage(map, live, visitor, act, "second" as EventId);
+  expect(
+    attempt({ kind: "mend", targetId: chair, materialId: post, toolId: hammer }),
+  ).toMatchObject({
+    code: "wrong-material",
+    reason: "RedIron is not the right material to mend yon Oak Seat.",
+  });
+  const result = attempt(hit(chair));
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.effects.pieces.map((part) => part.damage?.piece?.description)).toEqual([
+    "A board from yon Oak Seat.",
+    "A board from yon Oak Seat.",
+    "A heap of splinters from yon Oak Seat.",
+  ]);
+});
+
 it("breaks only at the blow, mends with a piece and settles an authorised fall in sight and earshot", async () => {
   const { partition } = await spatialFixture([
     mover(hammer, [0n, 0n], loose),
@@ -577,7 +611,7 @@ it("protects a borrowed tool between visible wear steps for a blow, strike and r
     ok: false,
     code: "not-yours",
     reason:
-      "The hammer belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
+      "hammer belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
   };
   expect(decide(current, hit(post), "hit")).toEqual(refused);
   expect(
@@ -639,11 +673,11 @@ it("foresees a floor falling only if the other post burns away, without revealin
     ok: false,
     code: "not-yours",
     reason:
-      "That would bring down the floor. The floor belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
+      "That would bring down the floor. floor belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
   });
   expect(take({ ...state, visitors: players.slice(0, 1) })).toMatchObject({
     reason:
-      "That would bring down the floor. The floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
+      "That would bring down the floor. floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
   });
   for (const unseen of [floor, chair]) {
     expect(

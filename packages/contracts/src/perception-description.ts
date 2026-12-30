@@ -1,4 +1,5 @@
 import type { PerceptionModality } from "./cognitive-events.js";
+import { sentenceName } from "./media.js";
 
 export interface PerceptionDescriptionInput {
   readonly type: string;
@@ -80,15 +81,11 @@ const plainly = ({ actorId, targetId }: PerceptionDescriptionInput) =>
       ? "Something happens to {target}."
       : "Something changes here.";
 
-/** A name as its author has it read in a sentence. */
-const reading = ({ name, article }: DescribedThing) =>
-  article === undefined ? name : `${article} ${name}`;
-
 /** Several people by name, each visitor the policy does not name as a visitor: "Ada, Jo and a visitor". */
 function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly string[]): string {
   const names = ids.flatMap((one) => {
     const person = policy?.entities.find(({ id }) => id === one);
-    return person ? [reading(person)] : [];
+    return person ? [sentenceName(person)] : [];
   });
   const visitors = ids.length - names.length;
   if (visitors > 0) names.push(visitors === 1 ? "a visitor" : `${visitors} visitors`);
@@ -119,7 +116,8 @@ export function describePerception(
         ? playerPhrases[event.type]
         : plainly(event)
       : undefined);
-  const named = (thing: DescribedThing) => (authored === undefined ? reading(thing) : thing.name);
+  const named = (thing: DescribedThing) =>
+    authored === undefined ? sentenceName(thing) : thing.name;
   const subject = actor && named(actor);
   const fields: Record<string, string> = {
     actor:

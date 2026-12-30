@@ -13,7 +13,6 @@ import { isAsh } from "./ash.js";
 import { withFastenings } from "./fastenings.js";
 import {
   type CarryingRefusal,
-  capital,
   carryingFor,
   fitDenial,
   peopleToLift,
@@ -337,7 +336,7 @@ function begin(
   }
   /** The refusal of lifting `id` beside what the visitor carries already. */
   function tooMuchToLift(id: ObjectId) {
-    const what = capital(thingName(policy, id));
+    const what = thingName(policy, id, true);
     // One that says how many it takes is lifted by no fewer, however strong they are, and whether or
     // not this world weighs what is carried.
     if (!isAsh(state, id) && !shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1)

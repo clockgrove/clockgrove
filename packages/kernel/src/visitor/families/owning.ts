@@ -19,7 +19,7 @@ import {
 import type { VisitorFamily } from "../family.js";
 import { knownByFeel, type VisitorSenses } from "../knowledge.js";
 import { visitorDark } from "../light.js";
-import { capital, thingName } from "../loads.js";
+import { thingName } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { ownerInWords } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
@@ -99,22 +99,22 @@ export function decideVisitorOwning(
     objectId,
   );
   const mine = found?.on === objectId && sameOwner(found.owner, me);
-  const name = thingName(policy, objectId);
+  const name = thingName(policy, objectId, true);
   const decided = (fact: OwningFact) =>
     ({ ok: true, fact, state: applyOwningFact(state, fact) }) as const;
   if (action.kind === "own-claim") {
-    if (mine) return refuse("already-yours", `${capital(name)} is yours already.`);
+    if (mine) return refuse("already-yours", `${name} is yours already.`);
     if (found?.owner) {
       const whose = ownerInWords(policy, state, visitor, found.owner);
-      return refuse("not-yours", `${capital(name)} belongs to ${whose}.`);
+      return refuse("not-yours", `${name} belongs to ${whose}.`);
     }
     if (found?.by === "pack")
-      return refuse("policy-denied", `${capital(name)} is for everyone here, and stays so.`);
+      return refuse("policy-denied", `${name} is for everyone here, and stays so.`);
     const pass = passTo(state, ownership, objectId, me, "claim");
     return decided({ action: "own-pass", personaId, ...pass });
   }
   // Only what someone made or claimed, or the pack gave them, is theirs to say this of.
-  if (!mine) return refuse("not-yours", `${capital(name)} is not yours.`);
+  if (!mine) return refuse("not-yours", `${name} is not yours.`);
   if (action.kind === "own-release") {
     const pass = passTo(state, ownership, objectId, null, "release");
     return decided({ action: "own-pass", personaId, ...pass });
@@ -122,7 +122,7 @@ export function decideVisitorOwning(
   if (action.kind === "own-keep") {
     const term = claimTerm(ownership?.claims, "keep");
     if (term === undefined || claimOn(state, "thing", objectId) === undefined)
-      return refuse("no-need", `${capital(name)} stays yours without tending.`);
+      return refuse("no-need", `${name} stays yours without tending.`);
     return decided({ action: "own-keep", personaId, objectId, term });
   }
   const allowed = action.kind === "own-allow";
@@ -134,7 +134,7 @@ export function decideVisitorOwning(
       ? decided({ action: "own-allow", personaId, objectId, owner: me, to: known, allowed })
       : refuse("not-allowed", "You have not said yes to them.");
   if (known) return refuse("already-allowed", "You have said yes to them already.");
-  if (sameOwner(to, me)) return refuse("already-yours", `${capital(name)} is yours already.`);
+  if (sameOwner(to, me)) return refuse("already-yours", `${name} is yours already.`);
   const here =
     to.kind === "persona"
       ? presentPersonas.includes(to.personaId)

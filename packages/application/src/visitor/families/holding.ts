@@ -1,4 +1,4 @@
-import type { SpaceId } from "@clockgrove/contracts";
+import { type SpaceId, sentenceName } from "@clockgrove/contracts";
 import { visitorNameKey } from "@clockgrove/domain";
 import {
   decideHolding,
@@ -152,7 +152,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
         fact.action === "drew"
           ? "A visitor drew a piece."
           : visible
-            ? `A visitor laid ${fact.pieces.map((id) => holdingPiece(policy.holdings, fact, id).name).join(", ")} face up.`
+            ? `A visitor laid ${fact.pieces.map((id) => sentenceName(holdingPiece(policy.holdings, fact, id))).join(", ")} face up.`
             : "A visitor laid pieces face down.";
       const append = recordFact(
         act,
@@ -173,7 +173,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
       commons.kind === "play"
         ? {
             action: "play",
-            says: `A visitor played the ${holdingPiece(policy.holdings, fact, fact.piece).name}.`,
+            says: `A visitor played ${sentenceName(holdingPiece(policy.holdings, fact, fact.piece))}.`,
             spaceId,
           }
         : { action: commons.kind, to: commons.personId, spaceId };

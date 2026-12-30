@@ -77,7 +77,7 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
     for (let minute = 1n; !(await met()) && minute < 30n; minute += 1n)
       await until(start + minute * 60_000n);
     expect((await act("visitor.question", { characterId: KEEPER })).answer?.reason).toMatch(
-      /^The keeper says they were sent from the .+ to see whether the lamp is in the .+\.$/u,
+      /^Keeper says they were sent from .+ to see whether Lamp is in .+\.$/u,
     );
     await act("visitor.detain", { characterId: KEEPER });
     await until((await now()) + DAY + 3_600_000n);
@@ -87,7 +87,7 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       { characterId: KEEPER, word: null },
       {
         characterId: PILOT,
-        word: { says: expect.stringMatching(/the lamp was not to be found/u) },
+        word: { says: expect.stringMatching(/Lamp was not to be found/u) },
       },
     ]);
     // Nothing in the account tells a lost order from one that is late.
@@ -107,12 +107,12 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       about: [{ kind: "person", id, name }, place],
     });
     expect(await read(KEEPER)).toMatchObject([
-      told(KEEPER, "Keeper", "The keeper will not do that when asked."),
-      told(KEEPER, "Keeper", "The keeper sets out for the lantern room."),
+      told(KEEPER, "Keeper", "Keeper will not do that when asked."),
+      told(KEEPER, "Keeper", "Keeper sets out for Lantern Room."),
     ]);
-    const word = "The pilot says: the lamp was not to be found in the chart gallery.";
+    const word = "Pilot says: Lamp was not to be found in Chart Gallery.";
     expect(await read(PILOT)).toMatchObject([
-      told(PILOT, "Pilot", "The pilot sets out for the chart gallery."),
+      told(PILOT, "Pilot", "Pilot sets out for Chart Gallery."),
       told(PILOT, "Pilot", word),
     ]);
     const teacher = {
