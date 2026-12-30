@@ -535,8 +535,8 @@ it("reads no room of someone an act only names", () => {
     want: { kind: "water", objectId: "wick.can-zeb", quantity: 1 },
   };
   const { events } = kept(change, "trade.offer", offer);
-  const { actorId: _actor, ...payload } = events[0]!.payload as { actorId?: string };
-  const stands = { deadline: born.simulationTime + HOUR };
+  const { durationMs, ...payload } = events[0]!.payload as { durationMs: string };
+  const stands = { deadline: born.simulationTime + BigInt(durationMs) };
   const state = { trades: [{ ...payload, ...corwin, ...stands }] };
   kept({ ...change, state }, "trade.withdraw", { ...corwin, tradeId: "swap" });
   // Zeb's offer turned down, and one made to a visitor whose bed is in that room.
