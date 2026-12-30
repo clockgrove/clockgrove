@@ -126,8 +126,16 @@ export function checkGameNeeds(
         "expected food that can be eaten, consumed or fed",
       );
   }
+  const { canCarry } = carryingRules(policy, actors);
   forEachEntry(policy.games, ({ needs }, i) => {
-    needs?.forEach(({ when }, j) => {
+    needs?.forEach((need, j) => {
+      const { when } = need;
+      if ("tool" in need && !canCarry(need.tool))
+        report(
+          "INVALID_POLICY",
+          `${path}.games[${i}].needs[${j}].tool`,
+          "expected a carryable tool",
+        );
       if (when.kind === "use" && !usable(when.use, when.targetId))
         report(
           "INVALID_POLICY",

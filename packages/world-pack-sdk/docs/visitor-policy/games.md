@@ -59,7 +59,14 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
   requires the player to hold the key in their own [hand](holdings.md) from this game or the world.
   Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
-  even one where the act does not happen. A plain act claims no result. The first missing piece
+  even one where the act does not happen. In living games replace `piece` with one of
+  `"tool":"hammer"` (a directly held object), `"skill":"carving"` (declared know-how),
+  `"emptyHanded":true` (no load, shared lift or hands supporting a way) or `"friend":true`
+  (another player in this game holding something for you, lifting with you or supporting
+  your way). A request alone gives no help. Repeat the rule to require several things.
+  Use words safe for anyone who can see the act. The player's `may.needs` lists blocked
+  choices as `{action, reason}` without naming hidden requirements.
+  The first unmet requirement
   refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
   In living games, `{"kind":"take","objectId":"coin","containerId":"box"}` covers removing
   the coin from that box. A `pickup` requirement on the coin also applies. A `use` requirement
