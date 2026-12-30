@@ -4,6 +4,7 @@ export type { LivingAction } from "./living-actions.js";
 
 import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
+import type { KnownFrom } from "./reply-sources.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 import { decodeVisitorPlaces } from "./visitor-map.js";
 
@@ -174,7 +175,12 @@ const nameFields = {
 };
 const named = fields(nameFields);
 const person = fields({ id: string, name: string });
-const thing = fields({ ...nameFields, container: maybe(named), lit: maybe(flag) });
+const thing = fields({
+  ...nameFields,
+  container: maybe(named),
+  lit: maybe(flag),
+  damageEventId: maybe(string),
+});
 const speech = fields({
   kind: string,
   text: string,
@@ -226,6 +232,145 @@ const land = fields({
 type Instruction = Extract<LivingAction, { kind: "stand" }>["instruction"];
 const instruction: ReadField<Instruction> = (value, path) =>
   fields({ kind: string })(value, path) as Instruction;
+const gameResult = choice("win", "loss", "neither");
+const loss = fields({ kind: string, quantity: integer });
+const skillResult = { test: string, result: string };
+const replySource = fields({
+  claim: string,
+  words: string,
+  hear: maybe(fields({ sessionId: string, sequence: integer, source: integer })),
+});
+function examinedValue(value: unknown, path: string) {
+  if (Array.isArray(value)) return list(string)(value, path);
+  return typeof value === "number" ? finiteNumber(value, path) : string(value, path);
+}
+
+// A settled entry in look.acts carries the same guest answer as the original call.
+const committedFields = {
+  placeId: maybe(string),
+  nextFreeAt: maybe(string),
+  endings: maybe(
+    list(
+      fields({
+        gameId: string,
+        game: string,
+        ending: string,
+        says: string,
+        result: gameResult,
+        score: integer,
+      }),
+    ),
+  ),
+  scoreChanges: maybe(
+    list(
+      fields({
+        gameId: string,
+        at: string,
+        act: string,
+        says: string,
+        worth: integer,
+        commandId: maybe(string),
+        fromGameId: maybe(string),
+        skill: maybe(fields(skillResult)),
+      }),
+    ),
+  ),
+  others: maybe(
+    list(fields({ personaId: string, steppedOut: maybe(choice("live", "follow", "out")) })),
+  ),
+  clockChanges: maybe(list(fields({ act: string, elapsedMs: string }))),
+  steppedOutBy: maybe(string),
+  found: maybe(list(named)),
+  lightChanged: maybe(flag),
+  thingId: maybe(string),
+  eventId: maybe(string),
+  learned: maybe(list(string)),
+  elementOutcomes: maybe(list(string)),
+  fastening: maybe(string),
+  lost: maybe(loss),
+  crossing: maybe(fields({ spaceId: string })),
+  skill: maybe(fields({ ...skillResult, happens: flag, words: string, source: maybe(string) })),
+  answer: maybe(
+    fields({
+      characterId: maybe(string),
+      outcome: string,
+      reason: maybe(string),
+      at: maybe(string),
+    }),
+  ),
+  examined: maybe(
+    fields({
+      targetId: string,
+      name: string,
+      text: string,
+      facts: list(
+        fields({ fact: string, senses: list(string), value: examinedValue, words: string }),
+      ),
+    }),
+  ),
+  signs: maybe(
+    fields({
+      worn: list(string),
+      injured: flag,
+      ill: flag,
+      treated: flag,
+      dead: flag,
+      causes: maybe(
+        fields({
+          injury: maybe(string),
+          illness: maybe(string),
+          treatment: maybe(string),
+          death: maybe(string),
+        }),
+      ),
+    }),
+  ),
+  ruling: maybe(
+    fields({
+      changed: maybe(flag),
+      act: maybe(
+        fields({
+          kind: string,
+          objectId: maybe(string),
+          targetId: maybe(string),
+          toolId: maybe(string),
+          exit: maybe(string),
+          containerId: maybe(string),
+        }),
+      ),
+      reason: string,
+      code: maybe(string),
+      targetId: maybe(string),
+      toolId: maybe(string),
+      mark: maybe(integer),
+      lost: maybe(loss),
+      disclosure: maybe(fields({ voiceMode: string, text: string })),
+    }),
+  ),
+  reply: maybe(
+    nullable(
+      fields({
+        speaker: named,
+        text: string,
+        sources: maybe(
+          list(
+            (value, path) => replySource(value, path) as ReturnType<typeof replySource> & KnownFrom,
+          ),
+        ),
+      }),
+    ),
+  ),
+  disclosure: maybe(string),
+  saved: maybe(flag),
+  undone: maybe(
+    fields({ acts: integer, players: list(string), kept: list(string), spaceId: maybe(string) }),
+  ),
+  waitingFor: maybe(list(string)),
+  simulationTime: maybe(string),
+  restReason: maybe(string),
+  allowSkip: maybe(flag),
+  roused: maybe(string),
+};
 const look = fields({
   you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
   leader: maybe(fields({ id: string, name: string, notice: maybe(string) })),
@@ -241,8 +386,7 @@ const look = fields({
         act: string,
         status: string,
         startsAt: maybe(string),
-        placeId: maybe(string),
-        nextFreeAt: maybe(string),
+        ...committedFields,
         performed: maybe(fields({ kind: string, target: string })),
         code: maybe(string),
         reason: maybe(string),
@@ -534,7 +678,6 @@ const state = {
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(finiteNumber) })),
   unobserved: maybe(record),
 };
-const gameResult = choice("win", "loss", "neither");
 const view = {
   goals: maybe(
     list(
@@ -610,23 +753,17 @@ const refused = fields({
   undoId: maybe(string),
 });
 const accepted = fields({
-  endings: maybe(
-    list(
-      fields({
-        gameId: string,
-        game: string,
-        ending: string,
-        says: string,
-        result: gameResult,
-        score: integer,
-      }),
-    ),
+  ...committedFields,
+  act: maybe((value, path) =>
+    typeof value === "string"
+      ? value
+      : fields({ status: choice("done", "declined"), reason: maybe(string) })(value, path),
   ),
+  talkId: maybe(string),
   status: choice("committed", "waiting", "pending", "waited"),
   text: maybe(string),
   code: maybe(string),
   reason: maybe(string),
-  saved: maybe(flag),
   retry: maybe(string),
   id: maybe(string),
 });

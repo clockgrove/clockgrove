@@ -60,7 +60,7 @@ it("wins the singing stone together through the living client", async ({ onTestF
       const one = new LivingWorldClient(connection);
       const two = await app("two");
       const first = await read(one.start());
-      await checkLivingTypes(connection, one, first.token);
+      const initial = await read(one.look(first.token, { roster: true }));
       const id = first.world.worldId;
       const refused = await read(one.act(first.token, { action: { kind: "say", text: " " } }));
       expect(refused.outcome).toMatchObject({
@@ -101,6 +101,7 @@ it("wins the singing stone together through the living client", async ({ onTestF
       const act = async (app: LivingWorldClient, token: string, action: LivingAction) => {
         const reply = await read(app.act(token, { action }));
         expect(reply.outcome.status).toBe("committed");
+        return reply.outcome;
       };
       const go = (exit: string): LivingAction => ({ kind: "go", exit });
       await act(one, ada.token, go("mouth"));
@@ -133,7 +134,9 @@ it("wins the singing stone together through the living client", async ({ onTestF
       await a(go("hut"));
       await b({ kind: "say", text: "Back." });
       expect((await read(one.look(bo.token))).look.place.id).toBe("cave.hut");
-      await a({ kind: "carry", act: "drop", thingId: "cave.stone" });
+      const ending = await a({ kind: "carry", act: "drop", thingId: "cave.stone" });
+      expect(ending).toMatchObject({ endings: [{ result: "win", score: 1 }] });
+      await checkLivingTypes(connection, initial, ending);
       const win = { result: "win", score: 1 };
       expect((await read(one.games(bo.token))).ended).toMatchObject([
         {

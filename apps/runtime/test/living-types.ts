@@ -6,6 +6,7 @@ import type { LivingWorldClient } from "../../../packages/client/src/living-worl
 // @ts-expect-error -- the repository's generation script has no declarations.
 import { actionUnion } from "../../../scripts/living-actions.mjs";
 import { guestFamilies } from "../src/guest-tools/listed-families.js";
+import { lookedAct } from "../src/guest-tools/outcomes.js";
 
 // Only names go into the compiler, including names within arrays. Never copy player text or ids.
 function structure(value: unknown): unknown {
@@ -14,9 +15,42 @@ function structure(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, structure(child)]));
 }
 
-export async function checkLivingTypes(client: Client, play: LivingWorldClient, token: string) {
-  const reply = await play.look(token, { roster: true });
-  if (!reply.ok) throw new Error(reply.reason);
+type InitialLook = Extract<Awaited<ReturnType<LivingWorldClient["look"]>>, { ok: true }>["value"];
+
+export async function checkLivingTypes(client: Client, initial: InitialLook, ending: unknown) {
+  // Exercise conditional guest projections even when this cave has no queue or damaged items.
+  const settled = (value: unknown) =>
+    lookedAct({ status: "committed", commandId: "id", act: "wait", value, events: [] }, false);
+  const acts = [
+    ending,
+    settled({
+      others: [{ personaId: "other", steppedOut: "out" }],
+      clockChanges: [{ act: "wait", elapsedMs: "1" }],
+      steppedOutBy: "other",
+      found: [{ id: "key", name: "key" }],
+      lightChanged: true,
+      saved: true,
+      waitingFor: ["other"],
+      simulationTime: "1",
+      restReason: "busy",
+      made: "key",
+      learned: ["fact"],
+      elementOutcomes: ["fire"],
+      fastening: "open",
+      lost: { kind: "water", quantity: 1 },
+      crossing: { spaceId: "hut" },
+      skill: { test: "try", result: "fair", happens: true, words: "yes" },
+      answer: { characterId: "other", outcome: "done" },
+      signs: { worn: [], injured: false, ill: false, treated: false, dead: false },
+      examined: { targetId: "key", name: "key", text: "brass", facts: [] },
+      ruling: { changed: true, reason: "found" },
+    }),
+    settled({
+      undone: { acts: 1, players: ["other"], kept: [] },
+      waited: { simulationTime: "2", roused: { text: "awake" } },
+      allowSkip: true,
+    }),
+  ];
   const { tools } = await client.listTools();
   const schema = tools.find((tool) => tool.name === "play_act")?.inputSchema.properties?.action as {
     oneOf: unknown[];
@@ -26,15 +60,21 @@ export async function checkLivingTypes(client: Client, play: LivingWorldClient, 
   expect(keys).toContain("undo");
   const consumer = `
     import type {LivingWorldClient} from "../../../packages/client/src/living-world.js";
+    import type {LivingScene} from "../src/visitor-look.js";
     declare const play: LivingWorldClient;
     const result = await play.look("token");
     if (!result.ok) throw new Error(result.reason);
-    const envelope: (keyof typeof result.value)[] = ${JSON.stringify(Object.keys(reply.value))};
+    const envelope: (keyof typeof result.value)[] = ${JSON.stringify(Object.keys(initial))};
     const look = result.value.look;
-    const keys: (keyof typeof look)[] = ${JSON.stringify([...keys, "holdChoices", ...Object.keys(reply.value.look)])};
+    const keys: (keyof typeof look)[] = ${JSON.stringify([...keys, "holdChoices", ...Object.keys(initial.look)])};
     type Shape<T> = T extends readonly (infer U)[] ? Shape<U>[] :
       T extends object ? { [K in keyof T]?: Shape<T[K]> } : null;
-    const observed: Shape<typeof look> = ${JSON.stringify(structure(reply.value.look))};
+    const observed: Shape<typeof look> = ${JSON.stringify(structure(initial.look))};
+    const settled: Shape<typeof look.acts> = ${JSON.stringify(structure(acts))};
+    type Item = NonNullable<typeof look.carried>[number];
+    const allCarriedKeys: Exclude<keyof LivingScene["carried"][number],keyof Item> extends never ? true : false = true;
+    const damage: string | undefined = look.carried?.[0]?.damageEventId;
+    const score: number | undefined = look.acts?.[0]?.scoreChanges?.[0]?.worth;
     const kind: "visitor" | "inhabitant" = look.people[0]!.kind;
     const undo: string | undefined = look.undo?.undoId;
     const leader: string | undefined = look.leader?.id;
