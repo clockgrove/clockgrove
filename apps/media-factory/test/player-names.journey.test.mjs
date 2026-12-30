@@ -23,7 +23,7 @@ const making = {
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  check: { maxMicrousd: 20000 },
 };
 const wav = new wavefile.WaveFile();
 wav.fromScratch(
@@ -168,7 +168,18 @@ async function spoken(body) {
   const mixes = [];
   const mixer = localMixer();
   const radio = createRadio({
-    factory: { ...factory, checkLine: async () => ({ ok: true, value: "pass" }) },
+    factory: {
+      ...factory,
+      checkLine: async ({ words }) => ({
+        ok: true,
+        value: words === "visitor opens Gate." ? "mismatch" : "pass",
+      }),
+      async reread(line, options) {
+        expect(line).not.toHaveProperty("shown");
+        const retry = await factory.speak([line], options);
+        return retry.ok ? { ok: true, value: retry.value[0] } : retry;
+      },
+    },
     look,
     mixer: {
       ...mixer,
@@ -210,6 +221,7 @@ test("gives no voice a player's name, there or not, and keeps it in the transcri
     "Here: visitor, Key.",
     "visitor opens Gate.",
     "Take Key, visitor's friend.",
+    "visitor opens Gate.",
   ]);
   expect(JSON.stringify(calls)).not.toMatch(/\bAda\b/u);
   // Ada has left the hall, and a resident there still names her.

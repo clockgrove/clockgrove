@@ -70,7 +70,10 @@ export interface Radio {
 }
 
 export interface RadioDeps {
-  readonly factory: Pick<MakingJobs, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
+  readonly factory: Pick<
+    MakingJobs,
+    "speak" | "reread" | "checkLine" | "makers" | "maxSpeechBytes"
+  >;
   readonly look: Look & { readonly radio: LookRadio };
   readonly mixer: Mixer;
   readonly sounds: SoundSource;
@@ -509,34 +512,53 @@ export function createRadio(deps: RadioDeps): Radio {
       const { had } = sounds;
       if (!script.length && turn.heard.length && !had.some(({ want }) => want.standing))
         return failed("failed");
-      const spoken =
-        script.length === 0
-          ? { ok: true as const, value: [] }
-          : await factory.speak(
-              script.map(({ shown: _, ...line }) => line),
-              { signal: deadline },
-            );
-      if (!spoken.ok) return failed(spoken.error);
+      const speech = script.map(({ shown: _, ...line }) => line);
+      // Release each line's unused reservation before starting another in the same slot.
+      const readings = await atOnce(
+        speech,
+        (line) => factory.speak([line], { signal: deadline }),
+        (reading) => !reading.ok || reading.value.length !== 1,
+      );
+      const spoken: SpokenLine[] = [];
+      for (const reading of readings) {
+        if (!reading.ok) return failed(reading.error);
+        if (reading.value.length !== 1 || !reading.value[0]) return failed("output");
+        spoken.push(reading.value[0]);
+      }
       // A line heard back as other words, or not clearly, is never sent.
       const checks = await atOnce(
-        spoken.value,
+        spoken,
         (line) => factory.checkLine(line, { signal: deadline }),
-        (check) => !check.ok || check.value !== "pass",
+        (check) => !check.ok,
       );
       // The lines are checked at once: a spent budget is told whichever line's check ended first.
       if (checks.some((check) => !check.ok && check.error === "budget")) return unsent("budget");
-      for (const check of checks) {
-        if (!check.ok) return failed(check.error);
-        if (check.value !== "pass") return unsent("check");
+      for (const check of checks) if (!check.ok) return failed(check.error);
+
+      // #3228 gives each refused line one more reading. Rebuild gapless offsets in script
+      // order so a replacement moves later speech, sound changes and the end of the bed.
+      const accepted: SpokenLine[] = [];
+      let offset = 0;
+      for (const [index, original] of spoken.entries()) {
+        const check = checks[index];
+        const line = speech[index];
+        if (!line || !check?.ok) return failed("output");
+        let reading = original;
+        if (check.value !== "pass") {
+          const retry = await factory.reread(line, { signal: deadline });
+          if (!retry.ok) return failed(retry.error);
+          if (!retry.value) return unsent("check");
+          reading = retry.value;
+        }
+        accepted.push({ ...reading, ...script[index]?.shown, offset });
+        offset += reading.durationS;
       }
-      const last = spoken.value.at(-1);
       try {
         // What happens first (footsteps, a door, a drop) sounds before the first line tells of it.
         const effects = had.filter(({ want }) => want.role === "effect");
         const lead = Math.max(0, ...effects.map(({ seconds }) => seconds)) + LEAD_S;
-        const end = lead + (last === undefined ? 0 : last.offset + last.durationS) + TAIL_S;
-        const told = spoken.value.map((line, index) => ({ ...line, ...script[index]?.shown }));
-        const { parts, files } = await scene(mixer, had, told, { lead, end }, deadline);
+        const end = lead + offset + TAIL_S;
+        const { parts, files } = await scene(mixer, had, accepted, { lead, end }, deadline);
         const mixed = await mixer.mix(parts, files, { signal: deadline });
         const played: Played = {
           sent: true,

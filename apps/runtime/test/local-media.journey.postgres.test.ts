@@ -22,7 +22,7 @@ it("holds the session and world limits while painting and keeps a lost bill in f
     reader: { maxMicrousd: 26000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
     speech: { maxMicrousd: 5000 },
-    check: { maxMicrousd: 544 },
+    check: { maxMicrousd: 20000 },
   };
 
   function job(verb: string, body: object) {

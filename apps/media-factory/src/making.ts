@@ -37,12 +37,19 @@ export interface MakingJobs {
     line: SpokenLine,
     options: { readonly signal: AbortSignal },
   ): Promise<Making<LineCheck>>;
+  /** Reserve a replacement reading and its check together. Only a pass returns audio. */
+  reread(
+    line: SpeechLine,
+    options: { readonly signal: AbortSignal },
+  ): Promise<Making<SpokenLine | null>>;
   makers():
     | { readonly painter: string; readonly reader: string; readonly speaks: boolean }
     | undefined;
   /** Counts one painting's check for the owner, per world and painter model. */
   countPainting(world: string, model: string, passed: boolean): void;
 }
+
+type Call = MakeKind | "read" | "speech" | "check" | "reread";
 
 export function makingJobs(
   maker: Maker | undefined,
@@ -54,7 +61,7 @@ export function makingJobs(
 ): Omit<MakingJobs, "makers" | "countPainting"> {
   const noop = () => undefined;
   function making<T>(
-    call: MakeKind | "read" | "speech" | "check",
+    call: Call,
     media: readonly Uint8Array[],
     signal: AbortSignal,
     work: (maker: Maker) => Promise<MakeAnswer<T>>,
@@ -68,7 +75,7 @@ export function makingJobs(
   }
 
   async function makeOnce<T>(
-    call: MakeKind | "read" | "speech" | "check",
+    call: Call,
     media: readonly Uint8Array[],
     signal: AbortSignal,
     work: (maker: Maker) => Promise<MakeAnswer<T>>,
@@ -76,11 +83,16 @@ export function makingJobs(
     calls: number,
   ): Promise<Making<T>> {
     if (maker === undefined || closing()) return { ok: false, error: "off", costMicrousd: 0 };
-    if ((call === "speech" || call === "check") && !maker.speaks)
+    if ((call === "speech" || call === "check" || call === "reread") && !maker.speaks)
       return { ok: false, error: "off", costMicrousd: 0 };
     if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
     if (media.some(playerMedia)) return { ok: false, error: "player-media", costMicrousd: 0 };
-    const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) * calls };
+    const ceiling: CostCeiling = {
+      maxCostMicrousd: () =>
+        call === "reread"
+          ? maker.maxCostMicrousd("speech") + maker.maxCostMicrousd("check")
+          : maker.maxCostMicrousd(call) * calls,
+    };
     try {
       const answer = await paid(
         { signal },
@@ -149,6 +161,33 @@ export function makingJobs(
           for (const line of spoken) line.bytes.fill(0);
         },
         lines.length,
+      );
+    },
+
+    reread(line, { signal }) {
+      return making<SpokenLine | null>(
+        "reread",
+        [],
+        signal,
+        async (chosen) => {
+          const speech = await chosen.speak([line], { signal });
+          if (!speech.ok) return speech;
+          const replacement = speech.value[0];
+          if (!replacement || signal.aborted)
+            return {
+              ok: false,
+              error: signal.aborted ? "aborted" : "output",
+              costMicrousd: speech.costMicrousd,
+            };
+          const check = await chosen.checkLine(replacement, { signal });
+          const costMicrousd =
+            typeof speech.costMicrousd === "number" && typeof check.costMicrousd === "number"
+              ? speech.costMicrousd + check.costMicrousd
+              : "unknown";
+          if (!check.ok) return { ...check, costMicrousd };
+          return { ok: true, value: check.value === "pass" ? replacement : null, costMicrousd };
+        },
+        (spoken) => spoken?.bytes.fill(0),
       );
     },
 

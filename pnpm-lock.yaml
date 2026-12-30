@@ -277,8 +277,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/application
       '@clockgrove/assetgrove-make':
-        specifier: 1.8.2
-        version: 1.8.2
+        specifier: 1.8.3
+        version: 1.8.3
       '@clockgrove/client':
         specifier: workspace:*
         version: link:../../packages/client
@@ -1030,8 +1030,8 @@ packages:
     peerDependencies:
       '@clockgrove/assetgrove': ^1.3.0
 
-  '@clockgrove/assetgrove-make@1.8.2':
-    resolution: {integrity: sha512-PWGEjyQyaOYAsaOn0nIa5WY4IhzaHmv2UFZ7vyqfEO/kNZHhWE7wXGFcvTg0Zp0UdGQFNia9xthfoVgqV4VTnA==}
+  '@clockgrove/assetgrove-make@1.8.3':
+    resolution: {integrity: sha512-5VJHxRrZH/Iq9DJmVQR2w8wHzgwfOUIWYQL5qQyrAR1HlKZm4PGyD8XzhNYLPkOKtgEK0/Msf3zIsTsNMklTEA==}
     engines: {node: '>=26'}
 
   '@clockgrove/assetgrove@1.3.0':
@@ -1060,67 +1060,6 @@ packages:
       h264-mp4-encoder:
         optional: true
       sherpa-onnx-node:
-        optional: true
-
-  '@clockgrove/grovestore@1.2.0':
-    resolution: {integrity: sha512-NqPO4ZG48s1+/0Lq1sQ6K29SQZVZMmn2G8cZ67K4kO1RTJ3E1wgwEDxWljNHZaaUmuL6JSIExVwISGCiIWAsKw==}
-    engines: {node: '>=24'}
-    hasBin: true
-    peerDependencies:
-      '@anthropic-ai/claude-agent-sdk': ^0.3.353
-      '@aws-sdk/client-s3': ^3.1194.0
-      '@aws-sdk/credential-provider-ini': ^3.974.2
-      '@aws-sdk/credential-provider-node': ^3.973.2
-      '@aws-sdk/lib-storage': ^3.1194.0
-      '@aws-sdk/s3-request-presigner': ^3.1194.0
-      '@azure/identity': ^4.14.1
-      '@azure/storage-blob': ^12.34.0
-      '@google-cloud/storage': ^9.1.0
-      '@modelcontextprotocol/sdk': ^1.32.3
-      '@openai/agents': ^0.24.0
-      '@vercel/blob': ^3.0.1
-      ai: ^7.1.16
-      google-auth-library: ^11.4.1
-      react: ^19.3.1
-      svelte: ^5.63.0
-      vue: ^3.5.48
-      zod: ^4.6.7
-    peerDependenciesMeta:
-      '@anthropic-ai/claude-agent-sdk':
-        optional: true
-      '@aws-sdk/client-s3':
-        optional: true
-      '@aws-sdk/credential-provider-ini':
-        optional: true
-      '@aws-sdk/credential-provider-node':
-        optional: true
-      '@aws-sdk/lib-storage':
-        optional: true
-      '@aws-sdk/s3-request-presigner':
-        optional: true
-      '@azure/identity':
-        optional: true
-      '@azure/storage-blob':
-        optional: true
-      '@google-cloud/storage':
-        optional: true
-      '@modelcontextprotocol/sdk':
-        optional: true
-      '@openai/agents':
-        optional: true
-      '@vercel/blob':
-        optional: true
-      ai:
-        optional: true
-      google-auth-library:
-        optional: true
-      react:
-        optional: true
-      svelte:
-        optional: true
-      vue:
-        optional: true
-      zod:
         optional: true
 
   '@clockgrove/grovestore@1.3.0':
@@ -4564,7 +4503,7 @@ snapshots:
     dependencies:
       '@clockgrove/assetgrove': 1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(react@19.3.1)(supports-color@10.2.2)
 
-  '@clockgrove/assetgrove-make@1.8.2':
+  '@clockgrove/assetgrove-make@1.8.3':
     dependencies:
       '@ai-sdk/openai-compatible': 3.0.110(zod@4.6.7)
       '@alexanderolsen/libsamplerate-js': 2.1.2
@@ -4577,13 +4516,11 @@ snapshots:
       '@audio/loudness-truepeak': 1.1.7
       '@audio/weighting-k': 1.3.1
       ai: 7.1.16(zod@4.6.7)
-      cmu-pronouncing-dictionary: 3.0.0
       eventsource-parser: 4.1.3
       exif-reader: 2.0.3
       jpeg-js: 0.4.4
       mpg123-decoder: 1.0.3
       pngjs: 7.0.0
-      to-words: 7.7.5
       wavefile: 11.0.0
       zod: 4.6.7
 
@@ -4664,17 +4601,6 @@ snapshots:
       - supports-color
       - svelte
       - vue
-
-  '@clockgrove/grovestore@1.2.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)':
-    optionalDependencies:
-      '@aws-sdk/client-s3': 3.1195.0
-      '@aws-sdk/credential-provider-ini': 3.974.2
-      '@aws-sdk/credential-provider-node': 3.973.2
-      '@aws-sdk/lib-storage': 3.1195.0
-      '@aws-sdk/s3-request-presigner': 3.1195.0
-      ai: 7.1.16(zod@4.6.7)
-      react: 19.3.1
-      zod: 4.6.7
 
   '@clockgrove/grovestore@1.3.0(@aws-sdk/client-s3@3.1195.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1195.0)(@aws-sdk/s3-request-presigner@3.1195.0)(ai@7.1.16(zod@4.6.7))(react@19.3.1)(zod@4.6.7)':
     optionalDependencies:

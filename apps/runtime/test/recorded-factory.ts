@@ -34,7 +34,7 @@ export function recordedFactory({
     reader: { maxMicrousd: 26000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
     speech: { maxMicrousd: 5000 },
-    check: { maxMicrousd: 544 },
+    check: { maxMicrousd: 20000 },
   };
   // One slot per world. Keep the encoder warm across the recorded radio turns in this test.
   let worker: Worker | undefined;
