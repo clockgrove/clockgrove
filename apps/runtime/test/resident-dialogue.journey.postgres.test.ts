@@ -276,6 +276,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       console.log(plan);
       expect(plan.match(/Index Only Scan Backward using resident_recall_pkey/gu)).toHaveLength(2);
       expect(plan.match(/Index Cond: .*actor_id.*subject.*actor_sequence/gu)).toHaveLength(2);
+      expect(plan.match(/Index Cond: .*episode_id = r.episode_id/gu)).toHaveLength(2);
       const snapshot = () =>
         sql(
           "SELECT md5(string_agg(payload_hash,',' ORDER BY actor_sequence)) FROM clockgrove.cognitive_events WHERE actor_id='beacon.pilot'",

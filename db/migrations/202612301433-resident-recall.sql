@@ -8,6 +8,10 @@ CREATE TABLE clockgrove.resident_recall (
   FOREIGN KEY (tenant_id,event_id) REFERENCES clockgrove.cognitive_events(tenant_id,event_id) ON DELETE CASCADE
 );
 CREATE INDEX resident_recall_event ON clockgrove.resident_recall (tenant_id,event_id);
+-- RLS prevents pushing a JSON payload extraction into the index condition.
+-- Project the episode id so each eligibility check probes only its own marks.
+CREATE INDEX resident_recall_inaccessible ON clockgrove.resident_recall
+  (tenant_id,world_id,actor_id,episode_id,timeline_id,actor_sequence) WHERE subject='inaccessible';
 ALTER TABLE clockgrove.resident_recall ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.resident_recall FORCE ROW LEVEL SECURITY;
 CREATE POLICY resident_recall_reader ON clockgrove.resident_recall FOR SELECT USING (
@@ -32,10 +36,9 @@ SET search_path TO pg_catalog,clockgrove AS $$
       -- prefixes before counting the posting, including the local decision case.
       AND NOT EXISTS (
         SELECT FROM jsonb_array_elements(CASE WHEN $8='[]'::jsonb THEN jsonb_build_array(jsonb_build_array($3,$6)) ELSE $8 END) prefix
-        JOIN clockgrove.cognitive_events a ON a.tenant_id=$1 AND a.world_id=$2
+        JOIN clockgrove.resident_recall a ON a.tenant_id=$1 AND a.world_id=$2
           AND a.timeline_id=(prefix.value->>0) AND a.actor_id=$4 AND a.actor_sequence<=(prefix.value->>1)::bigint
-        WHERE a.event_type='EpisodeAccessibilityChanged' AND a.payload->>'accessibility'='inaccessible'
-          AND a.payload->>'episodeId'=r.episode_id OFFSET 0)
+        WHERE a.subject='inaccessible' AND a.episode_id=r.episode_id OFFSET 0)
     ORDER BY r.actor_sequence DESC LIMIT $7
 $$;
 REVOKE ALL ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer,jsonb) FROM PUBLIC;
@@ -75,12 +78,15 @@ SET search_path TO pg_catalog, clockgrove AS $$
     ] || ARRAY(SELECT 'id:'||id FROM jsonb_array_elements_text(seen->'actorIds') a(id))) s(subject)
     WHERE subject IS NOT NULL AND subject NOT IN ('name:someone','name:a visitor','thing:something')
   ) k
-  WHERE p.tenant_id=c.tenant_id AND p.world_id=c.world_id AND p.timeline_id=c.timeline_id
+  WHERE c.event_type='EpisodeRecorded' AND p.tenant_id=c.tenant_id AND p.world_id=c.world_id AND p.timeline_id=c.timeline_id
     AND p.actor_id=c.actor_id AND p.event_type='PerceptionRecorded' AND p.schema_version=2
     AND p.event_id=c.payload#>>'{perceptionIds,0}' AND p.payload->>'sourceEventId'=c.payload->>'sourceEventId'
     AND p.payload->>'sourceEventType'=c.payload->>'sourceEventType'
     AND p.payload#>>'{provenance,ownerActorId}'=c.actor_id AND seen IS NOT NULL
     AND c.payload#>>'{provenance,ownerActorId}'=c.actor_id
+  UNION ALL
+  SELECT c.tenant_id,c.world_id,c.timeline_id,c.actor_id,'inaccessible',c.actor_sequence,c.event_id,c.payload->>'episodeId'
+  WHERE c.event_type='EpisodeAccessibilityChanged' AND c.payload->>'accessibility'='inaccessible'
 $$;
 REVOKE ALL ON FUNCTION clockgrove.resident_postings(clockgrove.cognitive_events) FROM PUBLIC;
 
@@ -93,7 +99,8 @@ END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.index_resident_episode() FROM PUBLIC;
 CREATE TRIGGER resident_episode AFTER INSERT ON clockgrove.cognitive_events
-  FOR EACH ROW WHEN (NEW.event_type='EpisodeRecorded' AND NEW.schema_version=2)
+  FOR EACH ROW WHEN (NEW.event_type='EpisodeRecorded' AND NEW.schema_version=2
+    OR NEW.event_type='EpisodeAccessibilityChanged')
   EXECUTE FUNCTION clockgrove.index_resident_episode();
 
 -- Only expose accessible direct episode ids to their current session participant.
@@ -154,7 +161,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.resident_window(text,text,text) TO clockgro
 
 INSERT INTO clockgrove.resident_recall
 SELECT r.* FROM clockgrove.cognitive_events c CROSS JOIN LATERAL clockgrove.resident_postings(c) r
-WHERE c.event_type='EpisodeRecorded' AND c.schema_version=2;
+WHERE c.event_type='EpisodeRecorded' AND c.schema_version=2 OR c.event_type='EpisodeAccessibilityChanged';
 
 CREATE OR REPLACE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_session_id text, row_query text) RETURNS TABLE(source_kind text, source_id text, revision integer, event_id text, content text, byte_length integer, source_hash text, rank integer, relationship integer)
     LANGUAGE sql STABLE

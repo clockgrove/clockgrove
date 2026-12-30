@@ -249,7 +249,8 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 It bypasses RLS, returning only event IDs. Candidates also search accessible memories among
 up to 512 passages by direction, local way and name seen. For live labels and heard words,
 `resident_recall` indexes the witness's recognized ids, specific labels and place with the
-episode. Each live lookup takes up to 512 newest accessible postings. Stored lexical
+episode. It also indexes inaccessible episode ids at the sequence of each change.
+Each live lookup takes up to 512 newest accessible postings. Stored lexical
 matches remain searchable across the scoped history, including outside those windows. Keyed reads under RLS keep 20 matches,
 preferring the participant, then the current place, then other matches. Talk keeps lexical and
 relationship ranking for admission within each tier. It presents selected visitor episodes
