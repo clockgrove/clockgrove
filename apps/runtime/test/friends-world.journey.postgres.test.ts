@@ -116,7 +116,7 @@ it("plays one world with friends from the invitation to the win", {
 
   await act(bo, { kind: "go", exit: "south" });
   await act(bo, { kind: "carry", act: "pickup", thingId: lamp });
-  const won = await act(bo, { kind: "go", exit: "north" });
+  await act(bo, { kind: "go", exit: "north" });
   for (const who of [ada, bo, cy]) {
     const { ended, over } = await run("play_games", { token: who.token });
     expect(over).toBe("game-1");

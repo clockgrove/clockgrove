@@ -131,3 +131,33 @@ it("calls a thing back out of a friend's bag and from one who stepped out", asyn
   expect(stepped, JSON.stringify(stepped)).toMatchObject({ status: "committed" });
   await carry(a, "recall", hammer);
 });
+
+it("calls back what two bore off together once the one who asked has left", async ({
+  onTestFinished,
+}) => {
+  const hammer = "beacon.hammer";
+  const { call } = await (await guestWorlds(onTestFinished))("borne", true, undefined, {
+    time: "play",
+    policy: { carrying: true },
+    facts: [
+      { subject: hammer, fact: "mass", value: 1800 },
+      { subject: hammer, fact: "people", value: 2 },
+    ],
+  });
+  const ada = (await call("play_start", { name: "Ada" })).value;
+  const join = async (name: string) =>
+    (await call("play_join", { invitation: ada.invitation, name })).value;
+  const [bo, cy] = [await join("Bo"), await join("Cy")];
+  const act = async ({ token }: any, action: object) => {
+    const { value } = await call("play_act", { token, action });
+    expect(value.outcome, JSON.stringify(action)).toMatchObject({ status: "committed" });
+    return value.look;
+  };
+  await act(ada, { kind: "lift", objectId: hammer, personId: bo.personaId });
+  await act(bo, { kind: "accept", help: "lift", objectId: hammer, personId: ada.personaId });
+  await act(ada, { kind: "go", exit: "north" });
+  await act(bo, { kind: "let-go" });
+  await call("play_leave", { token: ada.token });
+  const { things } = await act(cy, { kind: "carry", act: "recall", thingId: hammer });
+  expect(things).toContainEqual(expect.objectContaining({ id: hammer }));
+});
