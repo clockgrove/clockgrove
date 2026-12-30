@@ -6,6 +6,7 @@ import type {
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
+  RuntimeMetrics,
   StoredPackBirth,
   WorldEntry,
   WorldInvitationOptions,
@@ -19,6 +20,7 @@ import {
   encodeCanonicalNode,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
+  recordMetric,
   WORLD_GENESIS_CREATED,
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
@@ -41,12 +43,38 @@ import { sha256Hex } from "./r2-bucket.js";
  * fixed number of statements. Openings also project their actor journals in stream order.
  */
 export class PostgreSqlKeptWorldStore implements KeptWorldStore {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly metrics?: RuntimeMetrics,
+  ) {}
+
+  // A restart wraps birth in the same transaction as surrender. Report only
+  // after that transaction commits, and never on a repeated case or confirmation.
+  private async birthTransaction<T>(
+    authorization: RuntimeAuthorizationContext,
+    operation: (start: KeptWorldStore["start"]) => Promise<T>,
+  ): Promise<T> {
+    let town: string | undefined;
+    const result = await withClientTransaction(this.client, { authorization }, () =>
+      operation((input) =>
+        this.startInTransaction(input, (id) => {
+          town = id;
+        }),
+      ),
+    );
+    if (town)
+      recordMetric(this.metrics, {
+        name: "private_worlds_started",
+        tenantId: authorization.tenantId,
+        worldId: town,
+        label: "started",
+        value: 1,
+      });
+    return result;
+  }
 
   start(input: WorldStart): Promise<ProvisionedWorld> {
-    return withClientTransaction(this.client, { authorization: input.authorization }, () =>
-      this.startInTransaction(input),
-    );
+    return this.birthTransaction(input.authorization, (start) => start(input));
   }
 
   /** The old world stays playable if any part of the new birth fails. */
@@ -62,7 +90,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       store: Pick<KeptWorldStore, "start">,
     ) => Promise<ProvisionedWorld>,
   ) {
-    return withClientTransaction(this.client, { authorization }, async () => {
+    return this.birthTransaction(authorization, async (start) => {
       const { rows } = await this.client.query(
         "SELECT clockgrove.change_kept_world($1,$2,$3,$4,$5) AS answer",
         [
@@ -87,12 +115,15 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       if (answer.status !== "restart") return answer;
       const clock = decodeCanonicalNode(answer.clock) as { time?: "play" | "own" };
       return restart(answer.caseId, answer.entry, clock.time ?? "own", answer.hash, {
-        start: (input) => this.startInTransaction(input),
+        start,
       });
     });
   }
 
-  private async startInTransaction(request: WorldStart): Promise<ProvisionedWorld> {
+  private async startInTransaction(
+    request: WorldStart,
+    openedTown: (town: string) => void,
+  ): Promise<ProvisionedWorld> {
     const { authorization, caseId, keeper, world } = request;
     const { tenantId } = authorization;
     const admitted = await this.client.query(
@@ -169,6 +200,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     }
     if (input.from) {
       const { townWorldId, entry } = input.from;
+      openedTown(townWorldId);
       const opened = await this.client.query(
         "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
         [tenantId, world.worldId, townWorldId, entry],
@@ -545,23 +577,42 @@ export async function deleteExpiredObjects(
   client: PostgreSqlClient,
   eraser: R2ObjectEraser | undefined,
   limit: number,
+  reportFailures?: (failed: number) => void,
 ): Promise<number> {
+  const { rows } = await client.query("SELECT statement_timestamp()::text AS cutoff");
+  const { cutoff } = rows[0] as { cutoff: string };
   let deleted = 0;
+  let failed = 0;
   for (let taken = 0; taken < limit; taken += 1) {
-    const object = await withClientTransaction(client, {}, async () => {
-      const { rows } = await client.query(
-        "SELECT storage_key, unused FROM clockgrove.take_expired_object()",
+    const outcome = await withClientTransaction(client, {}, async () => {
+      const page = await client.query(
+        "SELECT storage_key, tenant_id, removal_id FROM clockgrove.take_expired_object($1)",
+        [cutoff],
       );
-      const [row] = rows as { storage_key: string; unused: boolean }[];
-      if (row?.unused) {
-        if (eraser === undefined) throw new Error("artifact bucket unavailable");
+      const [row] = page.rows as {
+        storage_key: string | null;
+        tenant_id: string;
+        removal_id: string;
+      }[];
+      if (!row) return "empty";
+      if (row.storage_key === null) return "shared";
+      if (!eraser) return "failed";
+      try {
         await eraser.delete(row.storage_key);
+      } catch {
+        return "failed";
       }
-      return row;
+      await client.query("SELECT clockgrove.expired_object_deleted($1, $2)", [
+        row.tenant_id,
+        row.removal_id,
+      ]);
+      return "deleted";
     });
-    if (object === undefined) break;
-    if (object.unused) deleted += 1;
+    if (outcome === "empty") break;
+    if (outcome === "deleted") deleted += 1;
+    if (outcome === "failed") failed += 1;
   }
+  if (failed) reportFailures?.(failed);
   return deleted;
 }
 

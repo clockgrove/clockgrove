@@ -7,6 +7,18 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { assertIdLengths } from "./inspector.js";
 import { modelCallsSql } from "./model-costs.js";
 
+export const ownerEventPoint = z.strictObject({
+  at: z.int().nonnegative(),
+  position: z.string().regex(/^(0|[1-9][0-9]{0,18})$/u),
+});
+const ownerEventFilter = z
+  .strictObject({
+    kind: z.enum(["started", "won", "ended", "idle"]),
+    idleMs: z.int().positive().optional(),
+    after: ownerEventPoint.nullable(),
+  })
+  .refine(({ kind, idleMs }) => (kind === "idle") === (idleMs !== undefined));
+
 const query = z.strictObject({
   version: z.literal(1),
   tenantId: z.string(),
@@ -14,19 +26,21 @@ const query = z.strictObject({
   timelineId: z.string(),
   spaceId: z.string(),
   limit: z.number().int().min(1).max(100).default(50),
+  event: ownerEventFilter.optional(),
   cursor: z
     .strictObject({ lastPlayedAtMs: z.number().int().nonnegative(), worldId: z.string() })
     .optional(),
 });
 
 export function decodeOwnerWorldQuery(value: unknown) {
-  const { version: _version, limit, cursor, ...ids } = query.parse(value);
+  const { version: _version, limit, cursor, event, ...ids } = query.parse(value);
   const scope = decodeBrowserScope(ids);
   assertIdLengths([
     ...Object.values(scope),
     ...(cursor ? [decodeOpaqueId(cursor.worldId, "WorldId")] : []),
   ]);
-  return { scope, limit, cursor, ownerWorlds: true };
+  if (cursor && event) throw new TypeError("Only one cursor may be supplied");
+  return { scope, limit, cursor, event, ownerWorlds: true };
 }
 export type OwnerWorldQuery = ReturnType<typeof decodeOwnerWorldQuery>;
 export type OwnerWorldPage = Awaited<ReturnType<typeof queryOwnerWorlds>>;
@@ -63,9 +77,38 @@ function quantity(value: string) {
 export async function queryOwnerWorlds(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  { scope, cursor, limit }: OwnerWorldQuery,
+  { scope, cursor, limit, event }: OwnerWorldQuery,
 ) {
   const { tenantId, worldId, timelineId, spaceId } = scope;
+  if (event) {
+    const { rows } = await withClientTransaction(client, { authorization }, () =>
+      client.query("SELECT * FROM clockgrove.owner_event_page($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+        tenantId,
+        worldId,
+        timelineId,
+        spaceId,
+        event.kind,
+        event.idleMs ?? 0,
+        event.after?.at ?? null,
+        event.after?.position ?? null,
+        limit + 1,
+      ]),
+    );
+    const points = (
+      rows as { child: string; line: string; happened: string; checkpoint: string; seq: string }[]
+    )
+      .slice(0, limit)
+      .map((row) => ({
+        scope: { ...scope, worldId: row.child, timelineId: row.line },
+        happened: Number(row.happened),
+        point: { at: Number(row.checkpoint), position: String(row.seq) },
+      }));
+    return {
+      events: event.after ? points : [],
+      next: points.at(-1)?.point ?? event.after,
+      hasMore: rows.length > limit,
+    };
+  }
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
       `WITH page AS MATERIALIZED (

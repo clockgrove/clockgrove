@@ -12,7 +12,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { test } from "vitest";
 import wavefile from "wavefile";
-import { answer, files, ink } from "./fixture.mjs";
+import { ambience, answer, files, ink } from "./fixture.mjs";
 
 test("installed factory draws and mixes with licensed dependencies", () => {
   const cwd = mkdtempSync(join(tmpdir(), "factory-install-"));
@@ -134,6 +134,22 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     });
     assert.equal(clip.transcript[0].words, "You are in Long cave, by lantern light.");
     assert.ok(audio.length);
+    // Only packing puts the client's modules in this order: a standing sound was once refused here.
+    const { answer: _game, ...bed } = ambience;
+    const [humming, heard] = invoke("sound", {
+      ...bed,
+      world: {
+        place: { id: "cave", name: "Long cave", description: "A cave." },
+        things: [],
+        carried: [],
+        heard: [
+          { sound: "The stone hums.", text: "The stone hums, below.", exit: "down", distanceM: 2 },
+        ],
+        lines: [],
+      },
+    });
+    assert.equal(humming.error, undefined);
+    assert.ok(heard.length);
     return sharp(png)
       .metadata()
       .then((meta) => assert.equal(meta.format, "png"));

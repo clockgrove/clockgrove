@@ -6,9 +6,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { broughtObjectId } from "@clockgrove/kernel";
 import { expect, it, onTestFinished } from "vitest";
 import { expireKeptWorlds, recoverPlayerMedia, syncWithdrawals } from "../src/cloudflare-entry.js";
 import { playerMediaStore } from "../src/player-media-store.js";
+import { worldMediaStore } from "../src/world-media-store.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { connectionString, holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
 
@@ -40,6 +42,23 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
     return id;
   }
   const expired = await keep(worldId);
+  const make = worldMediaStore(
+    (run) => withClient(db.fixture.environment, run),
+    { tenantId: TOWN, worldId },
+    100,
+  );
+  const radio = {
+    holder: "host",
+    medium: "sound",
+    moment: "garden",
+    limitMicrousd: 10,
+    automatic: true,
+    things: [broughtObjectId(expired)],
+    allowed: async () => true,
+  } as const;
+  expect(
+    (await make(radio, async () => ({ frame: Buffer.from("a garden"), spentMicrousd: 1 }))).status,
+  ).toBe("made");
   await keep(worldId, "pending");
   const withdrawn = await keep(live);
   const survivor = await keep(live);
@@ -56,6 +75,7 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
   await sql(`UPDATE clockgrove_birth.kept_worlds SET played_at=now()-interval '2 years'
     WHERE world_id='${worldId}'`);
   expect((await expireKeptWorlds(env))?.worlds).toBe(1);
+  expect(await sql("SELECT count(*) FROM clockgrove.world_media")).toBe("0");
   // Retirement has only one queue. No sender or abandoned ticket is copied into a second one.
   expect(
     await sql(

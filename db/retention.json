@@ -48,6 +48,7 @@
   "clockgrove_birth.pack_artifacts": "grows with published pack versions per tenant, never retired",
   "clockgrove_birth.pack_births": "grows with published pack versions per tenant: one row per version a kept world was born from, never retired",
   "clockgrove_birth.pack_installations": "grows with world births: one per world; a kept world's goes with it (expire_idle_worlds), others are never retired",
+  "clockgrove_birth.owner_events": "One start, each game ending and each distinct player activity time per private world, deleted with the kept world at expiry.",
   "clockgrove_birth.world_birth_states": "grows with world births: one per world; a kept world's goes with it (expire_idle_worlds), others are never retired",
   "clockgrove.event_dispatches": "unbounded: one row per dispatched event and channel; publication status and the once-written consumption disposition (consumed_at, consumed_principal_id) update that row in place, so duplicates add no rows; no retirement yet (follow-up: retire settled dispatches); remaining rows follow branch retirement (see fork_manifests)",
   "clockgrove_birth.provisioning_cases": "grows with authorized births: one permanent row per case, never retired; it keeps the run identity and a small request header (authorization, case, artifact digests); the pack source (bytea, bounded by the SDK inventory limit) is held only while the case is open and released when it turns ready or failed; retries and reconciliation add no rows",

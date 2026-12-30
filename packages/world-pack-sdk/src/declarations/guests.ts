@@ -5,7 +5,13 @@ import { flag } from "../validation/policy-fields.js";
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     guests: {
-      policy: "allowRestore" | "livingOnly" | "sharedGuests" | "privateGuests" | "maximumPlayers";
+      policy:
+        | "fixedPrivateSeed"
+        | "allowRestore"
+        | "livingOnly"
+        | "sharedGuests"
+        | "privateGuests"
+        | "maximumPlayers";
     };
   }
 }
@@ -13,6 +19,8 @@ declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     /** Lets guests with no account join the shared space through the world's own `/mcp`. */
     readonly sharedGuests?: boolean;
+    /** Test packs repeat their recorded streams in each private world. */
+    readonly fixedPrivateSeed?: boolean;
     readonly allowRestore?: boolean;
     /** Guest private worlds. Defaults to sharedGuests. */
     readonly privateGuests?: boolean;
@@ -31,6 +39,7 @@ function maximumPlayers(value: unknown, path: string): number {
 export const guestsDeclaration: VisitorDeclaration<"guests"> = {
   id: "guests",
   policy: {
+    fixedPrivateSeed: { read: flag },
     allowRestore: { order: -12, read: flag },
     sharedGuests: { order: -10, read: flag },
     privateGuests: { order: -9, read: flag },

@@ -35,11 +35,13 @@ const HELD = ["beacon.axe-01", "beacon.hammer"];
 /** Plays the claim; each act's answer, without wall times, for the other journal to match. */
 async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSqlPlaceJournal) {
   const { sql, submit, authorization, target, route } = world;
-  for (const { principalId: name, personaId } of [alice, twin])
-    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${name}');
-      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT tenant_id,world_id,timeline_id,space_id,'${name}','${name}-member','${personaId}',roles,grants,privacy_ceiling,now()
+  const admit = async ({ principalId: name, personaId }: typeof alice) =>
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${name}') ON CONFLICT DO NOTHING;
+      INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at,pending_entry)
+      SELECT tenant_id,world_id,timeline_id,space_id,'${name}','${name}-member','${personaId}',roles,grants,privacy_ceiling,now(),'{"previous":null,"digest":null}'
         FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+  await admit(alice);
+  await admit(twin);
   const answers: WorldCommandResult[] = [];
   const revision = async () =>
     BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
@@ -62,6 +64,15 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
     code: "world-full",
     reason: "This world has no room for another player.",
   });
+  // Only Alice's membership survives. Her twin needs a new admission after the full-world refusal.
+  expect(
+    await sql(`SELECT principal_id FROM clockgrove.world_memberships
+    WHERE principal_id IN ('alice','carol') AND pending_entry IS NULL`),
+  ).toBe("alice");
+  expect(
+    await sql("SELECT count(*) FROM clockgrove.world_memberships WHERE pending_entry IS NOT NULL"),
+  ).toBe("0");
+  await admit(twin);
   // Resuming works while the world is full.
   expect(await act(alice)).toMatchObject({ status: "committed" });
   for (const by of [reader, alice]) for (const exit of ["north", "up"]) await act(by, exit);

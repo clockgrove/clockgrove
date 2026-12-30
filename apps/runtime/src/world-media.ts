@@ -11,6 +11,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
+import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
@@ -69,11 +70,14 @@ type Turn = {
   bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
+  sourceEvents?: readonly string[];
   board?: object;
   memory?: object;
   clip?: string;
   pending?(id: string): void;
-  story(): Promise<readonly object[] | undefined>;
+  story(): Promise<
+    readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
+  >;
   privateGame?: boolean;
   shelfPrivacy?: ShelfPrivacy;
   automatic: boolean;
@@ -288,33 +292,54 @@ async function render(
   if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
   if (form === "painting" && "light" in answer && answer.light === "dark")
     return missing("It is dark.");
-  const moments = form === "strip" ? await turn.story() : undefined;
+  const page = form === "strip" ? await turn.story() : undefined;
+  const moments = page && "moments" in page ? page.moments : page;
+  const sourceEvents =
+    form === "radio"
+      ? turn.sourceEvents
+      : page && "sourceEvents" in page
+        ? page.sourceEvents
+        : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
   const verb = audio ? "sound" : free ? "draw" : "paint";
+  const sources = new Set(turn.shelfPrivacy?.things);
   const input =
-    JSON.stringify({
-      look,
-      files,
-      ...(form === "radio" && { set }),
-      digest: factory.settings.digest,
-      ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
-      ...(turn.board ??
-        (turn.memory
-          ? { kind: "memory", memory: turn.memory }
-          : moments
-            ? turn.privateGame
-              ? { panels: moments }
-              : { chain: { world: scope.worldId, visitor: holder, moments } }
-            : form === "radio" && turn.radio
-              ? turn.radio
-              : { answer, ...(!audio && { before: turn.before }) })),
-      ...(audio && turn.door && { door: true }),
-      ...(!turn.privateGame &&
-        (form === "painting" || form === "pictures") &&
-        !turn.board && { living: true }),
-      ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
-    }) + "\n";
+    JSON.stringify(
+      {
+        look,
+        files,
+        ...(form === "radio" && { set }),
+        digest: factory.settings.digest,
+        ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
+        ...(turn.board ??
+          (turn.memory
+            ? { kind: "memory", memory: turn.memory }
+            : moments
+              ? turn.privateGame
+                ? { panels: moments }
+                : { chain: { world: scope.worldId, visitor: holder, moments } }
+              : form === "radio" && turn.radio
+                ? turn.radio
+                : { answer, ...(!audio && { before: turn.before }) })),
+        ...(audio && turn.door && { door: true }),
+        ...(!turn.privateGame &&
+          (form === "painting" || form === "pictures") &&
+          !turn.board && { living: true }),
+        ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
+      },
+      free
+        ? undefined
+        : (key, value: unknown) => {
+            // Replays and strip panels may predate the current view. A game play
+            // names its upload directly, while a view uses the placed object's ID.
+            if (typeof value === "string") {
+              if (key === "mediaId") sources.add(broughtObjectId(value));
+              else if (/^brought\.[a-f0-9]{32}$/u.test(value)) sources.add(value);
+            }
+            return value;
+          },
+    ) + "\n";
   let failure: string | undefined;
   async function run(qualifiedReader?: string) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
@@ -361,8 +386,11 @@ async function render(
     const scene = view && paintingScene(view, factory.settings.thingIds);
     if (form === "painting" && (!scene || automatic)) return missing();
     const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
+    const things = [...sources];
     const personal =
-      privacy.personal || !!scene?.people.some((person) => person.kind === "visitor");
+      things.length > 0 ||
+      privacy.personal ||
+      !!scene?.people.some((person) => person.kind === "visitor");
     const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
     const readerModel =
       (paid.making as { reader?: { model?: string } }).reader?.model ?? DEFAULT_READER;
@@ -385,7 +413,8 @@ async function render(
         ).toString("hex"));
     const request: PaidJob["request"] = {
       holder,
-      ...(scene && { shelf: { ...privacy, personal, scene, readerModel } }),
+      ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
+      ...(sourceEvents && { sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",

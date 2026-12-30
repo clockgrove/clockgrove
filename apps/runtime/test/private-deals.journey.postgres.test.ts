@@ -14,7 +14,8 @@ it("continues the deal across games and births and refuses ranked claims", async
   onTestFinished,
 }) => {
   const thingId = "beacon.hammer";
-  const ids = ["oak", "ash", "elm", "yew", "pine", "fir", "lime", "beech"];
+  // Compare long hands so independent shuffles are unlikely to coincide.
+  const ids = Array.from({ length: 32 }, (_, i) => `tree-${i}`);
   const { call, fixture, world } = await (await guestWorlds(onTestFinished))(
     "deals",
     true,
@@ -28,7 +29,7 @@ it("continues the deal across games and births and refuses ranked claims", async
             stream: "weather",
             game: "lift",
             pieces: ids.map((id) => ({ id, name: id })),
-            deal: 3,
+            deal: 12,
             outside: "count",
           },
         ],
@@ -117,7 +118,7 @@ it("continues the deal across games and births and refuses ranked claims", async
       restoreNamedRandomState(birthRandomState(birth)),
       "weather",
       ids,
-    ).order.slice(0, 3),
+    ).order.slice(0, 12),
   ).toEqual(cards);
   const other = await ask("enter_world", { invitation: second.invitation });
   const token = second.token;
