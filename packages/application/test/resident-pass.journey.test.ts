@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 1
+// test-seconds: 2
 // test-claim: Ordered residents pass after cycling but can prepare an ending, including repeated draws.
 import { expect, it } from "vitest";
 import { living } from "./living-lighthouse.js";

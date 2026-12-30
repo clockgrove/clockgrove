@@ -329,7 +329,7 @@ function choicesFor(
   // A draw has the same label even when the resident now holds a different hand.
   let used: Set<string> | undefined;
   if (history) {
-    const view = sha256Hex(canonicalBytes({ hand, seen }));
+    const view = sha256Hex(new TextEncoder().encode(JSON.stringify([hand, seen])));
     used = history.get(view) ?? new Set<string>();
     history.set(view, used);
   }
