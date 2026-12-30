@@ -317,7 +317,16 @@ CREATE FUNCTION clockgrove.cognitive_embedding_input(item jsonb,route_alias text
      FROM clockgrove.ingestion_chunks c WHERE c.tenant_id=i.tenant_id AND c.world_id=i.world_id
        AND c.timeline_id=i.timeline_id AND c.request_id=i.source_id AND c.ordinal=i.chunk_ordinal)
    ELSE jsonb_build_object('sourceKind',i.source_kind,'sourceId',i.source_id,'revision',i.revision,
-     'chunkOrdinal',coalesce(i.chunk_ordinal,0),'byteStart',0,'byteEnd',i.byte_length) END)
+     'chunkOrdinal',coalesce(i.chunk_ordinal,0),'byteStart',0,'byteEnd',i.byte_length) END,
+  -- Whose budgets the call spends: where the source was sent or the memory happened, else the
+  -- world's first space, which spends the same world's budgets.
+  'spaceId',(SELECT s.space_id FROM clockgrove.streams s
+    WHERE s.tenant_id=i.tenant_id AND s.world_id=i.world_id AND s.timeline_id=i.timeline_id
+    ORDER BY s.space_id=coalesce(
+      (SELECT q.space_id FROM clockgrove.ingestion_requests q WHERE i.source_kind='source'
+        AND q.tenant_id=i.tenant_id AND q.request_id=i.source_id),
+      (SELECT m.payload #>> '{place,spaceId}' FROM clockgrove.cognitive_events m
+        WHERE m.tenant_id=i.tenant_id AND m.event_id=i.event_id),'') DESC, s.space_id LIMIT 1))
  FROM clockgrove.cognitive_search i
  WHERE clockgrove.runtime_can_access(item->>'tenantId',i.privacy_class)
    AND clockgrove.runtime_principal_id()='system:world:'||(item->>'worldId')

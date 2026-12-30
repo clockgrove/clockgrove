@@ -7,6 +7,7 @@ import {
   type R2BucketLike,
   sha256Hex,
 } from "@clockgrove/persistence";
+import { NO_CALL } from "./character-talk.js";
 import { checkUpload } from "./media-container.js";
 import type { PlayerMediaAccess } from "./player-media.js";
 import {
@@ -24,6 +25,7 @@ import {
   type WorldMode,
 } from "./player-media.js";
 import { playerMediaStore } from "./player-media-store.js";
+import { countCall, holdSpaceCall, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 
 export interface Intake {
@@ -32,6 +34,7 @@ export interface Intake {
   slot(): Parameters<typeof checkUpload>[0];
   allowanceMicrousd: number;
   limitMicrousd: number;
+  usageSecret?: string;
   providers: {
     judge: object;
     describe?: object;
@@ -88,6 +91,8 @@ export async function checkPlayerMedia(
   input: Upload,
   account: ReturnType<typeof playerMediaStore>,
   job: string,
+  /** Called once the check has the whole file, from when it may cost. */
+  sent?: () => void,
 ) {
   const { kind, mode, filters, keep, body, signal } = input;
   const policy = {
@@ -102,6 +107,7 @@ export async function checkPlayerMedia(
   try {
     const response = await checkUpload(intake.slot(), policy, body, signal, () => {
       complete = true;
+      sent?.();
     });
     if (response.status === 402) return { status: "refused", category: "budget", cost: 0 } as const;
     const result = await checked(response, kind, keep);
@@ -140,7 +146,39 @@ export async function takePlayerMedia(
     );
     return {};
   }
-  const result = await checkPlayerMedia(intake, { ...input, sender }, store, job);
+  const caller: SpaceCaller = {
+    connect: intake.connect,
+    scope,
+    source: "media",
+    usageSecret: intake.usageSecret,
+    authorization,
+  };
+  const hold = await holdSpaceCall(caller);
+  let result: Awaited<ReturnType<typeof checkPlayerMedia>>;
+  if (hold.admitted) {
+    let spent: number | "unknown" = 0;
+    try {
+      result = await checkPlayerMedia(intake, { ...input, sender }, store, job, () => {
+        spent = "unknown";
+      });
+      spent = result.cost;
+    } finally {
+      const cost = spent === "unknown" ? null : spent;
+      if (cost !== 0)
+        await countCall(caller, "media-check", {
+          alias: `media.check.${kind}`,
+          completed: cost !== null,
+          ...(cost !== null && { costMicrousd: cost }),
+        });
+      await hold.settle?.(
+        cost === 0 ? NO_CALL : { calls: 1, inputTokens: 0, outputTokens: 0 },
+        cost,
+      );
+    }
+  } else {
+    const category = hold.cause === "usage_budget_exhausted" ? "budget" : "checks-off";
+    result = { status: "refused", category, cost: 0 };
+  }
   async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
     const row = await new PostgreSqlMediaUploads(client).answerInTransaction(
       authorization,
@@ -155,7 +193,7 @@ export async function takePlayerMedia(
     const outcome = refusedUpload(result.category);
     // As before, an unmatched photo has no clearance to appeal.
     const appealable =
-      kind === "sound" && !["too-large", "budget", "busy"].includes(outcome.outcome);
+      kind === "sound" && !["too-large", "budget", "busy", "checks-off"].includes(outcome.outcome);
     const settled = await store.finish(job, sender, result.cost, {
       result: "refused",
       reason: outcome.outcome,
@@ -215,6 +253,7 @@ type Bucket = R2BucketLike & R2ObjectEraser;
 export interface PlayerMediaEnvironment {
   PLAYER_MEDIA?: string;
   WORLD_MEDIA?: string;
+  USAGE_WEBHOOK_SECRET?: string;
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
   MEDIA_CHECK_SLOT?: Slot | undefined;
@@ -275,6 +314,7 @@ export function playerMediaAccess(
         allowanceMicrousd,
         limitMicrousd: settings.limitMicrousd,
         providers: settings.providers,
+        ...(env.USAGE_WEBHOOK_SECRET && { usageSecret: env.USAGE_WEBHOOK_SECRET }),
         slot() {
           if (env.MEDIA_CHECK_SLOT) return env.MEDIA_CHECK_SLOT;
           if (!checkSlot) throw new Error("No check container");

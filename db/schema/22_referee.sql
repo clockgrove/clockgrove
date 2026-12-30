@@ -44,10 +44,13 @@ DECLARE
 BEGIN
   IF charge IS NULL OR charge NOT BETWEEN 1 AND 9007199254740991
     OR clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE
-    OR NOT EXISTS (SELECT FROM clockgrove.timelines
-      WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND kind='live')
     OR clockgrove.visitor_authorized(t,w,tl,p,s,membership,persona) IS NOT TRUE THEN
     RETURN 'unavailable';
+  END IF;
+  -- A copy never spends the allowance, so its words are off rather than failing for now.
+  IF NOT EXISTS (SELECT FROM clockgrove.timelines
+      WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND kind='live') THEN
+    RETURN 'referee-off';
   END IF;
   SELECT * INTO budget FROM clockgrove.referee_budgets
     WHERE tenant_id=t AND world_id=town FOR UPDATE;

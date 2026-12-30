@@ -409,6 +409,8 @@ export const CONSOLIDATION_REFUSAL_CODES = [
   "consolidation-policy-changed",
   /** The decision model failed or was unavailable. */
   "consolidation-model-failed",
+  /** The world's mode, a budget or its admission hook refused the job's model call. */
+  "consolidation-usage-refused",
   /** A workflow step could not finish after its retries. */
   "consolidation-step-exhausted",
 ] as const;

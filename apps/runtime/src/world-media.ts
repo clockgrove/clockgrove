@@ -542,8 +542,14 @@ async function render(
     if (result.status === "busy") return busy();
     if (result.status === "paused") {
       if (scene) collectedFailure?.();
-      return missing();
+      return missing("It can't make new ones just now. Try again in a few minutes.");
     }
+    if (result.status === "withheld")
+      return missing(
+        result.cause === "usage_budget_exhausted"
+          ? MEDIA_REFUSAL_SENTENCES.budget_spent
+          : "This world isn't making new ones right now.",
+      );
     if (result.status === "failed") {
       if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");
       if (!(await allowed())) return missing();

@@ -52,7 +52,8 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
         undefined,
         claim,
       );
-      if ("ruling" in result) return { ruling: result.ruling, ...(result.claimed && { claim }) };
+      if ("ruling" in result)
+        return { ruling: result.cause ?? result.ruling, ...(result.claimed && { claim }) };
       return { claim, ruling: verdict(result.answer) };
     },
   };

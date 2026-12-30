@@ -343,6 +343,7 @@ import {
   sceneReferenceDecider,
   sceneReferrer,
 } from "./scene-reference.js";
+import { UsageRefused } from "./space-spend.js";
 import type {
   RuntimeEpochs,
   RuntimeInitializationDisposition,
@@ -6598,6 +6599,7 @@ export interface WorkflowStep {
     config: BirthWorkflowStepConfig | IngestionWorkflowStepConfig,
     callback: () => Promise<T>,
   ): Promise<T>;
+  sleep?(name: string, milliseconds: number): Promise<void>;
 }
 export interface IngestionWorkflowStepConfig {
   readonly retries: {
@@ -6852,13 +6854,25 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         let settled = await step.do(`ingestion-settle-v1-${index}`, this.stepConfig(), () =>
           this.withPorts((ports) => workflow.settle(envelope, ports)),
         );
-        if (settled === "available") {
+        // The world's mode, budgets or hook may refuse the optional model work: try it again each
+        // hour for a day, then leave the source without it.
+        for (let wait = 0, withheld = true; withheld && settled === "available"; wait += 1) {
+          withheld = false;
+          const name = wait === 0 ? `${index}` : `${index}-wait-${wait}`;
+          if (wait > 0) {
+            if (wait > 24 || step.sleep === undefined) break;
+            await step.sleep(`ingestion-graph-wait-v1-${name}`, 3_600_000);
+            settled = await step.do(`ingestion-settle-v1-${name}`, this.stepConfig(), () =>
+              this.withPorts((ports) => workflow.settle(envelope, ports)),
+            );
+            if (settled !== "available") break;
+          }
           try {
             // A provider refusal ends the model step; when its recording failed there, the step
             // returns the refusal and only the recording is retried, in a step of its own, so the
             // refused content is never sent to a provider again (issue 270).
             const refusal = await step.do(
-              `ingestion-graph-extract-v1-${index}`,
+              `ingestion-graph-extract-v1-${name}`,
               this.stepConfig(),
               () =>
                 this.withPorts(async (ports) => {
@@ -6868,12 +6882,14 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                   } catch (error) {
                     if (error instanceof UnrecordedGraphProviderRefusal)
                       return { policyVersion: error.policyVersion, pending: error.pending };
+                    if (error instanceof UsageRefused) return "withheld" as const;
                     throw error;
                   }
                 }),
             );
-            if (refusal !== null)
-              await step.do(`ingestion-graph-refusal-v1-${index}`, this.stepConfig(), () =>
+            if (refusal === "withheld") withheld = true;
+            else if (refusal !== null)
+              await step.do(`ingestion-graph-refusal-v1-${name}`, this.stepConfig(), () =>
                 this.withPorts(async (ports) => {
                   const record = await ports.store.read(authorization, envelope);
                   if (record === undefined || ports.graphRefusal === undefined)
@@ -6886,7 +6902,7 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
           } finally {
             // An end may have become due while the model was running.
             settled = await step.do(
-              `ingestion-settle-after-extract-v1-${index}`,
+              `ingestion-settle-after-extract-v1-${name}`,
               this.stepConfig(),
               () => this.withPorts((ports) => workflow.settle(envelope, ports)),
             );
@@ -6894,8 +6910,9 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         }
         return { version: 1, state: settled } as const;
       }
+      let withheld: string | null;
       try {
-        await step.do(
+        withheld = await step.do(
           `ingestion-${next}-v1-${index}`,
           next === "index" ? this.indexStepConfig() : this.stepConfig(),
           () =>
@@ -6907,8 +6924,14 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
                 record === undefined ||
                 ingestionStepFor(record.state, record.authorityMode) !== next
               )
-                return;
-              await workflow.step(envelope, ports);
+                return null;
+              try {
+                await workflow.step(envelope, ports);
+                return null;
+              } catch (error) {
+                if (error instanceof UsageRefused) return error.message;
+                throw error;
+              }
             }),
         );
       } catch (error) {
@@ -6922,7 +6945,10 @@ export class IngestionWorkflow extends WorkflowEntrypoint<
         await step.do(`ingestion-fail-${next}-v1-${index}`, () =>
           this.withPorts((ports) => workflow.fail(envelope, ports, next)),
         );
+        continue;
       }
+      // The request stays open, so the scheduled sweep tries it again.
+      if (withheld !== null) throw new Error(withheld);
     }
   }
 }

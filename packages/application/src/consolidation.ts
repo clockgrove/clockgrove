@@ -14,6 +14,7 @@ import {
   type ConsolidationManifestItem,
   type ConsolidationProposal,
   ConsolidationRefusal,
+  type ConsolidationRefusalCode,
   type ConsolidationStep,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
@@ -520,7 +521,7 @@ function question(belief: BeliefRevisedPayload, episode: EpisodeRecordedPayload)
 
 type Judged =
   | { readonly kind: "decision"; readonly decision: ConsolidationDecision }
-  | { readonly kind: "failed" };
+  | { readonly kind: "failed"; readonly code: ConsolidationRefusalCode };
 
 async function judge(
   ports: ConsolidationPorts,
@@ -563,9 +564,15 @@ async function judge(
       instructions: INSTRUCTIONS,
     });
   } catch {
-    return { kind: "failed" };
+    return { kind: "failed", code: "consolidation-model-failed" };
   }
-  if (result.status === "failed") return { kind: "failed" };
+  if (result.status === "failed")
+    return {
+      kind: "failed",
+      code: result.code.startsWith("usage_refused:")
+        ? "consolidation-usage-refused"
+        : "consolidation-model-failed",
+    };
   const accounting = {
     model: result.model,
     latencyMs: Math.round(result.latencyMs),
@@ -758,7 +765,7 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
       payloads.get(eventIdOf("episode", candidate.episodeId)) as EpisodeRecordedPayload,
     );
     if (judged.kind === "failed") {
-      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+      await store.fail({ ...job, decisions }, "decide", judged.code);
       return;
     }
     if (!(await store.checkpointDecision(job, index, judged.decision))) return;
@@ -815,8 +822,10 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
                 }),
               ),
       });
-    } catch {
-      await store.fail({ ...job, decisions }, "decide", "consolidation-model-failed");
+    } catch (error) {
+      const code =
+        error instanceof ConsolidationRefusal ? error.code : "consolidation-model-failed";
+      await store.fail({ ...job, decisions }, "decide", code);
       return;
     }
     try {

@@ -5,6 +5,8 @@ import { type Fields, list, message } from "./schema.js";
 
 /** A player reads the world's words, never how it rules (a referee, its model or budget). */
 export function plain(code: unknown, reason: unknown) {
+  if (code === "referee-paused")
+    return "This world isn't taking free-form words right now. Named actions still work; try one of the actions look lists.";
   if (code === "budget_exceeded" || code === "spend-cap-reached")
     return refereeWord("referee-budget");
   return (

@@ -147,7 +147,8 @@ A hit answers `422` and never repeats the text or the detail:
 
 Outside the guest talk exception above, a judge that is missing, fails, throws or is late answers
 `503 { error: "personal-details-unavailable", reason }`.
-Nothing is kept; the sender may try again.
+Nothing is kept; the sender may try again. When the mode, a budget or the hook refused the check, `reason`
+says that acts without words of the sender's own still work instead of asking for another try.
 
 To confirm, the sender sends the same text again with the `confirmation` ticket in the
 `X-Clockgrove-Personal-Details` header. The text then goes ahead unjudged. A ticket is an HS256

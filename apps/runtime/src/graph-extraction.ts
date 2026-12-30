@@ -6,6 +6,7 @@ import {
   z,
 } from "@clockgrove/model-gateway";
 import { engineGateway } from "./engine-telemetry.js";
+import { admittedGateway, type ObjectGateway } from "./space-spend.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 
 export const GRAPH_EXTRACTION_OUTPUT = z
@@ -42,7 +43,7 @@ export const GRAPH_CONTRADICTION_OUTPUT = z
 
 /** Provider-neutral structured gateway adapter; source attribution is added by the application decoder. */
 export function graphExtractionRoute(options: {
-  readonly gateway: ModelGateway;
+  readonly gateway: ObjectGateway;
   readonly alias: string;
   readonly attribution: ModelAttribution;
   readonly callId: string;
@@ -143,6 +144,7 @@ export async function runSourceGraphExtraction(
   signingSecret?: string,
   adapter?: RouteAdapter,
   modelGateway: ModelGatewayName = "vercel",
+  usageSecret?: string,
 ): Promise<void> {
   const authorization = graphAuthorization(record);
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
@@ -193,17 +195,20 @@ export async function runSourceGraphExtraction(
     streamId: decodeOpaqueId(rows.route.stream_id, "StreamId"),
     simulationTime: BigInt(rows.route.simulation_time),
   };
-  const gateway =
+  const connect: FeatureConnection = (operation) => operation(client);
+  const gateway = admittedGateway(
     gatewayOverride ??
-    graphExtractionGateway(
-      (operation) => operation(client),
-      scope,
-      policy,
-      credential,
-      signingSecret,
-      adapter,
-      modelGateway,
-    );
+      graphExtractionGateway(
+        connect,
+        scope,
+        policy,
+        credential,
+        signingSecret,
+        adapter,
+        modelGateway,
+      ),
+    { connect, scope: record, source: "background", usageSecret },
+  );
   // A provider refusal is terminal (issue 270): its marker and its `provider_block` case, against
   // the submitting principal, commit together, so no retry or restarted Workflow asks a provider
   // again and no marker stands without its case. If that write fails, the refusal leaves this step
@@ -316,7 +321,7 @@ export function graphExtractionPolicy(value: unknown): InstalledGraphExtractionP
 async function graphContradictions(
   client: PostgreSqlClient,
   scope: GraphExtractionScope,
-  gateway: ModelGateway,
+  gateway: ObjectGateway,
   policy: InstalledGraphExtractionPolicy,
   proposals: readonly import("@clockgrove/contracts").GraphExtractionProposal[],
   submitter: string,
