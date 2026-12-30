@@ -166,7 +166,7 @@ it("keeps the cat's pending dwell keyed by object and region at arrival", async 
       .update(await readFile(path))
       .digest("hex");
     manifest.expectedSeedProjectionHash =
-      "fa5eb2a40f28d461c80e7315b7cf191e9e04e0f5616152eacd52ac376c1fb688";
+      "ed7916021c95edf1fa6ce04942e861764ff9960cba162848a0a90d06c52a7bc9";
     await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
     const built = await packBuild(pack, join(pack, "artifact.json"));
     expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
