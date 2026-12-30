@@ -42,9 +42,7 @@ accept a whisper too.
   kilogram-force.
 - `fastened` is `false` for one that starts open; the default is `true`.
 - `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
-  and no force breaks it. Seal a fastening to close a route you did not write:
-  [`pack winnability`](../../../simulator/docs/private-game.md#routes-traps-and-seals)
-  lists each route the seal closes.
+  and no force breaks it.
 
 Faults refuse the pack with `INVALID_POLICY` at the field.
 

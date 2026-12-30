@@ -74,7 +74,7 @@ it("accepts the documented longest lesson name and refuses one more character", 
       ...policy,
       knowHow: [{ id: "pick", name, opens: [{ use: "open", targetId: "lock" }] }],
     });
-  expect(page("visitor-policy/people")).toContain("at most 120");
+  expect(page("visitor-policy/people")).toMatch(/a `name` of at most 120\s+characters/);
   expect(read("a".repeat(120)).knowHow?.[0]?.name).toBe("a".repeat(120));
   expect(() => read("a".repeat(121))).toThrow(
     expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.knowHow[0].name" }),
@@ -112,7 +112,15 @@ it("applies the documented defaults when a living game omits its optional rules"
     givingUp: { result: "loss", others: "neither" },
     agreeing: { result: "neither", others: "neither" },
   });
-  for (const key of ["turns", "sides", "starts", "actRules"]) expect(game).not.toHaveProperty(key);
+  for (const [key, omission] of [
+    ["turns", "play without turns"],
+    ["sides", "individual play"],
+    ["starts", "no individual assignments"],
+    ["actRules", "no extra restrictions"],
+  ] as const) {
+    expect(gameEntry(key)?.replace(/\s+/g, " ")).toContain("Omit it for " + omission);
+    expect(game).not.toHaveProperty(key);
+  }
   for (const key of ["fastenings", "structure", "knowHow", "tiredness"])
     expect(parsed).not.toHaveProperty(key);
 });

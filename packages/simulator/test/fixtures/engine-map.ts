@@ -62,6 +62,7 @@ export async function engineMap(expedition = false) {
     }),
   });
   // The original engine fixture's pinned projection, independent of today's seed code.
+  manifest.version = "1.0.0";
   manifest.expectedSeedProjectionHash =
     "2d2f0e5af4f41512d614081791ae3a7a64a707d2100720a44c693575540ce3b8";
   return source;
