@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { pictureRules } from "../../../infra/media-factory.js";
-import { picturePiece } from "../../contracts/src/painting.js";
+import { pictureSelector, pictureShows } from "../../contracts/src/painting.js";
 import { findEntity, isCharacter, type WorldState } from "../../domain/src/index.js";
 import { succeed, unreadable } from "../../simulator/cli/envelope.js";
 
@@ -16,7 +16,7 @@ const selection = pictureRules.extend({
   pieces: z.record(z.string(), z.string().min(1)),
 });
 
-/** Resolve each pack value in isolation, including states absent at genesis. */
+/** Resolve pack readings together, including states absent at genesis. */
 export async function lookCoverage(file: string, visible: Visible, state: WorldState) {
   let look: z.infer<typeof selection>;
   try {
@@ -24,37 +24,42 @@ export async function lookCoverage(file: string, visible: Visible, state: WorldS
   } catch (error) {
     return unreadable("INPUT_UNREADABLE", "--look", String(error));
   }
-  const keys = new Set(Object.keys(look.pieces));
+  const select = pictureSelector(new Set(Object.keys(look.pieces)));
   const facts = new Set(look.facts);
-  const coverage: {
+  type Reading = { fact: string; value: string };
+  const coverage: ({
     kind: string;
     id: string;
-    fact: string;
-    value: string;
     piece: string;
     fallback: boolean;
     illuminated?: string;
-  }[] = [];
-  function add(kind: Parameters<typeof picturePiece>[1], id: string, vocabulary: Vocabulary) {
+  } & (Reading | { readings: Reading[]; lettered: Reading[] }))[] = [];
+  function add(kind: Parameters<typeof select>[0], id: string, vocabulary: Vocabulary) {
     const family = kind === "place" ? undefined : look.families?.[id];
-    for (const fact of facts) {
-      if (!Object.hasOwn(vocabulary, fact)) continue;
-      for (const value of vocabulary[fact]!) {
-        const resolve = (light: string) =>
-          picturePiece(keys, kind, id, [{ fact, value }], family, light);
-        const piece = resolve("daylight");
-        const illuminated = kind === "place" ? resolve("illuminated") : piece;
-        coverage.push({
-          kind,
-          id,
-          fact,
-          value,
-          piece,
-          fallback: !piece.includes("@"),
-          ...(illuminated !== piece && { illuminated }),
-        });
+    const names = [...facts].filter((fact) => Object.hasOwn(vocabulary, fact));
+    // Advance past each chosen fact so alternatives for one fact never occur together.
+    function visit(start: number, prior: Reading[]) {
+      for (let index = start; index < names.length; index++) {
+        const fact = names[index]!;
+        for (const value of vocabulary[fact]!) {
+          const readings = [...prior, { fact, value }];
+          const piece = select(kind, id, readings, family);
+          const illuminated =
+            kind === "place" ? select(kind, id, readings, family, "illuminated") : piece;
+          const lettered = readings.filter((reading) => !pictureShows(piece, reading));
+          coverage.push({
+            kind,
+            id,
+            piece,
+            ...(prior.length ? { readings, lettered } : { fact, value }),
+            fallback: lettered.length > 0,
+            ...(illuminated !== piece && { illuminated }),
+          });
+          visit(index + 1, readings);
+        }
       }
     }
+    visit(0, []);
   }
   add("visitor", "visitor", visible.visitor);
   for (const [id, vocabulary] of Object.entries(visible.things)) {
