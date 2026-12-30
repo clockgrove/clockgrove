@@ -167,6 +167,41 @@
     "limit": 30,
     "reason": "Starts a world"
   },
+  "test/cli/humming-cave.journey.test.ts": {
+    "tier": 1,
+    "seconds": 5,
+    "claim": "The living humming cave has the same ten-act shortest win with or without a declared material",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/shared-winnability.journey.test.ts": {
+    "tier": 1,
+    "seconds": 5,
+    "claim": "The default living checker replays a two-player expedition win and detects a missing final act",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability-routes.journey.test.ts": {
+    "tier": 1,
+    "seconds": 5,
+    "claim": "The simulator launcher emits one winnability envelope, no stderr and the matching success, failed proof or usage exit code",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability-scale.journey.test.ts": {
+    "tier": 1,
+    "seconds": 5,
+    "claim": "Living expedition search respects a position cutoff before its shortest winning route",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
+  "test/cli/winnability.journey.test.ts": {
+    "tier": 1,
+    "seconds": 5,
+    "claim": "The living expedition has the same thirteen-act shortest win with or without a declared material",
+    "limit": 30,
+    "reason": "Starts the simulator executable and a living world"
+  },
   "test/cli/usage.test.ts": {
     "tier": 1,
     "seconds": 0,

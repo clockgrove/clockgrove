@@ -20,7 +20,7 @@ import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
-const DEFAULT_POSITIONS = 1000;
+export const WINNABILITY_POSITION_LIMIT = 1000;
 
 type PlaySteps = (
   pack: string,
@@ -57,7 +57,7 @@ async function check(
       "--search",
       "use win or shortest with --game and without --steps",
     );
-  const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
+  const limit = Number(options["--max-positions"] ?? WINNABILITY_POSITION_LIMIT);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
   let replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
