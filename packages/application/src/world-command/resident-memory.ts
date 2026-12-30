@@ -15,7 +15,14 @@ export type CharacterMemory = ReadonlyMap<
   }[]
 >;
 
-export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: string) {
+type MemoryContext = Pick<Acting, "locked" | "perception" | "request"> &
+  Partial<Pick<Acting, "installed">>;
+
+export function memoryFocus(
+  acting: Pick<Acting, "request">,
+  step: WorldCommandAppend,
+  actorId: string,
+) {
   const state = step.after?.state;
   const person = acting.request.authorityDecision?.inputs.personaId;
   const visitor = state?.visitors?.find((v) => v.personaId === person);
@@ -40,14 +47,14 @@ export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: s
 
 /** Earlier acts in this command have no committed episode yet. Within a tier they win. */
 export function residentMemory(
-  acting: Acting,
+  acting: MemoryContext,
   step: WorldCommandAppend,
   actorId: string,
   stored?: CharacterMemory,
 ) {
   const { locked, perception, request } = acting;
   // Public decisions are current knowledge. Only pack words enter the bounded model context.
-  const settings = commonsSettings(acting.installed.policy.commons, step.after?.state.commons).map(
+  const settings = commonsSettings(acting.installed?.policy.commons, step.after?.state.commons).map(
     ({ name, label }) => ({ setting: name, option: label }),
   );
   if (!perception || !step.state || !perception.policy.actors.includes(actorId)) return settings;
