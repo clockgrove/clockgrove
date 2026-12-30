@@ -819,6 +819,8 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM clockgrove.usage_events WHERE (tenant_id,world_id,timeline_id)=(p_tenant,p_world,p_branch)) THEN
     BEGIN
       DELETE FROM clockgrove.event_dispatches WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+      UPDATE clockgrove.inspector_accesses SET space_id='[redacted]'
+        WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch AND expires_at IS NULL;
       DELETE FROM clockgrove.runtime_operator_actions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.rule_firings WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.rule_pass_cursors WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;

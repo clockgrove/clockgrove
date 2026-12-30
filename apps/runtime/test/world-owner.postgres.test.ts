@@ -309,7 +309,12 @@ describe("authenticated native physical owner", () => {
         expect(await audit()).toBe(
           [
             accessRow(scope.tenantId, "native-first", "deny|runtime-grant-missing"),
-            accessRow("foreign-tenant", "native-first", "deny|world-participation-absent"),
+            accessRow(
+              "foreign-tenant",
+              "[redacted]",
+              "deny|world-participation-absent",
+              "[redacted]",
+            ),
             accessRow(scope.tenantId, "native-first", "allow|served"),
             accessRow(scope.tenantId, "native-unknown", "allow|not-found"),
             accessRow(scope.tenantId, "native-first", "allow|not-found", "space-other"),
@@ -328,9 +333,9 @@ describe("authenticated native physical owner", () => {
         await sql("SELECT clockgrove.expire_inspections()");
         expect(
           await sql(
-            "SELECT string_agg(command_id, ',') FROM clockgrove.inspector_accesses WHERE principal_id = 'principal-aged'",
+            "SELECT command_id, current_date - accessed_at::date FROM clockgrove.inspector_accesses WHERE principal_id = 'principal-aged'",
           ),
-        ).toBe("aged-89");
+        ).toBe("[redacted]|89");
 
         const beforeRefusal = (await inspect()).partition;
         const refusalResponse = await owner.submit(advance("native-kernel-refusal", 0n));

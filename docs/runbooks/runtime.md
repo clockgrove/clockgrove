@@ -307,8 +307,11 @@ is not offered over HTTP.
   `clockgrove.record_inspector_access` and cannot read the table.
 - **Retention.** Allowed and denied accesses and inspection outcomes survive branch retirement.
   Keep them until 90 days after the target world is deleted, or 90 days after access if no world
-  resolves. Scheduled snapshot maintenance calls `clockgrove.expire_inspections()` to remove up
-  to 100 due rows per table per pass, skipping locked rows. Reads never run cleanup.
+  resolves. Physical branch removal, world deletion and unresolved accesses redact admission
+  space, command and entry details except fixed agent-runs operation tags.
+  Scheduled snapshot maintenance calls `clockgrove.expire_inspections()` to drain due rows,
+  skipping locked rows. It checks a one-second budget after each batch of up to 100 per table.
+  Reads never run cleanup.
 
 Public Why/flashback preserve observation scope/journal IDs; [64 KiB budgets](../protocols/shared-contracts.md#living-yard-observation-vocabulary)
 bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.

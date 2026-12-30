@@ -220,9 +220,9 @@ it("retires one expired physical branch as its system principal and keeps shared
       expect(retired.toSorted()).toEqual([false, true]);
       expect(await timelines.retireNextArchived()).toBe(false);
       expect(
-        await truth(`SELECT decision FROM clockgrove.inspector_accesses
+        await truth(`SELECT decision,space_id FROM clockgrove.inspector_accesses
         WHERE timeline_id='${branch}' AND principal_id='viewer' AND expires_at IS NULL`),
-      ).toBe("allow");
+      ).toBe("allow|[redacted]");
       expect(JSON.parse(await journal(branch))).toEqual({
         edges: null,
         events: null,

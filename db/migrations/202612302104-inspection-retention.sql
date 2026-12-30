@@ -3,24 +3,21 @@ ALTER TABLE clockgrove.inspection_outcomes ADD COLUMN expires_at timestamptz;
 DROP INDEX clockgrove.inspection_outcomes_age;
 DROP TRIGGER inspector_accesses_immutable_rows ON clockgrove.inspector_accesses;
 
--- Past deletion times are unavailable. Give orphaned evidence a full grace period.
-UPDATE clockgrove.inspector_accesses a SET expires_at = statement_timestamp() + interval '90 days'
-  WHERE NOT EXISTS (SELECT FROM clockgrove.worlds w WHERE (w.tenant_id,w.world_id)=(a.tenant_id,a.world_id));
-UPDATE clockgrove.inspection_outcomes a
-  SET expires_at = (CASE WHEN world_id IS NULL THEN accessed_at ELSE statement_timestamp() END) + interval '90 days'
-  WHERE NOT EXISTS (SELECT FROM clockgrove.worlds w WHERE (w.tenant_id,w.world_id)=(a.tenant_id,a.world_id));
-
--- Allow only the deletion deadline to be set once. Evidence stays immutable.
+-- Branch retirement redacts selectors without starting the world deadline.
+-- The following redaction trigger replaces command and entry after this guard.
 CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.inspector_accesses
 FOR EACH ROW WHEN (OLD.expires_at IS NOT NULL
-  OR NEW.expires_at IS DISTINCT FROM statement_timestamp() + interval '90 days'
-  OR (to_jsonb(OLD) - 'expires_at') IS DISTINCT FROM (to_jsonb(NEW) - 'expires_at'))
+  OR NEW.space_id IS DISTINCT FROM '[redacted]'
+  OR (NEW.expires_at IS NOT NULL AND NEW.expires_at <> statement_timestamp() + interval '90 days')
+  OR (to_jsonb(OLD) - 'expires_at' - 'space_id') IS DISTINCT FROM (to_jsonb(NEW) - 'expires_at' - 'space_id'))
 EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 DO $$
 BEGIN
   EXECUTE replace(replace(pg_get_functiondef('clockgrove.retire_physical_branch'::regproc), $old$'clockgrove.inspector_accesses',$old$, ''), $old$      DELETE FROM clockgrove.inspector_accesses WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
-$old$, '');
+$old$, $new$      UPDATE clockgrove.inspector_accesses SET space_id='[redacted]'
+        WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch AND expires_at IS NULL;
+$new$);
   EXECUTE replace(pg_get_functiondef('clockgrove.delete_kept_worlds'::regproc), $old$  d70 AS (DELETE FROM clockgrove.inspector_accesses WHERE tenant_id = t AND world_id = ANY (doomed)),
 $old$, '');
 END $$;
@@ -106,6 +103,23 @@ CREATE TRIGGER inspection_outcome_expiry BEFORE INSERT ON clockgrove.inspection_
 CREATE TRIGGER inspector_access_expiry BEFORE INSERT ON clockgrove.inspector_accesses
   FOR EACH ROW EXECUTE FUNCTION clockgrove.set_inspection_expiry();
 
+-- Run after the expiry and immutability triggers. Keep the shape required
+-- by subject constraints, including the fixed agent-runs operation tags.
+CREATE FUNCTION clockgrove.redact_inspector_access() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' OR NEW.expires_at IS NOT NULL THEN
+    NEW.space_id := '[redacted]';
+    IF NEW.command_id IS NOT NULL THEN NEW.command_id := '[redacted]'; END IF;
+    IF NEW.entry_id IS NOT NULL AND NEW.subject <> 'agent-runs' THEN NEW.entry_id := '[redacted]'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.redact_inspector_access() FROM PUBLIC;
+CREATE TRIGGER inspector_accesses_redact BEFORE INSERT OR UPDATE ON clockgrove.inspector_accesses
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.redact_inspector_access();
+
 CREATE INDEX inspection_outcomes_live ON clockgrove.inspection_outcomes (tenant_id,world_id) WHERE expires_at IS NULL;
 CREATE INDEX inspector_accesses_live ON clockgrove.inspector_accesses (tenant_id,world_id) WHERE expires_at IS NULL;
 CREATE INDEX inspection_outcomes_due ON clockgrove.inspection_outcomes (expires_at) WHERE expires_at IS NOT NULL;
@@ -117,7 +131,7 @@ DECLARE deadline timestamptz := statement_timestamp() + interval '90 days';
 BEGIN
   UPDATE clockgrove.inspection_outcomes SET expires_at = deadline
     WHERE (tenant_id,world_id) = (OLD.tenant_id,OLD.world_id) AND expires_at IS NULL;
-  UPDATE clockgrove.inspector_accesses SET expires_at = deadline
+  UPDATE clockgrove.inspector_accesses SET expires_at = deadline, space_id = '[redacted]'
     WHERE (tenant_id,world_id) = (OLD.tenant_id,OLD.world_id) AND expires_at IS NULL;
   RETURN OLD;
 END;
@@ -129,15 +143,34 @@ CREATE TRIGGER retire_world_inspections AFTER DELETE ON clockgrove.worlds
 -- Scheduled only. Lock and delete the same tuples in one statement, so a
 -- large live history needs neither a scan nor a join to the worlds table.
 CREATE FUNCTION clockgrove.expire_inspections() RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  DELETE FROM clockgrove.inspection_outcomes WHERE ctid = ANY(ARRAY(
-    SELECT ctid FROM clockgrove.inspection_outcomes WHERE expires_at <= statement_timestamp()
-      ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
-  ));
-  DELETE FROM clockgrove.inspector_accesses WHERE ctid = ANY(ARRAY(
-    SELECT ctid FROM clockgrove.inspector_accesses WHERE expires_at <= statement_timestamp()
-      ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
-  ));
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  stop_at timestamptz := clock_timestamp() + interval '1 second';
+  batch_size constant integer := 100;
+  outcomes integer;
+  accesses integer;
+BEGIN
+  WHILE clock_timestamp() < stop_at LOOP
+    DELETE FROM clockgrove.inspection_outcomes WHERE ctid = ANY(ARRAY(
+      SELECT ctid FROM clockgrove.inspection_outcomes WHERE expires_at <= statement_timestamp()
+        ORDER BY expires_at LIMIT batch_size FOR UPDATE SKIP LOCKED
+    ));
+    GET DIAGNOSTICS outcomes = ROW_COUNT;
+    DELETE FROM clockgrove.inspector_accesses WHERE ctid = ANY(ARRAY(
+      SELECT ctid FROM clockgrove.inspector_accesses WHERE expires_at <= statement_timestamp()
+        ORDER BY expires_at LIMIT batch_size FOR UPDATE SKIP LOCKED
+    ));
+    GET DIAGNOSTICS accesses = ROW_COUNT;
+    EXIT WHEN outcomes < batch_size AND accesses < batch_size;
+  END LOOP;
+END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.expire_inspections() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.expire_inspections() TO clockgrove_runtime;
+
+-- Past deletion times are unavailable. Give orphaned evidence a full grace period.
+UPDATE clockgrove.inspector_accesses a SET space_id = '[redacted]', expires_at = statement_timestamp() + interval '90 days'
+  WHERE NOT EXISTS (SELECT FROM clockgrove.worlds w WHERE (w.tenant_id,w.world_id)=(a.tenant_id,a.world_id));
+UPDATE clockgrove.inspection_outcomes a
+  SET expires_at = (CASE WHEN world_id IS NULL THEN accessed_at ELSE statement_timestamp() END) + interval '90 days'
+  WHERE NOT EXISTS (SELECT FROM clockgrove.worlds w WHERE (w.tenant_id,w.world_id)=(a.tenant_id,a.world_id));
