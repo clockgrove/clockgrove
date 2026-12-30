@@ -66,7 +66,7 @@ export async function guestWorldProbe(
     }
     // The tenant's owner sets the start rule independently of the pack.
     expect([started.status, started.error]).toEqual([409, "world-start-rule-unset"]);
-    return "world-start-rule-unset";
+    throw new Error("play_start: world-start-rule-unset (the owner must set the world start rule)");
   }
   const { token, world, personaId } = started;
   const privateWorldId = world.worldId;

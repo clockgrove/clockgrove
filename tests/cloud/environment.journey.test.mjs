@@ -153,13 +153,14 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     ]);
   });
 
-  it("plays, resumes and gives up a guest private world or verifies its refusal", async () => {
+  it("plays, resumes and gives up a guest private world or verifies disabled private entry", async () => {
     const guests = await guestDefinition();
-    const outcome = await guestWorldProbe(origin, guests?.definition.policy, {
+    const policy = guests?.definition.policy;
+    if (world.id === "clockgrove.test-world") expect(policy?.privateGuests).toBe(true);
+    await guestWorldProbe(origin, policy, {
       aud: origin,
       iss: `${origin}/private-games`,
     });
-    if (world.id === "clockgrove.test-world") expect(outcome).toBe("given-up");
   }, 60_000);
 
   const testOwner = config.authentication.testOwner;
