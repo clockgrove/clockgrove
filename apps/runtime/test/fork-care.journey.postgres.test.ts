@@ -33,7 +33,7 @@ it("requires fresh harm agreement and carries a waiting question", async () => {
         });
       },
     );
-    const { sql, target, route, authorization, identity, submit } = world;
+    const { sql, target, authorization, identity, submit } = world;
     const { timelineId: live } = target;
     const fork = await visitorFork(fixture, world);
     const open = async (id: string, cut: bigint) => {
