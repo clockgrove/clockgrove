@@ -283,12 +283,15 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const possessions = [...holdings.possessions, own];
       const giver = { ...held, holdings: { ...holdings, possessions } };
       // The part given is a thing of its own only now, so it is named now.
-      const named = withAmounts(
-        policy,
-        behavior.policy.amounts,
-        state,
-        !visitorDark(policy, act.spaceId, act.state, act.senses),
-      );
+      const named = {
+        ...withAmounts(
+          policy,
+          behavior.policy.amounts,
+          state,
+          !visitorDark(policy, act.spaceId, act.state, act.senses),
+        ),
+        spaces: policy.spaces,
+      };
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       if (given.recipient.kind === "persona") {
         const offered = propose(giving, giver, given);
