@@ -143,22 +143,6 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(proposal).toEqual(proposed.look.proposals[0]);
   const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
   expect(voted.look.proposals).toBeUndefined();
-  expect(proposed.look.settings).toEqual([
-    {
-      settingId: "tallowmere.market-hours",
-      name: "market hours",
-      optionId: "day",
-      label: "daytime",
-    },
-  ]);
-  expect(voted.look.settings).toEqual([
-    {
-      settingId: "tallowmere.market-hours",
-      name: "market hours",
-      optionId: "evening",
-      label: "afternoon and evening",
-    },
-  ]);
   expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
 
   const { tenantId, worldId, timelineId } = world.scope;

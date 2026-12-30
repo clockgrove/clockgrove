@@ -317,6 +317,21 @@ export function validateCommonsState(value: unknown, path: string): asserts valu
   }
 }
 
+/** Only declared initial choices can exist before the first commons act. */
+export function isInitialCommons(state: CommonsState): boolean {
+  return (
+    state.settings.length > 0 &&
+    !state.owners.length &&
+    !state.rooms.length &&
+    !state.cleared?.length &&
+    !state.consumed.length &&
+    !state.objects.length &&
+    !state.proposals.length &&
+    state.made === 0 &&
+    state.proposed === 0
+  );
+}
+
 export function createEmptyCommons(): CommonsState {
   return deepFreeze({
     owners: [],
