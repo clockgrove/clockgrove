@@ -2197,7 +2197,7 @@ export async function readScenePerceptions(
       if (where !== spaceId || dark || !visitors || !(await sees())) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
       const current = { state: at, possessions: await holdingsIn(at) };
-      if (!visitorInView(visitors, current, visitor, spaceId)?.has(targetId)) continue;
+      if (!visitorInView(visitors, current, visitor ?? "public", spaceId)?.has(targetId)) continue;
       const shown = await shownThing(at, visitor, targetId);
       if (shown)
         await emit(event.partitionSequence, event, "restore", {

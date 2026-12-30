@@ -43,7 +43,7 @@ export function arrivalEvidence(
     visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined))
   )
     return tracks;
-  const local = visitorInView(policy, { state, possessions }, undefined, spaceId);
+  const local = visitorInView(policy, { state, possessions }, "public", spaceId);
   const room = policy.spaces.find((one) => one.id === spaceId);
   const marks: { eventId: string; thingId?: string }[] = [];
   for (const { id, on } of policy.fastenings ?? []) {

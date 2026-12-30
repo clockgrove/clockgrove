@@ -147,14 +147,7 @@ export function lookAsVisitor(
   possessions: readonly Possession[] = [],
   observer: VisitorObserver | "public",
 ): Look {
-  return look(
-    policy,
-    anchor,
-    state,
-    possessions,
-    undefined,
-    observer === "public" ? undefined : observer,
-  );
+  return look(policy, anchor, state, possessions, undefined, observer);
 }
 
 function look(
@@ -163,10 +156,11 @@ function look(
   state: WorldState,
   possessions: readonly Possession[],
   holders: HolderLookup | undefined,
-  visitor: VisitorObserver | undefined,
+  observer: VisitorObserver | "public",
   prepared?: ReturnType<typeof indexedItems>,
 ): Look {
   if (anchor === null) return notJoined;
+  const visitor = observer === "public" ? undefined : observer;
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
@@ -225,7 +219,7 @@ function look(
   const visible = visitorInView(
     policy,
     { state, possessions },
-    visitor,
+    observer,
     anchor,
     holders,
     !sightless && items.hides,
@@ -358,7 +352,6 @@ export function lookAsVisitorOnLiveWorld(
   observer: VisitorObserver | "public",
 ): Look {
   if (anchor === null) return notJoined;
-  const visitor = observer === "public" ? undefined : observer;
   const items = indexedItems(policy);
   const place = live.place({
     spaces: lookSpaces(policy, anchor),
@@ -367,9 +360,9 @@ export function lookAsVisitorOnLiveWorld(
       personas: live.visitors.standing(anchor).map((body) => body.personaId),
     }),
   });
-  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor, items);
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, observer, items);
   try {
-    return look(policy, anchor, place.state, [], holders, visitor, items);
+    return look(policy, anchor, place.state, [], holders, observer, items);
   } finally {
     place.release();
   }

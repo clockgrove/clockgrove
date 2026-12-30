@@ -104,12 +104,13 @@ export interface InView {
 function inView(
   policy: VisitorMap,
   current: MobilityState,
-  personaId: WorldPersonaId | undefined,
+  viewer: VisitorObserver | "public",
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
-  observer?: VisitorObserver,
   showCarried = false,
 ) {
+  const observer = viewer === "public" ? undefined : viewer;
+  const personaId = observer?.personaId;
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
@@ -232,7 +233,7 @@ function inView(
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: VisitorObserver | undefined,
+  visitor: VisitorObserver | "public",
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -241,7 +242,7 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms, holders, visitor, showCarried);
+  return inView(policy, current, visitor, rooms, holders, showCarried);
 }
 
 /** A hold may be felt even when its other end cannot be identified. */
@@ -350,7 +351,7 @@ export function visibleVisitorMedia(
       visit();
       if (space.denyEntry === undefined) op(rooms.add(space.id));
     }
-  const view = inView(policy, current, visitor.personaId, rooms, undefined, visitor);
+  const view = inView(policy, current, visitor, rooms);
   const light = lighting(policy, current.state, visitor.senses);
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =

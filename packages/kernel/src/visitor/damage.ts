@@ -407,7 +407,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const visibleToRoom = visitorInView(
       policy,
       { state, possessions },
-      undefined,
+      "public",
       thing.spaceId,
     )?.has(id);
     const visitors = visitorsOf(state);
