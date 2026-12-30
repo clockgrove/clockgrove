@@ -182,7 +182,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
           })),
         },
         livingOnly: true,
-        ...(pursuit && { game: { fire: true } }),
+        ...(pursuit && { fire: true }),
         actLengths: { move: scenario === "water" ? 6000 : keeper ? 60000 : 1234 },
         ...(scenario === "water" && {
           waters: [

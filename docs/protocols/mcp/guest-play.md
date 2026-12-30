@@ -75,7 +75,9 @@ lead with what matters to this player and cite `eventIds`.
 A program that plays for guests sends a [trusted token](../private-games/programs.md) as
 `Clockgrove-Program`. `play_start`, `play_worlds` and `play_join` then also take `guest`, the program's own name for a player:
 the same name is the same guest every time, for that program alone, so it stores the name and no token. A
-caller the world does not trust is refused 401 `untrusted-host`.
+caller the world does not trust is refused 401 `untrusted-host` even if it omits `guest`.
+
+After a pack version change, `play_worlds` checks the player’s memberships in each town served by the installation. Joining a listed world uses its original tenant and entry policy.
 
 ## Identity and limits
 

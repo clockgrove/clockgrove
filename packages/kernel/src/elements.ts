@@ -90,14 +90,14 @@ export function elementRules(
       readonly material: string;
       readonly class?: ElementClass;
     }[];
-    readonly game?: { readonly fire?: true };
+    readonly fire?: true | undefined;
   },
   bodies: ReadonlySet<string> = new Set(),
   fireproof: Iterable<string> = [],
 ): ElementRules | undefined {
   const facts = policy.facts ?? [];
   if (!facts.length) return;
-  const fire = policy.game?.fire === true;
+  const fire = policy.fire === true;
   const classes = new Map(
     (policy.elementClasses ?? []).map((entry) => [entry.material, entry.class] as const),
   );

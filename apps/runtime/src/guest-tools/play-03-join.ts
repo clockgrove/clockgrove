@@ -8,8 +8,8 @@ import {
   tokenOf,
 } from "./play.js";
 import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
-import { enterWorld } from "./private-world.js";
-import { FILE_WORDS, type Fields, text, ticket } from "./schema.js";
+import { enterWorld, townGuest } from "./private-world.js";
+import { FILE_WORDS, type Fields, message, text, ticket } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
 
@@ -35,6 +35,7 @@ definePlayTool({
       throw refuse("Pass an invitation or a worldId, not both.");
     const resumed = await tokenOf(token, guest, context);
     let selected: Fields | undefined;
+    let admitted: Awaited<ReturnType<typeof townGuest>> | undefined;
     if (
       worldName !== undefined &&
       (!resumed || way.invitation !== undefined || way.worldId !== undefined)
@@ -44,34 +45,28 @@ definePlayTool({
       const town = await playerHome(context);
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
-      if (worldName !== undefined || way.worldId === town.worldId) {
-        const choices = (await playerWorlds(context, resumed, town)).filter((world) =>
-          worldName === undefined
-            ? world.worldId === way.worldId
-            : world.name === worldName.trim().toLowerCase(),
+      const priorOnly = worldName === undefined && way.worldId !== town.worldId;
+      if (priorOnly) admitted = await townGuest(context, resumed);
+      const choices = (await playerWorlds(context, resumed, town, priorOnly)).filter((world) =>
+        worldName === undefined
+          ? world.worldId === way.worldId
+          : world.name === worldName.trim().toLowerCase(),
+      );
+      if (choices.length !== 1 && (worldName !== undefined || way.worldId === town.worldId))
+        throw refuse(
+          "Choose one world from play_worlds. For duplicate names use the listed worldId.",
         );
-        if (choices.length !== 1)
-          throw refuse(
-            "Choose one world from play_worlds. For duplicate names use the listed worldId.",
-          );
-        selected = choices[0]!;
-        way.worldId = String(selected.worldId);
-        if (way.worldId === town.worldId) {
-          const world = sharedScope({ ...selected, tenantId: town.tenantId });
-          const bound = await inWorld(context, resumed, { world });
-          return {
-            world,
-            worldName: selected.name,
-            as: "play",
-            ...(await join(
-              shared,
-              bound,
-              way.allowSkip,
-              chosenName(way.name).name,
-              context.member,
-            )),
-          };
-        }
+      selected = choices[0];
+      if (selected) way.worldId = String(selected.worldId);
+      if (selected && way.worldId === message(selected.home)?.worldId) {
+        const world = sharedScope(selected);
+        const bound = await inWorld(context, resumed, { world });
+        return {
+          world,
+          worldName: selected.name,
+          as: "play",
+          ...(await join(shared, bound, way.allowSkip, chosenName(way.name).name, context.member)),
+        };
       }
     }
     if (way.invitation === undefined && way.worldId === undefined)
@@ -81,6 +76,7 @@ definePlayTool({
       { ...way, ...chosenName(way.name), ...(resumed !== undefined && { token: resumed }) },
       context,
       selected,
+      admitted,
     );
     const { skipQuestion } = entered;
     return typeof skipQuestion === "string"

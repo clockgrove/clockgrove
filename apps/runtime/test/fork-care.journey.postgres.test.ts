@@ -27,7 +27,7 @@ it("requires fresh harm agreement and carries a waiting question", async () => {
         await putResource(source, "policies", path, {
           ...policy,
           livingOnly: true,
-          game: { ...policy.game, harm: true },
+          harm: true,
           playerNeeds: { harmSteps: { collapse: 10000 } },
           actLengths: { care: 0, pickup: 0 },
         });

@@ -46,7 +46,7 @@ it("keeps both places unnamed in a sightless player's fatal warning", async () =
   const world = await living(
     (policy) => ({
       ...policy,
-      game: { ...policy.game, harm: true },
+      harm: true,
       playerNeeds: {
         setback: {
           wakeSpaceId: "beacon.gallery",

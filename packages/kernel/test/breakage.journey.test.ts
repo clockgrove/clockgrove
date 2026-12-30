@@ -649,7 +649,7 @@ it("foresees a floor falling only if the other post burns away, without revealin
   const elements = initialWorldElements(
     {
       entities: policy.entities,
-      game: { fire: true },
+      fire: true,
       elementClasses: [{ material: "wood", class: "wood" }],
       facts: [{ subject: chair, fact: "material", value: "wood", status: "confirmed" }],
     },

@@ -11,7 +11,7 @@ it("Names the visitor or keeper who lights or puts out a flame", { timeout: 6000
   const hammer = "visitor-object-5";
   const { call } = await (await guestWorlds(onTestFinished))("fire", true, undefined, {
     policy: ({ entities }) => ({
-      game: { fire: true },
+      fire: true,
       actLengths: { pickup: 0, hold: 0, pour: 0, light: 0, extinguish: 0 },
       entities: entities.map((item) =>
         item.id === "beacon.hammer"

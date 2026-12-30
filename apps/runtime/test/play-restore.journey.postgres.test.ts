@@ -57,14 +57,12 @@ it("returns a broken support and then its fallen part, with a witnessed record",
       },
       livingOnly: true,
       games: [game],
-      game: {
-        fire: true,
-        visitors: { maximum: 3 },
-        structure: [
-          { id: chair, part: "post", bears: 30000 },
-          { id: desk, part: "panel", restsOn: [chair], bears: 0 },
-        ],
-      },
+      fire: true,
+      maximumPlayers: 3,
+      structure: [
+        { id: chair, part: "post", bears: 30000 },
+        { id: desk, part: "panel", restsOn: [chair], bears: 0 },
+      ],
     }),
   });
   const ask = async (name: string, args: Record<string, unknown> = {}) => {

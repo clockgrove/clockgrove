@@ -101,7 +101,7 @@ export function playedElements(
     readonly called: (id: string) => string;
   },
 ) {
-  const authored = elementRules(policy, bodies, played);
+  const authored = elementRules({ ...policy, fire: policy.game?.fire }, bodies, played);
   if (!authored) return;
   const counted = new Set(measured.filter((id) => authored.capacity.has(id)));
   const rules = {

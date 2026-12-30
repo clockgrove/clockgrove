@@ -57,15 +57,13 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         ),
         entities: entities.map((item) => (item.id === toolId ? { ...item, light: true } : item)),
         livingOnly: true,
-        game: {
-          fire: true,
-          visitors: { maximum: 4 },
-          structure: [
-            { id: chair, part: "post", bears: 30000 },
-            { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
-            { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-          ],
-        },
+        fire: true,
+        maximumPlayers: 4,
+        structure: [
+          { id: chair, part: "post", bears: 30000 },
+          { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
+          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+        ],
       }),
     });
     const ask = async (name: string, args: object = {}) => {

@@ -53,7 +53,7 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
       fact("cup", "capacity", 2),
     ],
   } as const;
-  const rules = elementRules({ ...source, game: { fire: true } })!;
+  const rules = elementRules({ ...source, fire: true })!;
   const where = new Map(
     world.state.entities.map(
       ({ objectId, spaceId }) => [objectId, { spaceId, holder: "keeper" }] as const,
@@ -222,7 +222,7 @@ it("checks the current owner's permission again before spread and burnout", asyn
   const owner = { kind: "persona", personaId: "two" };
   const elements = initialWorldElements(
     {
-      game: { fire: true },
+      fire: true,
       entities: [{ id: "rag" }, { id: "stick" }],
       elementClasses: [{ material: "linen", class: "cloth" }],
       facts: [
@@ -303,7 +303,7 @@ it("leaves unclassified materials unchanged through cold rain, sun and fire", as
   const elements = initialWorldElements(
     {
       entities: entities.map(({ objectId }) => ({ id: objectId })),
-      game: { fire: true },
+      fire: true,
       elementClasses: [{ material: "pine", class: "wood" }],
       facts: [
         ...["cup", "pot"].flatMap((subject) => [

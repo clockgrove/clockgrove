@@ -21,7 +21,7 @@ async function table(
   privateWorld = false,
 ) {
   const menus: string[][] = [];
-  const room = await chairSource({ visitors: { maximum: 2 } });
+  const room = await chairSource({ maximumPlayers: 2 });
   if (acts.includes("say")) {
     const path = "actors/pilot.json";
     const pilot = decodeResource(room.resources[path]!, path) as Json;

@@ -43,7 +43,7 @@ const dangers = [
 ];
 const setback = { wakeSpaceId: hut, drop: ["lamp"], extinguish: true, healthCost: 2500 };
 const map = {
-  game: { harm: true },
+  harm: true,
   playerNeeds: { dangers },
   entrySpaceId: room,
   spaces: [room, hut].map((id) => ({ id, name: id, description: "", exits: [] })),

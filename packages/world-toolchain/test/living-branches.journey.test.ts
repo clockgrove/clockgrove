@@ -55,7 +55,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
           ),
         },
         ...(danger && {
-          game: { harm: true },
+          harm: true,
           actLengths: { care: 1, move: 1000 },
           playerNeeds: {
             dangers: [hall, gallery].map((spaceId) => ({

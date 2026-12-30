@@ -125,10 +125,14 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect(otherPass).toBeTruthy();
   const [directory] = await readdir(state);
   using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+  const [installation] = await readdir(join(state, "visitors"));
+  db.prepare("ATTACH DATABASE ? AS visitors").run(
+    join(state, "visitors", installation!, "visitors.sqlite"),
+  );
   const retained = () =>
     db
       .prepare(`SELECT
-    (SELECT count(*) FROM guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
+    (SELECT count(*) FROM visitors.guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
     (SELECT count(*) FROM guest_passes) AS passes`)
       .get();
   expect(retained()).toEqual({ answers: 1, passes: 2 });

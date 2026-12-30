@@ -141,7 +141,7 @@ export async function handleGuestMcpRequest(
     ? {
         start: (body: string) => asProgram("program-games", body),
         resume: (gameId: string) => asProgram(`program-games/${gameId}/resume`, "{}"),
-        guest: (name: string) => asProgram("program-guests", JSON.stringify({ name })),
+        guest: (name?: string) => asProgram("program-guests", JSON.stringify({ name })),
       }
     : undefined;
   const shared = sharedPlay(guest, world, bodyBytes);

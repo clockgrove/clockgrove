@@ -28,7 +28,7 @@ it("remembers sounds crossing a threshold and sources spent by pouring and fire"
         returned: "Back.",
       });
       return {
-        game: { fire: true },
+        fire: true,
         standingSounds: [
           { ...sound("tick"), entityId: lamp },
           { ...sound("hum"), spaceId: gallery, silentWhenBurningIn: [gallery] },

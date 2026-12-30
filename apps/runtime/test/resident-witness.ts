@@ -37,7 +37,7 @@ export async function fireSetup({ manifest }: VisitorSource) {
     [jug, "holds", "water"],
     [desk, "material", "oak"],
   ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
-  return { game: { fire: true }, fastenings: [lid] };
+  return { fire: true, fastenings: [lid] };
 }
 export async function witness(
   { onTestFinished }: TestContext,

@@ -1,3 +1,4 @@
+import { isGuestRoute } from "../src/guest-shared.js";
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
 // docs/protocols/mcp/installations.md describes, and governed research over it (issue 674), so an actor's turn
@@ -237,6 +238,7 @@ type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
+  readonly LIVING_GUESTS?: { fetch(request: Request): Promise<Response> };
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
@@ -451,7 +453,15 @@ export default {
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
-    const games = env.PRIVATE_GAMES;
+    const games = env.LIVING_GUESTS
+      ? {
+          fetch: (inner: Request) =>
+            isGuestRoute(new URL(inner.url).pathname)
+              ? env.LIVING_GUESTS!.fetch(inner)
+              : (env.PRIVATE_GAMES?.fetch(inner) ??
+                Promise.resolve(new Response(null, { status: 404 }))),
+        }
+      : env.PRIVATE_GAMES;
     const ledger = env.PRIVATE_LEDGER_ACCESS;
     if (
       ledger &&

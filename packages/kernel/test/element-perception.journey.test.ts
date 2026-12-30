@@ -35,7 +35,7 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     {
       entities: [{ id: "log" }],
       elementClasses: [{ material: "pine", class: "wood" }],
-      game: { fire: true },
+      fire: true,
       facts: [
         flood,
         { subject: "zone", fact: "sky", value: "covered", status: "confirmed" },

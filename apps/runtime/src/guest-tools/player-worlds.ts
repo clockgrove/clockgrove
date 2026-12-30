@@ -11,8 +11,8 @@ export async function inWorld(
   token: string,
   answer: Fields,
 ) {
-  const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
-  const world = { worldId, timelineId, spaceId };
+  const { tenantId, worldId, timelineId, spaceId } = message(answer.world) ?? {};
+  const world = { tenantId, worldId, timelineId, spaceId };
   if (member) return member.bind(world);
   return String((await required("games", GUEST_PATH, token, { world })).token);
 }
@@ -24,15 +24,45 @@ export async function playerHome({ shared, member }: Player) {
   return sharedScope(scope);
 }
 
-export async function playerWorlds(context: Player, token: string, home?: Fields) {
-  const town = home ?? (await playerHome(context));
+export async function playerWorlds(
+  context: Player,
+  token: string,
+  home?: Fields,
+  priorOnly = false,
+) {
   const { shared } = context;
   await shared.charge(token);
-  const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
-    version: 1,
-    ...town,
-  });
-  return list(answer.worlds);
+  const { scope, homes } = await shared.required("games", "/internal/guest-scope");
+  const town = home ?? sharedScope(scope);
+  const towns = [
+    ...(priorOnly ? [] : [town]),
+    ...list(homes)
+      .filter((home) => home.worldId !== town.worldId)
+      .map((home) => sharedScope(home)),
+  ];
+  const groups = await Promise.all(
+    towns.map(async (home) => {
+      try {
+        const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
+          version: 1,
+          ...home,
+        });
+        return list(answer.worlds).map(
+          (world): Fields => ({ ...world, tenantId: home.tenantId, home }),
+        );
+      } catch (error) {
+        // An installation may have towns this player never joined.
+        if (
+          error instanceof SharedRefusal &&
+          ((towns.length > 1 && error.body.status === 403) ||
+            (priorOnly && (error.body.status === 401 || error.body.status === 403)))
+        )
+          return [];
+        throw error;
+      }
+    }),
+  );
+  return groups.flat().sort((a, b) => String(b.lastVisit).localeCompare(String(a.lastVisit)));
 }
 
 /** Use the ordinary look so that cover, light and the player's senses still apply. */

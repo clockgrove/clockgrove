@@ -462,6 +462,7 @@ export async function runLocalWorld(
   let memberPlay = false;
   let privateMedia: WorldMedia | undefined;
   const settling = new Set<Promise<unknown>>();
+  let guests: ReturnType<typeof import("./living-guests.js").localGuests> | undefined;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   // The private-game store lives in this launcher, outside the Worker.
   let wallOffsetMs = 0;
@@ -600,7 +601,19 @@ export async function runLocalWorld(
           visitors.privateGuests ||
           visitors.games
         );
+      const { localGuests } = await import("./living-guests.js");
+      const installation = createHash("sha256")
+        .update(JSON.stringify([pack, artifact.packId, options.seed]))
+        .digest("hex");
+      guests = localGuests(path.join(root, "visitors", installation), settings.now, {
+        scope,
+        spaces,
+        policy: visitors,
+        issuers,
+        keys,
+      });
       games = openPrivateGames({
+        ledger: guests.ledger,
         playerStay: (guest, scope) =>
           playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
         worldMedia: () => privateMedia,
@@ -928,6 +941,7 @@ export async function runLocalWorld(
                   },
                 }),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
+                ...(guests && { LIVING_GUESTS: guests.fetch }),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: async (request: Request) => {
@@ -1047,10 +1061,8 @@ export async function runLocalWorld(
                   "clockgrove_guest_admission",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
-                ...(games || testOwner
-                  ? { TRUSTED_ISSUER_KEYS: JSON.stringify(games?.keys ?? keys) }
-                  : {}),
+                TRUSTED_ISSUERS: JSON.stringify(issuers),
+                ...(testOwner ? { TRUSTED_ISSUER_KEYS: JSON.stringify(keys) } : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 ...(mediaSettings && {
@@ -1226,6 +1238,7 @@ export async function runLocalWorld(
     );
   } finally {
     try {
+      guests?.close();
       await games?.close();
     } finally {
       await save?.close();

@@ -133,7 +133,7 @@ export async function caveFixture() {
         withstands: 60,
       },
     ],
-    game: { fire: true },
+    fire: true,
     games: [
       {
         id: "stone",
