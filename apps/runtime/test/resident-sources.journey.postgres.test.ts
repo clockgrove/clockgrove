@@ -43,7 +43,7 @@ async function soundingWorld() {
       ["desk", "mass", 30000],
       ["hammer", "mass", 500],
       ["hammer", "material", "brass"],
-      ["glass", "material", "glass"],
+      ["glass", "material", "clay"],
       ["glass", "capacity", 4],
       ["glass", "holds", "water"],
       ["glass", "amount", 4],
@@ -200,7 +200,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("close", "visitor.fasten", { target: crate });
       await lamp("out", "extinguish");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
-      await confirm("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
+      await confirm("break", "visitor.use", {
+        action: { kind: "hit", toolId: lantern, targetId: jug },
+      });
       const blow = { action: { kind: "hit", toolId: lantern, targetId: desk } };
       for (const key of ["mark", "crack"]) await confirm(key, "visitor.use", blow);
       await confirm("shatter", "visitor.use", blow);

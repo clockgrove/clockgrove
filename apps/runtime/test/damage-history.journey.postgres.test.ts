@@ -208,9 +208,18 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         (await history(starter.token, board)).changes,
       );
       const personal = await history(friend.token);
-      expect(personal.changes.filter((c: { thing: string }) => c.thing === chair)).toEqual(
-        (await history(friend.token, board)).changes,
-      );
+      expect(personal.changes.filter((c: { thing: string }) => c.thing === chair)).toEqual([
+        {
+          kind: "change",
+          thing: chair,
+          act: "exposure",
+          how: "heat",
+          from: "cold",
+          to: "warm",
+          cause: expect.stringMatching(/^perceived:[0-9a-f]{64}$/u),
+        },
+        ...(await history(friend.token, board)).changes,
+      ]);
       expect(personal.changes).not.toContainEqual(expect.objectContaining({ how: "collapse" }));
       const all = await history(starter.token);
       expect(all.changes).toContainEqual(expect.objectContaining({ how: "burned", to: "ash" }));
