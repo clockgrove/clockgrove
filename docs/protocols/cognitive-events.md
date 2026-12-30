@@ -247,8 +247,15 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 
 `clockgrove.actor_memory_matches` combines scope and lexeme predicates in one indexed WHERE clause.
 It bypasses RLS, returning only event IDs. Candidates also search accessible memories among
-the latest 512 passages by direction, local way and name seen. Keyed reads under RLS rank up to 20 matches
-(`ts_rank`, in millionths).
+up to 512 passages by direction, local way and name seen. For live labels and heard words,
+`resident_recall` indexes the witness's recognized ids, specific labels and place with the
+episode. Each lookup takes up to 512 newest postings. Keyed reads under RLS keep 20 matches,
+preferring the participant, then the current place, then recent episodes. Actor sequence orders
+each tier. Lexical scores remain `ts_rank` in millionths.
+
+Encounter and game decisions use the same priority for perceived people, then a perceived
+thing or local space, then other episodes. Current perceptions precede stored ones within
+each tier. The decision keeps its existing entry and byte limits. Recall adds no evidence.
 
 `clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
 speech (with speaker), player names and ways JSON-quoted after a no-authority marker, and act descriptions.

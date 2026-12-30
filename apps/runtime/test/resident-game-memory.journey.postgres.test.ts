@@ -123,10 +123,10 @@ it("plays from a remembered whisper and sees another whisper without its words",
     expect(prompts).toHaveLength(1);
     const { state, options } = JSON.parse(prompts[0]!);
     expect(JSON.parse(state).memory.filter((m: Json) => m.event === "VisitorSpeech")).toEqual([
-      expect.objectContaining({ modality: "sound", words: "blue heron, says visitor 1" }),
       expect.objectContaining({ modality: "sight" }),
+      expect.objectContaining({ modality: "sound", words: "blue heron, says visitor 1" }),
     ]);
-    expect(JSON.parse(state).memory.at(-1)).toMatchObject({
+    expect(JSON.parse(state).memory.at(0)).toMatchObject({
       handling: { act: "picked up", name: "visitor 1", thing: "Axe" },
     });
     for (const known of ["Marigold", identity.personaId, identity.principalId])

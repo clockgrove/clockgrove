@@ -167,6 +167,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           memory(id, "gone", id === lamp ? "sound" : "sight"),
         ]),
       );
+      let turn = 0;
       const recall = async (
         actorId: string,
         text = "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
@@ -177,7 +178,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         return (
           (await post("talk", {
             sessionId,
-            messageId: "remember",
+            messageId: "remember" + ++turn,
             text,
           })) as TalkReceipt
         ).reply.text;
@@ -215,6 +216,58 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(heard).toContain(question);
       expect(heard).toContain(JSON.stringify(reply.text));
       expect(heard).not.toMatch(/Ada|Keeper|saffron|quiet|whisper|persona-runtime/u);
+
+      // Fill a long history at the storage boundary with the pilot's sight-only
+      // whisper. The same player caused it, but the witness could not identify them.
+      await sql(`CREATE TEMP TABLE busy AS SELECT c.* FROM clockgrove.cognitive_events c
+        CROSS JOIN generate_series(1,8192) n
+        WHERE actor_id='beacon.pilot' AND command_id='secret' AND event_type='EpisodeRecorded';
+        WITH numbered AS (SELECT ctid,row_number() OVER () AS n FROM busy)
+        UPDATE busy b SET actor_sequence=(SELECT max(actor_sequence) FROM clockgrove.cognitive_events)+n,
+          event_id='busy-'||n,payload=jsonb_set(payload,'{episodeId}',to_jsonb('busy-'||n))
+          FROM numbered WHERE numbered.ctid=b.ctid;
+        UPDATE busy SET payload_hash='sha256:'||encode(sha256(convert_to(payload::text,'UTF8')),'hex');
+        INSERT INTO clockgrove.cognitive_events SELECT * FROM busy;
+        INSERT INTO clockgrove.cognitive_search
+          (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
+           revision,epistemic,content,byte_length,source_hash,principal_id)
+          SELECT * FROM clockgrove.cognitive_search_journal WHERE event_id LIKE 'busy-%';
+        ANALYZE clockgrove.resident_recall; ANALYZE clockgrove.cognitive_search;`);
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id LIKE 'busy-%'"),
+      ).toBe("8192");
+      await act("return", "visitor.join", { name: "Ada" });
+      await scene();
+      const askAgain = () => recall(pilot, "What did I ask about the moonstone?");
+      const remembered = await askAgain();
+      expect(remembered).toContain(question);
+      expect(remembered).not.toContain("saffron");
+      const { tenantId, worldId, timelineId } = scope;
+      const plan = await sql(`EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF)
+        SELECT event_id FROM clockgrove.resident_recall
+        WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
+          AND actor_id='beacon.pilot' AND subject='id:persona-runtime'
+        ORDER BY actor_sequence DESC LIMIT 512`);
+      expect(plan).toContain("Index Scan Backward using resident_recall_pkey");
+      console.log(plan);
+      const snapshot = () =>
+        sql(
+          "SELECT md5(string_agg(payload_hash,',' ORDER BY actor_sequence)) FROM clockgrove.cognitive_events WHERE actor_id='beacon.pilot'",
+        );
+      const before = await snapshot();
+      await owner.replace(true);
+      expect(await askAgain()).toBe(remembered);
+      await expectHistoryReplayInert(owner);
+      expect(await askAgain()).toBe(remembered);
+      expect(await snapshot()).toBe(before);
+      await sql(
+        `INSERT INTO clockgrove.undo_lines (tenant_id,world_id,timeline_id) VALUES ('${tenantId}','${worldId}','${timelineId}')`,
+      );
+      await act("extra", "visitor.say", { text: "Another moonstone." });
+      await scene();
+      await act("back", "visitor.commons", { action: { kind: "undo" } });
+      expect(await snapshot()).toBe(before);
+      expect(await askAgain()).toBe(remembered);
     },
     { referenceModel: true },
   );

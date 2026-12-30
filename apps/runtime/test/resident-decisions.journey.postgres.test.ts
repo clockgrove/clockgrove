@@ -223,10 +223,10 @@ it("keeps a resident's reason private and replays the escape without inference",
     const asked = JSON.parse(calls[1]!.state);
     expect(asked.visitor).toBe(action.label);
     expect(asked.memory).toMatchObject([
-      { event: "VisitorTransition", passage: { direction: "arrival" } },
-      ...["spent", "failed", "bad"].map(() => ({ words: action.label })),
-      { event: "VisitorSpeech", words: "I am visitor 1." },
       { words: action.label },
+      { event: "VisitorSpeech", words: "I am visitor 1." },
+      ...["bad", "failed", "spent"].map(() => ({ words: action.label })),
+      { event: "VisitorTransition", passage: { direction: "arrival" } },
     ]);
     expect(calls[1]?.state).not.toContain(identity.personaId);
     expect(calls[1]?.question).toMatchObject({

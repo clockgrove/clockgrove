@@ -1,4 +1,5 @@
 import { decodePerceptionRecorded, type PerceptionRecordedPayload } from "@clockgrove/contracts";
+import { findEntity, guestLabel } from "@clockgrove/domain";
 import { VISITOR_SPEECH } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
 import type { Acting } from "./acting.js";
@@ -10,10 +11,34 @@ export type CharacterMemory = ReadonlyMap<
   readonly {
     perception: PerceptionRecordedPayload;
     words?: string;
+    priority?: number;
   }[]
 >;
 
-/** Newest first. Earlier acts in this command have no committed episode yet. */
+export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: string) {
+  const state = step.after?.state;
+  const person = acting.request.authorityDecision?.inputs.personaId;
+  const visitor = state?.visitors?.find((v) => v.personaId === person);
+  const space = state && findEntity(state.entities, actorId)?.spaceId;
+  const name = person && (visitor?.playerName ?? guestLabel(person));
+  const people = [person && "id:" + person, name && "name:" + name].filter(
+    (key): key is string => !!key,
+  );
+  const subjects = space ? ["space:" + space] : [];
+  for (const { draft } of step.perceptions?.perceptions ?? []) {
+    if (draft.type !== "PerceptionRecorded" || draft.actorId !== actorId) continue;
+    const seen = decodePerceptionRecorded(draft.payload).perceived;
+    if (!seen) continue;
+    if (seen.handling?.thing && seen.handling.thing !== "something")
+      subjects.push("thing:" + seen.handling.thing);
+    else if (!seen.handling && seen.targetId && seen.targetId !== actorId)
+      subjects.push("id:" + seen.targetId);
+    if (subjects.length > (space ? 1 : 0)) break;
+  }
+  return { actorId, people, subjects };
+}
+
+/** Earlier acts in this command have no committed episode yet. Within a tier they win. */
 export function residentMemory(
   acting: Acting,
   step: WorldCommandAppend,
@@ -22,12 +47,30 @@ export function residentMemory(
 ) {
   const { locked, perception, request } = acting;
   if (!perception || !step.state || !perception.policy.actors.includes(actorId)) return [];
-  const memory: object[] = [];
-  function add(p: PerceptionRecordedPayload, words?: string) {
+  const { people, subjects } = memoryFocus(acting, step, actorId);
+  const memory: object[][] = [[], [], []];
+  function add(p: PerceptionRecordedPayload, words?: string, priority?: number) {
     if (!p.perceived || p.provenance.ownerActorId !== actorId) return;
     // A handling label can be less specific than the underlying target.
     const { targetId, ...seen } = p.perceived;
-    memory.push({
+    const keys = [
+      ...[seen.actorId, seen.recognizedId, ...(seen.actorIds ?? []), !seen.handling && targetId]
+        .filter(Boolean)
+        .map((id) => "id:" + id),
+      ...[seen.handling?.name, seen.handling?.recipient, seen.passage?.name]
+        .filter((name) => name && name !== "someone" && name !== "a visitor")
+        .map((name) => "name:" + name),
+      ...[seen.handling?.thing, seen.handling?.tool, seen.handling?.container]
+        .filter(Boolean)
+        .map((thing) => "thing:" + thing),
+      "space:" + seen.spaceId,
+    ];
+    const tier =
+      priority ??
+      (keys.some((k) => people.includes(k)) ? 0 : keys.some((k) => subjects.includes(k)) ? 1 : 2);
+    const bucket = memory[tier]!;
+    if (bucket.length >= LEARNED_READ_LIMIT) return;
+    bucket.push({
       event: p.sourceEventType,
       modality: p.modality,
       ...seen,
@@ -46,7 +89,7 @@ export function residentMemory(
     ).perceptions;
   const events = new Map(step.events.map((event) => [String(event.eventId), event]));
   for (const { draft } of (drafts ?? []).slice().reverse()) {
-    if (memory.length >= LEARNED_READ_LIMIT) break;
+    if (memory[0]!.length >= LEARNED_READ_LIMIT) break;
     if (draft.type !== "PerceptionRecorded" || draft.actorId !== actorId) continue;
     const p = decodePerceptionRecorded(draft.payload);
     const event = events.get(p.sourceEventId);
@@ -81,6 +124,7 @@ export function residentMemory(
     }
     add(p, words);
   }
-  for (const { perception, words } of stored?.get(actorId) ?? []) add(perception, words);
-  return memory.slice(0, LEARNED_READ_LIMIT);
+  for (const { perception, words, priority } of stored?.get(actorId) ?? [])
+    add(perception, words, priority);
+  return memory.flat().slice(0, LEARNED_READ_LIMIT);
 }
