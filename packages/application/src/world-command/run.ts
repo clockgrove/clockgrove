@@ -311,11 +311,17 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
+  // Round clocks need not coincide with a utility decision or the visitor's room.
+  const walkers = placementPolicy?.residentRounds?.filter(
+    (round) => round.attendAtConfidence !== undefined,
+  );
   const encounters =
     learns &&
-    perception?.deeds &&
-    (family?.id === "asking" ||
-      perception.deeds.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch"))
+    (walkers?.length ||
+      type === "social.tell" ||
+      (perception?.deeds &&
+        (family?.id === "asking" ||
+          perception.deeds.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch"))))
       ? learns
       : undefined;
   const fetchHelp = encounters && installed && perception?.deeds?.encounters?.includes("fetch");
@@ -355,6 +361,17 @@ export async function runWorldCommand(
         [...rooms].flatMap(inRoom),
       ).filter(encounters);
       const actors = new Set(holders);
+      if (
+        type === "social.tell" &&
+        command.attribution.effectiveActorId &&
+        encounters(command.attribution.effectiveActorId)
+      )
+        actors.add(command.attribution.effectiveActorId);
+      for (const round of walkers ?? []) {
+        if (!encounters(round.actorId)) continue;
+        const room = findEntity(state.entities, round.actorId)?.spaceId;
+        if (room) for (const id of inRoom(room)) actors.add(id);
+      }
       // Residents where a visitor walks in may have someone to warn them of.
       if (
         type === VISITOR_MOVE &&
@@ -382,7 +399,15 @@ export async function runWorldCommand(
       const action = actionOf(fields)?.kind;
       const all = [...actors].sort();
       return {
-        holders: action === "pickup" || action === "removeFromContainer" ? holders : all,
+        holders:
+          action === "pickup" || action === "removeFromContainer"
+            ? [
+                ...new Set([
+                  ...holders,
+                  ...(walkers ?? []).map((r) => r.actorId).filter(encounters),
+                ]),
+              ]
+            : all,
         actors: all,
       };
     });

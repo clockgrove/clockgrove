@@ -750,7 +750,15 @@ export class PostgreSqlActorDocuments {
       let selection = state?.selection;
       const exact =
         turn && !selection
-          ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
+          ? await exactMemoryRows(
+              this.client,
+              tenantId,
+              sessionId,
+              query,
+              scopes,
+              disclosure,
+              turn.request.messageId,
+            )
           : [];
       let vectorUnavailable =
         !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);

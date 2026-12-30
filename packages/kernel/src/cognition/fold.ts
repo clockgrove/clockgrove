@@ -10,6 +10,7 @@ import {
   decodePerceptionRecorded,
   type EpisodeRecordedPayload,
   isDeedKind,
+  type PlanClaim,
   RELATIONSHIP_TYPES,
   type RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
@@ -28,9 +29,15 @@ import {
   type BeliefPolicy,
   type BeliefScope,
   beliefIdOf,
+  beliefRevisionDraft,
+  checkBeliefHistory,
   type EvidenceHolder,
   episodeEvidence,
+  holdsPlan,
   learnedCognition,
+  learningOn,
+  planIdOf,
+  planReportTimely,
   propositionOf,
   reviseBelief,
   whereaboutsEvidence,
@@ -104,11 +111,12 @@ interface Testimony {
   readonly sourceSequence?: number;
   readonly speakerId: string;
   readonly subjectId: string;
-  readonly relation: BeliefRelation | DeedKind;
+  readonly relation: BeliefRelation | DeedKind | "plan";
   /** Exactly with `is-at`: where the subject is said to be. */
   readonly placeId?: string;
   /** What is said of the deed `subjectId`, for a kind of deed. */
   readonly deed?: DeedClaim;
+  readonly plan?: PlanClaim;
 }
 
 export interface PerceivedCognition extends RecordedPerception {
@@ -248,6 +256,11 @@ function perceive(
         }
         const { subjectId, relation, placeId } = event.payload;
         const deed = event.type === "social.told" ? event.payload.deed : undefined;
+        const plan = event.type === "social.told" ? event.payload.plan : undefined;
+        if (plan && !heardFully(perceived.perceptions, entry.draft.actorId)) {
+          perceptions.push(entry);
+          continue;
+        }
         perceptions.push({
           ...entry,
           testimony: {
@@ -256,6 +269,7 @@ function perceive(
             relation,
             ...(placeId === undefined ? {} : { placeId }),
             ...(deed === undefined ? {} : { deed }),
+            ...(plan === undefined ? {} : { plan }),
           },
         });
       } else if (event.type === "belief.acted") {
@@ -387,8 +401,28 @@ export function perceiveVisitorSpeech(
   const { perceptions, episodes } = perceiveRecordedSpeech(state, source, policy);
   return [
     ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
-    ...episodes,
+    ...episodes.map((entry) => {
+      const news = source.planNews;
+      if (
+        !news ||
+        !planReportTimely(news.plan, state.simulationTime) ||
+        !heardFully(perceptions, entry.draft.actorId)
+      )
+        return entry;
+      return {
+        ...entry,
+        testimony: { ...news, relation: "plan" as const, subjectId: planIdOf(news.plan) },
+      };
+    }),
   ];
+}
+
+function heardFully(perceptions: readonly RecordedPerception[], listener: string): boolean {
+  return perceptions.some(({ draft }) => {
+    if (draft.actorId !== listener) return false;
+    const heard = decodePerceptionRecorded(draft.payload);
+    return heard.modality === "sound" && heard.detailLevel === "full";
+  });
 }
 
 /** Keep the visitor's own sensory evidence when the same act ends an agreement or lights a room. */
@@ -625,6 +659,60 @@ export function reviseWorldBeliefs(
       if (guessRulesOf(beliefs.policy, owner).length > 0)
         guessing.set(owner, (guessing.get(owner) ?? new Set()).add(beliefId));
     };
+    if (testimony?.plan) {
+      const proposition = propositionOf({ subject: testimony.subjectId, relation: "plan" }, owner);
+      const id = beliefIdOf(beliefs.scope.worldId, owner, proposition);
+      const history = histories.get(id) ?? [];
+      const { speakerId, plan } = testimony;
+      const speakerBelief = histories
+        .get(beliefIdOf(beliefs.scope.worldId, speakerId, { ...proposition, object: speakerId }))
+        ?.at(-1)?.payload;
+      const relay = episode.sourceEventType === "social.told";
+      if (
+        relay &&
+        (!speakerBelief ||
+          !holdsPlan(speakerBelief, speakerId, plan, BigInt(episode.simulationTime)))
+      )
+        continue;
+      const base = Math.min(
+        beliefs.policy.testimonyConfidence,
+        relay && speakerBelief ? speakerBelief.confidence : 10000,
+      );
+      const confidence = Math.floor(
+        (base * speakerTrust(testimony, episode, owner, beliefs.scope, trust)) / 10000,
+      );
+      if (!confidence || !learningOn(beliefs.policy, owner)) continue;
+      checkBeliefHistory(history, id);
+      if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) continue;
+      const last = history.at(-1);
+      // An outcome closes the appointment even if a stronger invitation comes round again.
+      if (
+        last &&
+        (last.payload.plan?.status === plan.status
+          ? last.payload.confidence >= confidence
+          : last.payload.plan?.status !== "planned")
+      )
+        continue;
+      commit(
+        id,
+        beliefRevisionDraft(
+          last,
+          episode,
+          owner,
+          {
+            proposition,
+            plan: { ...plan, tellerId: speakerId },
+            testimony: true,
+            confidence,
+            status: "active",
+            evidence: "supports",
+          },
+          beliefs.policy,
+          beliefs.scope,
+        ),
+      );
+      continue;
+    }
     const told = testimony && toldDeed(testimony, episode, owner, beliefs, histories, trust);
     for (const deed of entry.deeds ?? (told === undefined ? [] : [told])) {
       const beliefId = beliefIdOf(
@@ -750,7 +838,7 @@ function testimonyEvidence(
   trust: TestimonyTrust | undefined,
 ): BeliefEvidenceInput | undefined {
   const { speakerId, subjectId, relation, placeId } = testimony;
-  if (isDeedKind(relation)) return undefined;
+  if (relation === "plan" || isDeedKind(relation)) return undefined;
   const { scope } = beliefs;
   const claim = {
     subject: subjectId,

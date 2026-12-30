@@ -4,6 +4,7 @@ import {
   DEED_ID_PATTERN,
   decodeAttributionEnvelope,
   decodeDeedClaim,
+  decodePlanClaim,
   isDeedKind,
 } from "@clockgrove/contracts";
 import {
@@ -15,6 +16,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { holdsPlan, planIdOf } from "../cognition/beliefs.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
@@ -80,7 +82,15 @@ export function validateTellPayload(payload: unknown): void {
   const value = payload as Record<string, unknown>;
   for (const member of Object.keys(value)) {
     if (
-      !["schemaVersion", "recipientId", "subjectId", "relation", "placeId", "deed"].includes(member)
+      ![
+        "schemaVersion",
+        "recipientId",
+        "subjectId",
+        "relation",
+        "placeId",
+        "deed",
+        "plan",
+      ].includes(member)
     )
       invalid("payload");
   }
@@ -92,6 +102,18 @@ export function validateTellPayload(payload: unknown): void {
     if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
       invalid(`payload.${member}`);
   }
+  if (value.relation === "plan") {
+    if ("deed" in value) invalid("payload.deed");
+    let plan;
+    try {
+      plan = decodePlanClaim(value.plan);
+    } catch {
+      invalid("payload.plan");
+    }
+    if (planIdOf(plan) !== value.subjectId) invalid("payload.subjectId");
+    return;
+  }
+  if ("plan" in value) invalid("payload.plan");
   if (!isDeedKind(value.relation)) {
     if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
     if (placed && value.placeId === value.subjectId) invalid("payload.placeId");
@@ -110,9 +132,9 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
   const speaker = state.entities.find(
     (entity) => entity.objectId === input.attribution.effectiveActorId,
   );
-  const { recipientId, deed } = command.payload as TellPayload;
+  const { recipientId, deed, plan } = command.payload as TellPayload;
   const participant = (entity: WorldEntity | undefined): entity is WorldEntity =>
-    isCharacter(entity) && (deed !== undefined || entity.needs !== undefined);
+    isCharacter(entity) && (deed !== undefined || plan !== undefined || entity.needs !== undefined);
   if (!participant(speaker)) return "input.attribution";
   const recipient = state.entities.find((entity) => entity.objectId === recipientId);
   if (
@@ -135,7 +157,7 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
 
 export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, input } = context;
-  const { recipientId, subjectId, relation, placeId, deed } = context.payload as TellPayload;
+  const { recipientId, subjectId, relation, placeId, deed, plan } = context.payload as TellPayload;
   const placed = placeId === undefined ? {} : { placeId };
   if (context.command.type === "social.teach") {
     const { relation, topic, learningGoal, evidence } = context.payload as TeachPayload;
@@ -168,6 +190,7 @@ export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldH
         relation,
         ...placed,
         ...(deed === undefined ? {} : { deed }),
+        ...(plan === undefined ? {} : { plan }),
       },
     });
   }
@@ -209,8 +232,17 @@ export function registerTelling(
     name: TELL_SUBJECT,
     version: 1,
     commands: ["social.tell", "social.teach"],
-    check: ({ state, command }) => {
-      const { subjectId, placeId, deed } = command.payload as TellPayload;
+    check: ({ state, command, input }) => {
+      const { subjectId, placeId, deed, plan } = command.payload as TellPayload;
+      if (plan) {
+        const speaker = input.attribution.effectiveActorId;
+        return speaker &&
+          input.planBeliefs?.some((belief) =>
+            holdsPlan(belief, speaker, plan, state.simulationTime),
+          )
+          ? undefined
+          : "payload.plan";
+      }
       // The deed told of may be false, and what it was done to may be gone; it is not yet to come.
       if (deed !== undefined)
         return BigInt(deed.at) <= state.simulationTime ? undefined : "payload.deed.at";

@@ -7,6 +7,7 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { isContradicted } from "../cognition/beliefs.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
@@ -112,6 +113,31 @@ type Effect = Pick<
   >,
   "type" | "payload"
 >;
+function meetingPlace(
+  beliefs: WorldKernelInput["planBeliefs"],
+  round: ResidentRound,
+  at: SimTimeMs,
+) {
+  if (!beliefs || round.attendAtConfidence === undefined) return;
+  let first: { at: number; placeId: string; beliefId: string } | undefined;
+  for (const belief of beliefs) {
+    const { plan, beliefId } = belief;
+    if (
+      belief.provenance.ownerActorId !== round.actorId ||
+      plan?.status !== "planned" ||
+      plan.at < at ||
+      belief.simulationTime > at ||
+      belief.confidence < round.attendAtConfidence ||
+      belief.status === "superseded" ||
+      isContradicted(belief)
+    )
+      continue;
+    if (!first || plan.at < first.at || (plan.at === first.at && beliefId < first.beliefId))
+      first = { at: plan.at, placeId: plan.placeId, beliefId };
+  }
+  return first?.placeId;
+}
+
 function attempt(
   context: WorldContext,
   state: WorldState,
@@ -178,12 +204,15 @@ function attempt(
     });
     room = to;
   }
-  // Help or an errand can end elsewhere. Walk back one way at a time before the step itself.
-  const astray = spaceId !== expected;
-  if (astray || step.kind === "go") {
+  // Neither a detour nor the walk back consumes the pending step.
+  const meeting = meetingPlace(context.input.planBeliefs, round, state.simulationTime);
+  const wait = meeting === undefined ? undefined : { moves: [], actions: [], keepStep: true };
+  if (meeting !== undefined && meeting === spaceId) return wait;
+  const keepStep = meeting !== undefined || spaceId !== expected;
+  if (keepStep || step.kind === "go") {
     const held = heldByCharacter(visitors.held(), actorId);
-    const exit = astray
-      ? wayBetween(map, state, actor, held, spaceId, expected, true)?.[0]?.exit
+    const exit = keepStep
+      ? wayBetween(map, state, actor, held, spaceId, meeting ?? expected, true)?.[0]?.exit
       : map.spaces
           .find((room) => room.id === spaceId)
           ?.exits.find((e) => step.kind === "go" && e.name === step.exit);
@@ -201,11 +230,11 @@ function attempt(
         },
       ).ok
     )
-      return;
+      return wait;
     const walk = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
     return walk?.events.length
-      ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations, astray }
-      : undefined;
+      ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations, keepStep }
+      : wait;
   }
   const person = characterHolder(actorId);
   const wellbeing = context.input.pack.pack.policy.wellbeing;
@@ -441,7 +470,7 @@ export function roundStep(
   const result = attempt(context, state, map, round, due, schedules, mover);
   const blocked = !result && round.steps[index]?.kind === "go";
   if (blocked && due.retry) return { moves: [], actions, blocked };
-  const next = blocked || (result && "astray" in result && result.astray) ? index : index + 1;
+  const next = blocked || (result && "keepStep" in result && result.keepStep) ? index : index + 1;
   const when = at + BigInt(round.intervalMs);
   if (result) actions.push(...result.actions);
   const cursor = {

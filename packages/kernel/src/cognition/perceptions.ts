@@ -10,6 +10,7 @@ import {
   PERCEPTION_RECORDED_SCHEMA_VERSION,
   type PerceivedEvent,
   type PerceptionRecordedPayload,
+  type PlanClaim,
   soundBearing,
 } from "@clockgrove/contracts";
 import {
@@ -324,7 +325,9 @@ export function worldPerceptionInput(
     event.type === "way.released" || event.type === "shop.paid"
       ? "sight"
       : (policy.modalities[event.type] ??
-        (event.type === "character.called" || event.type === "order.told"
+        (event.type === "character.called" ||
+        event.type === "order.told" ||
+        (event.type === "social.told" && event.payload.plan !== undefined)
           ? "sound"
           : policy.modality));
   const recipientId =
@@ -1017,6 +1020,7 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly planNews?: { readonly speakerId: string; readonly plan: PlanClaim };
   readonly handling?: PerceivedEvent["handling"];
   readonly passage?: PerceivedEvent["passage"];
   readonly lightActor?: PerceivedEvent["lightActor"];

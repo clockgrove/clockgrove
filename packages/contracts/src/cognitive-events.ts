@@ -685,8 +685,45 @@ export type BeliefEvidence = (typeof BELIEF_EVIDENCE)[number];
  */
 export interface BeliefProposition {
   readonly subject: string;
-  readonly relation: BeliefRelation | DeedKind;
+  readonly relation: BeliefRelation | DeedKind | "plan";
   readonly object: string;
+}
+
+/** A report about a particular appointment, in simulation milliseconds. */
+export interface PlanClaim {
+  readonly who: string;
+  readonly what: string;
+  readonly placeId: string;
+  readonly at: number;
+  readonly status: "planned" | "cancelled" | "happened" | "missed";
+}
+
+function planText(value: unknown, path: string): string {
+  const text = string(value, path);
+  if (text.length > 512 || text.trim() !== text || text.includes("\0") || !text.isWellFormed())
+    throw new ContractDecodeError(path, "expected trimmed text of at most 512 characters");
+  return text;
+}
+
+/** A teller supplies the claim alone. The listener records the teller separately. */
+export function decodePlanClaim(value: unknown, path = "plan"): PlanClaim {
+  const input = record(value, path);
+  exactKeys(input, ["who", "what", "placeId", "at", "status"], [], path);
+  return freeze({
+    who: planText(input.who, `${path}.who`),
+    what: planText(input.what, `${path}.what`),
+    placeId: planText(input.placeId, `${path}.placeId`),
+    at: nonNegativeInteger(input.at, `${path}.at`),
+    status: literal(input.status, ["planned", "cancelled", "happened", "missed"], `${path}.status`),
+  });
+}
+
+function decodeBelievedPlan(value: unknown, path: string) {
+  const { tellerId, ...claim } = record(value, path);
+  return freeze({
+    ...decodePlanClaim(claim, path),
+    tellerId: planText(tellerId, `${path}.tellerId`),
+  });
 }
 
 /** A belief ID: `belief:` and a lowercase SHA-256 hex digest. */
@@ -720,6 +757,7 @@ export interface BeliefRevisedPayload {
   readonly proposition: BeliefProposition;
   /** What is believed of the deed; present exactly when the relation is a kind of deed. */
   readonly deed?: BelievedDeed;
+  readonly plan?: PlanClaim & { readonly tellerId: string };
   /** How its holder guessed it; present exactly while nobody told or showed it so. */
   readonly guess?: BeliefGuess;
   /** Basis points, 0 to 10000. For a deed, how sure its holder is that it happened. */
@@ -763,7 +801,15 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary", "evidenceStatus", "deed", "guess", "lastEvidence"],
+    [
+      "consolidationId",
+      "revisionSummary",
+      "evidenceStatus",
+      "deed",
+      "plan",
+      "guess",
+      "lastEvidence",
+    ],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -774,9 +820,14 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const subject = string(proposition.subject, `${path}.proposition.subject`);
   const relation = literal(
     proposition.relation,
-    [...BELIEF_RELATIONS, ...DEED_KINDS],
+    [...BELIEF_RELATIONS, ...DEED_KINDS, "plan"],
     `${path}.proposition.relation`,
   );
+  const plan = optional(input, "plan", decodeBelievedPlan, path);
+  if ((relation === "plan") !== (plan !== undefined))
+    throw new ContractDecodeError(`${path}.plan`, "required exactly for a plan");
+  if (plan !== undefined && !/^plan:[0-9a-f]{64}$/.test(subject))
+    throw new ContractDecodeError(`${path}.proposition.subject`, "expected a plan: ID");
   const deed = optional(input, "deed", decodeBelievedDeed, path);
   if (isDeedKind(relation) !== (deed !== undefined))
     throw new ContractDecodeError(`${path}.deed`, "required exactly for a belief about a deed");
@@ -801,6 +852,13 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  if (
+    plan &&
+    (proposition.object !== provenance.ownerActorId ||
+      (consolidationId === undefined &&
+        (provenance.acquisition !== "testimony" || provenance.epistemic !== "hearsay")))
+  )
+    throw new ContractDecodeError(`${path}.plan`, "expected the listener's testimony belief");
   const guess = optional(input, "guess", decodeBeliefGuess, path);
   // Maintenance carries a guess on under its own provenance.
   if (
@@ -808,7 +866,10 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     (provenance.acquisition === "inference") !== (guess !== undefined)
   )
     throw new ContractDecodeError(`${path}.guess`, "required exactly for an inferred belief");
-  if (guess !== undefined && (deed !== undefined || provenance.epistemic !== "inferred"))
+  if (
+    guess !== undefined &&
+    (deed !== undefined || plan !== undefined || provenance.epistemic !== "inferred")
+  )
     throw new ContractDecodeError(`${path}.guess`, "expected an inferred belief of no deed");
   const lastEvidence = optional(input, "lastEvidence", decodeBeliefLastEvidence, path);
   if (lastEvidence !== undefined && provenance.acquisition !== "consolidation")
@@ -863,6 +924,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       object: string(proposition.object, `${path}.proposition.object`),
     }),
     ...(deed === undefined ? {} : { deed }),
+    ...(plan === undefined ? {} : { plan }),
     ...(guess === undefined ? {} : { guess }),
     confidence,
     status,

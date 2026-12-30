@@ -29,6 +29,7 @@ interface ResidentRound {
   readonly intervalMs: number;
   readonly repeat?: boolean;
   readonly learnFromDrops?: boolean;
+  readonly attendAtConfidence?: number;
   readonly steps: readonly Step[];
 }
 
@@ -108,7 +109,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     const raw = exact(
       entry,
       ["actorId", "startSpaceId", "intervalMs", "steps"],
-      ["repeat", "learnFromDrops"],
+      ["repeat", "learnFromDrops", "attendAtConfidence"],
       at,
       "INVALID_POLICY",
     );
@@ -128,6 +129,13 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       Object.hasOwn(raw, "learnFromDrops") && flag(raw.learnFromDrops, at + ".learnFromDrops");
     if (learnFromDrops && !repeat)
       reading.report("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
+    let attendAtConfidence: number | undefined;
+    if (Object.hasOwn(raw, "attendAtConfidence")) {
+      const field = `${at}.attendAtConfidence`;
+      attendAtConfidence = nonNegativeInteger(raw.attendAtConfidence, field, "INVALID_POLICY");
+      if (attendAtConfidence < 1 || attendAtConfidence > 10000)
+        fail("INVALID_POLICY", field, "expected 1 to 10000 basis points");
+    }
     let room = startSpaceId;
     const items = list(raw.steps, at + ".steps");
     if (!items.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
@@ -163,6 +171,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       intervalMs,
       ...(repeat === undefined ? {} : { repeat }),
       ...(learnFromDrops && { learnFromDrops }),
+      ...(attendAtConfidence !== undefined && { attendAtConfidence }),
       steps,
     };
   }

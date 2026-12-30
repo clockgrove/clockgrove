@@ -20,6 +20,7 @@ import {
   type HeldDeed,
   handlingAudience,
   hearDeed,
+  holdsPlan,
   knownVisitorItem,
   learnDeed,
   relationshipMagnitude,
@@ -119,6 +120,14 @@ export function meetResidents(
     listenerId,
   });
   const testimony = (perception.beliefs ?? DEFAULT_BELIEF_POLICY).testimonyConfidence;
+  const trustIn = (listenerId: string, holderId: string, at: number) => {
+    const tie = ties
+      .get(listenerId)
+      ?.find((edge) => edge.type === "trust" && edge.toActorId === holderId);
+    return tie
+      ? relationshipMagnitude(tie, at, policy)
+      : startingTrust(policy, listenerId, holderId);
+  };
   /** What `listener` would believe once told, or undefined when the telling would add nothing. */
   const learned = (
     holderId: string,
@@ -128,12 +137,7 @@ export function meetResidents(
     if (!deed || !isDeedKind(relation)) return undefined;
     const at = Number(after.state.simulationTime);
     // The same trust the belief fold gives a speaker.
-    const tie = ties
-      .get(listenerId)
-      ?.find((edge) => edge.type === "trust" && edge.toActorId === holderId);
-    const trust = tie
-      ? relationshipMagnitude(tie, at, policy)
-      : startingTrust(policy, listenerId, holderId);
+    const trust = trustIn(listenerId, holderId, at);
     const told = { speakerId: holderId, deedId: subjectId, kind: relation, claim: deed };
     const own = beliefs.get(holderId)?.find((b) => b.proposition.subject === subjectId);
     return learnDeed(
@@ -219,12 +223,63 @@ export function meetResidents(
       }
     }
   }
+  const now = after.state.simulationTime;
+  const reports = new Map(
+    actors.map((id) => [
+      id,
+      new Map(
+        (beliefs.get(id) ?? []).flatMap((b) =>
+          b.plan
+            ? [
+                [
+                  b.proposition.subject,
+                  { status: b.plan.status, confidence: b.confidence },
+                ] as const,
+              ]
+            : [],
+        ),
+      ),
+    ]),
+  );
   for (const holder of actors) {
-    if (!known.get(holder)?.size) continue;
+    if (!known.get(holder)?.size && !reports.get(holder)?.size) continue;
+    const plans = (beliefs.get(holder) ?? [])
+      .filter((b) => b.plan && holdsPlan(b, holder, b.plan, now))
+      .sort((a, b) => (a.beliefId < b.beliefId ? -1 : a.beliefId > b.beliefId ? 1 : 0));
     for (const listener of actors) {
       if (holder === listener || resident(holder)?.spaceId !== resident(listener)?.spaceId)
         continue;
-      for (const { payload } of deedChoices(meeting(holder, listener)).words) {
+      const { words, canTell } = deedChoices(meeting(holder, listener));
+      if (canTell && plans.length) {
+        const trust = trustIn(listener, holder, Number(now));
+        const heard = reports.get(listener)!;
+        for (const belief of plans) {
+          const { tellerId, ...plan } = belief.plan!;
+          if (resident(holder)?.quietFor?.some((id) => id === tellerId)) continue;
+          const subjectId = belief.proposition.subject;
+          const previous = heard.get(subjectId);
+          const confidence = Math.floor((Math.min(testimony, belief.confidence) * trust) / 10000);
+          if (
+            !confidence ||
+            (previous &&
+              (previous.status === plan.status
+                ? previous.confidence >= confidence
+                : previous.status !== "planned"))
+          )
+            continue;
+          if (
+            respond(holder, "social.tell", {
+              schemaVersion: 1,
+              recipientId: listener,
+              subjectId,
+              relation: "plan",
+              plan,
+            })
+          )
+            heard.set(subjectId, { status: plan.status, confidence });
+        }
+      }
+      for (const { payload } of words) {
         const held = learned(holder, listener, payload);
         if (held && respond(holder, "social.tell", payload))
           known.get(listener)!.set(payload.subjectId, held);
