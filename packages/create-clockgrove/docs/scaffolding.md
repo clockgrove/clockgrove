@@ -40,7 +40,7 @@ invokes only the real read-only `estimate`, never creates an executable plan or 
 original settings, and removes that context on success or failure. Configured providers remain
 authoritative. Thus fresh settings can forecast a world budget without a key;
 the combined settings confirmation remains later, and the approved forecast is recomputed there.
-Estimates keep strict add-on loading. The packaged `extensions add`, `look sample` and
+Estimates keep strict add-on loading. Assetgrove 1.8.4 commands such as `extensions add`, `look sample` and
 `bible preview` tolerate a missing add-on, as Assetgrove's own `doctor` does; the settings
 confirmation of `extensions add` is unchanged. The one confirmation of caps and provider limit
 (`settings change`) comes after publication, before the key and the first paid forecast. The ordinary Assetgrove CLI retains every command and exit code. The world also
@@ -100,6 +100,11 @@ Three dependencies have LGPL parts: `@audio/encode-mp3` (LAME, LGPL-2.0-or-later
 Each ships whole, as its own unmodified package in Assetgrove's `node_modules`, loaded as a module and
 replaceable, never bundled into other code. Their notices and licence texts are in the packages
 and in Assetgrove's `THIRD_PARTY_NOTICES.txt`.
+
+The MPL-2.0 packages `@soundtouchjs/core` and its dependency
+`@soundtouchjs/interpolation-strategy-lanczos` also ship whole and unmodified as separate
+modules. Assetgrove's `THIRD_PARTY_NOTICES.txt` includes the full MPL and identifies each
+version and source directory in [SoundTouchJS](https://github.com/cutterbl/SoundTouchJS).
 
 ## Private publishing
 
@@ -260,7 +265,7 @@ the driver's selection and assertions. They do not replace the three authenticat
 claim that a harness saw a picture. The operator reviews native image evidence and both replies
 before recording acceptance, as required by decision `comment:7674771553`.
 
-The pinned Assetgrove release provides its price functions internally but no public prices CLI.
+Assetgrove 1.8.4 lists core default route prices in `settings show --json` under `prices`.
 The additive `assetgrove-prices [--json]` entry bundles Assetgrove's own `defaultRoutePrices` and
 `renderPriceTable` directly; it reads no key and makes no provider request. No copied price logic
 or invented price constants are maintained by the scaffolder. The bundler retains dependency notices.

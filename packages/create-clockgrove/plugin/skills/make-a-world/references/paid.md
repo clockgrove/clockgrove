@@ -1,7 +1,8 @@
 # Before the first paid step, in this exact order
 
 1. **Prices.** Run `assetgrove-prices --json`, the packaged read-only adapter to the pinned
-   Assetgrove price table. Show the relevant route's price per use, its units, assumptions and
+   Assetgrove table of core default routes. Use the listed model for the relevant provider and
+   operation. Show its price per unit, assumptions and
    listing date. Say what a key buys (the requested artwork or sound), what stays free (playing,
    notes, local look measurements and the graybox), and that no spending happens without a
    forecast the person approves, which becomes that step's limit. Do not ask for the key yet.

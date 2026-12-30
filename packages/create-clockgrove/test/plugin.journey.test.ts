@@ -78,6 +78,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const runtimePackages = [
       "jsonc-parser",
       "@audio/encode-mp3",
+      "@soundtouchjs/core",
       "@clockgrove/grovestore",
       "libheif-js",
       "mpg123-decoder",
@@ -89,12 +90,17 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     ];
     expect(assetManifest.bundledDependencies.sort()).toEqual(runtimePackages.sort());
     expect(Object.keys(assetManifest.dependencies).sort()).toEqual(runtimePackages.sort());
-    // The packages with LGPL parts ship whole and unmodified (owner decision on #2110).
+    // Compare the three LGPL packages and both MPL packages with the npm originals.
     const upstream = await realpath(
       path.resolve(import.meta.dirname, "../node_modules/@clockgrove/assetgrove"),
     );
-    for (const name of ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"]) {
-      const published = path.resolve(upstream, "../..", name);
+    const core = "@soundtouchjs/core";
+    const lanczos = "@soundtouchjs/interpolation-strategy-lanczos";
+    for (const name of ["@audio/encode-mp3", "libheif-js", "mpg123-decoder", core, lanczos]) {
+      const parent =
+        name === lanczos ? await realpath(path.resolve(upstream, "../..", core)) : upstream;
+      const published = path.resolve(parent, "../..", name);
+      const installedName = name === lanczos ? path.join(core, "node_modules", name) : name;
       const files = (await readdir(published, { recursive: true, withFileTypes: true }))
         .filter((file) => file.isFile())
         .map((file) => path.relative(published, path.join(file.parentPath, file.name)))
@@ -102,7 +108,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       expect(files).toContain("README.md");
       for (const file of files)
         expect(
-          (await readFile(path.join(assetgrove, "node_modules", name, file))).equals(
+          (await readFile(path.join(assetgrove, "node_modules", installedName, file))).equals(
             await readFile(path.join(published, file)),
           ),
           `${name}/${file}`,
@@ -114,6 +120,11 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "libheif-js@",
       "mpg123-decoder@",
       "LGPL-2.1-only\n",
+      "@soundtouchjs/core@2.1.1 (MPL-2.0)",
+      "@soundtouchjs/interpolation-strategy-lanczos@2.1.1 (MPL-2.0)",
+      "Exhibit B -",
+      "https://github.com/cutterbl/SoundTouchJS (packages/core, version 2.1.1)",
+      "https://github.com/cutterbl/SoundTouchJS (packages/interpolation-strategy-lanczos, version 2.1.1)",
     ])
       expect(notices).toContain(notice);
     const externalImports = JSON.parse(
@@ -121,6 +132,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     );
     expect(externalImports).toEqual([
       "@audio/encode-mp3",
+      "@soundtouchjs/core",
       "jsonc-parser",
       "libheif-js/wasm-bundle.js",
       "mpg123-decoder",

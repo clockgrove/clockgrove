@@ -317,6 +317,9 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
         "npm run check",
       );
       const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
+      expect(
+        run(path.join(world, "node_modules/.bin/assetgrove"), ["--version"], world).trim(),
+      ).toBe("1.8.4");
       const toolchainVersion = await sourceVersion("world-toolchain");
       expect(manifest.dependencies.clockgrove).toBe(toolchainVersion);
       expect(manifest.clockgrove).toMatchObject({
@@ -340,7 +343,7 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       );
       expect(run("git", ["status", "--porcelain"], world).trim()).toBe("");
       expect(run("git", ["ls-files", ".clockgrove"], world).trim().split("\n")).toEqual([
-        ".clockgrove/assetgrove-1.3.0.tgz",
+        ".clockgrove/assetgrove-1.8.4.tgz",
         ".clockgrove/assetgrove-key-recipe.json",
         ".clockgrove/browser.mjs",
         ".clockgrove/check.mjs",
