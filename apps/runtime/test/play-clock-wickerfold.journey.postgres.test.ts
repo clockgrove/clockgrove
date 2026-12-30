@@ -120,6 +120,8 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
             .replaceAll(caseId!, "the case")
             // How long a model took to answer is the test machine's time, not the world's.
             .replace(/"latencyMs": \d+/gu, "")
+            // A private world draws its own weather and chance.
+            .replace(/"randomState", \["string", "(?:[^"\\]|\\.)*"\]/gu, "")
             .split("\n")
             .map((line) =>
               line
