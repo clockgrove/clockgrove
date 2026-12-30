@@ -3,9 +3,8 @@
 // test-claim: The installed world tells an away player who owes sealed orders after quiet hours in under ten real seconds.
 // test-reason: The CLI, workerd alarms, PostgreSQL and the signed storyteller webhook must share a clock.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -19,26 +18,20 @@ import { installRuntime } from "./installed-runtime.js";
 
 const origin = "https://teller.example";
 const url = origin + "/news";
-const signingKey = `whsec_${randomBytes(32).toString("base64")}`;
 const minute = 60_000;
 
 // Give the installed Miniflare an offline HTTPS recipient. The SDK answers the
 // subscription challenge and checks the signature on the Worker's real POST.
 const recipient = `
   import { createRequire } from "node:module";
-  import { appendFile } from "node:fs/promises";
-  import { EventsClientExtension } from "${import.meta.resolve("@modelcontextprotocol/client/ext/events")}";
+  import { once } from "node:events";
   const require = createRequire(createRequire(import.meta.url).resolve("wrangler/package.json"));
   const mf = require("miniflare");
-  const feed = new EventsClientExtension({ webhook: {url: "${url}", secretProvider: () => "${signingKey}"} });
-  const handle = feed.createWebhookHandler();
   const outboundService = async request => {
     if (request.url !== "${url}") throw new Error("Unexpected destination");
-    const body = await request.text();
-    const response = await handle(new Request(request.url, { method: request.method, headers: [...request.headers], body }));
-    if (response.ok && JSON.parse(body).name === "visitor.news")
-      await appendFile("received", body + "\\n");
-    return response;
+    process.send({ headers: [...request.headers], body: await request.text() });
+    const [reply] = await once(process, "message");
+    return new Response(reply.body || null, { status: reply.status, headers: reply.headers });
   };
   require.cache[require.resolve("miniflare")].exports = {
     ...mf,
@@ -60,8 +53,6 @@ it("delivers an away reminder to the player who still owes orders", async () => 
     })),
   );
   await writeFile(join(cwd, "recipient.mjs"), recipient);
-  await writeFile(join(cwd, "received"), "");
-  const posts = () => readFile(join(cwd, "received"), "utf8");
   const world = spawn(
     process.execPath,
     [
@@ -78,14 +69,25 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       "--client-origin",
       origin,
     ],
-    { cwd, env },
+    { cwd, env, stdio: ["pipe", "pipe", "pipe", "ipc"] },
   );
   const closed = once(world, "close");
   let errors = "";
   world.stderr.setEncoding("utf8").on("data", (chunk) => {
     errors += chunk;
   });
-  const feed = new EventsClientExtension({ webhook: { url, secretProvider: () => signingKey } });
+  const feed = new EventsClientExtension({ webhook: { url } });
+  const handle = feed.createWebhookHandler();
+  const posts: unknown[] = [];
+  world.on("message", async ({ headers, body }: { headers: [string, string][]; body: string }) => {
+    const response = await handle(new Request(url, { method: "POST", headers, body }));
+    if (response.ok && JSON.parse(body).name === "visitor.news") posts.push(JSON.parse(body));
+    world.send({
+      status: response.status,
+      headers: [...response.headers],
+      body: await response.text(),
+    });
+  });
   const client = new Client(
     { name: "teller", version: "1.0.0" },
     {
@@ -148,13 +150,15 @@ it("delivers an away reminder to the player who still owes orders", async () => 
     const before = Date.now();
     const night = await advance(20);
     expect(night).toBeGreaterThanOrEqual(before + 20 * minute);
-    expect(await posts()).toBe("");
+    expect(posts).toEqual([]);
     const morning = await advance(15);
     expect(morning).toBeGreaterThanOrEqual(night + 15 * minute);
-    expect(JSON.parse((await posts()) || "null"), errors).toMatchObject({
-      name: "visitor.news",
-      data: { handle: expect.stringMatching(/^sub_/u) },
-    });
+    expect(posts, errors).toMatchObject([
+      {
+        name: "visitor.news",
+        data: { handle: expect.stringMatching(/^sub_/u) },
+      },
+    ]);
     expect(performance.now() - start).toBeLessThan(10_000);
   } finally {
     await client.close();
