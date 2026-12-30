@@ -12,6 +12,8 @@ import { runRead } from "../audited-reads.js";
 import { type RouteGroup, route } from "../group.js";
 import { jsonResponse, readBoundedText, readMetadata } from "../requests.js";
 
+import { authorizeVisitor } from "../visitor-read.js";
+
 declare module "../group.js" {
   interface RouteBindings {
     livingReport?(
@@ -31,7 +33,7 @@ export const modelsRoutes: RouteGroup<"models"> = {
     route({
       path: REPORT_ROUTE,
       logs: "runtime_action_answered",
-      right: { grant: "runtime:world-command", access: "command" },
+      right: { grant: "runtime:world-command", access: "command", watchers: true },
       async handle(server, request, note, right) {
         try {
           let input!: ReturnType<typeof decodeLivingReport>;
@@ -43,12 +45,7 @@ export const modelsRoutes: RouteGroup<"models"> = {
           });
           const metadata = readMetadata(identified.correlationHeader);
           note.ids = { ...input.scope, ...metadata };
-          const context = await server.authenticator.authorize(
-            identified,
-            metadata,
-            right.grant,
-            right.access,
-          );
+          const context = await authorizeVisitor(server, identified, metadata, right);
           note.authorization = "authorized";
           const unsafe = server.freeTextSafety(context, note);
           if (unsafe) return unsafe;
@@ -59,7 +56,7 @@ export const modelsRoutes: RouteGroup<"models"> = {
             note,
           );
           if (sensitive) return sensitive;
-          if (input.report.words !== undefined) {
+          if ("words" in input.report && input.report.words !== undefined) {
             const held = await server.personalDetails(
               [input.report.words],
               input.scope,

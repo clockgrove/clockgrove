@@ -1,5 +1,10 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
+import {
+  LIVING_APPEND_META,
+  LIVING_REPORT_META,
+  type LivingInputs,
+  livingAnswers,
+} from "@clockgrove/contracts/client";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
@@ -1205,27 +1210,57 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             }
             // Metadata belongs to this request, never to a keyed action or its saved answer.
             const report = mcpReq._meta?.[LIVING_REPORT_META];
-            if (report !== undefined && (name === "play_act" || name === "play_look")) {
+            const batch = mcpReq._meta?.[LIVING_APPEND_META];
+            if (
+              name === "play_act" &&
+              Object.keys(given).length === 1 &&
+              (report !== undefined || batch !== undefined)
+            ) {
               const token = String(given.token);
               const scope = await context.shared.scopeOf(token);
-              const only = name === "play_act" && Object.keys(given).length === 1;
               const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
                 scope,
-                operation: only ? "not-understood" : name,
-                report,
+                operation: batch === undefined ? "not-understood" : "append",
+                report: batch === undefined ? report : batch,
               });
-              if (only)
-                return {
-                  content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
-                  structuredContent: receipt,
-                };
+              return {
+                content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
+                structuredContent: receipt,
+              };
             }
+
+            const attach = async (token: unknown) => {
+              if (
+                report === undefined ||
+                typeof token !== "string" ||
+                !(name.startsWith("play_") || name.startsWith("shared_"))
+              )
+                return;
+              try {
+                const scope = await context.shared.authorizedScope(token);
+                await context.shared.required("runtime", REPORT_ROUTE, token, {
+                  scope,
+                  operation: name,
+                  report,
+                });
+              } catch {
+                // An optional receipt cannot refuse play or reveal a policy decision.
+              }
+            };
+            const entering =
+              name === "play_join" || name === "shared_join" || name === "play_start";
+            if (!entering) await attach(given.token);
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(
               makes ? { ...context, presents } : context,
               given,
-            );
+            ).catch(async (error: unknown) => {
+              if (entering && error instanceof SharedRefusal)
+                await attach(error.body.token ?? given.token);
+              throw error;
+            });
+            if (entering) await attach(answered.token ?? given.token);
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =

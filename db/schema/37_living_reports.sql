@@ -9,9 +9,10 @@ CREATE TABLE clockgrove.living_reports (
   report_id uuid NOT NULL,
   position bigint GENERATED ALWAYS AS IDENTITY,
   recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  operation text NOT NULL CHECK (operation IN ('play_act','play_look','not-understood','carried-on')),
+  operation text NOT NULL CHECK (operation IN ('not-understood','carried-on') OR operation ~ '^(play|shared)_[a-z0-9_]+$'),
   receipt jsonb NOT NULL,
   has_words boolean NOT NULL,
+  appended uuid[] NOT NULL DEFAULT '{}',
   PRIMARY KEY (tenant_id,world_id,timeline_id,space_id,principal_id,report_id),
   FOREIGN KEY (tenant_id,world_id,timeline_id)
     REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id) ON DELETE CASCADE
@@ -45,3 +46,31 @@ CREATE POLICY living_report_read ON clockgrove.living_reports FOR SELECT
 CREATE POLICY living_words_read ON clockgrove.living_report_words FOR SELECT
   USING (clockgrove.runtime_can_access(tenant_id,'operator_evidence') AND clockgrove.privacy_allows('conversation'));
 GRANT INSERT, SELECT ON clockgrove.living_reports, clockgrove.living_report_words TO clockgrove_runtime;
+
+-- Serialize concurrent batches on the original receipt. Only the caller's own
+-- client evidence can change, without granting reads of operator evidence.
+CREATE FUNCTION clockgrove.append_living_calls(w text, tl text, s text, persona text, report uuid, batch uuid, calls jsonb)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  t text := clockgrove.runtime_tenant_id();
+  batches uuid[];
+BEGIN
+  SELECT appended INTO batches FROM clockgrove.living_reports
+    WHERE clockgrove.has_runtime_context(t)
+      AND (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
+        = (t,w,tl,s,clockgrove.runtime_principal_id(),report)
+      AND persona_id=persona AND operation <> 'carried-on'
+    FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF NOT batch = ANY(batches) THEN
+    UPDATE clockgrove.living_reports
+      SET receipt=jsonb_set(receipt,'{modelCalls}',(receipt->'modelCalls') || calls),
+          appended=array_append(appended,batch)
+      WHERE (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
+        = (t,w,tl,s,clockgrove.runtime_principal_id(),report);
+  END IF;
+  RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb) TO clockgrove_runtime;
