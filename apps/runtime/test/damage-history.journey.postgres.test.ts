@@ -190,7 +190,8 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         tool: toolId,
       });
       expect((await history(starter.token, chest)).changes).toEqual([
-        ...fallen.changes,
+        { ...fallen.changes[0], thing: chest },
+        ...fallen.changes.slice(1),
         expect.objectContaining({ thing: chest, after: desk, to: "fallen" }),
       ]);
       expect((await history(token, board)).changes.at(-1)).toMatchObject({
