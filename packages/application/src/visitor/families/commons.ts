@@ -5,7 +5,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { roomMatches } from "../names.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
 declare module "../family.js" {
@@ -111,7 +111,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
-  offers({ act, policy, state, people, personaId, spaceId }) {
+  offers: offersFrom(({ act, policy, state, people, personaId, spaceId }) => {
     const rules = policy.commons;
     if (!rules) return [];
     const roles = act.request.authorityDecision.inputs.roles.map(String);
@@ -277,7 +277,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ),
       ),
     ];
-  },
+  }),
   // A room given up is read whole from anywhere: one something lies in does not clear.
   reads({ payload }, place) {
     const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;

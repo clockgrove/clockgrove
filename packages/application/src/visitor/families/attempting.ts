@@ -48,6 +48,7 @@ import { afterSupportChange, settlingGone } from "../mobility.js";
 import { missingRequirement } from "../needs.js";
 import {
   type Named,
+  offersFrom,
   type VisitorOffer,
   type VisitorScene,
   visitorScene,
@@ -877,7 +878,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     return joined({ referee, ...confirmation });
   },
   // Its own strikes and finds are ruled by this step itself, beside the acts the others offer.
-  offers: () => [],
+  offers: offersFrom(() => []),
   run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
     const action = named.action ?? act.referee?.words?.held;

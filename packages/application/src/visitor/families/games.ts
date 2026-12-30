@@ -36,7 +36,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { frameOf } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { rememberPlacement } from "../transitions.js";
@@ -119,7 +119,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
     if (!commons || (schema && !schema.safeParse(payload.action).success)) return undefined;
     return joined({ commons });
   },
-  offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
+  offers: offersFrom(({ act, policy: { games: declared = [] }, state, people, personaId }) => {
     const player = playerOf(act);
     const open = (
       action: Exclude<GameAction, { kind: "game-account" | "game-orders" }>,
@@ -190,7 +190,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
         ];
       }),
     ];
-  },
+  }),
   reads({ payload }, { policy }) {
     // Admission may relocate a player's inventory and whole stocks from other rooms.
     const kind = isRecord(payload.action) && payload.action.kind;

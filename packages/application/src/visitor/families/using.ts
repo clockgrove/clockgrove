@@ -20,7 +20,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { type Work, work } from "../handling.js";
 import { afterSupportChange, guardedPickup, settlingGone } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { heldSkillTarget } from "../skill.js";
 import { tooTired, worked } from "../working.js";
@@ -161,7 +161,7 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
-  offers: ({ act, things, words }) => [
+  offers: offersFrom(({ act, things, words }) => [
     ...things.flatMap(({ id, name, entity, loose, held }) => {
       if (entity.spaceId !== act.spaceId) return [];
       const available = loose && !held && !entity.heldBy;
@@ -197,7 +197,7 @@ export const usingFamily: VisitorFamily<"using"> = {
       const words = `tear up ${name} for good`;
       return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
     }),
-  ],
+  ]),
   reads: ({ payload }, { world }) =>
     world.structure ? undefined : { named: textsIn(payload), localVisitors: true },
   run(act, decided) {

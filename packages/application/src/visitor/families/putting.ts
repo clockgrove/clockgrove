@@ -7,7 +7,7 @@ import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
-import { type Named, offer } from "../offers.js";
+import { type Named, offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -49,7 +49,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     const action = decodePutting(payload.action);
     return action && joined({ action });
   },
-  offers({ things, policy: { mobility }, act }) {
+  offers: offersFrom(({ things, policy: { mobility }, act }) => {
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const put = (kind: PuttingAction["kind"], thing: Named, container: Named) =>
       offer(
@@ -76,7 +76,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
           })
         : [],
     );
-  },
+  }),
 
   // A lost support can affect another room.
   reads({ payload }, { world, policy }) {

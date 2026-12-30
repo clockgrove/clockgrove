@@ -11,7 +11,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused, withPerceptions } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -93,7 +93,7 @@ export const playingFamily: VisitorFamily<"playing"> = {
       ? joined({ play: { target } })
       : undefined;
   },
-  offers: ({ things }) =>
+  offers: offersFrom(({ things }) =>
     things.flatMap(({ id, name, item, entity }) =>
       item.media && !entity.useCondition?.broken
         ? [
@@ -106,6 +106,7 @@ export const playingFamily: VisitorFamily<"playing"> = {
           ]
         : [],
     ),
+  ),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { play }) {
     const { state, spaceId, commandId } = act;

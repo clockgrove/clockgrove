@@ -17,7 +17,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap } from "../mobility.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 import { atRecordedTime } from "../recorded.js";
@@ -117,7 +117,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     );
     return stall && joined({ stall });
   },
-  offers({ act, things, behavior, state, personaId }) {
+  offers: offersFrom(({ act, things, behavior, state, personaId }) => {
     if (!behavior.shops) return [];
     const { money } = behavior.shops;
     const offers: VisitorOffer[] = [];
@@ -250,7 +250,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
         }
     }
     return offers;
-  },
+  }),
   run: (act, { stall }) =>
     recordFact(act, decide(act, stall), {
       perceive: stall.kind === "shop-buy" || stall.kind === "shop-sell",

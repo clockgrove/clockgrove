@@ -47,7 +47,7 @@ import {
 } from "../mobility.js";
 import { exitDestinations, exitMatches } from "../names.js";
 
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
@@ -260,7 +260,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: ({ exits }) => [
+  offers: offersFrom(({ exits }) => [
     ...exits.map(({ name, description }) =>
       offer(
         { kind: "move", exit: name },
@@ -277,7 +277,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       VISITOR_LEAVE,
       {},
     ),
-  ],
+  ]),
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

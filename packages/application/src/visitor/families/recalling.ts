@@ -15,7 +15,7 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { exchange } from "../handling.js";
 import { handsMap } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -42,7 +42,7 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
       return joined({ recall: action.objectId });
     return undefined;
   },
-  offers({ act, state }) {
+  offers: offersFrom(({ act, state }) => {
     return recallChoices(handsMap(act.installed), state, act).map(({ item, id }) => {
       const action = { kind: "recall", objectId: id };
       return {
@@ -50,7 +50,7 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
         elsewhere: { id, name: item.name },
       };
     });
-  },
+  }),
   run(act, { recall }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;

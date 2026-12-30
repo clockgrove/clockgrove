@@ -16,7 +16,7 @@ import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { residentHearing } from "../senses.js";
@@ -76,7 +76,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   perceived: true,
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ sense: decodeSense(payload.action) }) : undefined,
-  offers: ({ things, act }) => [
+  offers: offersFrom(({ perceived: things, act }) => [
     offer({ kind: "listen" }, "listen here for something hidden", VISITOR_SENSE, {
       action: { kind: "listen" },
     }),
@@ -102,7 +102,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
           { action: { kind, target: id } },
         );
       }),
-  ],
+  ]),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   facts: {
     // Rule replay is given the position alone of what a visitor found: no rule may know it.
