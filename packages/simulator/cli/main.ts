@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { type CommandTable, parseArguments } from "./args.js";
+import { type CommandTable, runCommand } from "./args.js";
 import { COMMANDS } from "./commands/index.js";
 import {
   EXIT_CODES,
@@ -7,7 +7,6 @@ import {
   type HostRuntime,
   INTERNAL_DEFECT_EXIT_CODE,
   type Observations,
-  type Outcome,
 } from "./envelope.js";
 
 export interface Streams {
@@ -39,11 +38,9 @@ export async function runCli(
 ): Promise<number> {
   const startedAt = performance.now();
   try {
-    const parsed = parseArguments(argv, commands);
-    const outcome: Outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
-    streams.stdout(
-      encodeEnvelope(argv.slice(0, 2).join(" "), outcome, observe(startedAt, outcome.observed)),
-    );
+    const command = argv.slice(0, 2).join(" ");
+    const outcome = await runCommand(argv, commands);
+    streams.stdout(encodeEnvelope(command, outcome, observe(startedAt, outcome.observed)));
     return EXIT_CODES[outcome.status];
   } catch (error) {
     streams.stderr(

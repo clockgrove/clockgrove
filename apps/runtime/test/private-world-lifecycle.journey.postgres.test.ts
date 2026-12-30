@@ -2,13 +2,30 @@
 // test-seconds: 15
 // test-claim: At the limit a keeper can replace a world with everyone's consent or release it for expiry.
 //   Expiry removes its keyed answers and unused passes, preserving another world’s pass.
+//   The local Worker expires idle guests' worlds and startup refuses a retired media desk key.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { runLocalWorld } from "../local/world.js";
 import { adminSql } from "./admin-sql.js";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, playground } from "./guest-shared-world.js";
+
+it("refuses the retired media desk signing key before starting a local world", async () => {
+  vi.stubEnv("MEDIA_DESK_SIGNING_JWK", "unused-desk-key");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  await expect(
+    runLocalWorld(
+      { pack: playground, port: 0, sessionMs: 60_000 },
+      () => expect.unreachable(),
+      Promise.resolve(),
+      "",
+    ),
+  ).rejects.toThrow("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
+});
 
 it("starts afresh with friends' consent and gives the place back to the keeper", async () => {
   const start = await guestWorlds(onTestFinished);
@@ -137,11 +154,31 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
     (await call("play_start", { ...release, confirmation: warning.confirmation })).value.status,
   ).toBe("given-up");
   expect((await call("play_start", retry)).value.error).toBe("change-refused");
-  expect((await call("play_start", { token: fresh.token })).error).toBe(false);
+  const next = await call("play_start", { token: fresh.token });
+  expect(next.error).toBe(false);
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
   expect(
     await sql(
       `SELECT count(*) FROM clockgrove.worlds WHERE world_id IN ('${privateWorldId}','${fresh.world.worldId}')`,
     ),
   ).toBe("0");
+
+  const idle = next.value.world.worldId;
+  const idlePass = (await call("make_pass", { token: next.value.token })).value.pass;
+  expect(idlePass).toBeTruthy();
+  const remaining = () => sql(`SELECT count(*) FROM clockgrove.worlds WHERE world_id='${idle}'`);
+  // Age the immutable decisions too. An allowed act later than played_at renews the world.
+  const age = (days: number) =>
+    sql(`SET session_replication_role = replica;
+      UPDATE clockgrove.authority_decisions SET decided_at = now() - interval '${days} days' WHERE world_id = '${idle}';
+      UPDATE clockgrove_birth.kept_worlds SET played_at = now() - interval '${days} days' WHERE world_id = '${idle}'`);
+  await age(13);
+  await fixture!.scheduled();
+  expect(await remaining()).toBe("1");
+  expect(retained()).toEqual({ answers: 0, passes: 1 });
+  await age(15);
+  await fixture!.scheduled();
+  expect(await remaining()).toBe("0");
+  expect(retained()).toEqual({ answers: 0, passes: 0 });
+  expect((await call("use_pass", { pass: idlePass })).value.error).toBe("pass-refused");
 });

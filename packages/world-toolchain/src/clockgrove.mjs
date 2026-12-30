@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
-import { parseArguments } from "../../simulator/cli/args.ts";
+import { runCommand } from "../../simulator/cli/args.ts";
 import { EXIT_CODES, encodeEnvelope, failed, succeed } from "../../simulator/cli/envelope.ts";
 
 const args = process.argv.slice(2);
@@ -12,6 +12,16 @@ if (args[0] === "media") {
     await media(args.slice(1));
   } catch (error) {
     console.error("clockgrove media:", error.message);
+    if (error.code?.startsWith("ERR_PARSE_ARGS_")) {
+      console.error(
+        args[1] === "scenes"
+          ? "Usage: clockgrove media scenes --limit-microusd N [--pack DIR] [--media-file FILE] [--repaint KEY] [--referee-script FILE]"
+          : `Usage: clockgrove media draw|sound PLACE [--pack DIR] [--media-file FILE] [--out FILE]
+       clockgrove media paint PLACE --limit-microusd N [--pack DIR] [--media-file FILE] [--out FILE]
+       clockgrove media line WORDS --limit-microusd N [--voice NAME] [--out FILE]
+       clockgrove media check FILE [--limit-microusd N] [--allow-unmatched-photos]`,
+      );
+    }
     process.exitCode = 1;
   }
 } else if (args[0] === "world" && args[1] === "playtest") {
@@ -30,8 +40,7 @@ if (args[0] === "media") {
           : args[0] === "world"
             ? await worldCommands()
             : new Map();
-    const parsed = parseArguments(args, commands);
-    const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
+    const outcome = await runCommand(args, commands);
     process.stdout.write(
       encodeEnvelope(args.slice(0, 2).join(" "), outcome, {
         runtime: `node/${process.version}`,

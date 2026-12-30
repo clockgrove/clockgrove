@@ -91,7 +91,7 @@ function isolated(value: unknown, ancestors = new Set<object>()): unknown {
   return result;
 }
 
-function references(brief: unknown): Refusal[] {
+function semanticErrors(brief: unknown): Refusal[] {
   const errors: Refusal[] = [];
   if (!object(brief)) return errors;
   const seen = new Set<string>();
@@ -134,9 +134,12 @@ function references(brief: unknown): Refusal[] {
       check(quest.wakes, actors, `quest[${index}].wakes`, "actor");
       check(quest.cues, landmarks, `quest[${index}].cues`, "landmark");
     }
+  const destinations = new Map<string, string>();
   if (Array.isArray(brief.confrontations)) {
     const ids = new Set<string>();
     const reference = (id: unknown, declaredIds: Set<string>, path: string, kind: string) => {
+      if (typeof id === "string" && kind === "landmark" && !destinations.has(id))
+        destinations.set(id, path);
       if (typeof id === "string" && id.length && !declaredIds.has(id))
         errors.push({
           code: "BRIEF_UNKNOWN_REFERENCE",
@@ -167,7 +170,69 @@ function references(brief: unknown): Refusal[] {
       }
     }
   }
-  return errors;
+  return [...errors, ...geometryErrors(brief, destinations)];
+}
+
+function geometryErrors(
+  brief: Record<string, unknown>,
+  destinations: Map<string, string>,
+): Refusal[] {
+  const errors: Refusal[] = [];
+  if (!object(brief.view)) return errors;
+  const { dimension, camera, size } = brief.view;
+  const axes = dimension === "2d" ? 2 : dimension === "3d" ? 3 : undefined;
+  if (camera === "side-on" && dimension === "3d")
+    errors.push({
+      code: "BRIEF_VIEW_DIMENSION",
+      path: "view.dimension",
+      message: "side-on requires a 2d view",
+    });
+  if (!Array.isArray(brief.landmarks)) return errors;
+  const width = size === undefined ? 100 : Array.isArray(size) ? size[0] : undefined;
+  const coordinates = new Map<string, bigint[]>();
+  for (const [index, landmark] of brief.landmarks.entries()) {
+    if (!object(landmark)) continue;
+    const id = landmark.id === undefined ? `landmark-${index + 1}` : landmark.id;
+    const at = landmark.at === undefined ? Array<number>(axes ?? 2).fill(0) : landmark.at;
+    if (!Array.isArray(at)) continue;
+    if (axes && at.length === axes && at.every(Number.isSafeInteger) && typeof id === "string")
+      coordinates.set(id, at.map(BigInt));
+    if (camera !== "side-on") continue;
+    const path = `landmarks[${index}].at`;
+    const label = typeof id === "string" ? id : String(index + 1);
+    if (Number.isSafeInteger(at[1]) && at[1] !== 0)
+      errors.push({
+        code: "BRIEF_OFF_GROUND",
+        path,
+        message: `landmark ${label} must stand on the side-on ground line y=0`,
+      });
+    if (
+      Number.isSafeInteger(at[0]) &&
+      (at[0] < 0 || (Number.isSafeInteger(width) && at[0] >= width))
+    )
+      errors.push({
+        code: "BRIEF_OUT_OF_BOUNDS",
+        path,
+        message: `landmark ${label} and its one-unit collider must fit within the side-on width`,
+      });
+  }
+  if (!axes) return errors;
+  const places = [{ id: "origin", at: Array<bigint>(axes).fill(0n) }];
+  const travelErrors: Refusal[] = [];
+  for (const [id, path] of destinations) {
+    const at = coordinates.get(id);
+    if (!at) continue;
+    // At the generated travel speed (1000 units/s), units equal elapsed milliseconds.
+    for (const place of places)
+      if (distanceFloor(place.at, at) > BRIEF_DECISION_INTERVAL_MS)
+        travelErrors.push({
+          code: "BRIEF_CONFRONTATION_DISTANCE",
+          path,
+          message: `confrontation travel from ${place.id} to ${id} exceeds ${BRIEF_DECISION_INTERVAL_MS} units (one decision interval at 1000 units/second)`,
+        });
+    places.push({ id, at });
+  }
+  return [...travelErrors, ...errors];
 }
 
 export const checkBrief: CommandSpec = {
@@ -202,7 +267,7 @@ export const checkBrief: CommandSpec = {
       }
       // Ajv applies property defaults after conditional subschemas; recheck the effective target.
       validate(brief);
-      const referenceErrors = references(brief);
+      const semantic = semanticErrors(brief);
       if (!validate(brief)) {
         const errors: Refusal[] = (validate.errors ?? [])
           .filter((error) => !(error.instancePath === "/target" && error.keyword === "if"))
@@ -214,11 +279,10 @@ export const checkBrief: CommandSpec = {
                 ? "in-page hosting is incompatible with the unity engine"
                 : (error.message ?? "invalid field"),
           }));
-        errors.push(...referenceErrors);
+        errors.push(...semantic);
         return failed(errors[0] ?? null, { errors });
       }
-      if (referenceErrors.length)
-        return failed(referenceErrors[0] ?? null, { errors: referenceErrors });
+      if (semantic.length) return failed(semantic[0] ?? null, { errors: semantic });
       const named: NamedBrief = {
         ...brief,
         actors: brief.actors.map((actor, index) => ({
@@ -233,65 +297,6 @@ export const checkBrief: CommandSpec = {
       const dimensions = brief.view.dimension === "2d" ? 2 : 3;
       named.view.size ??= Array<number>(dimensions).fill(100);
       for (const landmark of named.landmarks) landmark.at ??= Array<number>(dimensions).fill(0);
-      const places = [{ id: "origin", at: Array<bigint>(dimensions).fill(0n) }];
-      const destinations = new Set<string>();
-      for (const [index, encounter] of (named.confrontations ?? []).entries()) {
-        const references: readonly (readonly [string, string])[] = [
-          [encounter.at, `confrontations[${index}].at`],
-          ...(["win", "lose"] as const).flatMap((outcome) =>
-            (["playerTo", "residentTo"] as const).map(
-              (field) =>
-                [
-                  encounter.outcomes[outcome][field],
-                  `confrontations[${index}].outcomes.${outcome}.${field}`,
-                ] as const,
-            ),
-          ),
-        ];
-        for (const [id, path] of references) {
-          if (destinations.has(id)) continue;
-          destinations.add(id);
-          const landmark = named.landmarks.find((place) => place.id === id)!;
-          const at = landmark.at!.map(BigInt);
-          // At the generated travel speed (1000 units/s), units equal elapsed milliseconds.
-          const unreachable = places.find(
-            (place) => distanceFloor(place.at, at) > BRIEF_DECISION_INTERVAL_MS,
-          );
-          if (unreachable) {
-            const refusal = {
-              code: "BRIEF_CONFRONTATION_DISTANCE",
-              path,
-              message: `confrontation travel from ${unreachable.id} to ${id} exceeds ${BRIEF_DECISION_INTERVAL_MS} units (one decision interval at 1000 units/second)`,
-            };
-            return failed(refusal, { errors: [refusal] });
-          }
-          places.push({ id, at });
-        }
-      }
-      if (named.view.camera === "side-on") {
-        const errors: Refusal[] = [];
-        if (named.view.dimension !== "2d")
-          errors.push({
-            code: "BRIEF_VIEW_DIMENSION",
-            path: "view.dimension",
-            message: "side-on requires a 2d view",
-          });
-        for (const [index, landmark] of named.landmarks.entries()) {
-          if (landmark.at![1] !== 0)
-            errors.push({
-              code: "BRIEF_OFF_GROUND",
-              path: `landmarks[${index}].at`,
-              message: `landmark ${landmark.id} must stand on the side-on ground line y=0`,
-            });
-          if (landmark.at![0]! < 0 || landmark.at![0]! + 1 > named.view.size![0]!)
-            errors.push({
-              code: "BRIEF_OUT_OF_BOUNDS",
-              path: `landmarks[${index}].at`,
-              message: `landmark ${landmark.id} and its one-unit collider must fit within the side-on width`,
-            });
-        }
-        if (errors.length) return failed(errors[0] ?? null, { errors });
-      }
       return succeed({ brief: named });
     }),
 };

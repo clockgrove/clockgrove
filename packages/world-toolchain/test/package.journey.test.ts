@@ -21,6 +21,29 @@ import {
 import { writePrivateLighthouse } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { installToolchain } from "./installed-runtime.js";
 
+it("shows command usage for rejected create, publish and media options", async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), "author-options-"));
+  try {
+    await installToolchain(cwd);
+    const create = path.resolve(import.meta.dirname, "../../create-clockgrove/src/cli.mjs");
+    const cli = path.join(cwd, "node_modules/.bin/clockgrove");
+    for (const [bin, args, usage] of [
+      [create, ["--repo", "x"], "create-clockgrove --brief <file>"],
+      [create, ["publish", "--repo", "x"], "create-clockgrove publish --github <owner>/<name>"],
+      [cli, ["media", "draw", "Gallery", "--repo"], "clockgrove media draw|sound PLACE"],
+      [cli, ["media", "scenes", "--repo"], "clockgrove media scenes --limit-microusd N"],
+    ] as const) {
+      const result = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: "utf8" });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Unknown option '--repo'");
+      expect.soft(result.stderr).toContain(`Usage: ${usage}`);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "toolchain-consumer-"));
   const root = path.resolve(import.meta.dirname, "../../..");

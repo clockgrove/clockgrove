@@ -445,6 +445,8 @@ export async function runLocalWorld(
   stop: Promise<void>,
   gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
 ): Promise<void> {
+  if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
+    throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
   const key = gatewayKey?.trim();
   const recorded = options.refereeScript && scriptedReferee(options.refereeScript);
   const cap = options.spendCapMicrousd;
