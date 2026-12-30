@@ -132,7 +132,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   source from a [world brief](world-brief.md#generate-a-playable-pack), including a pinned genesis,
   scripted quest scenario and its conformance reference. Validation and field paths match `brief check`.
   Existing directories remain unchanged (exit 2). No media generation or paid calls.
-- [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) checks living winnability before saving text worlds.
+- [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) plays a guest turn in a world without games or checks each game for a win before saving.
 - [`pack winnability --pack <dir> [--game <id>] [--max-positions <n>]`](../../world-toolchain/docs/distribution.md#checking-a-living-game)
   checks a living [game](../../../docs/world-and-play.md#game). Use `pack winnability-worst-case` with the same options to require a forced win.
   Name the game when the pack declares more than one.

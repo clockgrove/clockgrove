@@ -81,7 +81,7 @@ export async function checkLivingTypes(client: Client, initial: InitialLook, end
     const status: string | undefined = look.acts?.[0]?.status;
     const deadline: string | undefined = look.claims?.[0]?.lapsesAt;
     const sound: string | undefined = look.heard?.[0]?.sound;
-    const light: "lantern" | "dark" | "daylight" | undefined = look.light;
+    const light: "illuminated" | "dark" | "ambient" | undefined = look.light;
     type Registered = ${actionUnion(schema.oneOf)};
     type Action = NonNullable<Parameters<typeof play.act>[1]["action"]>;
     type Equal<A,B> = (<T>()=>T extends A ? 1 : 2) extends (<T>()=>T extends B ? 1 : 2) ? true : false;

@@ -1,11 +1,12 @@
 // package-export: *
-import { isCharacter, type WorldState } from "@clockgrove/domain";
+import { isCharacter, ownerOf, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
+import { visiblePlayerFacts } from "./player-care.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
@@ -18,6 +19,8 @@ import {
   visitorItemById,
   visitorItemsOf,
 } from "./things.js";
+import { placeLightWords, visiblePlace } from "./visible-place.js";
+import { visibleThings, visibleTraits } from "./visible-things.js";
 
 type Room = Extract<ReturnType<typeof lookAsVisitor>, { ok: true }>;
 type Thing = Room["entities"][number] & {
@@ -27,7 +30,9 @@ type Thing = Room["entities"][number] & {
 export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: {
-    light: "dark" | "lantern" | "daylight";
+    light: "dark" | "illuminated" | "ambient";
+    visibleFacts?: ReturnType<typeof visibleThings>;
+    lightWords?: string;
     burning?: readonly string[];
     lightLeft?: Pick<Thing, "id" | "name" | "proper" | "article"> & {
       left: number;
@@ -71,8 +76,8 @@ export function livingLook(read: Read): LivingScene {
   const light = !visible
     ? "dark"
     : visitorSpace(policy, base.spaceId)?.dark
-      ? "lantern"
-      : "daylight";
+      ? "illuminated"
+      : "ambient";
 
   const burning = new Set<string>(observer.senses.burning);
   const inView = visitorInView(policy, { state, possessions }, observer, base.spaceId)!;
@@ -143,6 +148,8 @@ export function livingLook(read: Read): LivingScene {
       if (
         individual &&
         item.light &&
+        !seen.carriedOpenly &&
+        !anotherOwner(policy, state, id, observer) &&
         fuel?.capacity !== undefined &&
         (visible || (seen.held && canCount(policy, seen.entity, visible))) &&
         (!lightLeft || (seen.held && !carriedLight))
@@ -214,6 +221,60 @@ export function livingLook(read: Read): LivingScene {
     inView,
     shown,
   };
+  if (visible) {
+    const map = read.sight.facts ? { ...policy, facts: read.sight.facts } : policy;
+    const facts = [
+      ...visiblePlace(map, state, base.spaceId),
+      ...visibleThings(map, state, scene, observer),
+    ];
+    if (facts.length) scene.lighting.visibleFacts = facts;
+    const words = placeLightWords(map, state, base.spaceId);
+    if (words) scene.lighting.lightWords = words;
+  }
   scenes.set(read, scene);
   return scene;
+}
+
+/** A public glance cannot inspect the contents of someone else's property. */
+export function anotherOwner(
+  policy: VisitorMap,
+  state: WorldState,
+  id: string,
+  observer: VisitorObserver,
+) {
+  const owner = ownerOf(state, policy.ownership, id)?.owner;
+  return !!owner && !(owner.kind === "persona" && owner.personaId === observer.personaId);
+}
+
+/** Extend the same scene only with bodies on the authorised, recognised roster. */
+export function rosterFacts(read: Read, people: readonly string[]) {
+  const {
+    state,
+    sight: { policy, facts, observer },
+    view,
+  } = read;
+  if (!people.length || !state.visitors?.length) return {};
+  const { lighting } = livingLook(read);
+  if (lighting.light === "dark") return {};
+  const traits = visibleTraits(facts ? { ...policy, facts } : policy);
+  const present = new Set(people);
+  const visibleFacts = [...(lighting.visibleFacts ?? [])];
+  for (const body of state.visitors) {
+    const subject = body.personaId;
+    if (
+      body.spaceId !== view.spaceId ||
+      !present.has(subject) ||
+      body.steppedOut?.mode === "out" ||
+      subject === observer.personaId
+    )
+      continue;
+    for (const { fact, value, words } of [
+      ...traits,
+      ...visiblePlayerFacts(state, policy, observer, undefined, body),
+    ]) {
+      if (typeof value === "string")
+        visibleFacts.push({ subject, fact, value, words, senses: ["sight"] });
+    }
+  }
+  return visibleFacts.length ? { visibleFacts } : {};
 }

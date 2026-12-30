@@ -43,6 +43,10 @@ far as the visitor could know them, unless:
 - it stands in a room the pack holds `open`; or
 - it goes back to its owner.
 
+Anyone may mend another's damaged thing without asking its owner. It stays theirs. The usual
+consent rules still apply to the tool, the material spent and anything the mend would bring down
+or harm. Putting a thing back together spends only the piece added to the one being mended.
+
 Setting a thing down and carrying it through a door are never refused. When a visitor asks a character
 to do it, [sends one](../../kernel/docs/orders.md) for the thing or [lifts it with others](people.md#lifts), all
 need the owner's yes; when one is the owner, that is the yes.

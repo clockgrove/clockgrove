@@ -77,7 +77,11 @@ it("points to an offered examination and shows the carried light's actual readin
   const reading = JSON.stringify({
     light: "lantern",
     pieces: [
-      { kind: "place", words: "Chart gallery" },
+      {
+        kind: "place",
+        words: "Chart gallery",
+        states: ["The sky is open overhead."],
+      },
       { kind: "way", words: "Lighthouse hall" },
       { kind: "way", words: "up" },
       { kind: "person", words: "Pilot" },
@@ -125,6 +129,7 @@ it("points to an offered examination and shows the carried light's actual readin
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
   await painting;
   expect(results[0]).toMatchObject({ painted: true });
+  expect(results[0]?.alt).not.toContain("It is day.");
   if (inputs.length === 1) await run("play_look", ask);
   expect(inputs[1]?.layout).toBe("band");
   expect(inputs[1]?.answer.lightLeft).toEqual(gauge);

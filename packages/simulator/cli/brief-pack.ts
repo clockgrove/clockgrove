@@ -95,7 +95,18 @@ function readable(id: string) {
 function visitorPolicy(brief: NamedBrief) {
   const name = brief.name.trim() || "World";
   const about = brief.pitch.trim() || name;
-  const taken = new Set([visitorNameKey(name)]);
+  const places = (brief.places ?? [{ name, description: about }]).map((place, index) => ({
+    id: index === 0 ? SPACE : `${SPACE}-${index + 1}`,
+    name: place.name.trim(),
+    description: place.description.trim(),
+  }));
+  const spaces = places.map((place, index) => ({
+    ...place,
+    exits: [places[index - 1], places[index + 1]].flatMap((neighbor) =>
+      neighbor ? [{ name: neighbor.name, to: neighbor.id }] : [],
+    ),
+  }));
+  const taken = new Set(places.map((place) => visitorNameKey(place.name)));
   // Names that differ only as a visitor would type them alike are refused, so each is distinct.
   const named = (id: string, kind: string) => {
     const base = readable(id) || id.trim() || kind;
@@ -129,7 +140,7 @@ function visitorPolicy(brief: NamedBrief) {
     livingOnly: true,
     sharedGuests: true,
     entrySpaceId: SPACE,
-    spaces: [{ id: SPACE, name, description: about, exits: [] }],
+    spaces,
     entities,
     ...(points.length && {
       maximumPlayers: 1,
@@ -253,27 +264,29 @@ export async function briefPack(brief: NamedBrief) {
     await add("actors", landmarkId(index), actor(landmarkId(index), "", entry.at ?? origin, true));
   if (brief.landmarks.length === 0)
     await add("actors", "brief.guide", actor("brief.guide", "", origin, true));
-  await add("spaces", SPACE, {
-    id: SPACE,
-    version: 1,
-    frame: {
-      frameId: FRAME,
+  const visitors = visitorPolicy(brief);
+  for (const [index, { id }] of visitors.spaces.entries())
+    await add("spaces", id, {
+      id,
       version: 1,
-      dimensions,
-      unit: { name: "meter", fractionalDigits: 0 },
-      axes: {
-        axes: [
-          { name: "x", positiveDirection: "east" },
-          { name: "y", positiveDirection: "north" },
-          ...(dimensions === 3 ? [{ name: "z", positiveDirection: "up" }] : []),
-        ],
+      frame: {
+        frameId: index === 0 ? FRAME : `${FRAME}-${index + 1}`,
+        version: 1,
+        dimensions,
+        unit: { name: "meter", fractionalDigits: 0 },
+        axes: {
+          axes: [
+            { name: "x", positiveDirection: "east" },
+            { name: "y", positiveDirection: "north" },
+            ...(dimensions === 3 ? [{ name: "z", positiveDirection: "up" }] : []),
+          ],
+        },
+        origin,
+        gravity: { kind: "constant-vector", vector: origin },
       },
-      origin,
-      gravity: { kind: "constant-vector", vector: origin },
-    },
-    regions: [],
-    anchorGraph: null,
-  });
+      regions: [],
+      anchorGraph: null,
+    });
   await add("policies", "brief.clock", {
     type: "clockgrove.clock-policy",
     // Time still runs on its own unless whoever starts a private world picks play.
@@ -327,7 +340,7 @@ export async function briefPack(brief: NamedBrief) {
       },
     },
   });
-  await add("policies", "brief.visitors", visitorPolicy(brief));
+  await add("policies", "brief.visitors", visitors);
   if (encounters)
     await add("policies", "brief.perception", {
       type: "clockgrove.perception-policy",

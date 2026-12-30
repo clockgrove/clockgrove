@@ -5,10 +5,13 @@ import {
   type SeenPerson,
   type SeenThing,
   type View,
+  visibleLines,
 } from "./picture-view.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
 export const LIGHT: Record<Light, string> = {
+  ambient: "in ambient light",
+  illuminated: "in the light",
   daylight: "in daylight",
   lantern: "by lantern light",
   dark: "in the dark",
@@ -43,6 +46,7 @@ export function altText(view: View): string {
     `Here: ${list(view.things.map(seen), "nothing you can see")}.`,
     `You carry: ${list(view.carried.map(seen), "nothing")}.`,
     `With you: ${list(view.people.map(person), "no one")}.`,
+    ...visibleLines(view),
   ];
   if (view.since !== undefined) sentences.push(`Since your last look: ${changes(view)}.`);
   return sentences.join(" ");
@@ -72,6 +76,7 @@ export function changesIn(
       : [
           `the light changed from ${since.lightWords ?? LIGHT[since.light]} to ${lightWords ?? LIGHT[light]}`,
         ]),
+    ...(since.states ?? []).map((words) => words.replace(/\.$/u, "")),
     ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
     ...things("you took", since.taken),
     ...things("you now have", since.gained),
@@ -107,6 +112,7 @@ export function describeBand(
       fallback: source?.lit ? "thing.lit" : "thing",
     });
   }
+  for (const words of visibleLines(view)) rows.push({ words, key: "you" });
   const updates = [
     ...(view.since ? changesIn(view.since, view.light, view.lightWords) : []),
     ...(events ?? []).map((event) => event.text),

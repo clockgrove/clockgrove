@@ -15,7 +15,13 @@ it("keeps the comparison until the painting arrives", async () => {
     ["person", "Keeper"],
     ["person", "Pilot"],
     ["thing", "Larder"],
-  ].map(([kind, words]) => ({ kind, words }));
+  ].map(([kind, words]) => ({
+    kind,
+    words,
+    ...(kind === "place" && {
+      states: ["It is day. The light is bright.", "The sky is open overhead."],
+    }),
+  }));
   const { factory, inputs } = recordedFactory({
     readings: [art.readings.board, JSON.stringify({ light: "daylight", pieces })],
   });

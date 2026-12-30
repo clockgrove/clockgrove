@@ -1,4 +1,4 @@
-import { distanceFloor } from "@clockgrove/domain";
+import { distanceFloor, visitorNameKey } from "@clockgrove/domain";
 import { Ajv, type ErrorObject } from "ajv";
 import { parseDocument, visit } from "yaml";
 import schema from "../../schemas/world-brief.schema.json" with { type: "json" };
@@ -12,6 +12,7 @@ export interface Brief {
   format: "world-brief/1";
   name: string;
   pitch: string;
+  places?: { name: string; description: string }[];
   view: {
     dimension: "2d" | "3d";
     size?: number[];
@@ -94,6 +95,20 @@ function isolated(value: unknown, ancestors = new Set<object>()): unknown {
 function semanticErrors(brief: unknown): Refusal[] {
   const errors: Refusal[] = [];
   if (!object(brief)) return errors;
+  if (Array.isArray(brief.places)) {
+    const names = new Set<string>();
+    for (const [index, place] of brief.places.entries()) {
+      if (!object(place) || typeof place.name !== "string") continue;
+      const key = visitorNameKey(place.name);
+      if (!key || names.has(key))
+        errors.push({
+          code: "BRIEF_PLACE_NAME",
+          path: `places[${index}].name`,
+          message: "each place needs a distinct name visitors can type",
+        });
+      names.add(key);
+    }
+  }
   const seen = new Set<string>();
   const declared = (name: "actors" | "landmarks", prefix: string) => {
     const ids = new Set<string>();

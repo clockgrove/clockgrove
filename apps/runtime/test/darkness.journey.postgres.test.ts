@@ -237,7 +237,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       // The client SDK makes of the look what the world is sent of this turn: its own changes.
       const turn = { look: decodeWorldLook(view) };
       expect(turn.look.soundChanges).toStrictEqual(described(stop));
-      expect(turn.look.light).toBe("lantern");
+      expect(turn.look.light).toBe("illuminated");
       expect(turn.look.entities.find(({ id }) => id === target)?.lit).toBe(true);
       expect(worldTurnRecord(turn, { look: decodeWorldLook(dark) })).toMatchObject({
         place: { id: "beacon.hall", name: "Lighthouse hall" },

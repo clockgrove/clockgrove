@@ -1,15 +1,15 @@
 # Make a text-first world
 
 Write the world yourself. Use original names, places, puzzles and prose. From the person's
-idea, describe the first thing they can try and what would count as winning. For every choice
+idea, describe the first thing they can try. If they want a game, agree on a win. For every choice
 offer a suggestion and a reason. For example, “I suggest the tide gauge speaks in clipped
 sentences because a rising tide gives you little time to read. Does that fit?” Let them
 change your suggestions. Ask about consequential tradeoffs before building around them.
 
 ## Look, media and consent
 
-- Suggest a palette, perspective and tone with reasons using the **Reach version 0** look
-  step. Wait for their explicit yes before writing look.json or setting the style bible.
+- Use the look in their brief. Suggest missing details with reasons using the
+  **Reach version 0** look step. Wait for their explicit yes before writing look.json or setting the style bible.
   If declined, keep working on the text draft and checks locally without setting a look.
   Once agreed, use the normal brief, look preview, free scaffold and session steps for a
   new repository. Keep its web demo separate from the text world. Skip the web URL handoff.
@@ -25,6 +25,23 @@ Use the narrator's voice throughout descriptions, clues and warnings. Set the vo
 media in the draft's top-level `presentation`. The compiler includes them in the built
 visitor policy and copies them to `presentation.json`. Include `text` and only the
 agreed additions from `image` and `audio`.
+
+Choose the clock separately from the games. Set top-level `"time": "own"` to let
+time pass between visits, or `"time": "play"` (the draft default) to advance only
+with acts. With `"time": "either"` the person starting the world chooses, with
+time running on its own if they leave the choice open.
+
+### Night Market · a world without a game
+
+Save [Night Market](night-market.json) as `draft.json`. Its clock runs on its own.
+Two visitors can each pick up a different thing under the red neon and offer a trade.
+Neither has to win. Omit the games list from the policy or leave it empty.
+[Check the draft](#check-each-revision) before playing.
+
+### Tidal Post · a game with time moving with play
+
+Save this draft instead for a crossing that waits while you read. Picture a pale
+blue watercolour wash, white gulls and clean lines of sun on the pier.
 
 ```json
 {
@@ -121,10 +138,10 @@ agreed additions from `image` and `audio`.
 }
 ```
 
-For a draft built with `clockgrove pack from-text`, declare one solo
-[game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
-`livingOnly` and limits the world to one player. Time advances with play.
-Place each entity by ID. Set the game's space to the entry place. Give each point
+Place each entity by ID. The compiler defaults to guest play with one player.
+For one or more [games](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game),
+give each its own ID in `games`. Here the solo game starts with the world at the
+entry place. Give each point
 a unique ID, its worth and a condition. It scores once per player. Give each ending
 a condition and result, including a reachable win. Explain the goal in `how`.
 Keep clues in things the player can perceive. A narrator may know the solution, but
@@ -603,10 +620,12 @@ clockgrove pack from-text --brief draft.json --out text-pack
 clockgrove pack check --pack text-pack
 ```
 
-The first command builds and runs the same check as `clockgrove pack winnability --pack text-pack --game crossing` (substitute the draft’s game ID).
+The first command builds the pack and checks visitor play. Without games, check
+the opening and try the suggested actions. There is no win to replay. For each
+game the compiler checks winnability, reporting several games in draft order.
+For the crossing alone the check is `clockgrove pack winnability --pack text-pack --game crossing`.
 On success, the second uses the toolchain’s Wrangler peer to check the pack and replay its generated opening scenario.
-Never edit the generated pack directly. Inspect the walkthrough against the intended
-solutions. On refusal keep the last good pack. Repair field errors, follow the reported
+Never edit the generated pack directly. Compare each winning walkthrough with its intended solution. On refusal keep the last good pack. Repair field errors, follow the reported
 route into a trap and add a way back, or restore a missing prerequisite for an unreachable
 goal. Preserve the challenge. If a failure repeats or a repair changes the premise, stop
 and propose a fix with a reason for the person to choose. Never claim readiness on failure.
@@ -618,7 +637,7 @@ call `play_start` with `entry: "one"`. Keep the token private. Pass it to
 `play_act`. Send the player's choice from `may.act` unchanged as `action`, or
 complete a form from optional `may.inputs` with their answers. Ask before confirming.
 Use the list to choose and check an act. Reveal a use the player hasn't thought
-of only if they ask for help. Pass the token to `play_games` to check the score
+of only if they ask for help. For games, pass the token to `play_games` to check the score
 and ending. Narrate only what this player perceived.
 The web demo runs a separate quest.
 

@@ -119,3 +119,14 @@ On the notebook route send `thing` and `why: true` for this account. Send
 the returned `key` as `why` to request its latest three to six panels.
 The server derives them again, refuses changed panels and applies the
 visitor's comic grant and world media budget. The key grants no access.
+
+The steps keep the full firsthand account. The captions follow the strip.
+One witnessed change shows the prior state, the act and the outcome. For
+two steps, each witnessed change shows its act and outcome. For three or
+more steps, the latest six get one panel each. A missed step always takes
+one question-mark panel, with no details sent to the painter.
+
+An empty or entirely missed history gives only words explaining that you
+saw no changes. Incomplete history or disabled pictures also leave you
+with words and a reason. Asking again for the same panels reuses the
+strip without another charge.

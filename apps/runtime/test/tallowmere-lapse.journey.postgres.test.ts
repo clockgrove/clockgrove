@@ -140,7 +140,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
           {
             spaceId: LOT,
             name: "Loom Room",
-            light: "daylight",
+            light: "ambient",
             exits: [{ name: "back", taken: true, to: "tallowmere.east-plot" }],
           },
         ]),

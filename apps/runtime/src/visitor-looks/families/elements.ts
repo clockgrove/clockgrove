@@ -1,5 +1,6 @@
 import type { ThingElements } from "@clockgrove/domain";
 import {
+  anotherOwner,
   type ExaminedFact,
   elementImpressions,
   placeElementFacts,
@@ -93,7 +94,8 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const held = new Set<string>(visitorInventory(possessions, observer.personaId));
         const elements: Reading[] = [];
         const fuels = new Map(state.elements.fuels?.map((fuel) => [fuel.id, fuel]));
-        for (const [id, thing] of livingLook(look).shown) {
+        const { shown, inView } = livingLook(look);
+        for (const [id, thing] of shown) {
           if (!visible && !held.has(id) && !available.includes("smell")) continue;
           const reading = state.elements.things[id];
           const item = visitorItemById(policy, id);
@@ -104,10 +106,16 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             thing.id !== visitorHandle(policy, item)
           )
             continue;
+          const publicOnly =
+            inView.get(id)?.carriedOpenly || anotherOwner(policy, state, id, observer);
           const sensed = sensedElements(
             reading,
-            fuels.get(id),
-            visible || held.has(id) ? available : available.filter((sense) => sense === "smell"),
+            publicOnly ? undefined : fuels.get(id),
+            publicOnly
+              ? available.filter((s) => s === "sight")
+              : visible || held.has(id)
+                ? available
+                : available.filter((sense) => sense === "smell"),
           );
           for (const fact of sensed) elementFacts.push({ subject: thing.id, ...fact });
           // The compact client row requires both readings.
@@ -119,7 +127,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             heat,
             wetness,
             ...(visible && ash && { ash }),
-            ...(visible && holds && { holds, amount: amount! }),
+            ...(!publicOnly && visible && holds && { holds, amount: amount! }),
           });
         }
         return { ...ambient, ...readings(), ...(elements.length && { elements }) };
