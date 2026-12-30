@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { forbidden } from "../../dependency-cruiser.config.mjs";
 
+import externalImports from "./external-imports.json" with { type: "json" };
+
 const root = path.resolve(import.meta.dirname, "../..");
 const persistence = "packages/persistence/src/probe.ts";
 const domain = "packages/domain/src/index.ts";
@@ -19,17 +21,13 @@ const adapter = "packages/persistence/src/index.ts";
 
 // Bare external specifiers stay unresolved, as they do for absent forbidden packages.
 const cases = [
+  ...externalImports,
   ["in-page-host-has-no-server-dependencies", client, adapter],
   ["no-platform-to-world", kernel, "worlds/example/index.ts"],
-  ["random-upstream-confined-to-adapter", kernel, "pure-rand"],
   ["random-adapter-depends-only-inward", "packages/kernel/src/random.ts", application],
-  ["postgres-driver-confined-to-runtime-adapter", persistence, "pg"],
-  ["no-authentication-sdk", persistence, "better-auth"],
-  ["no-renderer-libraries", persistence, "react"],
   ["no-production-to-testkit", persistence, "packages/testkit/src/index.ts"],
   ["domain-depends-only-inward", "packages/domain/src/probe.ts", application],
   ["kernel-depends-only-inward", kernel, application],
-  ["domain-kernel-have-no-io-or-provider-imports", kernel, "openai"],
   ["simulator-depends-only-inward", "packages/simulator/src/probe.ts", application],
   ["cli-depends-only-inward", "packages/simulator/cli/probe.ts", application],
   ["pure-packages-cannot-mint-trusted-context", kernel, "packages/contracts/src/trusted.ts"],
@@ -39,7 +37,6 @@ const cases = [
   ["application-defines-persistence-ports", "packages/application/src/probe.ts", adapter],
   ["application-depends-only-inward", "packages/application/src/probe.ts", client],
   ["persistence-no-outward-imports", persistence, kernel],
-  ["no-pendulum-dependencies", persistence, "pendulum"],
   ["contracts-have-no-outward-dependencies", "packages/contracts/src/probe.ts", application],
 ];
 const domainRule = "persistence-points-inward";
