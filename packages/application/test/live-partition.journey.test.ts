@@ -72,6 +72,7 @@ const perception = {
   },
 };
 const visitorPolicy = {
+  spaces: [{ id: den.spaceId, exits: [] }],
   entities: [
     { id: "den-mouth", name: "Den" },
     { id: "nailed-down", name: "Board" },

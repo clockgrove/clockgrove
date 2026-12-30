@@ -13,6 +13,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { actorWork, actorWorkState, ENDED_WORK } from "./journal-request.js";
 import { recordedResponse } from "./referee-scenarios.js";
+import { lid } from "./resident-witness.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -35,6 +36,7 @@ async function burningSource() {
   const words = { stopped: "The hum stops.", returned: "The hum returns." };
   await rewrite("policies/visitors.json", (policy) => ({
     ...policy,
+    fastenings: [{ ...lid, fastened: true }],
     entities: policy.entities.map((e: Json) =>
       /hammer|master/.test(e.id) ? { ...e, light: { flame: true, heat: true } } : e,
     ),
@@ -107,6 +109,7 @@ it("consumes the message of an act that changes a standing sound a guest hears",
         "containment.put,visitor.hearing,visitor.hearing,visitor.standing",
         { eventId: "cover:event:0", eventCount: 2 },
       ]);
+      await act("open", "visitor.unfasten", { target: "beacon.chest" });
       const uncover = { kind: "removeFromContainer", objectId: lamp, containerId: "beacon.chest" };
       await act("uncover", "visitor.mobility", { action: uncover });
       await act("go", "visitor.move", { exit: "north" });

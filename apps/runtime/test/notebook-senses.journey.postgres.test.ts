@@ -62,6 +62,7 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
     "You come into Darkness. It is too dark to see.",
     "You listen. Mice scratch in the wall.",
     "You find: Axe, Larder, Cistern, Hammer, Desk, Chair, Chest, Glass.",
+    "Light reaches you now.",
     "The scratching stops.",
     "The tool left a mark on the target.",
     "You come into Chart gallery. A brass rail holds old charts flat against the sea breeze. You see: Pilot.",

@@ -198,7 +198,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("close", "visitor.fasten", { target: crate });
       await lamp("out", "extinguish");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
-      await confirm("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
+      const strike = { toolId: lantern, targetId: jug, use: "strike" };
+      await act("crack-jug", "visitor.use", strike);
+      await confirm("break", "visitor.use", strike);
       const blow = { action: { kind: "hit", toolId: lantern, targetId: desk } };
       for (const key of ["mark", "crack"]) await confirm(key, "visitor.use", blow);
       await confirm("shatter", "visitor.use", blow);

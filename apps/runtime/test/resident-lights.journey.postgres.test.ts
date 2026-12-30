@@ -15,6 +15,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { lid } from "./resident-witness.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -37,6 +38,7 @@ async function litWorld() {
     spaces: policy.spaces.map((space) =>
       space.id === "beacon.gallery" ? { ...space, dark: true } : space,
     ),
+    fastenings: [lid],
     entities: policy.entities.map((item) =>
       item.id === "beacon.hammer" || item.id === "beacon.chest"
         ? { ...item, light: { flame: true, heat: true } }
@@ -126,8 +128,10 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       expect((await fault(true)).status).toBe(200);
       await lamp("bright", "light");
       await move("placeInContainer");
+      await act("close", "visitor.fasten", { target: containerId });
       expect(await seen()).toEqual(pair("dark", "put out"));
       expect((await fault(false)).status).toBe(200);
+      await act("open", "visitor.unfasten", { target: containerId });
       await move("removeFromContainer");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId } });
       for (const kind of ["light", "extinguish"]) {
@@ -137,6 +141,7 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
           action: { kind, objectId: containerId },
         });
       }
+      await act("shut", "visitor.fasten", { target: containerId });
       await act("south", "visitor.move", { exit: "south" });
       await act("physical", "containment.put", { objectId, containerId });
       expect((await fault(false)).status).toBe(200);
@@ -144,7 +149,7 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       expect(await seen()).toEqual([
         ...pair("dark", "put out"),
         ...pair("bright", "light"),
-        ...pair("placeInContainer", "cover"),
+        ...pair("close", "cover"),
         ...pair("ask-light", "light", "resident"),
         ...pair("ask-extinguish", "put out", "resident"),
         ...pair("physical", "cover", "unknown"),
