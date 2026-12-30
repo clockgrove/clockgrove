@@ -49,6 +49,7 @@ export function compilerSurvey(root, readsOf) {
       } else if (tool === "node") {
         const script = path.posix.join(directory, args[0]);
         reads.add(script);
+        if (script === "scripts/check-package.mjs") project("tsconfig.json");
         for (const { candidate } of readsOf(script).values()) reads.add(candidate);
         if (script === "packages/world-toolchain/release/check-host.mjs")
           project("tsconfig.host.node24.json");
