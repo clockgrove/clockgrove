@@ -1840,13 +1840,6 @@ async function readCharacterMemory(
            FROM clockgrove.cognitive_events episode
          WHERE episode.tenant_id=$1 AND episode.event_id=recent.event_id
         AND episode.world_id=$2 AND episode.timeline_id=$3 AND episode.actor_id=actor."actorId"
-        AND NOT EXISTS (
-          SELECT FROM clockgrove.cognitive_events a
-           WHERE a.tenant_id=$1 AND a.world_id=$2 AND a.timeline_id=$3 AND a.actor_id=actor."actorId"
-             AND a.event_type='EpisodeAccessibilityChanged'
-             AND a.payload->>'episodeId'=episode.payload->>'episodeId'
-             AND a.payload->>'accessibility'='inaccessible')
-        ${stillRemembered("episode.event_id")}
         OFFSET 0
        ) episode
        CROSS JOIN LATERAL (

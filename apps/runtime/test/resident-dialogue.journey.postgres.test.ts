@@ -240,21 +240,37 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
       ).toBe("0");
       const { tenantId, worldId, timelineId } = scope;
+      // The oldest anonymous episode is outside every live window. Its
+      // stored place is still searchable while the visitor is present.
+      const { sessionId } = (await post("conversations/create", { actorId: pilot })) as {
+        sessionId: string;
+      };
+      const principal = await sql(`SELECT principal_id FROM clockgrove.conversation_participants
+        WHERE session_id='${sessionId}' AND persona_id='persona-runtime'`);
+      expect(
+        await sql(`BEGIN;
+        SET LOCAL ROLE clockgrove_runtime;
+        SET LOCAL app.tenant_id='${tenantId}';
+        SET LOCAL app.principal_id='${principal}';
+        SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","public_scene"]}';
+        SELECT event_id FROM clockgrove.actor_memory_candidates('${tenantId}','${sessionId}','orchard');
+        ROLLBACK`),
+      ).toBe("busy-1");
       // Explain the SQL function's parameterized statement, including the
       // common recent key where a bitmap scan would visit the whole history.
       const page = await sql(`SELECT prosrc FROM pg_proc WHERE oid=
-        'clockgrove.resident_page(text,text,text,text,text,bigint,integer)'::regprocedure`);
+        'clockgrove.resident_page(text,text,text,text,text,bigint,integer,jsonb)'::regprocedure`);
       const plan = await sql(`ANALYZE clockgrove.resident_recall; BEGIN;
         SET LOCAL ROLE clockgrove_runtime;
         SET LOCAL app.tenant_id='${tenantId}';
         SET LOCAL app.principal_id='system:world:${worldId}';
         SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["private_cognition"]}';
         SET LOCAL plan_cache_mode=force_generic_plan;
-        PREPARE probe(text,text,text,text,text,bigint,integer) AS ${page};
+        PREPARE probe(text,text,text,text,text,bigint,integer,jsonb) AS ${page};
         EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
-          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','id:persona-runtime',9223372036854775807,512);
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','id:persona-runtime',9223372036854775807,512,'[]');
         EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
-          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','recent',9223372036854775807,64);
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','recent',9223372036854775807,64,'[]');
         DEALLOCATE probe; ROLLBACK`);
       expect(plan.match(/Index Only Scan Backward using resident_recall_pkey/gu)).toHaveLength(2);
       expect(plan.match(/Index Cond: .*actor_id.*subject.*actor_sequence/gu)).toHaveLength(2);

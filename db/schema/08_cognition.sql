@@ -250,11 +250,7 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
   ), heard AS MATERIALIZED (
     SELECT * FROM clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query)
   ), indexed AS (
-    SELECT event_id FROM focused WHERE lexical AND EXISTS (SELECT FROM focused WHERE priority IS NOT NULL)
-    UNION ALL
-    -- Sessions without a visitor retain ordinary lexical retrieval.
-    SELECT event_id FROM clockgrove.actor_memory_matches(row_tenant_id,row_session_id,row_query)
-      WHERE NOT EXISTS (SELECT FROM focused WHERE priority IS NOT NULL)
+    SELECT event_id FROM focused WHERE lexical
     UNION ALL
     SELECT event_id FROM heard
   ), matches AS (
@@ -275,7 +271,8 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
       SELECT * FROM clockgrove.cognitive_search i
        WHERE i.tenant_id = row_tenant_id AND i.event_id = match.event_id OFFSET 0
     ) item
-    LEFT JOIN focused ON focused.event_id=item.event_id
+    LEFT JOIN (SELECT event_id,min(priority) AS priority FROM focused GROUP BY event_id) focus
+      ON focus.event_id=item.event_id
     JOIN clockgrove.conversation_sessions AS session
       ON session.tenant_id = item.tenant_id AND session.session_id = row_session_id
     -- Match selection and memory RLS still run first. Reading the payload here requires the
@@ -302,9 +299,8 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
            GROUP BY edge.to_actor_id
         ) AS subject
     ) AS closeness ON event.event_id IS NOT NULL
-   ORDER BY coalesce(focused.priority,2),
-            CASE WHEN focused.priority IS NOT NULL THEN item.actor_sequence END DESC NULLS LAST,
-            rank DESC, relationship DESC, item.source_kind, item.source_id
+   ORDER BY coalesce(focus.priority,2), rank DESC, relationship DESC,
+            CASE WHEN focus.priority IS NOT NULL THEN item.actor_sequence END DESC NULLS LAST, item.source_kind, item.source_id
    LIMIT 20
 $$;
 

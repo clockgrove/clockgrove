@@ -3,8 +3,8 @@
 CREATE TABLE clockgrove.resident_recall (
   tenant_id text NOT NULL, world_id text NOT NULL, timeline_id text NOT NULL,
   actor_id text NOT NULL, subject text NOT NULL, actor_sequence bigint NOT NULL,
-  event_id text NOT NULL,
-  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,subject,actor_sequence,event_id),
+  event_id text NOT NULL, episode_id text NOT NULL,
+  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,subject,actor_sequence,event_id,episode_id),
   FOREIGN KEY (tenant_id,event_id) REFERENCES clockgrove.cognitive_events(tenant_id,event_id) ON DELETE CASCADE
 );
 CREATE INDEX resident_recall_event ON clockgrove.resident_recall (tenant_id,event_id);
@@ -19,17 +19,27 @@ GRANT SELECT ON clockgrove.resident_recall TO clockgrove_runtime;
 
 -- Keep this ordered LIMIT separate from join cardinality estimates. A lateral
 -- join directly to the postings can bitmap-scan and sort the whole 'recent' key.
-CREATE FUNCTION clockgrove.resident_page(t text,w text,tl text,who text,topic text,through bigint,n integer)
+CREATE FUNCTION clockgrove.resident_page(t text,w text,tl text,who text,topic text,through bigint,n integer,
+  ceilings jsonb DEFAULT '[]'::jsonb)
 RETURNS TABLE(event_id text,actor_sequence bigint)
 LANGUAGE sql STABLE STRICT ROWS 64
 SET search_path TO pg_catalog,clockgrove AS $$
     SELECT r.event_id,r.actor_sequence FROM clockgrove.resident_recall r
     WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.actor_id=$4
       AND r.subject=$5 AND r.actor_sequence<=$6
+      AND ((SELECT clockgrove.media_epoch($1,$2))=0 OR NOT clockgrove.about_erased_media($1,$2,r.event_id))
+      -- A child can forget an inherited episode. Check all visible timeline
+      -- prefixes before counting the posting, including the local decision case.
+      AND NOT EXISTS (
+        SELECT FROM jsonb_array_elements(CASE WHEN $8='[]'::jsonb THEN jsonb_build_array(jsonb_build_array($3,$6)) ELSE $8 END) prefix
+        JOIN clockgrove.cognitive_events a ON a.tenant_id=$1 AND a.world_id=$2
+          AND a.timeline_id=(prefix.value->>0) AND a.actor_id=$4 AND a.actor_sequence<=(prefix.value->>1)::bigint
+        WHERE a.event_type='EpisodeAccessibilityChanged' AND a.payload->>'accessibility'='inaccessible'
+          AND a.payload->>'episodeId'=r.episode_id OFFSET 0)
     ORDER BY r.actor_sequence DESC LIMIT $7
 $$;
-REVOKE ALL ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer,jsonb) TO clockgrove_runtime;
 
 CREATE INDEX cognitive_events_inaccessible ON clockgrove.cognitive_events
   (tenant_id,world_id,timeline_id,actor_id,(payload->>'episodeId'),actor_sequence)
@@ -38,7 +48,7 @@ CREATE INDEX cognitive_events_inaccessible ON clockgrove.cognitive_events
 CREATE FUNCTION clockgrove.resident_postings(c clockgrove.cognitive_events)
 RETURNS SETOF clockgrove.resident_recall LANGUAGE sql STABLE
 SET search_path TO pg_catalog, clockgrove AS $$
-  SELECT c.tenant_id,c.world_id,c.timeline_id,c.actor_id,k.subject,c.actor_sequence,c.event_id
+  SELECT c.tenant_id,c.world_id,c.timeline_id,c.actor_id,k.subject,c.actor_sequence,c.event_id,c.payload->>'episodeId'
   FROM clockgrove.cognitive_events p
   CROSS JOIN LATERAL (SELECT p.payload->'perceived' AS seen) v
   LEFT JOIN clockgrove.events e ON e.tenant_id=c.tenant_id AND e.world_id=c.world_id
@@ -103,46 +113,41 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, clockgrove A
       AND b.partition_id=s.partition_id AND b.collection='visitor'
       AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb->>2 END=cp.persona_id
     WHERE s.tenant_id=t AND s.session_id=sid AND cp.principal_id=clockgrove.runtime_principal_id()
-  ), candidates AS MATERIALIZED (
-    SELECT r.event_id,min(k.priority) FILTER (WHERE v.present) AS priority
-    FROM scope s CROSS JOIN visitor v
+  ), keys AS MATERIALIZED (
+    SELECT k.subject,CASE WHEN v.present THEN k.priority END AS priority FROM visitor v
     CROSS JOIN LATERAL (VALUES
       ('id:'||v.persona_id,0),
       ('name:'||coalesce(v.name,CASE WHEN v.persona_id ~ '^persona-guest-[0-9a-f]{6}' THEN 'Guest '||substr(v.persona_id,15,6) END),0),
       ('space:'||coalesce(v.room,v.space_id),1),
       ('recent',2),('passage',2),('handling',2),('speech',2),('quiet',2)
     ) k(subject,priority)
+  ), live AS MATERIALIZED (
+    SELECT r.event_id,min(k.priority) AS priority
+    FROM scope s CROSS JOIN keys k
     CROSS JOIN LATERAL clockgrove.resident_page(t,s.world_id,s.timeline_id,s.actor_id,
-      k.subject,s.through_sequence,512) r
+      k.subject,s.through_sequence,512,(SELECT jsonb_agg(jsonb_build_array(timeline_id,through_sequence)) FROM scope)) r
     GROUP BY r.event_id
   )
-  SELECT c.event_id,c.priority,i.actor_sequence, i.search_vector @@ clockgrove.actor_memory_query(q),
+  SELECT c.event_id,c.priority,i.actor_sequence,false,
          CASE WHEN i.content LIKE 'episode VisitorTransition %' THEN i.source_id END,
          CASE WHEN i.content LIKE ANY(ARRAY['episode visitor.mobility %','episode visitor.commons %',
            'episode visitor.use %','episode visitor.fastening %','episode visitor.brought %']) THEN i.source_id END
-    FROM candidates c
+    FROM live c
     CROSS JOIN LATERAL (
       SELECT * FROM clockgrove.cognitive_search i WHERE i.tenant_id=t AND i.event_id=c.event_id
         AND i.source_kind='episode' AND i.epistemic='direct' OFFSET 0
     ) i
-  WHERE NOT EXISTS (
-    SELECT FROM scope s JOIN clockgrove.cognitive_events a
-      ON a.tenant_id=t AND a.world_id=s.world_id AND a.timeline_id=s.timeline_id
-     AND a.actor_id=s.actor_id AND a.actor_sequence<=s.through_sequence
-    WHERE a.event_type='EpisodeAccessibilityChanged' AND a.payload->>'accessibility'='inaccessible'
-      AND a.payload->>'episodeId'=i.source_id)
   UNION ALL
-  -- Beliefs use their own revision and lexical rules, never an episode's recognition.
-  SELECT i.event_id,NULL,i.actor_sequence,true,NULL,NULL FROM scope s
-  JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.world_id=s.world_id
-    AND i.timeline_id=s.timeline_id AND i.actor_id=s.actor_id AND i.actor_sequence<=s.through_sequence
-  WHERE q IS NOT NULL AND i.source_kind='belief' AND i.search_vector @@ clockgrove.actor_memory_query(q)
-    AND EXISTS (SELECT FROM visitor WHERE present)
-    AND NOT EXISTS (
-      SELECT FROM scope l JOIN clockgrove.cognitive_search later
-        ON later.tenant_id=t AND later.world_id=l.world_id AND later.timeline_id=l.timeline_id
-        AND later.actor_id=l.actor_id AND later.actor_sequence<=l.through_sequence
-      WHERE later.source_kind='belief' AND later.source_id=i.source_id AND later.revision>i.revision)
+  -- Stored lexemes have their own index and accessibility rules. Look up
+  -- recognition by event even when the match predates every live page.
+  SELECT m.event_id,focus.priority,i.actor_sequence,true,NULL,NULL
+  FROM clockgrove.actor_memory_matches_private(t,sid,q) m
+  JOIN clockgrove.cognitive_search i ON i.tenant_id=t AND i.event_id=m.event_id
+  CROSS JOIN LATERAL (
+    SELECT min(k.priority) AS priority FROM clockgrove.resident_recall r
+    JOIN keys k USING (subject) WHERE r.tenant_id=t AND r.event_id=m.event_id
+  ) focus
+  WHERE q IS NOT NULL
 $$;
 REVOKE ALL ON FUNCTION clockgrove.resident_window(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.resident_window(text,text,text) TO clockgrove_runtime;
