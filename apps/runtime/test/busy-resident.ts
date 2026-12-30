@@ -4,7 +4,8 @@ export function busyResident(kind: "arrivals" | "speech") {
   const [actor, command, count] =
     kind === "arrivals" ? ["beacon.master", "join", 2] : ["beacon.pilot", "secret", 640];
   return `CREATE TEMP TABLE busy AS SELECT c.* FROM clockgrove.cognitive_events c
-        WHERE actor_id='${actor}' AND command_id='${command}' AND event_type IN ('EpisodeRecorded','PerceptionRecorded');
+        WHERE actor_id='${actor}' AND command_id='${command}' AND event_type IN ('EpisodeRecorded','PerceptionRecorded')
+          AND payload->>'sourceEventType'='${kind === "arrivals" ? "VisitorTransition" : "VisitorSpeech"}';
         WITH seed AS (DELETE FROM busy RETURNING *),
         copies AS (SELECT c.*, n, event_type='EpisodeRecorded' AS episode FROM seed c CROSS JOIN generate_series(1,${count}) n)
         INSERT INTO busy SELECT tenant_id,world_id,timeline_id,actor_id,
