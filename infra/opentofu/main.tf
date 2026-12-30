@@ -1,3 +1,11 @@
+variable "alternate_database" {
+  type    = bool
+  default = false
+}
+variable "preserve_alternate_binding" {
+  type    = bool
+  default = false
+}
 variable "preserve_bindings" {
   type    = bool
   default = false
@@ -148,6 +156,34 @@ resource "cloudflare_hyperdrive_config" "world" {
   }
   # Journal reads must not acquire stale query-cache semantics.
   caching = { disabled = true }
+}
+# A schema change prepares the inactive member of the pair. Keep the binding with
+# its database so a Worker rollback always selects both together.
+resource "neon_database" "alternate" {
+  count      = local.cloud && var.alternate_database ? 1 : 0
+  project_id = neon_project.world[0].id
+  branch_id  = neon_project.world[0].branch.id
+  name       = "${local.prefix}-swap"
+  owner_name = neon_role.database["migrations"].name
+  lifecycle { prevent_destroy = true }
+}
+resource "cloudflare_hyperdrive_config" "alternate" {
+  count      = local.cloud && var.alternate_database && (var.preserve_alternate_binding || var.activation_stage != "provision") ? 1 : 0
+  account_id = local.config.safeIds.cloudflareAccountId
+  name       = "${local.prefix}-swap"
+  origin = {
+    database = neon_database.alternate[0].name
+    host     = neon_project.world[0].branch.endpoint.host
+    user     = local.config.resources.database.roles.runtime
+    password = local.role_passwords["runtime"]
+    port     = 5432
+    scheme   = "postgresql"
+  }
+  # Journal reads must not acquire stale query-cache semantics.
+  caching = { disabled = true }
+}
+output "alternate_hyperdrive_id" {
+  value = try(cloudflare_hyperdrive_config.alternate[0].id, null)
 }
 resource "cloudflare_ai_gateway" "models" {
   count                      = local.count
